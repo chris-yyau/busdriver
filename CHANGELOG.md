@@ -1,3 +1,10 @@
+## [6.1.38](https://github.com/chris-yyau/busdriver/compare/v6.1.37...v6.1.38) (2026-11-28)
+
+
+### Bug Fixes
+
+* **gate:** stop a python-named wrapper operand hiding the interpreter ([#1184](https://github.com/chris-yyau/busdriver/issues/1184)) ([#1199](https://github.com/chris-yyau/busdriver/issues/1199)) ([482da8a](https://github.com/chris-yyau/busdriver/commit/482da8a5305637bc2ebd3ccd1625e91c1a23ce40)), closes [#553](https://github.com/chris-yyau/busdriver/issues/553)
+
 ## [6.1.37](https://github.com/chris-yyau/busdriver/compare/v6.1.36...v6.1.37) (2026-11-28)
 
 

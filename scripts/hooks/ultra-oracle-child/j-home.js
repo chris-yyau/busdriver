@@ -12,7 +12,8 @@
       // The composer renders after the model button, so wait for it too: READY needs its draft checked.
       const ed = document.querySelector('.ProseMirror');
       const form = ed && ed.closest('form');
-      if (pro && form) {
+      // A read-only editor cannot take the upload yet, so keep polling until it is editable.
+      if (pro && form && ed.isContentEditable) {
         // Only J-send's own sentence, left by an earlier consult, is ours; any other text or chip is the operator's.
         const cur = String(ed.textContent || '');
         // textContent hides structure, so ours is also one plain paragraph at most: any other element (a second

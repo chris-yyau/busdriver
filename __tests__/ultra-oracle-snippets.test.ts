@@ -32,7 +32,7 @@ const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
-  loose?: string; editors?: number; brk?: 'end' | 'middle' }
+  loose?: string; editors?: number; brk?: 'end' | 'middle'; readonly?: boolean }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
   const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
@@ -48,6 +48,7 @@ function dom(o: DomOpts = {}) {
   const P = { get textContent() { return o.loose ?? ed.textContent } }
   const ed = {
     textContent: o.draft ?? '',
+    get isContentEditable() { return !o.readonly },
     querySelectorAll: (s: string) => s === 'br.ProseMirror-trailingBreak'
       ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
       : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
@@ -82,6 +83,12 @@ describe('J-home', () => {
   it('READY with the filler break as the empty paragraph\'s last child; ERR draft with a break inside the sentence (revision 16)', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', brk: 'end' }).doc })).toBe('READY')
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', draft: 'Follow the instructions in the attached file.', brk: 'middle' }).doc })).toBe('ERR draft')
+  })
+  it('a composer that stays read-only -> ERR not-home; one that becomes editable while polling -> READY (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', readonly: true }).doc })).toBe('ERR not-home')
+    const o = { model: 'Thinking effort / Pro', readonly: true }
+    setTimeout(() => { o.readonly = false }, 1000)
+    expect(await run('j-home', { location: HOME, document: dom(o).doc })).toBe('READY')
   })
   it('READY on the home composer with Pro', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro' }).doc })).toBe('READY')

@@ -315,7 +315,7 @@ The field paths are written in full. `node = j.mapping[j.current_node]` and `msg
 - **J-home:** returns `READY` only when all of the following hold:
   - `location.origin` is `https://chatgpt.com` and `location.pathname` is exactly `/`
   - the text of `button[aria-label="Select ChatGPT model"]` contains `Pro` (E12)
-  - the home composer (`.ProseMirror`) and its enclosing `form` have rendered; J-home polls for both within the same 10 s and returns `ERR not-home` when they never render. It then returns `ERR draft` (revision 16) unless all of the following hold, which together mean the composer holds nothing but what an earlier consult may have left:
+  - the home composer (`.ProseMirror`) and its enclosing `form` have rendered and the composer is editable (`isContentEditable`), since a read-only editor cannot take the upload; J-home polls for all three within the same 10 s and returns `ERR not-home` when they never hold. It then returns `ERR draft` (revision 16) unless all of the following hold, which together mean the composer holds nothing but what an earlier consult may have left:
     - the composer's `textContent` is empty or exactly J-send's sentence (left by an earlier consult, which J-send clears)
     - it is the page's only `.ProseMirror`, since a second editor could hold a draft these checks never read
     - it holds at most one `p`, no element other than `p` and `br.ProseMirror-trailingBreak`, and no text outside that paragraph

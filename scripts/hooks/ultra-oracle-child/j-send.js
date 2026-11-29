@@ -20,7 +20,8 @@
     // behind; only that sentence is ours to clear. Every editing command can run page handlers before it
     // returns, so the live editor, its form, focus, content and chips are re-checked before each one, and
     // any mismatch ends the call as ERR draft with nothing further touched (revision 16).
-    const safe = (expected) => location.pathname === '/' && document.querySelector('.ProseMirror') === ed && ed.closest('form') === form
+    const safe = (expected) => location.pathname === '/' && document.querySelector('.ProseMirror') === ed
+      && document.querySelectorAll('.ProseMirror').length === 1 && ed.closest('form') === form
       && ed.textContent === expected && plain() && !foreign();
     const guard = (expected) => document.activeElement === ed && safe(expected);
     const cur = ed.textContent;

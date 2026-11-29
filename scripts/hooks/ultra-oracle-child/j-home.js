@@ -18,6 +18,7 @@
         // textContent hides structure, so ours is also one plain paragraph at most: any other element (a second
         // paragraph, a line break, a rule, a nested block) or any attachment, even one still loading, is someone else's.
         if ((cur !== '' && cur !== 'Follow the instructions in the attached file.')
+            || document.querySelectorAll('.ProseMirror').length !== 1   // a second editor could hold someone's draft
             || ed.querySelectorAll('p').length > 1 || ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length > 0
             || String((ed.querySelector('p') || {}).textContent || '') !== cur   // text outside the paragraph
             || form.querySelector('button[aria-label^="Remove "]') || form.querySelector('[role=progressbar]')) return 'ERR draft';

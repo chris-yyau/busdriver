@@ -32,7 +32,7 @@ const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
-  loose?: string }
+  loose?: string; editors?: number }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
   const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
@@ -58,6 +58,7 @@ function dom(o: DomOpts = {}) {
     s === '.ProseMirror' ? (o.composer === false ? null : ed)
     : s === 'button[aria-label="Select ChatGPT model"]' ? (o.model === undefined ? null : { textContent: o.model })
     : s === 'button[aria-label="Send"]' ? (o.send === 'outside' ? sendBtn : null) : null
+  doc.querySelectorAll = (s: string) => (s === '.ProseMirror' && o.composer !== false ? new Array(o.editors ?? 1).fill(ed) : [])
   doc.execCommand = (c: string, _u: boolean, t: string) => {
     if (c === 'insertText') { calls.insert++; if (o.insertTakes !== false) ed.textContent += t; else ed.textContent += 'X' }
     else if (c === 'delete') ed.textContent = ''
@@ -72,6 +73,9 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Da
 afterEach(() => { vi.useRealTimers() })
 
 describe('J-home', () => {
+  it('ERR draft when the page holds a second editor (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', editors: 2 }).doc })).toBe('ERR draft')
+  })
   it('READY on the home composer with Pro', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro' }).doc })).toBe('READY')
   })
@@ -166,6 +170,11 @@ describe('J-attached', () => {
 
 describe('J-send', () => {
   const S = 'Follow the instructions in the attached file.'
+  it('a second editor on the page -> ERR draft, nothing inserted or clicked (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: [`uora-${TAG}.txt`], editors: 2 })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
   const OWN = [`uora-${TAG}.txt`]
   it('the happy path clicks only the in-form Send button', async () => {
     const d = dom({ send: 'enabled', removes: OWN })

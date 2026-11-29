@@ -1107,6 +1107,13 @@ done
 _u=$(grep -n '^unset ACK_EMIT_TIER$' "$ACK_REQUERY" | head -1 | cut -d: -f1)
 _a=$(grep -n 'bash "$ACK_SCRIPT"' "$ACK_REQUERY" | head -1 | cut -d: -f1)
 { [ -n "$_u" ] && [ -n "$_a" ] && [ "$_u" -lt "$_a" ]; } || K5E_BAD="$K5E_BAD [ACK_EMIT_TIER not unset before the first ack-ledger read]"
+grep -q '^unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY$' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [the re-query keeps an inherited GH_REPO or GIT_* override]"
+grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed' "$ACK_REQUERY" \
+  && grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_REGRACE=malformed' "$ACK_REQUERY" \
+  && ! grep -qE 'chatgpt-codex-connector 2>/dev/null.*(echo stale|=stale)' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a failed Codex ledger read is not malformed on both reads]"
+grep -q '^export GH_HOST=github.com$' "$ACK_REQUERY" || K5E_BAD="$K5E_BAD [GH_HOST not pinned to github.com]"
 if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
   ok "the first Codex read becomes malformed unless it is none, stale or this HEAD (#1167)"
 else

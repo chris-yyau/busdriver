@@ -272,9 +272,7 @@ git -C "$TRK" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q
 mkdir -p "$TRK/$MARKER_DIR"
 printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$TRK/$MARKER_DIR/pr-grind-clean.local"
 TRK_INPUT=$(jq -c --arg c "$TRK" '.cwd = $c' <<<"$MERGE_INPUT")
-TOTAL=$((TOTAL + 1)); _r=$(gate_reason "$TRK_INPUT")
-if [[ "$_r" != *"cannot prove that pr-grind ran here"* ]]; then printf "  PASS  %s\n" "an untracked marker with no submodule passes the provenance check (#1167)"; PASS=$((PASS + 1))
-else printf "  FAIL  %s (reason: %s)\n" "an untracked marker with no submodule passes the provenance check (#1167)" "${_r:0:200}"; FAIL=$((FAIL + 1)); fi
+run_gate_test "an untracked marker with no submodule is honoured (#1167)" "allow" "$TRK_INPUT"
 git -C "$TRK" update-index --add --cacheinfo "160000,$(git -C "$TRK" rev-parse HEAD),$MARKER_DIR/vendor"
 expect_reason "the same untracked marker is refused once its state dir holds a submodule (#1167)" "$TRK_INPUT" "holds a submodule"
 rm -rf "$TRK"

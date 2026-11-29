@@ -37,6 +37,10 @@ DOWNGRADED_BOTS="${5:-}"
 # Every ack-ledger read here compares bare SHAs: an inherited ACK_EMIT_TIER=1 would suffix a real
 # HEAD ack with ":<tier>", which the Codex contract and the Kody allow-list both block (#1167).
 unset ACK_EMIT_TIER
+# Every lookup here resolves from WORKTREE_DIR, as the writer's do: no inherited repository or
+# checkout override may redirect one, and GH_HOST is github.com as in the writer (#1167).
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+export GH_HOST=github.com
 case "$PR" in ''|*[!0-9]*) echo "completion-ack-requery: PR must be a number: '$PR'" >&2; exit 2 ;; esac
 case "$WORKTREE_DIR" in /*) ;; *) echo "completion-ack-requery: WORKTREE_DIR must be absolute: '$WORKTREE_DIR'" >&2; exit 2 ;; esac
 # The plugin this script ships in, so every sibling script it calls is the same version.
@@ -174,7 +178,8 @@ ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
 # (still reviewing, or hasn't re-acked HEAD after the last push) must block the
 # merge exactly like a stale registered bot. It is NOT in RESULT_REVIEWER_ACKS
 # (the registered bots feeding Invariant 3) — only in this final gate scan.
-CODEX_ACK=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)
+# A ledger that fails is no verdict at all: malformed, never a releasable stale (#1167).
+CODEX_ACK=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed
 # The grace path's Codex contract, applied to the first read too: none, stale or this HEAD;
 # anything else becomes malformed, which the verdict blocks and no ADR 0012 release can lift
 # (a release lifts only a stale) (#1167).
@@ -424,7 +429,7 @@ if [ "$CODEX_DONE" = "none" ]; then
   # comment from this snapshot, so it must be no older than the stamp (#1059).
   ALL_COMMENTS=$(gh pr view "$PR" --json comments 2>/dev/null) || FETCH_OK=0
   export ALL_REACTIONS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES ALL_THREADS FETCH_OK
-  CODEX_REGRACE=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)
+  CODEX_REGRACE=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null) || CODEX_REGRACE=malformed
     # Codex engaged → stop polling immediately (a fast Codex costs one interval).
     # Otherwise loop; the top-of-loop deadline test ends it and falls through to
     # the missing-Codex warning + merge (non-gating, exactly as before).

@@ -149,9 +149,9 @@ call() { # <step-json>
   if [ "$(printf '%s' "$s" | $JQ -r '.refuse // false')" = true ]; then V=refused U="$input" W="$REFUSAL"
   else pre "$id" "$name" "$input"; fi
   [ "$(printf '%s' "$s" | $JQ -r '.die // false')" = true ] && exit 1
-  settle "$id" "$name" "$res"
-  [ "$V" = allow ] && printf '%s %s\n' "$name" "$res" >> "$F/executed"   # what ran, for tests that need it
-  return 0
+  settle "$id" "$name" "$res" || { echo "fake: could not settle $name" >&2; exit 98; }
+  # What ran, for tests that need it; only a call that settled is recorded, and a lost record ends the fake.
+  if [ "$V" = allow ]; then printf '%s %s\n' "$name" "$res" >> "$F/executed" || { echo "fake: could not record $name" >&2; exit 98; }; fi
 }
 
 batch() { # <step-json> with .batch = [call…]

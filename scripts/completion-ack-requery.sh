@@ -176,10 +176,11 @@ ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
 # (the registered bots feeding Invariant 3) — only in this final gate scan.
 CODEX_ACK=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)
 # The grace path's Codex contract, applied to the first read too: none, stale or this HEAD;
-# anything else becomes stale, because the verdict below blocks only a literal stale (#1167).
+# anything else becomes malformed, which the verdict blocks and no ADR 0012 release can lift
+# (a release lifts only a stale) (#1167).
 case "$CODEX_ACK" in
   none | stale | "$HEAD_SHA") : ;;
-  *) CODEX_ACK=stale ;;
+  *) CODEX_ACK=malformed ;;
 esac
 FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=$CODEX_ACK"
 # Codex first-engagement grace. If Codex resolved to `none` — zero reaction/
@@ -488,7 +489,7 @@ if [ "$CODEX_DONE" = "none" ]; then
   # Equality with $HEAD_SHA is both, correctly: nothing else can pass.
   case "$CODEX_REGRACE" in
     none | stale | "$HEAD_SHA") : ;;
-    *) CODEX_REGRACE=stale ;;
+    *) CODEX_REGRACE=malformed ;;   # blocked by the verdict, never released as a stale (#1167)
   esac
   FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=${CODEX_REGRACE}"
   # HEAD-MOVED GUARD (fail-CLOSED). Everything above classifies acks against

@@ -138,7 +138,8 @@ if [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: write: "* ]] && [ "$(
   ok "a marker for this PR that appeared during the checks is not drained, and the run refuses (write)"
 else no "deferred drain of this PR's marker written meanwhile" "rc=$RC err=$ERR marker=$(cat "$MK" 2>/dev/null)"; fi
 # Completion's first ack re-query refusal also runs the marker withdrawal.
-grep -q 'Exit 1: it printed .❌ BLOCKED. .*run the \*\*Marker withdrawal\*\* below' "$ROOT/skills/pr-grind/references/completion.md" \
+grep -q 'Exit 1 with .❌ BLOCKED: AI reviewer(s) with stale ack at merge time.: run the \*\*Marker withdrawal\*\* below' "$ROOT/skills/pr-grind/references/completion.md" \
+  && grep -q 'or any other non-zero exit but 2: run the same withdrawal, then BAIL .env.' "$ROOT/skills/pr-grind/references/completion.md" \
   && ok "a first re-query exit 1 routes through the marker withdrawal" \
   || no "a first re-query exit 1 routes through the marker withdrawal" ""
 reset; seed; FAKE_LIVE=ffffffffffffffffffffffffffffffffffffffff; std; refused "a moved live head refuses (head)" head

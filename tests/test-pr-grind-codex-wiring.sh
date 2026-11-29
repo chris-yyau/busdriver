@@ -40,13 +40,14 @@ trap 'rm -f "$SKILL" "$SKILL_COMPLETION" "$MERGE_VIEW"' EXIT
 # scripts/completion-ack-requery.sh. The assertions below read it where it runs, so the
 # view expands the doc's ONE call line into the script body after its argument preamble
 # (everything after the CLAUDE_PLUGIN_ROOT line), inside the same bash fence.
-_calls=$(grep -c '^bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" ' "$SKILL_COMPLETION_DOC" || true)
+# #1167: run with self-resolve off, so the installed ledger classifies, as in the writer.
+_calls=$(grep -c '^BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" ' "$SKILL_COMPLETION_DOC" || true)
 if [ "$_calls" != 1 ]; then
   fail "completion.md must call scripts/completion-ack-requery.sh exactly once (found ${_calls:-0})"
   echo "Results: $passed passed, $failed failed"; exit 1
 fi
 awk -v body="$ACK_REQUERY" '
-  /^bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/completion-ack-requery\.sh" / {
+  /^BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/completion-ack-requery\.sh" / {
     while ((getline l < body) > 0) { if (on) print l; else if (l ~ /^CLAUDE_PLUGIN_ROOT=\$\(cd /) on = 1 }
     next
   }
@@ -1098,7 +1099,7 @@ fi
 # (k5e) #1167: the first Codex read keeps the grace path's contract (none, stale or this HEAD).
 K5E_SRC=$(awk '/^case "\$CODEX_ACK" in$/ {on=1} on {print} on && /^esac$/ {exit}' "$ACK_REQUERY")
 K5E_BAD=""
-for _p in 'none:none' 'stale:stale' 'abcd1234:abcd1234' ':stale' 'deadbeef:stale' 'abcd1234:tier:stale'; do
+for _p in 'none:none' 'stale:stale' 'abcd1234:abcd1234' ':malformed' 'deadbeef:malformed' 'abcd1234:tier:malformed'; do
   _in=${_p%:*}; _want=${_p##*:}
   _got=$(CODEX_ACK=$_in HEAD_SHA=abcd1234 bash -c "$K5E_SRC"$'\n''printf %s "$CODEX_ACK"')
   [ "$_got" = "$_want" ] || K5E_BAD="$K5E_BAD [$_in -> $_got, want $_want]"
@@ -1107,7 +1108,7 @@ _u=$(grep -n '^unset ACK_EMIT_TIER$' "$ACK_REQUERY" | head -1 | cut -d: -f1)
 _a=$(grep -n 'bash "$ACK_SCRIPT"' "$ACK_REQUERY" | head -1 | cut -d: -f1)
 { [ -n "$_u" ] && [ -n "$_a" ] && [ "$_u" -lt "$_a" ]; } || K5E_BAD="$K5E_BAD [ACK_EMIT_TIER not unset before the first ack-ledger read]"
 if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
-  ok "the first Codex read becomes stale unless it is none, stale or this HEAD (#1167)"
+  ok "the first Codex read becomes malformed unless it is none, stale or this HEAD (#1167)"
 else
   fail "first Codex read normalization: src=[$K5E_SRC]$K5E_BAD"
 fi

@@ -280,13 +280,14 @@ Run this call, and the `--no-merge` block below (it can run a second writer), wi
 | 1 `acks` or `head` | run the marker withdrawal below (an earlier `--no-merge` run may have left a marker in the other checkout for this same head), then re-run the loop, exactly as for the ack re-query's exit 1. A withdrawal that exits non-zero is BAIL `env` |
 | 1 `waiver` with `not-docs-only` or `incomplete` | run the Shipping block, then BAIL `policy` (as the waiver step above) |
 | 1 `waiver` with `error:` | run the Shipping block, then BAIL `env` |
-| 1 `repo`, `drain`, `write` or `env` (`env`: the re-query could not run to a verdict) | BAIL `env` WITHOUT the Shipping block: the refused root's identity or state dir is in doubt (a `write` refusal can be a symlinked state dir, which the Shipping block's removals would follow), so keep the markers for inspection (the `--no-merge` rollback of the already-verified session checkout is the one exception) |
+| 1 `env` (the writer's re-query did not reach a verdict) | run the marker withdrawal below (an earlier `--no-merge` run may have left a marker in the other checkout for this same head), then BAIL `env`; a withdrawal that exits non-zero is BAIL `env` too |
+| 1 `repo`, `drain` or `write` | BAIL `env` WITHOUT the Shipping block: the refused root's identity or state dir is in doubt (a `write` refusal can be a symlinked state dir, which the Shipping block's removals would follow), so keep the markers for inspection (the `--no-merge` rollback of the already-verified session checkout is the one exception) |
 | 2 | fix the substitution and re-run; never treat it as clean |
 | 1 with `ABORT: REVIEWED_HEAD is not a full 40-char SHA` (the fence's own check) | fix the substitution and re-run; never treat it as clean |
 | 1 with `❌ BLOCKED: ADR 0064 waiver not granted for this HEAD` (the fence's own pre-check) | run the Shipping block, then BAIL `policy`, as the waiver step's refusal does |
 | anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody: ack` or `kody: waived` line from a call that ran a writer, which both writer fences report themselves as exit 1 with no recognised line (the `--no-merge` block after withdrawing the session marker and before removing its worktree); a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
 
-**Marker withdrawal** (for an exit 1 of the first ack re-query above, and for a writer `acks` or `head` refusal; its own Bash call at the AMBIENT session cwd). It removes the clean marker from both checkouts through the audited drain and keeps both worktrees. It only ever removes an untracked marker, which revokes a merge authorization and never grants one:
+**Marker withdrawal** (for an exit 1 of the first ack re-query above, and for a writer `acks`, `head` or `env` refusal; its own Bash call at the AMBIENT session cwd). It removes the clean marker from both checkouts through the audited drain and keeps both worktrees. It only ever removes an untracked marker, which revokes a merge authorization and never grants one:
 ```bash
 NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
 PR=<PR_NUMBER>

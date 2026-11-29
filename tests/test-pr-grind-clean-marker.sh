@@ -100,6 +100,11 @@ reset; std
 grep -q '^optin ' "$CALLS" && no "no downgraded bots: the opt-in resolver is not consulted" "$(cat "$CALLS")" || ok "no downgraded bots: the opt-in resolver is not consulted"
 
 echo "── each check refuses with no marker left ──"
+reset; seed; ln -sf "$P/scripts/pr-grind-clean-marker.sh" "$T/writer-link.sh"
+OUT=$(cd "$MAIN" && /bin/bash -p "$T/writer-link.sh" 12 O R "$WT" "$SHA" "" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
+[ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: run the installed writer"* ]] && ok "a writer run through a symlink refuses (repo)" || no "symlinked writer" "rc=$RC err=$ERR"
+reset; FAKE_RQ_OUT="ADR 0064: x\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"; FAKE_WAIVER=$'waived\n'; std
+refused "a waiver answer followed by an extra line refuses (waiver)" waiver
 reset; seed; FAKE_OPTIN=0; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
 refused "downgraded bots without the ADR 0012 opt-in refuse (acks)" acks
 grep -q '^requery ' "$CALLS" && no "  ...before the re-query runs" "$(cat "$CALLS")" || ok "  ...before the re-query runs"

@@ -63,7 +63,9 @@ _bots_re='^[][A-Za-z0-9_.,-]+$'
 [ -z "$DOWNGRADED_BOTS" ] || [[ $DOWNGRADED_BOTS =~ $_bots_re ]] || usage
 
 # Siblings by this file's own location, before any cd -- never through PATH or an inherited root.
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
+# Not through a file symlink: its directory, not the installed plugin's, would supply the siblings.
+[ ! -L "${BASH_SOURCE[0]}" ] || refuse repo "run the installed writer, not a symlink to it"
+ROOT=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P) || exit 2
 # Unset for every child too (drain, gh, re-query), so all of them see the same repository the
 # binding below checks; an inherited GIT_DIR/GIT_WORK_TREE would otherwise point the drain at
 # another checkout's marker.
@@ -209,8 +211,14 @@ if [ "$_grc" -eq 0 ]; then
   # The waiver depends on the base too (it decides the changed files): pin it across the walk.
   _B0=$(base_ref) || _B0=""
   [ -n "$_B0" ] || refuse waiver "error: cannot read the PR base before the waiver"
-  _W=$(cd "$WORKTREE_DIR" && /usr/bin/python3 -I "$ROOT/scripts/kody-waiver.py" "$OWNER/$REPO" "$PR" "$REVIEWED_HEAD" 2>/dev/null)
+  # The trailing "." keeps the helper's own newlines, which $( ) would strip: its answer is one line.
+  # It is the installed plugin's kody-waiver.py (ADR 0006 trust), which prints a fixed token and no
+  # NUL, so $( ) dropping NULs loses nothing.
+  _W=$(cd "$WORKTREE_DIR" && /usr/bin/python3 -I "$ROOT/scripts/kody-waiver.py" "$OWNER/$REPO" "$PR" "$REVIEWED_HEAD" 2>/dev/null; r=$?; printf .; exit "$r")
   _wrc=$?
+  _W=${_W%.}
+  printf -v _NL '\n'
+  case "$_W" in *"$_NL") _W=${_W%"$_NL"} ;; *) _W="$_W<no newline>" ;; esac
   if [ "$_wrc" -eq 0 ] && [ "$_W" = waived ]; then
     KODY=waived
     # The waiver walk can take most of half an hour: acks classified before it are re-derived

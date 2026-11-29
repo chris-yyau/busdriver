@@ -1081,6 +1081,8 @@ K5F_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}'
 K5F_BAD=""
 _k5f() { FRESH_ACKS=$1 HEAD_SHA=abcd1234 REVALIDATED_DOWNGRADE="" bash -c "$K5F_SRC"$'\n''printf %s "$STALE_BOTS"' 2>&1; }
 [ -n "$(_k5f $'kody-ai=abcd1234\nstale,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a bare stale line passed]"
+[ -n "$(_k5f $'kody-ai=abcd1234\ndetail=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a stray bot=value line passed]"
+[ -n "$(_k5f $'kody-ai=abcd1234\nchatgpt-codex-connector=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a second record for one bot passed]"
 [ -z "$(_k5f 'kody-ai=abcd1234,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a clean ledger blocked]"
 if [ -n "$K5F_SRC" ] && [ -z "$K5F_BAD" ]; then
   ok "the verdict blocks a record with no bot=value split (#1167)"

@@ -582,9 +582,10 @@ fi
 # stale list, and a ledger with no kody-ai field at all blocks.
 STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v downgraded="$REVALIDATED_DOWNGRADE" -v head="$HEAD_SHA" '
   BEGIN { n = split(downgraded, arr, ","); for (i = 1; i <= n; i++) if (arr[i] != "") skip[arr[i]] = 1 }
-  # A record with no bot=value split blocks. A ledger that printed a value and then failed leaves its
-  # `|| echo stale` on a line of its own, which must block rather than be skipped (#1167).
-  NF < 2 { print "malformed-ack-record"; next }
+  # Only the two bots this verdict reads, each exactly once as bot=value. A ledger that printed a value and
+  # then more lines (its `|| echo stale`, or a diagnostic like detail=partial) leaves records of
+  # its own, which must block rather than be skipped (#1167).
+  NF < 2 || ($1 != "kody-ai" && $1 != "chatgpt-codex-connector") || ++count[$1] > 1 { print "malformed-ack-record"; next }
   $1 == "kody-ai" {
     seen = 1
     ok = (NF == 2 && ((head != "" && ("x" $2) == ("x" head)) || ("x" $2) == "xskipped-unlicensed"))

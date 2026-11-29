@@ -90,6 +90,9 @@ describe('J-home', () => {
     setTimeout(() => { o.readonly = false }, 1000)
     expect(await run('j-home', { location: HOME, document: dom(o).doc })).toBe('READY')
   })
+  it('two editors with the first read-only -> ERR draft at once, not ERR not-home (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', readonly: true, editors: 2 }).doc })).toBe('ERR draft')
+  })
   it('READY on the home composer with Pro', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro' }).doc })).toBe('READY')
   })

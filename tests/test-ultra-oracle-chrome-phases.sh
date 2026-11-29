@@ -31,14 +31,14 @@ uora_run blocking ctx nav 'home=ERR not-home' close exit0
 chk "J-home ERR not-home -> not-home with the English-UI hint" error not-home "UI in English"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "not-home phase"
 uora_run blocking ctx nav 'home=ERR draft' close exit0
-chk "J-home ERR draft -> draft, no upload (revision 16)" error draft "clear it in Chrome"
+chk "J-home ERR draft -> draft, no upload (revision 16)" error draft "leave one empty ChatGPT home composer"
 uora_run blocking ctx nav home find 'recheck=ERR not-home' close exit0
 chk "J-recheck ERR not-home after find -> not-home, no upload (revision 16)" error not-home "UI in English"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "recheck not-home phase"
 uora_run blocking ctx nav home find 'recheck=ERR pro' close exit0
 chk "J-recheck ERR pro -> pro-unavailable (revision 16)" error pro-unavailable "select Pro"
 uora_run blocking ctx nav home find 'recheck=ERR draft' close exit0
-chk "J-recheck ERR draft -> draft (revision 16)" error draft "clear it in Chrome"
+chk "J-recheck ERR draft -> draft (revision 16)" error draft "leave one empty ChatGPT home composer"
 uora_run blocking ctx nav home find 'recheck=ERR schema' close exit0
 chk "J-recheck ERR schema -> schema, not child-died (revision 16)" error schema "did not match this consult"
 uora_run blocking ctx nav "{\"batch\":[$(_uora_std home),$(_uora_std find),$(_uora_std recheck),$(_uora_std upload)]}" find recheck upload attached send id poll dl get archive close exit0

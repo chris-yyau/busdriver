@@ -21,6 +21,8 @@
             || document.querySelectorAll('.ProseMirror').length !== 1   // a second editor could hold someone's draft
             || ed.querySelectorAll('p').length > 1 || ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length > 0
             || String((ed.querySelector('p') || {}).textContent || '') !== cur   // text outside the paragraph
+            // ProseMirror's filler break is allowed once, as the paragraph's last child; anywhere else it hides a line break.
+            || Array.from(ed.querySelectorAll('br.ProseMirror-trailingBreak')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling)
             || form.querySelector('button[aria-label^="Remove "]') || form.querySelector('[role=progressbar]')) return 'ERR draft';
         return 'READY';
       }

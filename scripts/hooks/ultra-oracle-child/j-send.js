@@ -15,7 +15,9 @@
     };
     // textContent hides structure, so "exactly S" also means one plain paragraph (revision 16).
     const plain = () => ed.querySelectorAll('p').length <= 1 && ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length === 0
-      && String((ed.querySelector('p') || {}).textContent || '') === ed.textContent;   // no text outside the paragraph
+      && String((ed.querySelector('p') || {}).textContent || '') === ed.textContent   // no text outside the paragraph
+      // ProseMirror's filler break is allowed once, as the paragraph's last child; anywhere else it hides a line break.
+      && !Array.from(ed.querySelectorAll('br.ProseMirror-trailingBreak')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling);
     // ChatGPT keeps the home composer's draft across sessions (live r1), so an earlier consult leaves exactly S
     // behind; only that sentence is ours to clear. Every editing command can run page handlers before it
     // returns, so the live editor, its form, focus, content and chips are re-checked before each one, and

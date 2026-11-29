@@ -174,7 +174,7 @@ _uora_hint() { # <reason> [<detail>]
     not-macos) printf "The Chrome transport runs only on the operator's Mac." ;;
     pro-unavailable) printf "ChatGPT is not set to Pro; select Pro once in Chrome. The consult also needs ChatGPT's UI in English." ;;
     upload) printf 'The prompt attachment could not be uploaded.' ;;
-    draft) printf "ChatGPT's home composer holds a draft or an attachment that this consult did not leave; clear it in Chrome and re-run the consult." ;;
+    draft) printf "ChatGPT's home page holds a draft, an attachment or an upload this consult did not leave, or more than one composer. Save any draft you want to keep, let uploads finish, leave one empty ChatGPT home composer, and re-run the consult." ;;
     send) printf 'The composer could not send the prompt; a draft with the attachment may remain in the consult tab.' ;;
     tab-cleanup) printf 'A consult tab could not be closed: tab %s.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;

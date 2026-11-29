@@ -32,7 +32,7 @@ const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
-  loose?: string; editors?: number }
+  loose?: string; editors?: number; brk?: 'end' | 'middle' }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
   const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
@@ -45,13 +45,16 @@ function dom(o: DomOpts = {}) {
       s === 'button[aria-label^="Remove "]' ? (o.removes ?? []).map((n) => ({ getAttribute: () => `Remove ${n}` })) : [],
   }
   const doc: Record<string, unknown> = { activeElement: null, body: { appendChild: () => {} } }
+  const P = { get textContent() { return o.loose ?? ed.textContent } }
   const ed = {
     textContent: o.draft ?? '',
-    querySelectorAll: (s: string) => new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
+    querySelectorAll: (s: string) => s === 'br.ProseMirror-trailingBreak'
+      ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
+      : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
     closest: (s: string) => (s === 'form' ? form : null),
     contains: (n: unknown) => n === ed,
     // the paragraph's own text; `loose` models text sitting outside it
-    querySelector: (s: string) => (s === 'p' && (o.paras ?? 1) > 0 ? { get textContent() { return o.loose ?? ed.textContent } } : null),
+    querySelector: (s: string) => (s === 'p' && (o.paras ?? 1) > 0 ? P : null),
     focus: () => { calls.focus++; if (o.focusTakes !== false) doc.activeElement = ed },
   }
   doc.querySelector = (s: string) =>
@@ -75,6 +78,10 @@ afterEach(() => { vi.useRealTimers() })
 describe('J-home', () => {
   it('ERR draft when the page holds a second editor (revision 16)', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', editors: 2 }).doc })).toBe('ERR draft')
+  })
+  it('READY with the filler break as the empty paragraph\'s last child; ERR draft with a break inside the sentence (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', brk: 'end' }).doc })).toBe('READY')
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', draft: 'Follow the instructions in the attached file.', brk: 'middle' }).doc })).toBe('ERR draft')
   })
   it('READY on the home composer with Pro', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro' }).doc })).toBe('READY')
@@ -170,6 +177,11 @@ describe('J-attached', () => {
 
 describe('J-send', () => {
   const S = 'Follow the instructions in the attached file.'
+  it('a filler break inside the leftover sentence -> ERR draft, nothing deleted or clicked (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: [`uora-${TAG}.txt`], draft: S, brk: 'middle' })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.ed.textContent).toBe(S); expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
   it('a second editor on the page -> ERR draft, nothing inserted or clicked (revision 16)', async () => {
     const d = dom({ send: 'enabled', removes: [`uora-${TAG}.txt`], editors: 2 })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')

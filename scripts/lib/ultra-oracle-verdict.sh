@@ -12,7 +12,7 @@
 _UORA_FACTS_JQ='' _UORA_PHASE_JQ=''
 read -r -d '' _UORA_FACTS_JQ <<'JQ' || :
 def C: "mcp__claude-in-chrome__";
-def ops: ["j-home","j-attached","j-send","j-id","j-poll","j-get","j-archive"];
+def ops: ["j-home","j-recheck","j-attached","j-send","j-id","j-poll","j-get","j-archive"];
 # The result's first text block only: the live child appends a "Tab Context" block (and sometimes
 # a reminder) after the tool's own text, and the guard's recorder reads tool_response[0] (Task 11).
 def txt: if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end;
@@ -103,8 +103,8 @@ def presult($ph):
   if $ph == "setup" then
     if .disconnect then "unavailable extension-not-connected"
     elif .auth then "unavailable claude-unavailable"
-    elif .err != null and .err.op == "j-home" and .err.code == "pro" then "error pro-unavailable"
-    elif .err != null and .err.op == "j-home" and (.err.code == "not-home" or .err.code == "origin") then "error " + .err.code
+    elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and .err.code == "pro" then "error pro-unavailable"
+    elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and (.err.code == "not-home" or .err.code == "origin" or .err.code == "draft") then "error " + .err.code
     else "error child-died" end
   elif $ph == "submitting" then
     if .jsend == null then "error upload"
@@ -174,6 +174,7 @@ _uora_hint() { # <reason> [<detail>]
     not-macos) printf "The Chrome transport runs only on the operator's Mac." ;;
     pro-unavailable) printf "ChatGPT is not set to Pro; select Pro once in Chrome. The consult also needs ChatGPT's UI in English." ;;
     upload) printf 'The prompt attachment could not be uploaded.' ;;
+    draft) printf "ChatGPT's home composer holds a draft or an attachment that this consult did not leave; clear it in Chrome and re-run the consult." ;;
     send) printf 'The composer could not send the prompt; a draft with the attachment may remain in the consult tab.' ;;
     tab-cleanup) printf 'A consult tab could not be closed: tab %s.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;

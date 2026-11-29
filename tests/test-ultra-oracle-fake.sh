@@ -25,7 +25,7 @@ grep -q "SAVED [0-9]* [0-9a-f]\{64\}" "$T/s.jsonl" && pass "@SAVED@ filled from 
 [ -f "$HOME/Downloads/uora-$tag.json" ] && pass "download dropped" || fail "no download"
 /usr/bin/jq -e '.saved == true and .sent == true and .tab == 101' "$rd/guard-state.json" >/dev/null \
   && pass "the real recorder latched saved, sent and the tab" || fail "state $(cat "$rd/guard-state.json")"
-[ "$(wc -l < "$rd/decisions.jsonl" | tr -dc 0-9)" = 24 ] && pass "24 log lines (12 calls, both halves)" || fail "log lines"
+[ "$(wc -l < "$rd/decisions.jsonl" | tr -dc 0-9)" = 26 ] && pass "26 log lines (13 calls, both halves)" || fail "log lines"
 
 # a deny comes back as an is_error tool_result carrying the guard's marker
 rm -rf "$rd"; run="$(_uora_new_run)"; tag="${run%%$'\t'*}"; rd="${run#*$'\t'}"; printf 'p\n' > "$rd/uora-$tag.txt"

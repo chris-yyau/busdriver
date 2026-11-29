@@ -31,21 +31,26 @@ const HOME = { origin: 'https://chatgpt.com', pathname: '/' }
 const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
-  send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string }
+  send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
+  loose?: string }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
   const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
   const form = {
     querySelector: (s: string) =>
       s === 'button[aria-label="Send"]' ? (o.send === 'enabled' || o.send === 'disabled' ? sendBtn : null)
-      : s === '[role=progressbar]' ? (o.progress ? {} : null) : null,
+      : s === '[role=progressbar]' ? (o.progress ? {} : null)
+      : s === 'button[aria-label^="Remove "]' ? ((o.removes ?? []).length ? {} : null) : null,
     querySelectorAll: (s: string) =>
       s === 'button[aria-label^="Remove "]' ? (o.removes ?? []).map((n) => ({ getAttribute: () => `Remove ${n}` })) : [],
   }
   const doc: Record<string, unknown> = { activeElement: null, body: { appendChild: () => {} } }
   const ed = {
     textContent: o.draft ?? '',
+    querySelectorAll: (s: string) => new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
     closest: (s: string) => (s === 'form' ? form : null),
+    // the paragraph's own text; `loose` models text sitting outside it
+    querySelector: (s: string) => (s === 'p' && (o.paras ?? 1) > 0 ? { get textContent() { return o.loose ?? ed.textContent } } : null),
     focus: () => { calls.focus++; if (o.focusTakes !== false) doc.activeElement = ed },
   }
   doc.querySelector = (s: string) =>
@@ -92,6 +97,50 @@ describe('J-home', () => {
     const doc = { querySelector: () => { throw new Error('page text that must not leak') } }
     expect(await run('j-home', { location: HOME, document: doc })).toBe('ERR schema')
   })
+  // Revision 16: J-home (and J-recheck, the same snippet) stops before the upload on a draft no consult left.
+  it('ERR draft when the home composer holds the operator\'s text', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'my own notes' }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when the home composer holds an attachment chip', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', removes: ['photo.png'] }).doc })).toBe('ERR draft')
+  })
+  it('READY when the composer holds exactly the sentence an earlier consult left', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.' }).doc })).toBe('READY')
+  })
+  it('ERR draft when the sentence an earlier consult left sits beside more blocks', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', paras: 2 }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when a line break splits the sentence an earlier consult left', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', other: 1 }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when a nested block holds the sentence an earlier consult left', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', paras: 2, other: 1 }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when part of the sentence an earlier consult left sits outside its paragraph', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', loose: 'the instructions in the attached file.' }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when the empty composer holds a single non-text block such as a rule', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', paras: 0, other: 1 }).doc })).toBe('ERR draft')
+  })
+  it('ERR draft when another attachment is still loading (progress bar, no chip yet)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', progress: true }).doc })).toBe('ERR draft')
+  })
+  it('ERR not-home at the deadline when the composer has no enclosing form', async () => {
+    const { doc, ed } = dom({ model: 'Pro' })
+    ed.closest = () => null
+    expect(await run('j-home', { location: HOME, document: doc })).toBe('ERR not-home')
+  })
+  it('waits for the composer to render before reading its draft', async () => {
+    const { doc } = dom({ model: 'Pro', draft: 'my own notes' })
+    const q = doc.querySelector as (s: string) => unknown
+    let reads = 0
+    doc.querySelector = (s: string) => (s === '.ProseMirror' && reads++ < 3 ? null : q(s))
+    expect(await run('j-home', { location: HOME, document: doc })).toBe('ERR draft')
+    expect(reads).toBe(4)
+  })
+  it('ERR not-home at the deadline when Pro shows but the composer never renders', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', composer: false }).doc })).toBe('ERR not-home')
+  })
 })
 
 describe('J-attached', () => {
@@ -115,8 +164,9 @@ describe('J-attached', () => {
 
 describe('J-send', () => {
   const S = 'Follow the instructions in the attached file.'
+  const OWN = [`uora-${TAG}.txt`]
   it('the happy path clicks only the in-form Send button', async () => {
-    const d = dom({ send: 'enabled' })
+    const d = dom({ send: 'enabled', removes: OWN })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
     expect(d.calls).toMatchObject({ focus: 1, insert: 1, click: 1 })
   })
@@ -128,43 +178,156 @@ describe('J-send', () => {
     ['a disabled Send button', { send: 'disabled' } as DomOpts, 'ERR send'],
     ['a Send button outside the form only', { send: 'outside' } as DomOpts, 'ERR send'],
   ])('%s', async (_n, o, want) => {
-    const d = dom(o)
+    const d = dom({ removes: OWN, ...o })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe(want)
     expect(d.calls.click).toBe(0)
   })
   it('a wrong origin returns ERR origin with zero focus, insert or click calls', async () => {
-    const d = dom({ send: 'enabled' })
+    const d = dom({ send: 'enabled', removes: OWN })
     expect(await run('j-send', { location: { origin: 'https://evil.example', pathname: '/' }, document: d.doc })).toBe('ERR origin')
     expect(d.calls).toMatchObject({ focus: 0, insert: 0, click: 0 })
   })
   it('a wrong pathname returns ERR not-home with zero focus, insert or click calls', async () => {
-    const d = dom({ send: 'enabled' })
+    const d = dom({ send: 'enabled', removes: OWN })
     expect(await run('j-send', { location: CONV, document: d.doc })).toBe('ERR not-home')
     expect(d.calls).toMatchObject({ focus: 0, insert: 0, click: 0 })
   })
   it('a leftover composer draft -> ERR draft with no insert, no click, and the draft untouched (live r1)', async () => {
-    const d = dom({ send: 'enabled', draft: 'someone else\'s draft' })
+    const d = dom({ send: 'enabled', draft: 'someone else\'s draft', removes: OWN })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
     expect(d.calls).toMatchObject({ insert: 0, click: 0 })
     expect(d.ed.textContent).toBe('someone else\'s draft')
   })
+  it('the sentence beside more blocks is someone else\'s draft: ERR draft, untouched (revision 16)', async () => {
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, paras: 2 })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+    expect(d.ed.textContent).toBe(S)
+  })
+  it('the sentence partly outside its paragraph is someone else\'s draft: ERR draft, untouched (revision 16)', async () => {
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, loose: 'the instructions in the attached file.' })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+    expect(d.ed.textContent).toBe(S)
+  })
+  it('the sentence split by a line break is someone else\'s draft: ERR draft, untouched (revision 16)', async () => {
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, other: 1 })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
   it("the previous consult's own sentence left as a draft is cleared, then sent once (live r1)", async () => {
-    const d = dom({ send: 'enabled', draft: S })
+    const d = dom({ send: 'enabled', draft: S, removes: OWN })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
     expect(d.calls).toMatchObject({ insert: 1, click: 1 })
     expect(d.ed.textContent).toBe(S)
   })
-  it.each([
-    ['inserted text differs', { insertTakes: false, send: 'enabled' } as DomOpts, 'ERR focus'],
-    ['a disabled Send button', { send: 'disabled' } as DomOpts, 'ERR send'],
-  ])('%s after inserting -> %s and the sentence is removed again', async (_n, o, want) => {
-    const d = dom(o)
-    expect(await run('j-send', { location: HOME, document: d.doc })).toBe(want)
+  it('a disabled Send button after inserting -> ERR send and the sentence is removed again', async () => {
+    const d = dom({ removes: OWN, send: 'disabled' })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR send')
     expect(d.ed.textContent).toBe('')
+  })
+  it('an insert that did not produce exactly the sentence -> ERR focus, and the composer is left as it is (revision 16)', async () => {
+    const d = dom({ removes: OWN, insertTakes: false, send: 'enabled' })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR focus')
+    expect(d.ed.textContent).toBe('X')
+  })
+  it('a failure after the composer content changed deletes nothing (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => {
+      if (c === 'insertText') { const r = ex(c, u, t); d.ed.textContent += ' restored draft'; return r }
+      if (c === 'delete') deletes++
+      return ex(c, u, t)
+    }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR focus')
+    expect(deletes).toBe(0)
+    expect(d.calls.click).toBe(0)
+    expect(d.ed.textContent).toBe(`${S} restored draft`)
+  })
+  it('an insert that reports success but leaves the composer empty -> ERR focus even with Send disabled (revision 16)', async () => {
+    const d = dom({ send: 'disabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => { if (c === 'insertText') return true; if (c === 'delete') deletes++; return ex(c, u, t) }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR focus')
+    expect(deletes).toBe(0)
+    expect(d.ed.textContent).toBe('')
+  })
+  it.each([
+    ['a foreign chip beside the consult\'s own', [`uora-${TAG}.txt`, 'photo.png']],
+    ['no chip at all', [] as string[]],
+    ['only a foreign chip', ['photo.png']],
+  ])('%s -> ERR draft before anything is touched (revision 16)', async (_n, removes) => {
+    const d = dom({ send: 'enabled', removes, draft: S })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ focus: 0, insert: 0, click: 0 })
+    expect(d.ed.textContent).toBe(S)
+  })
+  it('a failure after focus moved elsewhere deletes nothing outside the composer (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => {
+      if (c === 'insertText') { const r = ex(c, u, t); d.doc.activeElement = { other: true }; return r }
+      if (c === 'delete') deletes++
+      return ex(c, u, t)
+    }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(deletes).toBe(0)
+    expect(d.calls.click).toBe(0)
+    expect(d.ed.textContent).toBe(S)
+  })
+  it('a second paragraph that appears while inserting -> ERR draft, no click, nothing deleted (revision 16)', async () => {
+    const o: DomOpts = { send: 'enabled', removes: OWN }
+    const d = dom(o); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => { if (c === 'insertText') o.paras = 2; if (c === 'delete') deletes++; return ex(c, u, t) }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls.click).toBe(0)
+    expect(deletes).toBe(0)
+  })
+  it('an editor replaced while inserting -> ERR draft, no click, nothing deleted (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    const q = d.doc.querySelector as (s: string) => unknown
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => {
+      if (c === 'insertText') d.doc.querySelector = (s: string) => (s === '.ProseMirror' ? { textContent: 'restored draft' } : q(s))
+      if (c === 'delete') deletes++
+      return ex(c, u, t)
+    }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls.click).toBe(0)
+    expect(deletes).toBe(0)
+  })
+  it('a focus handler that routes away from home -> ERR draft, no insert, no click (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const loc = { ...HOME }
+    const f = d.ed.focus; d.ed.focus = () => { f(); loc.pathname = `/c/${ID}` }
+    expect(await run('j-send', { location: loc, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
+  it('a delete handler that focuses a replacement editor -> ERR draft, no insert (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, draft: S }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    const other = { textContent: 'my notes' }
+    d.doc.execCommand = (c: string, u: boolean, t: string) => { const r = ex(c, u, t); if (c === 'delete') d.doc.activeElement = other; return r }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+    expect(other.textContent).toBe('my notes')
+  })
+  it('an upload still in progress beside the consult chip -> ERR draft, nothing touched (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, progress: true })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
+  it('a foreign chip that appears while inserting -> ERR draft, no click, nothing further touched (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    d.doc.execCommand = (c: string, u: boolean, t: string) => { if (c === 'insertText') OWN.push('photo.png'); return ex(c, u, t) }
+    try {
+      expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+      expect(d.calls.click).toBe(0)
+      expect(d.ed.textContent).toBe(S)
+    } finally { OWN.pop() }
   })
   it('inserts exactly the fixed sentence', async () => {
     let got = ''
-    const d = dom({ send: 'enabled' }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    const d = dom({ send: 'enabled', removes: OWN }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
     d.doc.execCommand = (c: string, u: boolean, t: string) => { got = t; return ex(c, u, t) }
     await run('j-send', { location: HOME, document: d.doc })
     expect(got).toBe(S)

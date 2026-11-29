@@ -16,7 +16,7 @@ SIX="select:${C}tabs_context_mcp,${C}tabs_close_mcp,${C}navigate,${C}find,${C}fi
 newrun() {
   RD="$(mktemp -d "$T/run-XXXXXX")"; RD="$(cd "$RD" && pwd -P)"; mkdir -m 700 "$RD/oob"; N=0
   $JQ -n --arg t "$TAG" --arg st "$RD/uora-$TAG.txt" --arg q "$QUERY" '{tag:$t, staged:$st, url:"https://chatgpt.com/", query:$q,
-    snippets:{"j-home":"/*home*/","j-attached":"/*att*/","j-send":"/*send*/","j-id":"/*id*/","j-poll":"/*poll*/","j-get":"/*get*/","j-archive":"/*arch*/"}}' > "$RD/guard.json"
+    snippets:{"j-home":"/*home*/","j-recheck":"/*recheck*/","j-attached":"/*att*/","j-send":"/*send*/","j-id":"/*id*/","j-poll":"/*poll*/","j-get":"/*get*/","j-archive":"/*arch*/"}}' > "$RD/guard.json"
   chmod 600 "$RD/guard.json"; printf '{}\n' > "$RD/guard-state.json"; printf 'setup\n' > "$RD/phase"
 }
 hook() { # <pre|post> <tool> <input-json> [result-text]  -> OUT, RC
@@ -40,7 +40,8 @@ to_tab()      { newrun; allow ToolSearch "{\"query\":\"$SIX\",\"max_results\":6}
 to_nav()      { to_tab; allow "${C}navigate" "$NAV"; hook post "${C}navigate" "$NAV" ok; }
 to_ready()    { to_nav; allow "${C}javascript_tool" "$(js j-home)"; hook post "${C}javascript_tool" "$(js j-home)" READY; }
 to_found()    { to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" "$(cat "$FX/find-result.txt")"; }
-to_uploaded() { to_found; allow "${C}file_upload" "$(UP)"; hook post "${C}file_upload" "$(UP)" 'Uploaded 1 file(s)'; }
+to_rechecked() { to_found; allow "${C}javascript_tool" "$(js j-recheck)"; hook post "${C}javascript_tool" "$(js j-recheck)" READY; }
+to_uploaded() { to_rechecked; allow "${C}file_upload" "$(UP)"; hook post "${C}file_upload" "$(UP)" 'Uploaded 1 file(s)'; }
 to_attached() { to_uploaded; allow "${C}javascript_tool" "$(js j-attached)"; hook post "${C}javascript_tool" "$(js j-attached)" ATTACHED; }
 to_sent()     { to_attached; allow "${C}javascript_tool" "$(js j-send)"; hook post "${C}javascript_tool" "$(js j-send)" SENT; }
 
@@ -93,7 +94,7 @@ deny no-ref "${C}file_upload" "$(UP)"
 to_ready; allow "${C}find" "$FIND"
 hook post "${C}find" "$FIND" "$(printf -- '- ref_7: button "Attach files" (file) - a\n- ref_8: button "Attach files" (file) - b')"
 deny no-ref "${C}file_upload" "$(UP)"
-to_found
+to_rechecked
 deny forbidden "${C}file_upload" "$(UP /etc/hosts)"
 deny not-yet "${C}file_upload" "$(UP "" ref_8)"            # a guessed ref: reissue with the recorded one
 [ "$(state .n.upload)" = 0 ] && pass "a wrong-ref not-yet spends no upload counter" || fail "wrong ref spent the counter"
@@ -175,7 +176,7 @@ for op in j-attached j-send j-id j-poll j-get j-archive; do deny forbidden "${C}
 to_nav
 deny forbidden "${C}file_upload" "$(UP "" ref_7 999)"     # another tab, before READY
 # file_upload and J-attached, in both orders: J-attached waits on the upload's own record
-to_found
+to_rechecked
 deny not-yet "${C}javascript_tool" "$(js j-attached)"     # before the upload is allowed
 allow "${C}file_upload" "$(UP)"
 deny not-yet "${C}javascript_tool" "$(js j-attached)"     # allowed, but its record has not landed
@@ -192,8 +193,32 @@ allow "${C}javascript_tool" "$(js j-poll)"; hook post "${C}javascript_tool" "$(j
 deny not-yet "${C}javascript_tool" "$(js j-archive)"      # J-archive before its batched J-get
 allow "${C}javascript_tool" "$(js j-get)"
 
-# --- opcodes: the guard delivers the rendered snippet through updatedInput (E20)
+# --- the pre-upload re-check (revision 16, #1192 item 3): J-recheck waits on find's record, the upload on J-recheck's READY
 to_ready
+deny forbidden "${C}javascript_tool" "$(js j-home)"         # J-home is once-only
+deny not-yet "${C}javascript_tool" "$(js j-recheck)"       # find not allowed yet
+allow "${C}find" "$FIND"
+deny not-yet "${C}javascript_tool" "$(js j-recheck)"       # find batched with J-recheck: its record has not landed
+hook post "${C}find" "$FIND" "$(cat "$FX/find-result.txt")"
+deny not-yet "${C}file_upload" "$(UP)"                      # before J-recheck's READY
+[ "$(state .n.upload)" = 0 ] && pass "a not-yet upload before J-recheck spends no counter" || fail "pre-recheck upload spent the counter"
+hook post "${C}javascript_tool" "$(js j-home)" READY       # a late J-home READY never stands in for the re-check
+[ "$(state .rechecked)" = false ] && pass "J-home's READY does not latch rechecked" || fail "J-home READY latched rechecked"
+allow "${C}javascript_tool" "$(js j-recheck)"
+deny not-yet "${C}file_upload" "$(UP)"                      # J-recheck batched with the upload: READY not recorded yet
+deny forbidden "${C}javascript_tool" "$(js j-recheck)"     # J-recheck is once-only
+hook post "${C}javascript_tool" "$(js j-recheck)" 'ERR not-home'
+deny not-yet "${C}file_upload" "$(UP)"                      # an ERR latches nothing
+to_found; allow "${C}javascript_tool" "$(js j-recheck)"; hook post "${C}javascript_tool" '{"action":"javascript_exec","text":"/*recheck*/","tabId":101}' READY
+[ "$(state .rechecked)" = true ] && pass "J-recheck's READY, by its rendered text, latches rechecked" || fail "rechecked not latched"
+allow "${C}file_upload" "$(UP)"
+to_found; hook post "${C}javascript_tool" '{"action":"javascript_exec","text":"/*home*/","tabId":101}' READY
+[ "$(state .rechecked)" = false ] && pass "J-home's rendered text never latches rechecked" || fail "J-home text latched rechecked"
+deny forbidden "${C}javascript_tool" "$(js j-recheck 999)"  # another tab
+to_uploaded; deny forbidden "${C}javascript_tool" "$(js j-recheck)"   # the pre-upload column is closed
+
+# --- opcodes: the guard delivers the rendered snippet through updatedInput (E20)
+to_nav
 hook pre "${C}javascript_tool" "$(js j-home)"
 [ "$($JQ -r '.hookSpecificOutput.updatedInput.text' <<<"$OUT")" = '/*home*/' ] && pass "updatedInput carries the rendered J-home" || fail "updatedInput: $OUT"
 [ "$($JQ -r '.hookSpecificOutput.updatedInput.tabId' <<<"$OUT")" = 101 ] && pass "updatedInput keeps the other fields" || fail "updatedInput tabId"

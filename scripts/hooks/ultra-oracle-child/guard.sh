@@ -44,9 +44,10 @@ _g_ok || exit 2
 read -r -d '' LIB <<'JQ'
 def C: "mcp__claude-in-chrome__";
 def six: ["tabs_context_mcp","tabs_close_mcp","navigate","find","file_upload","javascript_tool"] | map(C + .);
-def ops: ["j-home","j-attached","j-send","j-id","j-poll","j-get","j-archive"];
-def init: {tab: null, find_count: null, ref: null, navigated: false, ready: false, uploaded: false, attached: false,
-           sent: false, uora_id: false, done: false, saved: false, n: {ctx: 0, nav: 0, find: 0, upload: 0, send: 0, get: 0, archive: 0}};
+def ops: ["j-home","j-recheck","j-attached","j-send","j-id","j-poll","j-get","j-archive"];
+def init: {tab: null, find_count: null, ref: null, navigated: false, ready: false, rechecked: false, uploaded: false, attached: false,
+           sent: false, uora_id: false, done: false, saved: false,
+           n: {ctx: 0, nav: 0, home: 0, find: 0, recheck: 0, upload: 0, send: 0, get: 0, archive: 0}};
 def only($k): type == "object" and ((keys - $k) | length) == 0;
 def deny($r): {d: "deny", r: $r, k: null, u: null, ph: null};
 def allow($k): {d: "allow", r: null, k: $k, u: null, ph: null};
@@ -85,12 +86,15 @@ def decide:
       elif ($s.ready | not) or $s.find_count == null then deny("not-yet")
       elif $s.find_count != "1" then deny("no-ref")
       elif $i.ref != $s.ref then deny("not-yet")   # a ref guessed before find's result: reissue with it
+      elif ($s.rechecked | not) then deny("not-yet")   # waits on J-recheck's READY (revision 16)
       else allow("upload") + {ph: "submitting"} end
     elif $t == C + "javascript_tool" then
       ($i.text // null) as $op
       | if (($i | only(["action","text","tabId"])) and $i.action == "javascript_exec" and (ops | any(. == $op)) | not)
           then deny("forbidden")
-        else (if $op == "j-home" then gate($c == "pre"; $s.navigated; null)
+        else (if $op == "j-home" then gate($c == "pre" and $s.n.home == 0; $s.navigated; "home")
+              # J-recheck re-reads the page right before the upload, so it waits on find's record (revision 16).
+              elif $op == "j-recheck" then gate($c == "pre" and $s.n.recheck == 0; $s.find_count != null; "recheck")
               elif $op == "j-attached" then gate($c != "sent"; $s.uploaded; null)
               elif $op == "j-send" then gate($c != "sent" and $s.n.send == 0; $s.attached; "send")
               # Each step after find waits on its predecessor's record, whatever order a batch's hooks run
@@ -131,6 +135,7 @@ def record:
      elif $t == C + "javascript_tool" then
        (($i.text // "") | opof($g)) as $op
        | if $op == "j-home" and $x == "READY" then {ready: true}
+         elif $op == "j-recheck" and $x == "READY" then {rechecked: true}
          elif $op == "j-attached" and $x == "ATTACHED" then {attached: true}
          elif $op == "j-send" and $x == "SENT" then {sent: true}
          elif $op == "j-id" and ($x | test("\\AUORA_ID [0-9a-f-]{36}\\z")) then {uora_id: true}

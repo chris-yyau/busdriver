@@ -75,9 +75,9 @@ _uora_std() { # <step> [<result override>] -> one scenario line
       esac
       r="${2-$($UORA_JQ -r --arg t "$tool" '.[$t]' "$F/std-results.json")}"
       $UORA_JQ -cn --arg t "$tool" --argjson i "$input" --arg r "$r" '{tool: $t, input: $i, result: $r}' ;;
-    home|attached|send|id|poll|get|archive)
+    home|recheck|attached|send|id|poll|get|archive)
       local op="j-$1" dflt
-      case "$1" in home) dflt=READY ;; attached) dflt=ATTACHED ;; send) dflt=SENT ;; id) dflt='UORA_ID @ID@' ;;
+      case "$1" in home|recheck) dflt=READY ;; attached) dflt=ATTACHED ;; send) dflt=SENT ;; id) dflt='UORA_ID @ID@' ;;
                    poll) dflt=DONE ;; get) dflt=@SAVED@ ;; archive) dflt=ARCHIVED ;; esac
       # shellcheck disable=SC2059
       $UORA_JQ -cn --argjson i "$(printf "$js" "$op")" --arg r "${2-$dflt}" '{tool: "javascript_tool", input: $i, result: $r}' ;;
@@ -105,7 +105,7 @@ uora_scenario() {
     esac
   done >> "$F/scenario.jsonl"
 }
-UORA_HAPPY="ctx nav home find upload attached send id poll dl get archive close exit0"
+UORA_HAPPY="ctx nav home find recheck upload attached send id poll dl get archive close exit0"
 
 uora_launches() { if [ -f "$F/launches" ]; then wc -l < "$F/launches" | tr -dc 0-9; else echo 0; fi; }
 uora_opens() { if [ -f "$F/opens" ]; then wc -l < "$F/opens" | tr -dc 0-9; else echo 0; fi; }

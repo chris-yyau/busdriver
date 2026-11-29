@@ -7,21 +7,40 @@
     const ed = document.querySelector('.ProseMirror');
     const form = ed && ed.closest('form');
     if (!ed || !form) return 'ERR focus';
+    // The consult's own chip must be the form's only one and nothing may still be uploading, so an operator
+    // attachment is never sent with the consult (revision 16).
+    const foreign = () => {
+      const chips = Array.from(form.querySelectorAll('button[aria-label^="Remove "]'), (b) => b.getAttribute('aria-label'));
+      return chips.length !== 1 || chips[0] !== 'Remove uora-__UORA_TAG__.txt' || !!form.querySelector('[role=progressbar]');
+    };
+    // textContent hides structure, so "exactly S" also means one plain paragraph (revision 16).
+    const plain = () => ed.querySelectorAll('p').length <= 1 && ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length === 0
+      && String((ed.querySelector('p') || {}).textContent || '') === ed.textContent;   // no text outside the paragraph
+    // ChatGPT keeps the home composer's draft across sessions (live r1), so an earlier consult leaves exactly S
+    // behind; only that sentence is ours to clear. Every editing command can run page handlers before it
+    // returns, so the live editor, its form, focus, content and chips are re-checked before each one, and
+    // any mismatch ends the call as ERR draft with nothing further touched (revision 16).
+    const safe = (expected) => location.pathname === '/' && document.querySelector('.ProseMirror') === ed && ed.closest('form') === form
+      && ed.textContent === expected && plain() && !foreign();
+    const guard = (expected) => document.activeElement === ed && safe(expected);
+    const cur = ed.textContent;
+    if ((cur !== '' && cur !== S) || !safe(cur)) return 'ERR draft';
+
+    const previousFocus = document.activeElement;
     ed.focus();
-    if (document.activeElement !== ed) return 'ERR focus';
-    // ChatGPT keeps the home composer's draft across sessions, even after a send (live r1), so a
-    // previous consult leaves exactly S behind. Only that exact sentence is ours to clear; any other
-    // draft is someone else's and is never inserted beside or deleted. Once the composer is proven
-    // empty, a failure clears only the sentence we inserted.
-    const clear = () => { document.execCommand('selectAll', false); document.execCommand('delete', false); };
-    const cur = String(ed.textContent || '');
-    if (cur === S) clear();
-    else if (cur !== '') return 'ERR draft';
-    if (String(ed.textContent || '') !== '') return 'ERR draft';
-    document.execCommand('insertText', false, S);
-    if (ed.textContent !== S) { clear(); return 'ERR focus'; }
+    if (document.activeElement !== ed) return document.activeElement === previousFocus && safe(cur) ? 'ERR focus' : 'ERR draft';
+
+    // Each editing command can run page handlers before it returns.
+    const clear = () => guard(S) && document.execCommand('selectAll', false)
+      && guard(S) && document.execCommand('delete', false);
+    if (cur === S && !clear()) return 'ERR draft';
+    if (!guard('')) return 'ERR draft';
+    // Text that did not take, in a composer still ours and focused, is ERR focus; anything else is ERR draft.
+    if (!document.execCommand('insertText', false, S) || !guard(S)) return document.activeElement === ed && safe(ed.textContent) ? 'ERR focus' : 'ERR draft';
+
     const send = form.querySelector('button[aria-label="Send"]');
-    if (!send || send.disabled) { clear(); return 'ERR send'; }
+    if (!send || send.disabled) return clear() && guard('') ? 'ERR send' : 'ERR draft';
+    // Nothing since the guard(S) above runs page code, so the composer is still exactly the consult's.
     send.click();
     return 'SENT';
   } catch (e) {

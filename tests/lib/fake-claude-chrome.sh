@@ -150,6 +150,8 @@ call() { # <step-json>
   else pre "$id" "$name" "$input"; fi
   [ "$(printf '%s' "$s" | $JQ -r '.die // false')" = true ] && exit 1
   settle "$id" "$name" "$res"
+  [ "$V" = allow ] && printf '%s %s\n' "$name" "$res" >> "$F/executed"   # what ran, for tests that need it
+  return 0
 }
 
 batch() { # <step-json> with .batch = [call…]

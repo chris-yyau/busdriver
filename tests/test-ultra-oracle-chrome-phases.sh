@@ -77,8 +77,12 @@ chk "a foreign upload path -> guard-denied, not submit-uncertain" error guard-de
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "foreign path phase"
 uora_run blocking ctx nav upload home find recheck upload attached send id poll dl get archive close exit0
 chk "file_upload before READY is denied not-yet, then allowed once -> ok" ok - ""
-uora_run blocking ctx nav home find '{"tool":"read_page","input":{"tabId":101},"result":"x"}' upload attached send id poll dl get archive close exit0
+uora_run blocking ctx nav home find '{"tool":"read_page","input":{"tabId":101},"result":"x"}' recheck upload attached send id poll dl get archive close exit0
 chk "a read_page call -> forbidden -> guard-denied, never ok" error guard-denied
+grep -q '^mcp__claude-in-chrome__javascript_tool SAVED ' "$F/executed" && pass "...although that run's J-get returned SAVED" || fail "read_page run never reached SAVED"
+# positive control: the same steps without the read_page call publish ok, so guard-denied above outranks a publishable answer
+uora_run blocking ctx nav home find recheck upload attached send id poll dl get archive close exit0
+chk "...and the same run without the read_page call -> ok" ok - ""
 uora_run blocking ctx nav home find '{"tool":"computer","input":{"action":"screenshot","tabId":101},"result":"x"}' exit0
 chk "any computer action -> guard-denied" error guard-denied
 uora_run blocking ctx nav home find find recheck upload exit0

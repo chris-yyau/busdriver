@@ -125,7 +125,7 @@ uora_run() {
   shift
   uora_scenario "$@" || return 1
   UORA_N=$((UORA_N + 1)); OUT="$T/out/c$UORA_N.md"
-  rm -f "$F/launches" "$F/opens" "$F/linger" "$F/overlap" "$F/skew"; rmdir "$F/active.d" 2>/dev/null
+  rm -f "$F/launches" "$F/opens" "$F/linger" "$F/overlap" "$F/skew" "$F/executed"; rmdir "$F/active.d" 2>/dev/null
   if [ "$mode" = blocking ]; then
     ST="$(_uora_chrome_consult --prompt-file "$T/prompt.txt" --out "$OUT" --mode blocking ${UORA_CAP:+--timeout-cap-seconds "$UORA_CAP"})"
   else

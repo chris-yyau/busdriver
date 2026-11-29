@@ -606,6 +606,14 @@ STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v down
   $2 == "stale" && !($1 in skip) { print $1 }
   END { if (!seen) print "kody-ai"; if (!cseen) print "chatgpt-codex-connector" }
 ') || { echo "completion-ack-requery: cannot classify the acks (the verdict pipeline failed)" >&2; exit 1; }
+# A Codex read with no verdict (either read) is the script's own failure, not a reviewer to wait
+# for: exit as one, so the writer and Completion route it to env, not another round (#1167).
+# Residual: when the post-wait head lookup failed too, the HEAD guard has already made every entry
+# stale, so that double failure re-runs the review loop instead. It still writes no marker.
+if printf '%s\n' "$FRESH_ACKS" | tr ',' '\n' | grep -qx 'chatgpt-codex-connector=malformed'; then
+  echo "completion-ack-requery: the Codex ack ledger gave no verdict" >&2
+  exit 1
+fi
 if [ -n "$STALE_BOTS" ]; then
   echo "❌ BLOCKED: AI reviewer(s) with stale ack at merge time: $STALE_BOTS"
   echo "   Re-run the loop or wait for the bot(s) to ack HEAD ($HEAD_SHA)."

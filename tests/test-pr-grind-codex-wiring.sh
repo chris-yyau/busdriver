@@ -1114,6 +1114,9 @@ grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed' "$ACK_REQ
   && ! grep -qE 'chatgpt-codex-connector 2>/dev/null.*(echo stale|=stale)' "$ACK_REQUERY" \
   || K5E_BAD="$K5E_BAD [a failed Codex ledger read is not malformed on both reads]"
 grep -q '^export GH_HOST=github.com$' "$ACK_REQUERY" || K5E_BAD="$K5E_BAD [GH_HOST not pinned to github.com]"
+# One exit, at the verdict, covers both Codex reads (the positional pins keep the post-wait block intact).
+[ "$(grep -c 'completion-ack-requery: the Codex ack ledger gave no verdict' "$ACK_REQUERY")" = 1 ] \
+  || K5E_BAD="$K5E_BAD [a malformed Codex read does not exit as the script's own failure]"
 if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
   ok "the first Codex read becomes malformed unless it is none, stale or this HEAD (#1167)"
 else

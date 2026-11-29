@@ -99,11 +99,13 @@ DEST=$(g rev-parse --show-toplevel 2>/dev/null) || DEST=""
 [ -d "$WORKTREE_DIR" ] && [ "$(g -C "$WORKTREE_DIR" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
   || refuse repo "WORKTREE_DIR '$WORKTREE_DIR' is not a git work tree"
 _want=$(lc "https://github.com/$OWNER/$REPO")
+# An empty fold (tr failed) would match an empty fold of the lookup: refuse it outright.
+[ -n "$_want" ] || refuse repo "cannot fold the expected repository URL to lower case"
 for _d in "$DEST" "$WORKTREE_DIR"; do
   # No repository operand: gh resolves it from this checkout, which is what is being checked.
   # The URL, not nameWithOwner: it names the host too, so a same-named mirror elsewhere refuses.
   _got=$(cd "$_d" && gh repo view --json url -q .url 2>/dev/null) || _got=""
-  [ "$(lc "$_got")" = "$_want" ] || refuse repo "'$_d' resolves to '${_got:-<none>}', not '$OWNER/$REPO'"
+  [ -n "$_got" ] && [ "$(lc "$_got")" = "$_want" ] || refuse repo "'$_d' resolves to '${_got:-<none>}', not '$OWNER/$REPO'"
 done
 _c1=$(common_dir "$DEST") || _c1=""
 _c2=$(common_dir "$WORKTREE_DIR") || _c2=""

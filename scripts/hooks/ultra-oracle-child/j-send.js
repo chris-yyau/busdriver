@@ -14,7 +14,7 @@
       return chips.length === 0 || chips.some((l) => l !== 'Remove uora-__UORA_TAG__.txt') || !!form.querySelector('[role=progressbar]');
     };
     // textContent hides structure, so "exactly S" also means one plain paragraph (revision 16).
-    const plain = () => ed.querySelectorAll('p').length <= 1 && ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length === 0
+    const plain = () => ed.querySelectorAll('p').length === 1 && ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length === 0
       && String((ed.querySelector('p') || {}).textContent || '') === ed.textContent   // no text outside the paragraph
       // ProseMirror's filler break is allowed once, as the paragraph's last child; anywhere else it hides a line break.
       && !Array.from(ed.querySelectorAll('br.ProseMirror-trailingBreak')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling);

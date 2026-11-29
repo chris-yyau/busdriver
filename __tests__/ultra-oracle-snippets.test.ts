@@ -49,6 +49,7 @@ function dom(o: DomOpts = {}) {
   const ed = {
     textContent: o.draft ?? '',
     get isContentEditable() { return !o.readonly },
+    get childElementCount() { return (o.paras ?? 1) + (o.other ?? 0) },
     querySelectorAll: (s: string) => s === 'br.ProseMirror-trailingBreak'
       ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
       : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
@@ -92,6 +93,19 @@ describe('J-home', () => {
   })
   it('two editors with the first read-only -> ERR draft at once, not ERR not-home (revision 16)', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', readonly: true, editors: 2 }).doc })).toBe('ERR draft')
+  })
+  it('an editor with no content yet is polled, and a draft restored into it -> ERR draft (revision 16)', async () => {
+    const o: DomOpts = { model: 'Thinking effort / Pro', paras: 0 }
+    const d = dom(o)
+    setTimeout(() => { o.paras = 1; d.ed.textContent = 'my notes' }, 1000)
+    expect(await run('j-home', { location: HOME, document: d.doc })).toBe('ERR draft')
+  })
+  it('an editor that never renders content -> ERR not-home (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', paras: 0 }).doc })).toBe('ERR not-home')
+  })
+  it('an attachment chip or upload beside an editor with no content yet -> ERR draft at once (revision 16)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', paras: 0, removes: ['notes.pdf'] }).doc })).toBe('ERR draft')
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro', paras: 0, progress: true }).doc })).toBe('ERR draft')
   })
   it('READY on the home composer with Pro', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Thinking effort / Pro' }).doc })).toBe('READY')

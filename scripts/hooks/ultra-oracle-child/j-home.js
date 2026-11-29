@@ -14,15 +14,18 @@
       const form = ed && ed.closest('form');
       // A second editor could hold someone's draft, editable or not, so it is checked before waiting on editability.
       if (pro && document.querySelectorAll('.ProseMirror').length > 1) return 'ERR draft';
+      // So is an attachment or an upload in the form: neither waits on the editor below.
+      if (pro && form && (form.querySelector('button[aria-label^="Remove "]') || form.querySelector('[role=progressbar]'))) return 'ERR draft';
       // A read-only editor cannot take the upload yet, so keep polling until it is editable.
-      if (pro && form && ed.isContentEditable) {
+      // An editor with no content yet may still be restoring a saved draft, so keep polling until it renders some.
+      if (pro && form && ed.isContentEditable && (ed.childElementCount > 0 || String(ed.textContent || '') !== '')) {
         // Only J-send's own sentence, left by an earlier consult, is ours; any other text or chip is the operator's.
         const cur = String(ed.textContent || '');
-        // textContent hides structure, so ours is also one plain paragraph at most: any other element (a second
+        // textContent hides structure, so ours is also exactly one plain paragraph: any other element (a second
         // paragraph, a line break, a rule, a nested block) or any attachment, even one still loading, is someone else's.
         if ((cur !== '' && cur !== 'Follow the instructions in the attached file.')
             || document.querySelectorAll('.ProseMirror').length !== 1   // a second editor could hold someone's draft
-            || ed.querySelectorAll('p').length > 1 || ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length > 0
+            || ed.querySelectorAll('p').length !== 1 || ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length > 0
             || String((ed.querySelector('p') || {}).textContent || '') !== cur   // text outside the paragraph
             // ProseMirror's filler break is allowed once, as the paragraph's last child; anywhere else it hides a line break.
             || Array.from(ed.querySelectorAll('br.ProseMirror-trailingBreak')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling)

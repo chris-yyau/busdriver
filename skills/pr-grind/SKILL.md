@@ -772,7 +772,9 @@ ON_LOOP_EXHAUSTED — two flavors, branch on which counter overflowed.
                           "still reviewing" signal is a check-run the downgrade cannot see).
 
                           1. Opt-in gate: run the resolver and proceed ONLY if it prints `1`:
-                             `OPTIN=$(bash "<PLUGIN_ROOT>/scripts/advisory-downgrade-optin.sh")`.
+                             `OPTIN=$(/bin/bash -p "<PLUGIN_ROOT>/scripts/advisory-downgrade-optin.sh")`
+                             (`-p`: exported shell functions are not imported, so none can stand in
+                             for the git or python3 the decision runs).
                              It returns `1` iff the per-repo file
                              `<STATE_DIR>/pr-grind-advisory-downgrade.local` (`<STATE_DIR>` =
                              `${BUSDRIVER_STATE_DIR:-.claude}`) is present at the main-repo root AND

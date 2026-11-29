@@ -280,8 +280,8 @@ gate_repo_dir_lenient() {
 # prevents an accidental `git add`, but NOT `git add -f`, so a malicious PR can
 # commit a skip file that (after checkout, past the 30s age window) would bypass
 # the gate. This is the same committable-content injection class as issue #325.
-# FAIL-CLOSED: any git error returns 0 (reject the skip). Mirrors the vetted
-# `_repo_controlled` resolver in scripts/advisory-downgrade-optin.sh.
+# FAIL-CLOSED: any git error returns 0 (reject the skip). scripts/advisory-downgrade-optin.sh
+# uses it too, for the ADR 0012 opt-in.
 # shellcheck disable=SC2034  # consumed by the sourcing gate scripts
 gate_skip_file_repo_controlled() {   # <repo_root> <repo_relative_path>
     local root="$1" rel="$2" rc

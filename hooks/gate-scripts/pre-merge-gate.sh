@@ -606,7 +606,13 @@ sys.stdout.write(data.decode("utf-8", "replace"))
     # A concurrent local process switching branch between the read and this check is out of scope
     # (operator decision 2026-11-29, single-operator repo; design doc Residuals): it already holds
     # the checkout, so it does not need the race.
-    if gate_skip_file_repo_controlled "$REPO_DIR" "$STATE_DIR/pr-grind-clean.local"; then
+    # Only exit 1 proves untracked; anything else (0 tracked, 127 a missing helper) blocks.
+    _prc=0; gate_skip_file_repo_controlled "$REPO_DIR" "$STATE_DIR/pr-grind-clean.local" || _prc=$?
+    if [ "$_prc" -gt 1 ]; then
+        block_emit "Pre-merge gate: the provenance check for ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local could not run (status $_prc), so the marker cannot be honoured. Leave the marker; reinstall or repair the busdriver plugin (hooks/gate-scripts/lib/resolve-repo-dir.sh), then retry the merge."
+        exit 0
+    fi
+    if [ "$_prc" -ne 1 ]; then
         block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local is tracked by the repository (in its index or HEAD), or its state dir holds a submodule, or git could not read the index or HEAD, so it cannot prove that pr-grind ran here (fail-closed, as for skip-pr-grind.local). Remove it from the repository AND from disk, then commit (git rm -f; if only HEAD still has it, rm the file and commit the staged deletion): untracking it leaves a copy this gate would honour, move the submodule out of $STATE_DIR, or repair the repository, then run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\`."
         exit 0
     fi

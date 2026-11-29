@@ -311,7 +311,7 @@ def records(*a):
     # A failed git, or a final record with no terminator, fails CLOSED.
     proc = subprocess.Popen(["git", "-C", root, *a], stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, env=env)
-    buf = b""
+    buf, eof = b"", False
     try:
         while True:
             chunk = proc.stdout.read(65536)
@@ -319,9 +319,11 @@ def records(*a):
             *ents, buf = buf.split(b"\0")
             yield from ents
             if not chunk:
+                eof = True
                 break
     finally:
-        if proc.poll() is None:
+        # Kill only a git abandoned mid-listing: after EOF it may still be exiting normally.
+        if not eof and proc.poll() is None:
             proc.kill()
         proc.stdout.close()
         rc = proc.wait()

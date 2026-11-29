@@ -1075,6 +1075,18 @@ if [ -n "$K5D_SRC" ] && [ "$K5D_ON" = "ADR 0064: kody-ai skipped for licensing; 
 else
   fail "ADR 0064 line tokenization: src=[$K5D_SRC] on=[$K5D_ON] off=[$K5D_OFF]"
 fi
+# (k5f) #1167: a record with no bot=value split blocks. A ledger that prints a value and
+# then fails leaves `|| echo stale` on its own line, which the verdict used to skip.
+K5F_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
+K5F_BAD=""
+_k5f() { FRESH_ACKS=$1 HEAD_SHA=abcd1234 REVALIDATED_DOWNGRADE="" bash -c "$K5F_SRC"$'\n''printf %s "$STALE_BOTS"' 2>&1; }
+[ -n "$(_k5f $'kody-ai=abcd1234\nstale,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a bare stale line passed]"
+[ -z "$(_k5f 'kody-ai=abcd1234,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a clean ledger blocked]"
+if [ -n "$K5F_SRC" ] && [ -z "$K5F_BAD" ]; then
+  ok "the verdict blocks a record with no bot=value split (#1167)"
+else
+  fail "verdict record shape: src=[$K5F_SRC]$K5F_BAD"
+fi
 # (k5e) #1167: the first Codex read keeps the grace path's contract (none, stale or this HEAD).
 K5E_SRC=$(awk '/^case "\$CODEX_ACK" in$/ {on=1} on {print} on && /^esac$/ {exit}' "$ACK_REQUERY")
 K5E_BAD=""

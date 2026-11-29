@@ -250,6 +250,7 @@ printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$SDIR_REAL/pr-grind-clean.loc
 expect_reason "blocks a marker reached through a symlinked state dir (#1167)" "$MERGE_INPUT" "without following a symlink"
 rm -f "$MARKER_DIR"; rm -rf "$SDIR_REAL"
 mv "$MARKER_DIR.real-$$" "$MARKER_DIR" 2>/dev/null || mkdir -p "$MARKER_DIR"
+expect_reason "the no-marker block names the writer, not a hand write (#1167)" "$MERGE_INPUT" "scripts/pr-grind-clean-marker.sh"
 # A valid first line followed by more than 4096 bytes is not a marker (never parsed from a prefix).
 { printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT"; head -c 4200 /dev/zero | tr '\0' x; } > "$CLEAN_MARKER"
 expect_reason "blocks a marker longer than 4096 bytes (#1167)" "$MERGE_INPUT" "could not be read as a regular file"

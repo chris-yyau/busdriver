@@ -607,7 +607,7 @@ sys.stdout.write(data.decode("utf-8", "replace"))
     # (operator decision 2026-11-29, single-operator repo; design doc Residuals): it already holds
     # the checkout, so it does not need the race.
     if gate_skip_file_repo_controlled "$REPO_DIR" "$STATE_DIR/pr-grind-clean.local"; then
-        block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local is tracked by the repository (in its index or HEAD), or its state dir holds a submodule, or git could not read the index or HEAD, so it cannot prove that pr-grind ran here (fail-closed, as for skip-pr-grind.local). Untrack it, move the submodule out of $STATE_DIR, or repair the repository, then run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\`."
+        block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local is tracked by the repository (in its index or HEAD), or its state dir holds a submodule, or git could not read the index or HEAD, so it cannot prove that pr-grind ran here (fail-closed, as for skip-pr-grind.local). Remove it from the repository AND from disk, then commit (git rm -f; if only HEAD still has it, rm the file and commit the staged deletion): untracking it leaves a copy this gate would honour, move the submodule out of $STATE_DIR, or repair the repository, then run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\`."
         exit 0
     fi
     MARKER_AGE=99999
@@ -849,5 +849,5 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
 fi
 
 # ── BLOCK: no pr-grind-clean marker found ────────────────────────────
-block_emit "Pre-merge gate: pr-grind has not declared this PR clean. FIRST wait for all CI checks to complete (\`gh pr checks ${MERGE_PR_NUM:-<PR_NUMBER>} --watch\`), THEN run \`/pr-grind\` to address reviewer feedback before merging. Do NOT skip the CI wait. If you just wrote ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local: ensure it was a SEPARATE Bash tool call from \`gh pr merge\` — this hook fires BEFORE bash runs, so a combined write+merge call cannot see its own marker (TOCTOU). See skills/pr-grind/references/completion.md. Escape hatch: create ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/skip-pr-grind.local in your terminal."
+block_emit "Pre-merge gate: pr-grind has not declared this PR clean. FIRST wait for all CI checks to complete (\`gh pr checks ${MERGE_PR_NUM:-<PR_NUMBER>} --watch\`), THEN run \`/pr-grind\` to address reviewer feedback before merging. Do NOT skip the CI wait. The marker (${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local) is written only by /pr-grind, always under .claude: if BUSDRIVER_STATE_DIR names another directory, unset it for the merge, since this gate would never see the marker otherwise; its Completion runs scripts/pr-grind-clean-marker.sh as its own Bash call before \`gh pr merge\`; run /pr-grind, not the writer by itself — this hook fires BEFORE bash runs, so a combined write+merge call cannot see its own marker (TOCTOU). See skills/pr-grind/references/completion.md. Escape hatch: create ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/skip-pr-grind.local in your terminal."
 exit 0

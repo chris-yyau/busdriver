@@ -779,7 +779,7 @@ t "Shipping block removes the clean marker through the audited drain (#1167)" \
   has "$BLOCK_BASH" '( cd "$R" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || CLEAN_FAIL=1'
 # shellcheck disable=SC2016
 t "Shipping block removes the pending marker" has "$BLOCK_BASH" 'rm -f "$p" || CLEAN_FAIL=1'
-writes_marker() { grep -E '(printf|cp|>).*pr-grind-clean\.local' <<<"$1" | grep -qvE '^[[:space:]]*(rm|\[)'; }
+writes_marker() { grep -E '(printf|cp|>).*pr-grind-clean\.local|pr-grind-clean-marker\.sh' <<<"$1" | grep -qvE '^[[:space:]]*(rm|\[)'; }
 if writes_marker "$BLOCK_BASH"; then fail "Shipping block never writes or copies the clean marker"
 else pass "Shipping block never writes or copies the clean marker"; fi
 # shellcheck disable=SC2016
@@ -798,7 +798,7 @@ BLOCK_PLUGIN_ROOT=$PWD   # the real design-clear.sh drains the seeded markers (#
 run_block() { # <session-repo> <orig-path> <no_worktree> [<worktree-dir>]
   local blk
   blk=$(printf '%s\n' "$BLOCK_BASH" | sed -e "s|<0\|1 — see \"Resolve flag-to-state translations\" in START>|$3|" \
-    -e "s|<original-worktree-path>|\"$2\"|g" -e 's|<PR_NUMBER>|42|g' -e "s|<WORKTREE_DIR>|${4:-$1}|g")
+    -e "s|<original-worktree-path>|$2|g" -e 's|<PR_NUMBER>|42|g' -e "s|<WORKTREE_DIR>|${4:-$1}|g")
   (cd "$1" && CLAUDE_PLUGIN_ROOT="$BLOCK_PLUGIN_ROOT" bash -c "$blk") >/dev/null 2>&1
 }
 seed() { for r in "$@"; do mkdir -p "$r/.claude"; echo "42 $HEAD" > "$r/.claude/pr-grind-clean.local"; : > "$r/.claude/pr-pending-grind.local"; done; }

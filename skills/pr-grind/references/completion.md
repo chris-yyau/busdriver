@@ -101,7 +101,7 @@ REPO_ROOT=$(git rev-parse --show-toplevel) && [ -n "$REPO_ROOT" ] && [ -n "$C0" 
 if [ "$NO_WORKTREE" != "1" ]; then
   # An earlier --no-merge run may have left a marker in the original worktree. Only a checkout
   # of the same clone: a stale path that now holds another clone is not ours to clean.
-  ORIG_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
+  ORIG_ROOT=$(git -C "<original-worktree-path>" rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
     && [ -n "$C0" ] && [ "$(common_dir "$ORIG_ROOT")" = "$C0" ] \
     && ROOTS+=("$ORIG_ROOT") || CLEAN_FAIL=1
 fi
@@ -144,7 +144,7 @@ for R in "${ROOTS[@]}"; do
 done
 [ "$CLEAN_FAIL" = 0 ] || exit 1
 if [ "$NO_WORKTREE" != "1" ]; then
-  cd <original-worktree-path>
+  cd "<original-worktree-path>"
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi
 ```
@@ -290,7 +290,7 @@ REPO_ROOT=$(git rev-parse --show-toplevel) && [ -n "$REPO_ROOT" ] && [ -n "$C0" 
 if [ "$NO_WORKTREE" != "1" ]; then
   # Only a checkout of the same repository as the session one: a stale path that now holds
   # another clone is not ours to drain.
-  ORIG_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
+  ORIG_ROOT=$(git -C "<original-worktree-path>" rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
     && [ -n "$C0" ] && [ "$(common_dir "$ORIG_ROOT")" = "$C0" ] \
     && ROOTS+=("$ORIG_ROOT") || WD_FAIL=1
 fi
@@ -678,7 +678,7 @@ fi
 # actually created it. With --no-worktree we ran in-place — there is no
 # separate worktree to leave or remove.
 if [ "$NO_WORKTREE" != "1" ]; then
-  cd <original-worktree-path>
+  cd "<original-worktree-path>"
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi
 ```
@@ -732,14 +732,14 @@ else
   C0=$(common_dir "<WORKTREE_DIR>") || C0=""
   [ -n "$C0" ] && [ "$(common_dir "$AMBIENT_ROOT")" = "$C0" ] \
     || { echo "pr-grind-clean-marker: repo: the session checkout is not a checkout of the grind's clone" >&2; exit 1; }
-  ORIGINAL_REPO_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel 2>/dev/null) || ORIGINAL_REPO_ROOT=""
+  ORIGINAL_REPO_ROOT=$(git -C "<original-worktree-path>" rev-parse --show-toplevel 2>/dev/null) || ORIGINAL_REPO_ROOT=""
   rc=0   # every failure below is captured, so errexit cannot skip the rollback
   if [ -z "$ORIGINAL_REPO_ROOT" ]; then
     echo "pr-grind-clean-marker: repo: cannot resolve the original worktree" >&2
     rc=1
   elif [ "$(cd -P "$ORIGINAL_REPO_ROOT" && pwd -P)" != "$(cd -P "$AMBIENT_ROOT" && pwd -P)" ]; then
     # A second root gets its own certified marker from its own writer run (#1167), not a copy.
-    ( cd <original-worktree-path> && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
+    ( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
     # This run could not certify the second root, so the first root's marker is not left armed.
@@ -778,7 +778,7 @@ else
       echo "⚠️  left $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
     fi
   fi
-  cd <original-worktree-path>
+  cd "<original-worktree-path>"
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi
 ```

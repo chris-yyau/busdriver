@@ -258,7 +258,7 @@ FENCE=$(awk '/^\*\*If .--no-merge/ {on=1} on && /^```bash$/ {f=1; next} f && /^`
 FENCE=$(printf '%s\n' "$FENCE" | sed -E \
   -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
   -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e "s/^  REVIEWED_HEAD=.*/  REVIEWED_HEAD=$SHA/" \
-  -e 's|<original-worktree-path>|"'"$WT2"'"|g' -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
+  -e 's|<original-worktree-path>|'"$WT2"'|g' -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
   -e 's|<WORKTREE_DIR>|'"$WT"'|g' -e 's/<DOWNGRADED_BOTS>//g')
 # The fence's cleanup target is ../pr-grind-12 beside the original checkout: it must survive a refusal.
 G -C "$MAIN" worktree add -q "$T/pr-grind-12" -b pg12
@@ -336,7 +336,7 @@ fi
 
 # The marker withdrawal fence (writer acks/head refusal) drains both checkouts, keeps worktrees.
 WDF=$(awk '/^\*\*Marker withdrawal\*\*/ {on=1} on && /^```bash$/ {f=1; next} f && /^```$/ {exit} f' "$ROOT/skills/pr-grind/references/completion.md")
-WDF=$(printf '%s\n' "$WDF" | sed -E -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e 's/<PR_NUMBER>/12/g' -e 's|<original-worktree-path>|"'"$WT2"'"|g' -e 's|<WORKTREE_DIR>|'"$WT"'|g')
+WDF=$(printf '%s\n' "$WDF" | sed -E -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e 's/<PR_NUMBER>/12/g' -e 's|<original-worktree-path>|'"$WT2"'|g' -e 's|<WORKTREE_DIR>|'"$WT"'|g')
 # A re-query worktree of another clone: neither root is this grind's to drain.
 WDF_CLONE=$(printf '%s\n' "$WDF" | sed 's|common_dir "'"$WT"'"|common_dir "'"$OTHER"'"|')
 reset; seed

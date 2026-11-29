@@ -92,6 +92,8 @@ Use these monthly to identify drift — scanners you keep bypassing (candidates 
 
 Deep semantics live with the gate that owns each file. All are gitignored and *intended* to be operator-created — nothing here proves a human wrote one — and a file created within 30 seconds is rejected. That age check is a heuristic, not prevention: it detects a just-created skip file and raises the cost of an agent self-bypass (which would have to create the file and then wait), rather than making one impossible.
 
+The pre-implementation forge guard is a separate control on the tool-call path (`MARKER_FILES` in `hooks/gate-scripts/lib/marker_check.py`, #1178, #1180). Write, Edit, MultiEdit, and Bash that create, change, or delete `skip-pr-grind.local`, `.merge-bypass-pending.local`, `skip-baseref-check.local`, or `pr-grind-auto-admin-solo.local` are blocked. The block names the real escape: `/pr-grind` for the skip file, nothing to do by hand for the pending claim, and the user's own terminal for the two opt-ins (`skills/pr-grind/SKILL.md`). It does not point at `skip-litmus.local`. Each name is matched against `str.casefold()` of the path or the shell word (#1185). ASCII case is the common hit, and the same fold maps eleven further characters onto ASCII — long s and the Kelvin sign, sharp s to `ss`, and the ff, fi, fl, and st ligatures — every code point whose case or normal form is ASCII, as this check measured. The operator's own terminal is outside the hook. A file created there is still subject to the 30-second check.
+
 | File | Consumption | Source of truth |
 |------|-------------|-----------------|
 | `skip-litmus.local` | Single-use — consumed after one bypass | `skills/litmus/SKILL.md` |

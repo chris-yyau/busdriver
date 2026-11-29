@@ -16,7 +16,7 @@
 # when the requery asks for it; the live PR head must still be REVIEWED_HEAD; then publish.
 # Exit 0: written; stdout is exactly "kody: ack" or "kody: waived".
 # Exit 1: refused; exactly one stderr line "pr-grind-clean-marker: <check>: <reason>",
-#         check one of repo, drain, acks, waiver, head, write. No marker is written.
+#         check one of repo, drain, acks, waiver, head, write, env. No marker is written.
 # Exit 2: bad arguments.
 #
 # It trusts the caller's environment the way Completion's own steps do (an accepted residual: a
@@ -168,7 +168,15 @@ requery_acks() {
   _rc=$?
   if [ "$_rc" -ne 0 ]; then
     _why=$(printf '%s\n' "$_OUT" | grep -E 'BLOCKED|completion-ack-requery:' | tail -n 1)
-    refuse acks "completion-ack-requery.sh exit $_rc: ${_why:-no reason printed}"
+    # Only its stale-ack block is the re-query's verdict. It exits 1 for its own failures too (a
+    # repository or HEAD lookup, the verdict pipeline), and those, like any other status, are env.
+    # Anchored at line start, and never beside its own lookup block, whose interpolated error text
+    # could carry the phrase.
+    if [ "$_rc" -eq 1 ] && printf '%s\n' "$_OUT" | grep -q '^❌ BLOCKED: AI reviewer(s) with stale ack at merge time' \
+       && ! printf '%s\n' "$_OUT" | grep -qE '^(completion-ack-requery:|❌ BLOCKED: cannot)'; then
+      refuse acks "completion-ack-requery.sh exit $_rc: ${_why:-no reason printed}"
+    fi
+    refuse env "completion-ack-requery.sh did not reach a verdict (exit $_rc): ${_why:-no reason printed}"
   fi
   _last=$(printf '%s\n' "$_OUT" | tail -n 1)
   [ "$_last" = "HEAD_FULL_SHA=$REVIEWED_HEAD" ] \

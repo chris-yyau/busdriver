@@ -592,8 +592,13 @@ STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v down
     if (!ok) print $1
     next
   }
+  # Codex: present, and none, stale or this HEAD, as its two reads already normalize it.
+  $1 == "chatgpt-codex-connector" {
+    cseen = 1
+    if (NF != 2 || !(("x" $2) == "xnone" || ("x" $2) == "xstale" || (head != "" && ("x" $2) == ("x" head)))) { print $1; next }
+  }
   $2 == "stale" && !($1 in skip) { print $1 }
-  END { if (!seen) print "kody-ai" }
+  END { if (!seen) print "kody-ai"; if (!cseen) print "chatgpt-codex-connector" }
 ') || { echo "completion-ack-requery: cannot classify the acks (the verdict pipeline failed)" >&2; exit 1; }
 if [ -n "$STALE_BOTS" ]; then
   echo "❌ BLOCKED: AI reviewer(s) with stale ack at merge time: $STALE_BOTS"

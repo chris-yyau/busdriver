@@ -974,8 +974,8 @@ if [[ -n "$K5_PROG" ]] \
    && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=abc12345' '')" == "kody-ai" ]] \
    && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=stale' '')" == $'kody-ai\nchatgpt-codex-connector' ]] \
    && [[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=none' '')" ]] \
-   && [[ "$(k5_run 'kody-ai=stale' 'kody-ai')" == "kody-ai" ]] \
-   && [[ "$(k5_run 'kody-ai=none' 'kody-ai')" == "kody-ai" ]]; then
+   && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]] \
+   && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]]; then
   ok "STALE_BOTS blocks kody-ai=none and stale (even if listed as downgraded), passes a Codex none"
 else
   fail "STALE_BOTS awk does not block kody-ai=none (prog found: ${K5_PROG:+yes})"
@@ -983,12 +983,15 @@ fi
 # (k5a) ADR 0064: kody-ai is an exact allow-list — the current HEAD or the
 # waiver token, nothing else (two fields, string compares only).
 K5A_BAD=""
-for _row in 'kody-ai=skipped-unlicensed|abc12345|' 'kody-ai=abc12345|abc12345|' \
-            'kody-ai=deadbeef|abc12345|kody-ai' 'kody-ai=garbage|abc12345|kody-ai' \
-            'kody-ai=|abc12345|kody-ai' 'kody-ai=skipped-unlicensed=x|abc12345|kody-ai' \
-            'kody-ai=012345678|12345678|kody-ai' 'kody-ai=none|abc12345|kody-ai' \
-            'kody-ai=stale|abc12345|kody-ai' 'kody-ai=abc12345||kody-ai' \
-            'kody-ai=SKIPPED-UNLICENSED|abc12345|kody-ai' \
+_cn=',chatgpt-codex-connector=none'
+for _row in "kody-ai=skipped-unlicensed$_cn|abc12345|" "kody-ai=abc12345$_cn|abc12345|" \
+            "kody-ai=deadbeef$_cn|abc12345|kody-ai" "kody-ai=garbage$_cn|abc12345|kody-ai" \
+            "kody-ai=$_cn|abc12345|kody-ai" "kody-ai=skipped-unlicensed=x$_cn|abc12345|kody-ai" \
+            "kody-ai=012345678$_cn|12345678|kody-ai" "kody-ai=none$_cn|abc12345|kody-ai" \
+            "kody-ai=stale$_cn|abc12345|kody-ai" "kody-ai=abc12345$_cn||kody-ai" \
+            "kody-ai=SKIPPED-UNLICENSED$_cn|abc12345|kody-ai" \
+            'kody-ai=abc12345|abc12345|chatgpt-codex-connector' \
+            'kody-ai=abc12345,chatgpt-codex-connector=deadbeef|abc12345|chatgpt-codex-connector' \
             'kody-ai=abc12345,chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector' \
             'chatgpt-codex-connector=none|abc12345|kody-ai'; do
   IFS='|' read -r _acks _head _want <<<"$_row"
@@ -996,13 +999,16 @@ for _row in 'kody-ai=skipped-unlicensed|abc12345|' 'kody-ai=abc12345|abc12345|' 
 done
 [[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
 grep -q '^echo "ACK_VERDICT=clean"$' "$ACK_REQUERY" || K5A_BAD="$K5A_BAD [no ACK_VERDICT=clean line]"
+# The clean-marker writer reads this exact phrase as the stale-ack verdict (#1167): keep them in step.
+grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$ACK_REQUERY" && grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$SCRIPT_DIR/scripts/pr-grind-clean-marker.sh" \
+  || K5A_BAD="$K5A_BAD [stale-ack phrase differs between the re-query and the writer]"
 # (k5b) #1167: a verdict stage that cannot run fails CLOSED (exit 1), never an empty stale list.
 K5B_BLOCK=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
 K5B_BIN=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' >"$K5B_BIN/tr"; chmod +x "$K5B_BIN/tr"
 _rc=0; _err=$(FRESH_ACKS='kody-ai=abc12345' PATH="$K5B_BIN:$PATH" bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo reached' 2>&1) || _rc=$?
 [[ -n "$K5B_BLOCK" && "$_rc" -eq 1 && "$_err" == *"cannot classify the acks"* && "$_err" != *reached* ]] \
   || K5A_BAD="$K5A_BAD [failing verdict stage: rc=$_rc]"
-_out=$(FRESH_ACKS='kody-ai=abc12345' bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
+_out=$(FRESH_ACKS='kody-ai=abc12345,chatgpt-codex-connector=none' bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
 [[ "$_out" == "reached:" ]] || K5A_BAD="$K5A_BAD [working verdict stage: $_out]"
 rm -rf "$K5B_BIN"
 if [[ -n "$K5_PROG" && -z "$K5A_BAD" ]]; then

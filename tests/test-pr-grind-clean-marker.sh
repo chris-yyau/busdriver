@@ -23,7 +23,7 @@ cat >"$P/scripts/completion-ack-requery.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "requery state=${BUSDRIVER_STATE_DIR-unset} self_resolve_off=${BUSDRIVER_DISABLE_ACK_SELF_RESOLVE:-} args=$*" >>"$CALLS"
 if [ -n "${FAKE_RQ_OUT2:-}" ] && [ "$(grep -c '^requery ' "$CALLS")" -ge 2 ]; then printf '%b' "$FAKE_RQ_OUT2"; exit 0; fi
-if [ -n "${FAKE_RQ_RC2:-}" ] && [ "$(grep -c '^requery ' "$CALLS")" -ge 2 ]; then echo "❌ BLOCKED: stale after the waiver"; exit "$FAKE_RQ_RC2"; fi
+if [ -n "${FAKE_RQ_RC2:-}" ] && [ "$(grep -c '^requery ' "$CALLS")" -ge 2 ]; then echo "❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai"; exit "$FAKE_RQ_RC2"; fi
 [ -n "${FAKE_PLANT:-}" ] && printf '%b' "${FAKE_PLANT_TEXT:-planted\n}" >"$FAKE_PLANT"
 [ -n "${FAKE_TRACK:-}" ] && git -C "$FAKE_TRACK" add -f .claude/pr-grind-clean.local
 printf '%b' "$FAKE_RQ_OUT"
@@ -107,17 +107,21 @@ reset; seed; export FAKE_OPTIN_RC=1; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-c
 refused "an opt-in resolver that prints 1 and then fails gives no consent (acks)" acks
 reset; seed; BUSDRIVER_STATE_DIR=sd run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
 refused "downgraded bots under another BUSDRIVER_STATE_DIR refuse (acks), as the release log is read under .claude" acks
-reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: kody-ai=stale\n"; std; refused "a stale ack refuses (acks), the seeded marker is gone" acks
+reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std; refused "a stale ack refuses (acks), the seeded marker is gone" acks
+reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="completion-ack-requery: cannot read HEAD in x\n"; std; refused "a re-query that failed on its own (exit 1) refuses (env), not as an ack" env
+reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: cannot resolve the repository of WORKTREE_DIR\n"; std; refused "  ...and so does its repository-lookup block (env)" env
+reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: cannot resolve the repository: x\n❌ BLOCKED: AI reviewer(s) with stale ack at merge time: y\n"; std; refused "  ...even when its error text carries the stale-ack phrase (env)" env
+reset; seed; FAKE_RQ_RC=2 FAKE_RQ_OUT=""; std; refused "a re-query that cannot run to a verdict refuses (env), not as an ack" env
 reset; seed; FAKE_RQ_OUT="HEAD_FULL_SHA=ffffffffffffffffffffffffffffffffffffffff\n"; std; refused "a re-query of another head refuses (acks)" acks
 reset; seed; FAKE_RQ_OUT="ok\nHEAD_FULL_SHA=$SHA\n"; std; refused "a re-query with no ACK_VERDICT=clean line refuses (acks)" acks
 # A leading CR: the gate reads PR 41 from '\r 41 <sha>', so it is another PR's marker and stays.
-reset; mkdir -p "$MAIN/.claude"; printf '\r 41 %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1; std
+reset; mkdir -p "$MAIN/.claude"; printf '\r 41 %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std
 if [ "$RC" -eq 1 ] && [ "$(od -An -c "$MK" | tr -d ' \n' | cut -c1-4)" = '\r41' ]; then ok "a CR-led marker for another PR is read as the gate reads it, and left"
 else no "CR-led marker for another PR" "rc=$RC marker=$(od -c "$MK" | head -1)"; fi
 # The gate strips CR before reading the PR field, so a '12\r' marker is this PR's and is drained.
-reset; mkdir -p "$MAIN/.claude"; printf '12\r %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1; std; refused "a CR-carrying marker for this PR is drained on a refusal (acks)" acks
+reset; mkdir -p "$MAIN/.claude"; printf '12\r %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std; refused "a CR-carrying marker for this PR is drained on a refusal (acks)" acks
 # Another PR's marker survives a refusal, and gives way only once this run has earned its own.
-reset; mkdir -p "$MAIN/.claude"; printf '41 %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1; std
+reset; mkdir -p "$MAIN/.claude"; printf '41 %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std
 if [ "$RC" -eq 1 ] && [ "$(cat "$MK" 2>/dev/null)" = "41 $SHA" ]; then ok "a refusal leaves another PR's marker in place"
 else no "a refusal leaves another PR's marker in place" "rc=$RC marker=$(cat "$MK" 2>/dev/null)"; fi
 reset; mkdir -p "$MAIN/.claude"; printf '41 %s\n' "$SHA" >"$MK"; std

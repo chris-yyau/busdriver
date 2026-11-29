@@ -264,7 +264,7 @@ if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claud
   if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
     rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
   else
-    echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+    echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
   fi
 fi
 ```
@@ -280,7 +280,7 @@ Run this call, and the `--no-merge` block below (it can run a second writer), wi
 | 1 `acks` or `head` | run the marker withdrawal below (an earlier `--no-merge` run may have left a marker in the other checkout for this same head), then re-run the loop, exactly as for the ack re-query's exit 1. A withdrawal that exits non-zero is BAIL `env` |
 | 1 `waiver` with `not-docs-only` or `incomplete` | run the Shipping block, then BAIL `policy` (as the waiver step above) |
 | 1 `waiver` with `error:` | run the Shipping block, then BAIL `env` |
-| 1 `repo`, `drain` or `write` | BAIL `env` WITHOUT the Shipping block: the refused root's identity or state dir is in doubt (a `write` refusal can be a symlinked state dir, which the Shipping block's removals would follow), so keep the markers for inspection (the `--no-merge` rollback of the already-verified session checkout is the one exception) |
+| 1 `repo`, `drain`, `write` or `env` (`env`: the re-query could not run to a verdict) | BAIL `env` WITHOUT the Shipping block: the refused root's identity or state dir is in doubt (a `write` refusal can be a symlinked state dir, which the Shipping block's removals would follow), so keep the markers for inspection (the `--no-merge` rollback of the already-verified session checkout is the one exception) |
 | 2 | fix the substitution and re-run; never treat it as clean |
 | 1 with `ABORT: REVIEWED_HEAD is not a full 40-char SHA` (the fence's own check) | fix the substitution and re-run; never treat it as clean |
 | 1 with `❌ BLOCKED: ADR 0064 waiver not granted for this HEAD` (the fence's own pre-check) | run the Shipping block, then BAIL `policy`, as the waiver step's refusal does |
@@ -730,7 +730,7 @@ if [ "$NO_WORKTREE" = "1" ]; then
     if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
       rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
     else
-      echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+      echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
     fi
   fi
 else
@@ -811,7 +811,7 @@ else
     if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$ORIGINAL_REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
       rm -f "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
     else
-      echo "⚠️  left $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+      echo "⚠️  left $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
     fi
   fi
   cd "<original-worktree-path>"

@@ -257,7 +257,7 @@ WF1=$(awk '/^\*\*Write the pr-grind-clean marker/ {on=1} on && /^```bash$/ {f=1;
 WF1=$(printf '%s\n' "$WF1" | sed -E -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
   -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
   -e 's|<WORKTREE_DIR>|'"$WT"'|g' -e 's/<DOWNGRADED_BOTS>//g')
-for _case in 'exit 0|1|kept' 'echo "kody: unknown"|1|kept' 'echo "kody: ack"|0|gone'; do
+for _case in 'exit 0|1|kept' 'echo "kody: unknown"|1|kept' 'printf "kody: ack\\n\\n"|1|kept' 'echo "kody: ack"|0|gone'; do
   IFS='|' read -r _cmd _want_rc _want <<<"$_case"
   printf '#!/bin/bash\n%s\n' "$_cmd" >"$P4/scripts/pr-grind-clean-marker.sh"
   reset; mkdir -p "$MAIN/.claude"; : >"$MAIN/.claude/pr-pending-grind.local"

@@ -230,7 +230,10 @@ fi
 # block, keyed on $PR.
 MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 MARKER_PR=""
-[ -n "$MARKER_REPO_ROOT" ] && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || true
+# Read only a regular file: a symlink to a FIFO would block head -c here after the merge. A swap
+# between this check and the read needs a concurrent local actor (accepted residual, design doc).
+[ -n "$MARKER_REPO_ROOT" ] && [ -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" ] && [ ! -L "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" ] \
+  && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || true
 if [ "$MARKER_PR" = "$PR" ] \
    && ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" \
         && { gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -eq 1 ]; } ); then

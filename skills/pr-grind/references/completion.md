@@ -245,15 +245,20 @@ fi
 # checks the live head before it writes; a typed write of the marker is forge-guarded.
 rc=0
 trap '' PIPE   # a reader that went away fails an echo below instead of killing the shell
-W1=$(/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>") || rc=$?
+# The trailing "." keeps the output's own newlines, which $( ) would strip. The writer is the
+# installed plugin script (ADR 0006 trust), which prints no NUL, so $( ) dropping NULs loses nothing.
+W1=$(/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>"; r=$?; printf .; exit "$r") || rc=$?
+W1=${W1%.}
 [ "$rc" -eq 0 ] || exit "$rc"
 # Only an exact verdict certifies this checkout; anything else keeps the pending marker and, with
 # no recognised check line, routes through the exit table's last row.
-if [ "$W1" != "kody: ack" ] && [ "$W1" != "kody: waived" ]; then
+# Exactly one line, ending in its newline: kody: ack or kody: waived.
+printf -v NL '\n'
+if [ "$W1" != "kody: ack$NL" ] && [ "$W1" != "kody: waived$NL" ]; then
   echo "the writer exited 0 without a kody: ack or kody: waived line" >&2 || true
   exit 1
 fi
-printf '%s\n' "$W1" || exit 1
+printf '%s' "$W1" || exit 1
 # Only a pending marker proven untracked is removed: rm would delete repository contents.
 if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
   if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
@@ -670,7 +675,10 @@ fi
 # behind is bound to a merged PR and its head (#505), so it authorizes nothing else.
 MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 MARKER_PR=""
-[ -n "$MARKER_REPO_ROOT" ] && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" | tr -d '\r' | awk 'NR == 1 {print $1}') || true
+# Read only a regular file: a symlink to a FIFO would block head -c here after the merge. A swap
+# between this check and the read needs a concurrent local actor (accepted residual, design doc).
+[ -n "$MARKER_REPO_ROOT" ] && [ -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" ] && [ ! -L "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" ] \
+  && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" | tr -d '\r' | awk 'NR == 1 {print $1}') || true
 if [ "$MARKER_PR" = "<PR_NUMBER>" ] \
    && ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" \
         && { gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -eq 1 ]; } ); then
@@ -750,9 +758,14 @@ else
     # Ignore SIGPIPE: a reader that went away then fails an echo below instead of killing the
     # shell before the rollback runs.
     trap '' PIPE
-    W2=$( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
+    W2=$( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>"; r=$?; printf .; exit "$r" ) || rc=$?
+    # The trailing "." keeps the output's own newlines, which $( ) would strip (and, as for the
+    # first call, the installed writer prints no NUL).
+    W2=${W2%.}
     # Checked here, before the worktree goes: an exit 0 with no kody: line is not a certified root.
-    if [ "$rc" -eq 0 ] && [ "$W2" != "kody: ack" ] && [ "$W2" != "kody: waived" ]; then
+    # Exactly one line, ending in its newline: kody: ack or kody: waived.
+    printf -v NL '\n'
+    if [ "$rc" -eq 0 ] && [ "$W2" != "kody: ack$NL" ] && [ "$W2" != "kody: waived$NL" ]; then
       # No recognised check line on purpose: the exit table then runs the Shipping block, which
       # also clears whatever that writer left in the original checkout. rc is set first, so a
       # failed echo under errexit cannot skip the rollback.
@@ -760,7 +773,7 @@ else
       echo "the second writer exited 0 without a kody: ack or kody: waived line" >&2 || true
     fi
     # Its verdict is echoed only once checked; one that cannot be shown is a failed call.
-    if [ "$rc" -eq 0 ]; then printf '%s\n' "$W2" || rc=1; fi
+    if [ "$rc" -eq 0 ]; then printf '%s' "$W2" || rc=1; fi
   fi
   if [ "$rc" -ne 0 ]; then
     # This run could not certify the second root, so the first root's marker is not left armed.

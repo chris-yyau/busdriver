@@ -80,7 +80,8 @@ CLEAN_ENV=(env -u BASH_ENV -u ENV -u SHELLOPTS -u BASHOPTS)
 _fns=$(set -o pipefail; env | LC_ALL=C sed -n 's/^\(BASH_FUNC_[^=]*\)=.*/\1/p') \
   || { echo "pr-grind-clean-marker: repo: cannot list the exported functions to remove" >&2; exit 1; }
 while IFS= read -r _n; do [ -n "$_n" ] && CLEAN_ENV+=(-u "$_n"); done <<<"$_fns"
-. "$ROOT/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 2   # gate_skip_file_repo_controlled
+. "$ROOT/hooks/gate-scripts/lib/resolve-repo-dir.sh" 2>/dev/null \
+  || refuse repo "cannot load $ROOT/hooks/gate-scripts/lib/resolve-repo-dir.sh; reinstall the plugin"   # gate_skip_file_repo_controlled
 
 g() { git "$@"; }
 lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -185,9 +186,12 @@ printf '%s\n' "$_OUT" | grep -q '^ADR 0064:' || _grc=$?
 # The live base tip (refs/heads/<base>), as the waiver reads it: the PR's cached baseRefOid can
 # stay put while the base advances.
 base_ref() {
-  local name sha
+  local name enc sha
   name=$(gh pr view "$PR" -R "$OWNER/$REPO" --json baseRefName -q .baseRefName 2>/dev/null) && [ -n "$name" ] || return 1
-  sha=$(gh api "repos/$OWNER/$REPO/git/ref/heads/$name" -q .object.sha 2>/dev/null) && [ -n "$sha" ] || return 1
+  # Percent-encoded for the URL path (`release#2` is a valid ref; `#` would start a fragment).
+  enc=$(/usr/bin/python3 -I -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe="/"))' "$name" 2>/dev/null) \
+    && [ -n "$enc" ] || return 1
+  sha=$(gh api "repos/$OWNER/$REPO/git/ref/heads/$enc" -q .object.sha 2>/dev/null) && [ -n "$sha" ] || return 1
   printf '%s %s\n' "$name" "$sha"
 }
 if [ "$_grc" -eq 0 ]; then

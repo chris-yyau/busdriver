@@ -271,7 +271,7 @@ Run this call, and the `--no-merge` block below (it can run a second writer), wi
 | 2 | fix the substitution and re-run; never treat it as clean |
 | 1 with `ABORT: REVIEWED_HEAD is not a full 40-char SHA` (the fence's own check) | fix the substitution and re-run; never treat it as clean |
 | 1 with `❌ BLOCKED: ADR 0064 waiver not granted for this HEAD` (the fence's own pre-check) | run the Shipping block, then BAIL `policy`, as the waiver step's refusal does |
-| anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody:` line from a call that ran a writer; a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
+| anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody: ack` or `kody: waived` line from a call that ran a writer, which the `--no-merge` block reports itself as exit 1 after withdrawing the session marker and before removing its worktree; a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
 
 **Marker withdrawal** (for an exit 1 of the first ack re-query above, and for a writer `acks` or `head` refusal; its own Bash call at the AMBIENT session cwd). It removes the clean marker from both checkouts through the audited drain and keeps both worktrees. It only ever removes an untracked marker, which revokes a merge authorization and never grants one:
 ```bash
@@ -739,7 +739,20 @@ else
     rc=1
   elif [ "$(cd -P "$ORIGINAL_REPO_ROOT" && pwd -P)" != "$(cd -P "$AMBIENT_ROOT" && pwd -P)" ]; then
     # A second root gets its own certified marker from its own writer run (#1167), not a copy.
-    ( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
+    # Ignore SIGPIPE: a reader that went away then fails an echo below instead of killing the
+    # shell before the rollback runs.
+    trap '' PIPE
+    W2=$( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
+    # Checked here, before the worktree goes: an exit 0 with no kody: line is not a certified root.
+    if [ "$rc" -eq 0 ] && [ "$W2" != "kody: ack" ] && [ "$W2" != "kody: waived" ]; then
+      # No recognised check line on purpose: the exit table then runs the Shipping block, which
+      # also clears whatever that writer left in the original checkout. rc is set first, so a
+      # failed echo under errexit cannot skip the rollback.
+      rc=1
+      echo "the second writer exited 0 without a kody: ack or kody: waived line" >&2 || true
+    fi
+    # Its verdict is echoed only once checked; one that cannot be shown is a failed call.
+    if [ "$rc" -eq 0 ]; then printf '%s\n' "$W2" || rc=1; fi
   fi
   if [ "$rc" -ne 0 ]; then
     # This run could not certify the second root, so the first root's marker is not left armed.

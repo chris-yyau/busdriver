@@ -270,6 +270,26 @@ else
   no "--no-merge fence with a refusing second writer" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"
 fi
 
+# A second writer that exits 0 without its kody: line certified nothing: withdrawn the same way.
+P3="$T/plugin3"; cp -R "$P2" "$P3"; printf '#!/bin/bash\nexit 0\n' >"$P3/scripts/pr-grind-clean-marker.sh"
+reset; seed
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ] && grep -qx 'the second writer exited 0 without a kody: ack or kody: waived line' "$T/err"; then
+  ok "a second writer with exit 0 and no kody: line: refused, session marker withdrawn, worktree kept"
+else
+  no "--no-merge fence with a silent second writer" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"
+fi
+
+reset; seed; printf '#!/bin/bash\necho "kody: unknown"\n' >"$P3/scripts/pr-grind-clean-marker.sh"
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ]; then ok "  ...and so is one that prints an unknown kody: value"
+else no "--no-merge fence with kody: unknown" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"; fi
+
+reset; seed; printf '#!/bin/bash\necho "kody: ack"\necho "kody: waived"\n' >"$P3/scripts/pr-grind-clean-marker.sh"
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ]; then ok "  ...and so is one that prints two verdicts"
+else no "--no-merge fence with two kody: lines" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"; fi
+
 # A session that drifted to another clone: refused (repo) before any writer or rollback runs.
 FENCE_CLONE=$(printf '%s\n' "$FENCE" | sed 's|common_dir "'"$WT"'"|common_dir "'"$OTHER"'"|')
 reset; seed

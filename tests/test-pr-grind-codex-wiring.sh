@@ -1064,6 +1064,33 @@ if [[ -z "$K5C_BAD" ]]; then
 else
   fail "ADR 0064 completion wiring:$K5C_BAD"
 fi
+# (k5d) #1167: the ADR 0064 line comes from the verdict's own tokenization (tr then awk -F=), so a
+# value the verdict reads as skipped-unlicensed always asks for the waiver. The old case over
+# ",$FRESH_ACKS," missed a value followed by a newline.
+K5D_SRC=$(awk '/^KODY_SKIP=/ {on=1} on {print} on && /^fi$/ {exit}' "$ACK_REQUERY")
+K5D_ON=$(FRESH_ACKS=$'kody-ai=skipped-unlicensed\nx' bash -c "$K5D_SRC" 2>&1)
+K5D_OFF=$(FRESH_ACKS='kody-ai=abc,chatgpt-codex-connector=skipped-unlicensed' bash -c "$K5D_SRC" 2>&1)
+if [ -n "$K5D_SRC" ] && [ "$K5D_ON" = "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker." ] && [ -z "$K5D_OFF" ]; then
+  ok "the ADR 0064 line is derived from the verdict's tokenization (#1167)"
+else
+  fail "ADR 0064 line tokenization: src=[$K5D_SRC] on=[$K5D_ON] off=[$K5D_OFF]"
+fi
+# (k5e) #1167: the first Codex read keeps the grace path's contract (none, stale or this HEAD).
+K5E_SRC=$(awk '/^case "\$CODEX_ACK" in$/ {on=1} on {print} on && /^esac$/ {exit}' "$ACK_REQUERY")
+K5E_BAD=""
+for _p in 'none:none' 'stale:stale' 'abcd1234:abcd1234' ':stale' 'deadbeef:stale' 'abcd1234:tier:stale'; do
+  _in=${_p%:*}; _want=${_p##*:}
+  _got=$(CODEX_ACK=$_in HEAD_SHA=abcd1234 bash -c "$K5E_SRC"$'\n''printf %s "$CODEX_ACK"')
+  [ "$_got" = "$_want" ] || K5E_BAD="$K5E_BAD [$_in -> $_got, want $_want]"
+done
+_u=$(grep -n '^unset ACK_EMIT_TIER$' "$ACK_REQUERY" | head -1 | cut -d: -f1)
+_a=$(grep -n 'bash "$ACK_SCRIPT"' "$ACK_REQUERY" | head -1 | cut -d: -f1)
+{ [ -n "$_u" ] && [ -n "$_a" ] && [ "$_u" -lt "$_a" ]; } || K5E_BAD="$K5E_BAD [ACK_EMIT_TIER not unset before the first ack-ledger read]"
+if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
+  ok "the first Codex read becomes stale unless it is none, stale or this HEAD (#1167)"
+else
+  fail "first Codex read normalization: src=[$K5E_SRC]$K5E_BAD"
+fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then
   ok "worker Step 2 Source 3 /reviews fetch uses --paginate"

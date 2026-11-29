@@ -48,6 +48,10 @@ case "$*" in
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 EOF
+cat >"$P/scripts/advisory-downgrade-optin.sh" <<'EOF'
+echo "optin cwd=$(pwd) state=${BUSDRIVER_STATE_DIR-unset}" >>"$CALLS"
+echo "${FAKE_OPTIN-1}"
+EOF
 chmod +x "$T/bin/gh" "$P/scripts/"*.sh
 export PATH="$T/bin:$PATH" CALLS="$T/calls"
 
@@ -61,7 +65,7 @@ MK="$MAIN/.claude/pr-grind-clean.local"
 reset() {
   unset FAKE_PLANT FAKE_PLANT_TEXT FAKE_TRACK FAKE_RQ_RC2 FAKE_RQ_OUT2 FAKE_BASE FAKE_BASE2   # never inherited
   export FAKE_REPO=O/R FAKE_LIVE=$SHA FAKE_RQ_RC=0 FAKE_RQ_OUT="ok\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"
-  export FAKE_WAIVER=waived FAKE_WAIVER_RC=0
+  export FAKE_WAIVER=waived FAKE_WAIVER_RC=0 FAKE_OPTIN=1
   : >"$CALLS"; rm -f "$CALLS.base"; rm -rf "$MAIN/.claude"
 }
 run() { # [cwd] -- args...  -> sets RC OUT ERR
@@ -90,8 +94,16 @@ reset; seed; std
 [ "$RC" -eq 0 ] && grep -q '"skip-marker-cleared"' "$MAIN/.claude/bypass-log.jsonl" 2>/dev/null && ok "an existing marker is drained (audited) before the re-derivation" || no "drain before write" "rc=$RC err=$ERR"
 reset; run -- 12 o r "$WT" "$(printf '%s' "$SHA" | tr a-f A-F)" "kody-ai[bot],chatgpt-codex-connector"
 [ "$RC" -eq 0 ] && [ "$(cat "$MK")" = "12 $SHA" ] && ok "uppercase head and owner, bracketed/comma bot list accepted; head written lowercase" || no "case/bots" "rc=$RC err=$ERR"
+grep -qx "optin cwd=$WT state=.claude" "$CALLS" && ok "  ...after the ADR 0012 opt-in resolver accepted WORKTREE_DIR's clone" || no "  ...opt-in resolver ran" "$(cat "$CALLS")"
+reset; std
+grep -q '^optin ' "$CALLS" && no "no downgraded bots: the opt-in resolver is not consulted" "$(cat "$CALLS")" || ok "no downgraded bots: the opt-in resolver is not consulted"
 
 echo "── each check refuses with no marker left ──"
+reset; seed; FAKE_OPTIN=0; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
+refused "downgraded bots without the ADR 0012 opt-in refuse (acks)" acks
+grep -q '^requery ' "$CALLS" && no "  ...before the re-query runs" "$(cat "$CALLS")" || ok "  ...before the re-query runs"
+reset; seed; BUSDRIVER_STATE_DIR=sd run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
+refused "downgraded bots under another BUSDRIVER_STATE_DIR refuse (acks), as the release log is read under .claude" acks
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: kody-ai=stale\n"; std; refused "a stale ack refuses (acks), the seeded marker is gone" acks
 reset; seed; FAKE_RQ_OUT="HEAD_FULL_SHA=ffffffffffffffffffffffffffffffffffffffff\n"; std; refused "a re-query of another head refuses (acks)" acks
 reset; seed; FAKE_RQ_OUT="ok\nHEAD_FULL_SHA=$SHA\n"; std; refused "a re-query with no ACK_VERDICT=clean line refuses (acks)" acks

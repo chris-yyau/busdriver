@@ -219,7 +219,7 @@ if [ "$MERGE_STATE" != "MERGED" ]; then
       fi
     fi
     if [ "$TRK" = 1 ]; then
-      echo "⚠️  the clean marker is tracked by the repository (or git could not tell), so it was left in place; delete it from the repository with git rm -f (untracking it leaves a copy the gate honours), never by draining it"
+      echo "⚠️  the clean marker is tracked by the repository (or git could not tell), so it was left in place; it is removed from the repository and from disk, then committed (untracking it leaves a copy the gate honours), never drained"
     elif [ "$OTHER" = 0 ] && { [ -e "$_f" ] || [ -L "$_f" ]; }; then
       echo "⚠️  the clean marker is still present; run: design-clear.sh --skip pr-grind-clean.local"
     fi

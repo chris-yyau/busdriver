@@ -115,7 +115,7 @@ _c2=$(common_dir "$WORKTREE_DIR") || _c2=""
 # state dir, which over-blocks a repo with a submodule inside .claude/. That fails closed, and
 # narrowing it would loosen the skip-file check it shares; see the design's Residuals.
 if { gate_skip_file_repo_controlled "$DEST" "$STATE/$NAME"; [ $? -ne 1 ]; }; then   # only exit 1 proves untracked
-  refuse repo "$STATE/$NAME is tracked by the repository in '$DEST', a submodule sits under $STATE, or git could not tell; a tracked marker is deleted from the repository with git rm -f (untracking it leaves a copy the gate honours), a submodule moved out of $STATE"
+  refuse repo "$STATE/$NAME is tracked by the repository in '$DEST', a submodule sits under $STATE, or git could not tell; a tracked marker is removed from the repository and from disk, then committed (untracking it leaves a copy the gate honours), a submodule moved out of $STATE"
 fi
 
 # ── 2. Drain this PR's existing marker, so a refusal below never leaves one standing ─────
@@ -144,6 +144,18 @@ if [ -e "$F" ]; then
   _mpr=$(set -o pipefail; head -c 4097 "$F" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') \
     || refuse drain "$F cannot be read; restore its permissions"
   if [ -n "$_mpr" ] && [ "$_mpr" != "$PR" ]; then OTHER_PR=$_mpr; else drain_marker; fi
+fi
+
+# ── 2b. ADR 0012 consent, when bots were released ────────────────────────────────────────
+# advisory-stale-downgrade.sh logs a release from caller-asserted env alone, so only the operator's
+# per-repo opt-in makes DOWNGRADED_BOTS consent. The resolver finds the clone from its CWD. The
+# opt-in, the release log and the marker are all read under .claude here, so a release recorded
+# under another BUSDRIVER_STATE_DIR is refused by name rather than half-read.
+if [ -n "$DOWNGRADED_BOTS" ]; then
+  [ "${BUSDRIVER_STATE_DIR:-$STATE}" = "$STATE" ] \
+    || refuse acks "downgraded bots need their ADR 0012 state under $STATE, where this writer reads it, not BUSDRIVER_STATE_DIR '${BUSDRIVER_STATE_DIR}'"
+  _optin=$(cd "$WORKTREE_DIR" && "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" /bin/bash -p "$ROOT/scripts/advisory-downgrade-optin.sh" 2>/dev/null)
+  [ "$_optin" = 1 ] || refuse acks "downgraded bots given but ADR 0012 is not opted in here"
 fi
 
 # ── 3. The ack ledger, at the reviewed head ──────────────────────────────────────────────
@@ -217,7 +229,7 @@ _LIVE=$(printf '%s' "$_LIVE" | tr 'A-F' 'a-f')
 # re-runs pr-grind (fail-closed). Only a refusal before this point keeps the other PR's marker.
 if [ -n "$OTHER_PR" ]; then
   if { gate_skip_file_repo_controlled "$DEST" "$STATE/$NAME"; [ $? -ne 1 ]; }; then   # only exit 1 proves untracked
-    refuse repo "$STATE/$NAME became tracked by the repository in '$DEST' during the checks; delete it from the repository with git rm -f"
+    refuse repo "$STATE/$NAME became tracked by the repository in '$DEST' during the checks; it is removed from the repository and from disk, then committed (untracking it leaves a copy the gate honours)"
   fi
   if [ -L "$F" ] || { [ -e "$F" ] && [ ! -f "$F" ]; }; then
     refuse drain "$F is not a regular file; remove it by hand after inspecting it"

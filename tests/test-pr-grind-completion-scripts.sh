@@ -177,7 +177,7 @@ FAKE_STATE=OPEN expect_rc 1 "not MERGED with another PR's marker exits 1" bash -
 echo "12 abc" >"$MARKER"; : >"$CALLS"; git -C "$W" add -f .claude/pr-grind-clean.local
 _out=$(cd "$W" && FAKE_STATE=OPEN bash "$ADMIN" settle 12 "$LW" 2>&1)
 [ -f "$MARKER" ] && [ ! -s "$CALLS" ] && [[ "$_out" == *"tracked by the repository"* ]] && [[ "$_out" != *"run: design-clear.sh"* ]] \
-  && ok "not MERGED with a tracked marker leaves it and says to delete it with git rm, not to drain it" \
+  && ok "not MERGED with a tracked marker leaves it and says to remove it from the repository, not to drain it" \
   || no "not MERGED with a tracked marker" "calls=$(cat "$CALLS") out=$_out"
 git -C "$W" rm -q --cached .claude/pr-grind-clean.local
 echo "12 abc" >"$MARKER"

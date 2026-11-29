@@ -34,6 +34,9 @@ WORKTREE_DIR="$4"
 # ADR 0012: comma-separated logins released by the bounded stale-ack downgrade
 # (empty on the normal clean path).
 DOWNGRADED_BOTS="${5:-}"
+# Every ack-ledger read here compares bare SHAs: an inherited ACK_EMIT_TIER=1 would suffix a real
+# HEAD ack with ":<tier>", which the Codex contract and the Kody allow-list both block (#1167).
+unset ACK_EMIT_TIER
 case "$PR" in ''|*[!0-9]*) echo "completion-ack-requery: PR must be a number: '$PR'" >&2; exit 2 ;; esac
 case "$WORKTREE_DIR" in /*) ;; *) echo "completion-ack-requery: WORKTREE_DIR must be absolute: '$WORKTREE_DIR'" >&2; exit 2 ;; esac
 # The plugin this script ships in, so every sibling script it calls is the same version.
@@ -171,7 +174,14 @@ ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
 # (still reviewing, or hasn't re-acked HEAD after the last push) must block the
 # merge exactly like a stale registered bot. It is NOT in RESULT_REVIEWER_ACKS
 # (the registered bots feeding Invariant 3) — only in this final gate scan.
-FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)"
+CODEX_ACK=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)
+# The grace path's Codex contract, applied to the first read too: none, stale or this HEAD;
+# anything else becomes stale, because the verdict below blocks only a literal stale (#1167).
+case "$CODEX_ACK" in
+  none | stale | "$HEAD_SHA") : ;;
+  *) CODEX_ACK=stale ;;
+esac
+FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=$CODEX_ACK"
 # Codex first-engagement grace. If Codex resolved to `none` — zero reaction/
 # review on the PR — it may simply not have posted its initial 👀 on a just-
 # pushed HEAD yet; without this a Codex-ONLY repo (no registered bots forcing
@@ -596,10 +606,12 @@ if [ -n "$DOWNGRADED_BOTS" ]; then
 fi
 # ADR 0064: a skipped-unlicensed Kody run is not a review. This fence decides
 # nothing more; the waiver step below grants it only for a documentation-only PR.
-case ",$FRESH_ACKS," in
-  *,kody-ai=skipped-unlicensed,*)
-    echo "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker." ;;
-esac
+# Tokenized exactly as the verdict above (tr then awk -F=), so the two never disagree on Kody (#1167).
+KODY_SKIP=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= '$1 == "kody-ai" && NF == 2 && ("x" $2) == "xskipped-unlicensed" { print "yes"; exit }') \
+  || { echo "completion-ack-requery: cannot classify the Kody disposition" >&2; exit 1; }
+if [ "$KODY_SKIP" = yes ]; then
+  echo "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker."
+fi
 # The SHA every ack above was classified against: the dispatcher carries this line forward
 # as REVIEWED_HEAD (--match-head-commit and the clean marker), never re-deriving it.
 # Printed only here, after every block check passed: the writer requires it, so exit 0 alone

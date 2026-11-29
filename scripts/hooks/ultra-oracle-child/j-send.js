@@ -44,6 +44,9 @@
     if (cur === S && !clear()) return 'ERR draft';
     if (!guard('')) return 'ERR draft';
     // Text that did not take, in a composer still ours and focused, is ERR focus; anything else is ERR draft.
+    // insertText acts on the selection too, so it must sit inside the composer.
+    const at = document.getSelection();
+    if (!at || !ed.contains(at.anchorNode) || !ed.contains(at.focusNode)) return 'ERR draft';
     document.execCommand('insertText', false, S);
     if (!guard(S)) return document.activeElement === ed && safe(ed.textContent) ? 'ERR focus' : 'ERR draft';
 

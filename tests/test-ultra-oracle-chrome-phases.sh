@@ -39,6 +39,8 @@ uora_run blocking ctx nav home find 'recheck=ERR pro' close exit0
 chk "J-recheck ERR pro -> pro-unavailable (revision 16)" error pro-unavailable "select Pro"
 uora_run blocking ctx nav home find 'recheck=ERR draft' close exit0
 chk "J-recheck ERR draft -> draft (revision 16)" error draft "clear it in Chrome"
+uora_run blocking ctx nav home find 'recheck=ERR schema' close exit0
+chk "J-recheck ERR schema -> schema, not child-died (revision 16)" error schema "did not match this consult"
 uora_run blocking ctx nav "{\"batch\":[$(_uora_std home),$(_uora_std find),$(_uora_std recheck),$(_uora_std upload)]}" find recheck upload attached send id poll dl get archive close exit0
 chk "J-home, find, J-recheck and file_upload batched: each reissued in order -> ok (revision 16)" ok - ""
 uora_run blocking ctx nav home "{\"batch\":[$(_uora_std find),$(_uora_std recheck)]}" recheck upload attached send id poll dl get archive close exit0

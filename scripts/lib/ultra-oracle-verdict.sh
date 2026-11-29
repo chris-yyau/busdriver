@@ -104,7 +104,7 @@ def presult($ph):
     if .disconnect then "unavailable extension-not-connected"
     elif .auth then "unavailable claude-unavailable"
     elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and .err.code == "pro" then "error pro-unavailable"
-    elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and (.err.code == "not-home" or .err.code == "origin" or .err.code == "draft") then "error " + .err.code
+    elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and (.err.code == "not-home" or .err.code == "origin" or .err.code == "draft" or .err.code == "schema") then "error " + .err.code
     else "error child-died" end
   elif $ph == "submitting" then
     if .jsend == null then "error upload"

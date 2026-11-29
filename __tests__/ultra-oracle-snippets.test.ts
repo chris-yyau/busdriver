@@ -324,6 +324,12 @@ describe('J-send', () => {
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
     expect(d.ed.textContent).toBe(S); expect(d.calls.click).toBe(1)
   })
+  it('a focus handler that moves the selection out of the composer -> ERR draft, nothing inserted (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN }); const f = d.ed.focus
+    d.ed.focus = () => { f(); d.doc.getSelection = () => ({ anchorNode: { outside: true }, focusNode: { outside: true }, toString: () => '' }) }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
   it('a selection that reaches outside the composer -> ERR draft, nothing deleted (revision 16)', async () => {
     const d = dom({ send: 'enabled', removes: OWN, draft: S }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
     let deletes = 0

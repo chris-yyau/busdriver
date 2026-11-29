@@ -49,6 +49,7 @@ function dom(o: DomOpts = {}) {
     textContent: o.draft ?? '',
     querySelectorAll: (s: string) => new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
     closest: (s: string) => (s === 'form' ? form : null),
+    contains: (n: unknown) => n === ed,
     // the paragraph's own text; `loose` models text sitting outside it
     querySelector: (s: string) => (s === 'p' && (o.paras ?? 1) > 0 ? { get textContent() { return o.loose ?? ed.textContent } } : null),
     focus: () => { calls.focus++; if (o.focusTakes !== false) doc.activeElement = ed },
@@ -62,6 +63,7 @@ function dom(o: DomOpts = {}) {
     else if (c === 'delete') ed.textContent = ''
     return true
   }
+  doc.getSelection = () => ({ anchorNode: ed, focusNode: ed, toString: () => ed.textContent })   // selectAll selects the whole composer
   doc.createElement = () => { const a: Record<string, unknown> = { remove: () => {} }; a.click = () => { calls.download.push(String(a.download)) }; return a }
   return { doc, calls, ed }
 }
@@ -310,6 +312,40 @@ describe('J-send', () => {
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
     expect(d.calls).toMatchObject({ insert: 0, click: 0 })
     expect(other.textContent).toBe('my notes')
+  })
+  it('the consult chip rendered twice -> SENT, as J-attached accepts it (live smoke)', async () => {
+    const d = dom({ send: 'enabled', removes: [OWN[0], OWN[0]] })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
+    expect(d.calls.click).toBe(1)
+  })
+  it('editing commands that report false while their edit takes -> SENT (the editor handles the input itself)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, draft: S }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    d.doc.execCommand = (c: string, u: boolean, t: string) => { ex(c, u, t); return false }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
+    expect(d.ed.textContent).toBe(S); expect(d.calls.click).toBe(1)
+  })
+  it('a selection that reaches outside the composer -> ERR draft, nothing deleted (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, draft: S }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => {
+      if (c === 'selectAll') d.doc.getSelection = () => ({ anchorNode: d.ed, focusNode: { outside: true }, toString: () => S })
+      if (c === 'delete') deletes++
+      return ex(c, u, t)
+    }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(deletes).toBe(0); expect(d.ed.textContent).toBe(S)
+  })
+  it('a selectAll handler that collapses the selection -> ERR draft, the sentence left whole (revision 16)', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, draft: S }); const ex = d.doc.execCommand as (c: string, u: boolean, t: string) => boolean
+    let deletes = 0
+    d.doc.execCommand = (c: string, u: boolean, t: string) => {
+      if (c === 'selectAll') d.doc.getSelection = () => ({ anchorNode: d.ed, focusNode: d.ed, toString: () => '' })
+      if (c === 'delete') deletes++
+      return ex(c, u, t)
+    }
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(deletes).toBe(0); expect(d.ed.textContent).toBe(S)
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
   })
   it('an upload still in progress beside the consult chip -> ERR draft, nothing touched (revision 16)', async () => {
     const d = dom({ send: 'enabled', removes: OWN, progress: true })

@@ -93,8 +93,9 @@ def decide:
       | if (($i | only(["action","text","tabId"])) and $i.action == "javascript_exec" and (ops | any(. == $op)) | not)
           then deny("forbidden")
         else (if $op == "j-home" then gate($c == "pre" and $s.n.home == 0; $s.navigated; "home")
-              # J-recheck re-reads the page right before the upload, so it waits on find's record (revision 16).
-              elif $op == "j-recheck" then gate($c == "pre" and $s.n.recheck == 0; $s.find_count != null; "recheck")
+              # J-recheck re-reads the page right before the upload, so it waits on find's record of exactly one
+              # upload target (revision 16): with none or several the child closes its tab, so no re-check runs.
+              elif $op == "j-recheck" then gate($c == "pre" and $s.n.recheck == 0; $s.find_count == "1"; "recheck")
               elif $op == "j-attached" then gate($c != "sent"; $s.uploaded; null)
               elif $op == "j-send" then gate($c != "sent" and $s.n.send == 0; $s.attached; "send")
               # Each step after find waits on its predecessor's record, whatever order a batch's hooks run

@@ -91,9 +91,11 @@ to_ready
 deny not-yet "${C}file_upload" "$(UP)"                    # no find count recorded yet
 to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" '- ref_3: button "Attach photos" (file) - Upload photos'
 deny no-ref "${C}file_upload" "$(UP)"
+deny not-yet "${C}javascript_tool" "$(js j-recheck)"       # no upload target: no re-check (revision 16)
 to_ready; allow "${C}find" "$FIND"
 hook post "${C}find" "$FIND" "$(printf -- '- ref_7: button "Attach files" (file) - a\n- ref_8: button "Attach files" (file) - b')"
 deny no-ref "${C}file_upload" "$(UP)"
+deny not-yet "${C}javascript_tool" "$(js j-recheck)"       # several upload targets: no re-check
 to_rechecked
 deny forbidden "${C}file_upload" "$(UP /etc/hosts)"
 deny not-yet "${C}file_upload" "$(UP "" ref_8)"            # a guessed ref: reissue with the recorded one

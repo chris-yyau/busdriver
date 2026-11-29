@@ -155,7 +155,8 @@ fi
 if [ -n "$DOWNGRADED_BOTS" ]; then
   [ "${BUSDRIVER_STATE_DIR:-$STATE}" = "$STATE" ] \
     || refuse acks "downgraded bots need their ADR 0012 state under $STATE, where this writer reads it, not BUSDRIVER_STATE_DIR '${BUSDRIVER_STATE_DIR}'"
-  _optin=$(cd "$WORKTREE_DIR" && "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" /bin/bash -p "$ROOT/scripts/advisory-downgrade-optin.sh" 2>/dev/null)
+  _optin=$(cd "$WORKTREE_DIR" && "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" /bin/bash -p "$ROOT/scripts/advisory-downgrade-optin.sh" 2>/dev/null) \
+    || _optin=""   # a resolver that failed after printing gives no consent
   [ "$_optin" = 1 ] || refuse acks "downgraded bots given but ADR 0012 is not opted in here"
 fi
 

@@ -244,8 +244,16 @@ fi
 # #1167: the writer re-runs the ack re-query (and the ADR 0064 waiver when it asks for one) and
 # checks the live head before it writes; a typed write of the marker is forge-guarded.
 rc=0
-/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" || rc=$?
+trap '' PIPE   # a reader that went away fails an echo below instead of killing the shell
+W1=$(/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>") || rc=$?
 [ "$rc" -eq 0 ] || exit "$rc"
+# Only an exact verdict certifies this checkout; anything else keeps the pending marker and, with
+# no recognised check line, routes through the exit table's last row.
+if [ "$W1" != "kody: ack" ] && [ "$W1" != "kody: waived" ]; then
+  echo "the writer exited 0 without a kody: ack or kody: waived line" >&2 || true
+  exit 1
+fi
+printf '%s\n' "$W1" || exit 1
 # Only a pending marker proven untracked is removed: rm would delete repository contents.
 if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
   if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
@@ -271,7 +279,7 @@ Run this call, and the `--no-merge` block below (it can run a second writer), wi
 | 2 | fix the substitution and re-run; never treat it as clean |
 | 1 with `ABORT: REVIEWED_HEAD is not a full 40-char SHA` (the fence's own check) | fix the substitution and re-run; never treat it as clean |
 | 1 with `❌ BLOCKED: ADR 0064 waiver not granted for this HEAD` (the fence's own pre-check) | run the Shipping block, then BAIL `policy`, as the waiver step's refusal does |
-| anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody: ack` or `kody: waived` line from a call that ran a writer, which the `--no-merge` block reports itself as exit 1 after withdrawing the session marker and before removing its worktree; a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
+| anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody: ack` or `kody: waived` line from a call that ran a writer, which both writer fences report themselves as exit 1 with no recognised line (the `--no-merge` block after withdrawing the session marker and before removing its worktree); a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
 
 **Marker withdrawal** (for an exit 1 of the first ack re-query above, and for a writer `acks` or `head` refusal; its own Bash call at the AMBIENT session cwd). It removes the clean marker from both checkouts through the audited drain and keeps both worktrees. It only ever removes an untracked marker, which revokes a merge authorization and never grants one:
 ```bash

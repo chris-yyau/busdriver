@@ -51,6 +51,7 @@ EOF
 cat >"$P/scripts/advisory-downgrade-optin.sh" <<'EOF'
 echo "optin cwd=$(pwd) state=${BUSDRIVER_STATE_DIR-unset}" >>"$CALLS"
 echo "${FAKE_OPTIN-1}"
+exit "${FAKE_OPTIN_RC:-0}"
 EOF
 chmod +x "$T/bin/gh" "$P/scripts/"*.sh
 export PATH="$T/bin:$PATH" CALLS="$T/calls"
@@ -63,7 +64,7 @@ SHA=0123456789abcdef0123456789abcdef01234567
 MK="$MAIN/.claude/pr-grind-clean.local"
 
 reset() {
-  unset FAKE_PLANT FAKE_PLANT_TEXT FAKE_TRACK FAKE_RQ_RC2 FAKE_RQ_OUT2 FAKE_BASE FAKE_BASE2   # never inherited
+  unset FAKE_PLANT FAKE_PLANT_TEXT FAKE_TRACK FAKE_RQ_RC2 FAKE_RQ_OUT2 FAKE_BASE FAKE_BASE2 FAKE_OPTIN_RC   # never inherited
   export FAKE_REPO=O/R FAKE_LIVE=$SHA FAKE_RQ_RC=0 FAKE_RQ_OUT="ok\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"
   export FAKE_WAIVER=waived FAKE_WAIVER_RC=0 FAKE_OPTIN=1
   : >"$CALLS"; rm -f "$CALLS.base"; rm -rf "$MAIN/.claude"
@@ -102,6 +103,8 @@ echo "── each check refuses with no marker left ──"
 reset; seed; FAKE_OPTIN=0; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
 refused "downgraded bots without the ADR 0012 opt-in refuse (acks)" acks
 grep -q '^requery ' "$CALLS" && no "  ...before the re-query runs" "$(cat "$CALLS")" || ok "  ...before the re-query runs"
+reset; seed; export FAKE_OPTIN_RC=1; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
+refused "an opt-in resolver that prints 1 and then fails gives no consent (acks)" acks
 reset; seed; BUSDRIVER_STATE_DIR=sd run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
 refused "downgraded bots under another BUSDRIVER_STATE_DIR refuse (acks), as the release log is read under .claude" acks
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: kody-ai=stale\n"; std; refused "a stale ack refuses (acks), the seeded marker is gone" acks
@@ -246,6 +249,23 @@ else
   no "planted marker" "rc=$RC err=$ERR content=$(cat "$MK" 2>/dev/null)"
 fi
 rm -f "$MK"
+
+echo "── the writer fence, extracted from completion.md ──"
+# Exit 0 alone certifies nothing: only an exact kody: verdict lets the pending marker go.
+P4="$T/plugin4"; mkdir -p "$P4/scripts" "$P4/hooks/gate-scripts"; cp -R "$ROOT/hooks/gate-scripts/lib" "$P4/hooks/gate-scripts/lib"
+WF1=$(awk '/^\*\*Write the pr-grind-clean marker/ {on=1} on && /^```bash$/ {f=1; next} f && /^```$/ {exit} f' "$ROOT/skills/pr-grind/references/completion.md")
+WF1=$(printf '%s\n' "$WF1" | sed -E -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
+  -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
+  -e 's|<WORKTREE_DIR>|'"$WT"'|g' -e 's/<DOWNGRADED_BOTS>//g')
+for _case in 'exit 0|1|kept' 'echo "kody: unknown"|1|kept' 'echo "kody: ack"|0|gone'; do
+  IFS='|' read -r _cmd _want_rc _want <<<"$_case"
+  printf '#!/bin/bash\n%s\n' "$_cmd" >"$P4/scripts/pr-grind-clean-marker.sh"
+  reset; mkdir -p "$MAIN/.claude"; : >"$MAIN/.claude/pr-pending-grind.local"
+  ( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P4" bash -e -c "$WF1" ) >/dev/null 2>"$T/err"; RC=$?
+  _st=kept; [ -e "$MAIN/.claude/pr-pending-grind.local" ] || _st=gone
+  if [ -n "$WF1" ] && [ "$RC" -eq "$_want_rc" ] && [ "$_st" = "$_want" ]; then ok "writer fence with a writer that runs '$_cmd': exit $RC, pending marker $_st"
+  else no "writer fence with '$_cmd'" "rc=$RC pending=$_st err=$(cat "$T/err")"; fi
+done
 
 echo "── the --no-merge fence, extracted from completion.md, under bash -e ──"
 # A second root whose writer refuses: the session checkout's marker must be withdrawn and the

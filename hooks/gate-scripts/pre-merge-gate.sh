@@ -561,11 +561,58 @@ fi
 # pr-grind writes $STATE_DIR/pr-grind-clean.local when it declares a PR clean.
 # Marker expires after 2 hours (stale marker from a different PR session).
 MARKER_FILE="$REPO_DIR/$STATE_DIR/pr-grind-clean.local"
+# #1167: the marker is honoured only as a regular file the repository does not carry. A symlink
+# is refused rather than followed (design-clear.sh will not unlink one either, so a refusal
+# could otherwise leave it armed), and a marker the repo itself carries in its index or HEAD
+# is refused like the skip file above: a checkout must not be able to supply it.
+if [ -L "$MARKER_FILE" ]; then
+    block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local is a symlink, which the gate does not honour. Inspect it and remove it in your terminal (design-clear.sh refuses to unlink a symlink), then run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\`."
+    exit 0
+fi
 if [ -f "$MARKER_FILE" ]; then
+    # #1167: type, age and contents come from ONE open of the marker — no symlink on any
+    # component, relative to the descriptor-contained state dir — so the file whose age and
+    # type were checked is the file whose PR and SHA are read. Line 1 is the mtime.
+    _MREAD=$(cd "$REPO_DIR" 2>/dev/null && STATE="$STATE_DIR" LIB="$_GATE_LIB" python3 -I -c '
+import os, stat, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.environ["LIB"])
+import audit_append
+dfd = audit_append.open_state_dir(os.environ["STATE"])
+if dfd is None:
+    sys.exit(3)
+try:
+    fd = os.open("pr-grind-clean.local", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+except OSError:
+    sys.exit(3)
+st = os.fstat(fd)
+if not stat.S_ISREG(st.st_mode):
+    sys.exit(3)
+sys.stdout.write("%d\n" % int(st.st_mtime))
+data = b""
+while len(data) <= 4096:            # a marker is one short line; more than 4096 bytes is not one
+    chunk = os.read(fd, 4097 - len(data))
+    if not chunk:
+        break
+    data += chunk
+if len(data) > 4096:
+    sys.exit(3)
+sys.stdout.write(data.decode("utf-8", "replace"))
+' 2>/dev/null) || {
+        block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local could not be read as a regular file without following a symlink. Run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\` before merging."
+        exit 0
+    }
+    # Provenance AFTER the read, so a tracked marker a checkout restores mid-check is still seen.
+    # A concurrent local process switching branch between the read and this check is out of scope
+    # (operator decision 2026-11-29, single-operator repo; design doc Residuals): it already holds
+    # the checkout, so it does not need the race.
+    if gate_skip_file_repo_controlled "$REPO_DIR" "$STATE_DIR/pr-grind-clean.local"; then
+        block_emit "Pre-merge gate: ${REPO_DIR:+$REPO_DIR/}$STATE_DIR/pr-grind-clean.local is tracked by the repository (in its index or HEAD), or its state dir holds a submodule, or git could not read the index or HEAD, so it cannot prove that pr-grind ran here (fail-closed, as for skip-pr-grind.local). Untrack it, move the submodule out of $STATE_DIR, or repair the repository, then run \`/pr-grind ${MERGE_PR_NUM:-<PR_NUMBER>}\`."
+        exit 0
+    fi
     MARKER_AGE=99999
-    _MTIME=$(stat -f %m "$MARKER_FILE" 2>/dev/null) \
-        || _MTIME=$(stat -c %Y "$MARKER_FILE" 2>/dev/null) \
-        || _MTIME=""
+    _MTIME=$(printf '%s\n' "$_MREAD" | head -n 1)
+    case "$_MTIME" in ''|*[!0-9]*) _MTIME="" ;; esac
     [ -n "$_MTIME" ] && MARKER_AGE=$(( $(date +%s) - _MTIME ))
 
     if [ "$MARKER_AGE" -lt 7200 ]; then
@@ -577,7 +624,7 @@ if [ -f "$MARKER_FILE" ]; then
         # than about a PR number for the next 2 hours. Do NOT collapse this back
         # to `tr -d '[:space:]'` over the whole file: that concatenated the two
         # fields into one non-digit blob.
-        MARKER_RAW=$(tr -d '\r' < "$MARKER_FILE" 2>/dev/null || true)
+        MARKER_RAW=$(printf '%s\n' "$_MREAD" | sed 1d | tr -d '\r')
         PR_NUM=$(printf '%s\n' "$MARKER_RAW" | awk 'NR==1{print $1}')
         MARKER_SHA=$(printf '%s\n' "$MARKER_RAW" | awk 'NR==1{print $2}')
         case "$PR_NUM" in

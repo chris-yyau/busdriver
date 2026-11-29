@@ -415,7 +415,7 @@ POSTWAIT_GRACE_IF_FI_LINE=$(awk -v h="$POSTWAIT_GRACE_IF_LINE" '
   /^[[:space:]]*if / { depth++ }
   /^[[:space:]]*fi([[:space:]]|;|$)/ { depth--; if (depth == 0) { print NR; exit } }' "$SKILL" || true)
 POSTWAIT_HEAD_GUARD_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*# HEAD-MOVED GUARD/ { print NR; exit }' "$SKILL" || true)
-POSTWAIT_CONSUMER_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*STALE_BOTS=\$\(echo "\$FRESH_ACKS"/ { print NR; exit }' "$SKILL" || true)
+POSTWAIT_CONSUMER_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_FENCE_CLOSE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^```$/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_MATCH_LINE=$(grep -nE "$POSTWAIT_LEDGER" "$SKILL" | head -1 | cut -d: -f1 || true)
 POSTWAIT_HEAD_IF_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*if \[ -z "\$CODEX_HEAD_NOW" \] \|\| \[ "\$CODEX_HEAD_NOW" != "\$HEAD_FULL_SHA" \]; then$/ { print NR; exit }' "$SKILL" || true)
@@ -947,7 +947,9 @@ else
   fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
 fi
 # (k5) STALE_BOTS blocks kody-ai=none (ADR 0058 Decision 7) — run the real awk.
-K5_PROG=$(awk '/^STALE_BOTS=\$\(echo "\$FRESH_ACKS"/ {on=1; next} on && /^'"'"'\)$/ {exit} on {print}' "$SKILL_COMPLETION")
+# Since #1167 the verdict runs under pipefail and its failure exits 1: the program ends at
+# `') || {`, and the awk blocks a ledger with no kody-ai field at all.
+K5_PROG=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1; next} on && /^'"'"'\) \|\| \{/ {exit} on {print}' "$SKILL_COMPLETION")
 k5_run() { printf '%s' "$1" | tr ',' '\n' | awk -F= -v downgraded="$2" -v head="${3-abc12345}" "$K5_PROG"; }
 if [[ -n "$K5_PROG" ]] \
    && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=abc12345' '')" == "kody-ai" ]] \
@@ -968,11 +970,22 @@ for _row in 'kody-ai=skipped-unlicensed|abc12345|' 'kody-ai=abc12345|abc12345|' 
             'kody-ai=012345678|12345678|kody-ai' 'kody-ai=none|abc12345|kody-ai' \
             'kody-ai=stale|abc12345|kody-ai' 'kody-ai=abc12345||kody-ai' \
             'kody-ai=SKIPPED-UNLICENSED|abc12345|kody-ai' \
-            'chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector'; do
+            'kody-ai=abc12345,chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector' \
+            'chatgpt-codex-connector=none|abc12345|kody-ai'; do
   IFS='|' read -r _acks _head _want <<<"$_row"
   [[ "$(k5_run "$_acks" '' "$_head")" == "$_want" ]] || K5A_BAD="$K5A_BAD [$_row]"
 done
-[[ -z "$(k5_run 'chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
+[[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
+grep -q '^echo "ACK_VERDICT=clean"$' "$ACK_REQUERY" || K5A_BAD="$K5A_BAD [no ACK_VERDICT=clean line]"
+# (k5b) #1167: a verdict stage that cannot run fails CLOSED (exit 1), never an empty stale list.
+K5B_BLOCK=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
+K5B_BIN=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' >"$K5B_BIN/tr"; chmod +x "$K5B_BIN/tr"
+_rc=0; _err=$(FRESH_ACKS='kody-ai=abc12345' PATH="$K5B_BIN:$PATH" bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo reached' 2>&1) || _rc=$?
+[[ -n "$K5B_BLOCK" && "$_rc" -eq 1 && "$_err" == *"cannot classify the acks"* && "$_err" != *reached* ]] \
+  || K5A_BAD="$K5A_BAD [failing verdict stage: rc=$_rc]"
+_out=$(FRESH_ACKS='kody-ai=abc12345' bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
+[[ "$_out" == "reached:" ]] || K5A_BAD="$K5A_BAD [working verdict stage: $_out]"
+rm -rf "$K5B_BIN"
 if [[ -n "$K5_PROG" && -z "$K5A_BAD" ]]; then
   ok "STALE_BOTS allow-lists kody-ai to HEAD or skipped-unlicensed exactly (ADR 0064)"
 else

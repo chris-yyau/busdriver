@@ -55,7 +55,11 @@ if [ "$(printf '%s' "$_WORKTREE_REPO" | tr '[:upper:]' '[:lower:]')" != "$(print
   echo "completion-ack-requery: WORKTREE_DIR '$WORKTREE_DIR' resolves to '${_WORKTREE_REPO:-<none>}', not '$OWNER/$REPO'" >&2
   exit 2
 fi
-HEAD_SHA=$(git rev-parse HEAD | cut -c1-8)
+# #1167: HEAD is read ONCE. Every fetch below and the final HEAD_FULL_SHA line derive from this
+# value, so the acks and the reported SHA cannot describe two different commits if the checkout
+# moves mid-run (scripts/pr-grind-clean-marker.sh compares that line to the reviewed head).
+HEAD_FULL_SHA=$(git rev-parse HEAD) || { echo "completion-ack-requery: cannot read HEAD in '$WORKTREE_DIR'" >&2; exit 1; }
+HEAD_SHA=$(printf '%s' "$HEAD_FULL_SHA" | cut -c1-8)
 
 # One-shot fetches — same four sources as worker's Step 6.5.
 # FETCH_OK tracks failure; fail-CLOSED to `stale` on any source failure.
@@ -99,7 +103,6 @@ HEAD_COMMITTED_DATE=$(gh api "repos/$OWNER/$REPO/commits/$HEAD_SHA" --jq '.commi
 # Bounded to one events page (#624); PushEvent not in window → empty → Tier F fails
 # CLOSED to stale (no committer fallback — the committer date is backdatable, #189).
 # HEAD_COMMITTED_DATE is fetched best-effort and NOT gated on FETCH_OK (nothing reads it).
-HEAD_FULL_SHA=$(git rev-parse HEAD)
 # ONE gh pr view for both fields — this runs on a hot polling path.
 # Fork PRs: $OWNER/$REPO is the BASE repo, whose events feed can never witness a branch
 # living in the fork, so the #624 CreateEvent gate is not applicable there — without this
@@ -564,15 +567,20 @@ fi
 # else — stale, none, empty, a stray SHA, an extra `=` field — blocks, and a
 # downgrade never releases it. Two fields and string compares only ("x" $2), so
 # awk's numeric coercion cannot equate `012345678` with `12345678`.
-STALE_BOTS=$(echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v downgraded="$REVALIDATED_DOWNGRADE" -v head="$HEAD_SHA" '
+# #1167: the verdict fails CLOSED. Under pipefail a stage that cannot run (a child that cannot
+# start, e.g. on an oversized exported environment) exits 1 here instead of yielding an empty
+# stale list, and a ledger with no kody-ai field at all blocks.
+STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v downgraded="$REVALIDATED_DOWNGRADE" -v head="$HEAD_SHA" '
   BEGIN { n = split(downgraded, arr, ","); for (i = 1; i <= n; i++) if (arr[i] != "") skip[arr[i]] = 1 }
   $1 == "kody-ai" {
+    seen = 1
     ok = (NF == 2 && ((head != "" && ("x" $2) == ("x" head)) || ("x" $2) == "xskipped-unlicensed"))
     if (!ok) print $1
     next
   }
   $2 == "stale" && !($1 in skip) { print $1 }
-')
+  END { if (!seen) print "kody-ai" }
+') || { echo "completion-ack-requery: cannot classify the acks (the verdict pipeline failed)" >&2; exit 1; }
 if [ -n "$STALE_BOTS" ]; then
   echo "❌ BLOCKED: AI reviewer(s) with stale ack at merge time: $STALE_BOTS"
   echo "   Re-run the loop or wait for the bot(s) to ack HEAD ($HEAD_SHA)."
@@ -594,4 +602,7 @@ case ",$FRESH_ACKS," in
 esac
 # The SHA every ack above was classified against: the dispatcher carries this line forward
 # as REVIEWED_HEAD (--match-head-commit and the clean marker), never re-deriving it.
+# Printed only here, after every block check passed: the writer requires it, so exit 0 alone
+# is never the only evidence the acks are clean.
+echo "ACK_VERDICT=clean"
 echo "HEAD_FULL_SHA=$HEAD_FULL_SHA"

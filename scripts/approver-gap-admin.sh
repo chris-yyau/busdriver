@@ -175,6 +175,8 @@ fi
 # exit non-zero even though the remote merge succeeded — the next `gh pr
 # view` may briefly still see state=OPEN; (2) transient post-merge
 # replication lag in the GitHub API (queried via gh). The retry is idempotent (read-only poll).
+# One repository throughout (#1167): the state query and the marker root resolve from this checkout.
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 MERGE_STATE=""
 for attempt in 1 2 3; do
   MERGE_STATE=$(gh pr view "$PR" --json state -q .state 2>/dev/null || echo "")
@@ -189,16 +191,49 @@ if [ "$MERGE_STATE" != "MERGED" ]; then
   # (no head guard) sail through pre-merge-gate.sh, which only re-checks CI on a
   # fresh same-PR marker — silently merging the newly pushed, unclassified head.
   # Remove it so any retry is forced back through a full grind round.
+  # Through the audited drain (#1167), which records the removal; design-clear.sh --skip
+  # exits 1 on an absent marker, so probe first. An unresolved root is reported.
   MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
-  [ -n "$MARKER_REPO_ROOT" ] && rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"
+  if [ -z "$MARKER_REPO_ROOT" ]; then
+    echo "⚠️  could not resolve the session checkout to remove the clean marker; re-run /pr-grind from it, which removes the marker only after checking its PR and that it is untracked"
+  else
+    _f="$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"
+    if [ -e "$MARKER_REPO_ROOT/.claude" ] && [ ! -x "$MARKER_REPO_ROOT/.claude" ]; then
+      echo "⚠️  the state dir cannot be searched, so the clean marker may remain; restore its permissions, then re-run /pr-grind, which removes it only after checking its PR and that it is untracked"
+    fi
+    MPR=""; OTHER=0
+    RD=0; if [ -f "$_f" ] && [ ! -L "$_f" ]; then MPR=$(set -o pipefail; head -c 4097 "$_f" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || RD=1; fi
+    # Another PR's marker (its own --no-merge run) is not this run's to remove: the gate never
+    # honours it for this PR, so it is left in place and not reported.
+    if [ -n "$MPR" ] && [ "$MPR" != "$PR" ]; then OTHER=1; fi
+    if [ "$RD" = 1 ]; then OTHER=1; echo "⚠️  the clean marker cannot be read, so it was left in place (and its provenance is unchecked); restore its permissions, then re-run /pr-grind, which removes it only after checking it is untracked"; fi
+    # Never drain a marker the checkout tracks (a branch switch can put one there meanwhile).
+    TRK=0
+    if [ "$OTHER" = 0 ] && { [ -e "$_f" ] || [ -L "$_f" ]; }; then
+      # A helper that cannot be loaded counts as tracked: never drain on doubt.
+      if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 0
+           gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -ne 1 ] ); then
+        TRK=1
+      else
+        ( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || true
+      fi
+    fi
+    if [ "$TRK" = 1 ]; then
+      echo "⚠️  the clean marker is tracked by the repository (or git could not tell), so it was left in place; delete it from the repository with git rm -f (untracking it leaves a copy the gate honours), never by draining it"
+    elif [ "$OTHER" = 0 ] && { [ -e "$_f" ] || [ -L "$_f" ]; }; then
+      echo "⚠️  the clean marker is still present; run: design-clear.sh --skip pr-grind-clean.local"
+    fi
+  fi
   exit 1
 fi
 # Consume the clean marker this merge spent (#842) — same drain as the default merge
 # block, keyed on $PR.
 MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 MARKER_PR=""
-[ -n "$MARKER_REPO_ROOT" ] && read -r MARKER_PR _ 2>/dev/null <"$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" || true
-if [ "$MARKER_PR" = "$PR" ]; then
+[ -n "$MARKER_REPO_ROOT" ] && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || true
+if [ "$MARKER_PR" = "$PR" ] \
+   && ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" \
+        && { gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -eq 1 ]; } ); then
   ( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) \
     || echo "⚠️  could not drain the spent clean marker; run: design-clear.sh --skip pr-grind-clean.local"
 fi

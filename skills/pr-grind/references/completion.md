@@ -20,7 +20,7 @@ The dispatcher must re-run the same `scripts/ack-ledger.sh` lookup the worker us
 
 The `<PR_NUMBER>`, `<owner>`, `<repo>` placeholders below follow the same template-substitution convention as `<PR_NUMBER>` elsewhere in this Completion section — Claude substitutes the literal owner / repo / PR-number values at run time before executing the bash. `<DOWNGRADED_BOTS>` follows the same convention: if COMPLETION was reached via the ADR 0012 wait-round downgrade path (ON_LOOP_EXHAUSTED step 5), Claude substitutes the comma-separated released-login list computed there; on the normal `RESULT_STATUS=clean` path (no downgrade involved) it substitutes the empty string. `<WORKTREE_DIR>` is the literal Step 0 worktree path (the checkout itself with `NO_WORKTREE=1`); the script runs from there, so HEAD and the main-repo root never come from a drifted CWD.
 
-The re-query lives in `scripts/completion-ack-requery.sh` (#1078: inline, its `case` patterns made the helper guard refuse it). Run it as its own Bash call with a timeout of at least 600000 ms — Codex's first-engagement grace can poll for 480 s. Exit 0: every gated ack is fresh; its last line, `HEAD_FULL_SHA=<40 hex>`, is the classification SHA — remember it as `REVIEWED_HEAD` — and carry its `ADR 0064:` line, if printed, to the waiver step. Exit 1: it printed `❌ BLOCKED` with the stale reviewer(s), or with the `gh` error when the worktree's repository could not be looked up — re-run the loop. Exit 2: bad arguments — fix the substitution and re-run; never treat it as clean.
+The re-query lives in `scripts/completion-ack-requery.sh` (#1078: inline, its `case` patterns made the helper guard refuse it). Run it as its own Bash call with a timeout of at least 600000 ms — Codex's first-engagement grace can poll for 480 s. Exit 0: every gated ack is fresh; its last line, `HEAD_FULL_SHA=<40 hex>`, is the classification SHA — remember it as `REVIEWED_HEAD` — and carry its `ADR 0064:` line, if printed, to the waiver step. Exit 1: it printed `❌ BLOCKED` with the stale reviewer(s), or with the `gh` error when the worktree's repository could not be looked up — run the **Marker withdrawal** below (an earlier `--no-merge` run may have left a marker for this same PR and head, which the gate would still honour), then re-run the loop; a withdrawal that exits non-zero is BAIL `env`. Exit 2: bad arguments — fix the substitution and re-run; never treat it as clean.
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "<DOWNGRADED_BOTS>"
@@ -87,16 +87,60 @@ NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
 # NO `cd` above this line: the session cwd is the root the marker block and the gate use.
 # Try EVERY root even when one fails, and report failure only at the end, so a
 # failure on one root never leaves another root's marker standing.
+PR=<PR_NUMBER>
 CLEAN_FAIL=0
 ROOTS=()
-REPO_ROOT=$(git rev-parse --show-toplevel) && [ -n "$REPO_ROOT" ] && ROOTS+=("$REPO_ROOT") || CLEAN_FAIL=1
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY   # as the writer does
+. "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
+common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$d" ] && ( cd "$d" && pwd -P ); }
+# Every root must be a checkout of the clone this grind ran in (WORKTREE_DIR's): a
+# same-numbered PR's marker in another clone is not this grind's to clean.
+C0=$(common_dir "<WORKTREE_DIR>") || C0=""
+REPO_ROOT=$(git rev-parse --show-toplevel) && [ -n "$REPO_ROOT" ] && [ -n "$C0" ] && [ "$(common_dir "$REPO_ROOT")" = "$C0" ] \
+  && ROOTS+=("$REPO_ROOT") || CLEAN_FAIL=1
 if [ "$NO_WORKTREE" != "1" ]; then
-  # An earlier --no-merge run may have copied a marker into the original worktree.
-  ORIG_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] && ROOTS+=("$ORIG_ROOT") || CLEAN_FAIL=1
+  # An earlier --no-merge run may have left a marker in the original worktree. Only a checkout
+  # of the same clone: a stale path that now holds another clone is not ours to clean.
+  ORIG_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
+    && [ -n "$C0" ] && [ "$(common_dir "$ORIG_ROOT")" = "$C0" ] \
+    && ROOTS+=("$ORIG_ROOT") || CLEAN_FAIL=1
 fi
 for R in "${ROOTS[@]}"; do
-  rm -f "$R/.claude/pr-grind-clean.local" "$R/.claude/pr-pending-grind.local" || CLEAN_FAIL=1
-  [ ! -e "$R/.claude/pr-grind-clean.local" ] || CLEAN_FAIL=1
+  [ -n "$R" ] || { CLEAN_FAIL=1; continue; }
+  # The clean marker goes through the audited drain (#1167: its name is forge-guarded). Probe
+  # first: design-clear.sh --skip exits 1 on an absent marker, the usual case here.
+  # A symlinked state dir would carry both removals into another directory.
+  if [ -L "$R/.claude" ]; then CLEAN_FAIL=1; continue; fi
+  # An unsearchable state dir hides the marker from the probes below: fail, never read absence.
+  if [ -e "$R/.claude" ] && [ ! -x "$R/.claude" ]; then CLEAN_FAIL=1; continue; fi
+  f="$R/.claude/pr-grind-clean.local"
+  MPR=""; OTHER=0
+  # An unreadable marker names no PR, so it may be another's: fail rather than drain it.
+  if [ -f "$f" ] && [ ! -L "$f" ]; then
+    MPR=$(set -o pipefail; head -c 4097 "$f" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || { CLEAN_FAIL=1; continue; }
+  fi
+  # Another PR's marker (its own --no-merge run) is not this run's to remove: the gate never
+  # honours it for this PR, so it is left in place and not reported.
+  if [ -n "$MPR" ] && [ "$MPR" != "$PR" ]; then OTHER=1; fi
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    :   # no marker, the usual case: nothing to drain, so no provenance to check
+  elif [ "$OTHER" = 1 ]; then
+    :   # another PR's marker: not this run's to remove, tracked or not
+  elif { gate_skip_file_repo_controlled "$R" .claude/pr-grind-clean.local; [ $? -ne 1 ]; }; then   # only exit 1 proves untracked
+    CLEAN_FAIL=1   # tracked (or git failed): the drain would delete repo contents, so leave it
+  else
+    ( cd "$R" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || CLEAN_FAIL=1
+    [ ! -e "$f" ] && [ ! -L "$f" ] || CLEAN_FAIL=1
+  fi
+  # Only a pending marker proven untracked is removed (#1167): rm would delete repository contents.
+  p="$R/.claude/pr-pending-grind.local"
+  if [ ! -e "$p" ] && [ ! -L "$p" ]; then
+    :   # none: nothing to remove, so no provenance to check
+  elif ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$R" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
+    rm -f "$p" || CLEAN_FAIL=1
+  else
+    CLEAN_FAIL=1
+  fi
 done
 [ "$CLEAN_FAIL" = 0 ] || exit 1
 if [ "$NO_WORKTREE" != "1" ]; then
@@ -179,8 +223,10 @@ KODY_WAIVER_REQUIRED=<0|1: 1 if the first fence printed the ADR 0064 line>
 WAIVER_GRANTED=<0|1: 1 only if the waiver step exited 0 AND its stdout was exactly `waived`>
 [ "$KODY_WAIVER_REQUIRED" = 0 ] || [ "$WAIVER_GRANTED" = 1 ] \
   || { echo "❌ BLOCKED: ADR 0064 waiver not granted for this HEAD; no clean marker"; exit 1; }
+# The writer clears these before it resolves its destination; clear them here too, so the
+# pending marker removed below is in the checkout the writer certified.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 REPO_ROOT=$(git rev-parse --show-toplevel)
-mkdir -p "$REPO_ROOT/.claude"
 # The marker asserts "<PR> AT THIS COMMIT is clean" — the SHA is load-bearing,
 # not decoration (#505). It MUST be REVIEWED_HEAD (the same value already
 # substituted into `--match-head-commit` below, #427): the commit the ack ledger
@@ -195,8 +241,83 @@ if [ "${#REVIEWED_HEAD}" -ne 40 ]; then
   echo "ABORT: REVIEWED_HEAD is not a full 40-char SHA — marker NOT written. Do not merge; re-run /pr-grind." >&2
   exit 1
 fi
-printf '%s %s\n' "<PR_NUMBER>" "$REVIEWED_HEAD" > "$REPO_ROOT/.claude/pr-grind-clean.local"
-rm -f "$REPO_ROOT/.claude/pr-pending-grind.local"
+# #1167: the writer re-runs the ack re-query (and the ADR 0064 waiver when it asks for one) and
+# checks the live head before it writes; a typed write of the marker is forge-guarded.
+rc=0
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" || rc=$?
+[ "$rc" -eq 0 ] || exit "$rc"
+# Only a pending marker proven untracked is removed: rm would delete repository contents.
+if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
+  if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
+    rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
+  else
+    echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+  fi
+fi
+```
+Accepted residual (single-operator repo): another local actor changing a checkout or a marker between these Bash calls (a second pr-grind run in this clone, a moved worktree, a swapped-in symlink, a later call running in a sibling worktree of the same clone) is not defended against. Each such race leaves the pre-merge gate refusing, or a marker for a head whose acks the writer re-checked.
+
+Run this call, and the `--no-merge` block below (it can run a second writer), with a Bash timeout of 3600000 ms: the writer's ack re-query can take about 600 s (the 480 s Codex grace plus fetches) and runs twice when the waiver is granted, around a waiver walk of about 1560 s (budgeted at 1800000 ms in the waiver step), so about 2760 s plus slack. `<WORKTREE_DIR>` and `<DOWNGRADED_BOTS>` are substituted exactly as for the ack re-query above.
+
+**Writer exit routing** (`scripts/pr-grind-clean-marker.sh`; on refusal it prints one stderr line `pr-grind-clean-marker: <check>: <reason>` and writes no marker):
+
+| exit / check | Do |
+|---|---|
+| 0 | continue. Its stdout is `kody: ack` or `kody: waived`; with `waived`, use the ADR 0064 wording in the completion report |
+| 1 `acks` or `head` | run the marker withdrawal below (an earlier `--no-merge` run may have left a marker in the other checkout for this same head), then re-run the loop, exactly as for the ack re-query's exit 1. A withdrawal that exits non-zero is BAIL `env` |
+| 1 `waiver` with `not-docs-only` or `incomplete` | run the Shipping block, then BAIL `policy` (as the waiver step above) |
+| 1 `waiver` with `error:` | run the Shipping block, then BAIL `env` |
+| 1 `repo`, `drain` or `write` | BAIL `env` WITHOUT the Shipping block: the refused root's identity or state dir is in doubt (a `write` refusal can be a symlinked state dir, which the Shipping block's removals would follow), so keep the markers for inspection (the `--no-merge` rollback of the already-verified session checkout is the one exception) |
+| 2 | fix the substitution and re-run; never treat it as clean |
+| 1 with `ABORT: REVIEWED_HEAD is not a full 40-char SHA` (the fence's own check) | fix the substitution and re-run; never treat it as clean |
+| 1 with `❌ BLOCKED: ADR 0064 waiver not granted for this HEAD` (the fence's own pre-check) | run the Shipping block, then BAIL `policy`, as the waiver step's refusal does |
+| anything else (a timeout kill, 126/127, no recognised stderr line, exit 0 without a `kody:` line from a call that ran a writer; a `--no-merge` block that needed no second writer prints none and is a success) | run the Shipping block, then BAIL `env`; never merge (its worktree removal is the cleanup SKILL.md runs on any bail: the ephemeral worktree holds only commits each round already pushed) |
+
+**Marker withdrawal** (for an exit 1 of the first ack re-query above, and for a writer `acks` or `head` refusal; its own Bash call at the AMBIENT session cwd). It removes the clean marker from both checkouts through the audited drain and keeps both worktrees. It only ever removes an untracked marker, which revokes a merge authorization and never grants one:
+```bash
+NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
+PR=<PR_NUMBER>
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+WD_FAIL=0
+ROOTS=()
+. "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
+common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$d" ] && ( cd "$d" && pwd -P ); }
+# Every root must be a checkout of the clone whose re-query ran: a same-numbered PR's marker in
+# another clone is not this grind's to drain.
+C0=$(common_dir "<WORKTREE_DIR>") || C0=""
+REPO_ROOT=$(git rev-parse --show-toplevel) && [ -n "$REPO_ROOT" ] && [ -n "$C0" ] && [ "$(common_dir "$REPO_ROOT")" = "$C0" ] \
+  && ROOTS+=("$REPO_ROOT") || WD_FAIL=1
+if [ "$NO_WORKTREE" != "1" ]; then
+  # Only a checkout of the same repository as the session one: a stale path that now holds
+  # another clone is not ours to drain.
+  ORIG_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel) && [ -n "$ORIG_ROOT" ] \
+    && [ -n "$C0" ] && [ "$(common_dir "$ORIG_ROOT")" = "$C0" ] \
+    && ROOTS+=("$ORIG_ROOT") || WD_FAIL=1
+fi
+for R in "${ROOTS[@]}"; do
+  f="$R/.claude/pr-grind-clean.local"
+  # No marker: nothing to withdraw, so no provenance to check (a submodule under .claude must
+  # not fail a root that holds none).
+  # An unsearchable state dir hides the marker from the probe below: fail, never read absence.
+  if [ -e "$R/.claude" ] && [ ! -x "$R/.claude" ]; then WD_FAIL=1; continue; fi
+  [ -e "$f" ] || [ -L "$f" ] || continue
+  MPR=""; OTHER=0
+  # An unreadable marker names no PR, so it may be another's: fail rather than drain it.
+  if [ -f "$f" ] && [ ! -L "$f" ]; then
+    MPR=$(set -o pipefail; head -c 4097 "$f" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || { WD_FAIL=1; continue; }
+  fi
+  # Another PR's marker (its own --no-merge run) is not this run's to remove, tracked or not: the
+  # gate never honours it for this PR, so it is left in place and not reported.
+  if [ -n "$MPR" ] && [ "$MPR" != "$PR" ]; then OTHER=1; fi
+  [ "$OTHER" = 0 ] || continue
+  # The pre-merge gate's own tracked-file check (index, HEAD, gitlink; any git error counts as
+  # tracked). The drain would delete the repo's contents, so leave the file, but fail: a git
+  # error is not proof the gate will keep refusing it. Only exit 1 proves untracked.
+  if { gate_skip_file_repo_controlled "$R" .claude/pr-grind-clean.local; [ $? -ne 1 ]; }; then WD_FAIL=1; continue; fi
+  ( cd "$R" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || WD_FAIL=1
+  [ ! -e "$f" ] && [ ! -L "$f" ] || WD_FAIL=1
+done
+[ "$WD_FAIL" = 0 ] || exit 1
 ```
 
 **Branch-Currency Detection (run BEFORE approver-gap):**
@@ -379,6 +500,8 @@ printf '%s\n' "$GAP_DECISION_JSON"
 `--match-head-commit` closes the check-then-merge race (#427): GitHub refuses the merge unless the PR head still equals the SHA every ack/CI classification was made against. `<REVIEWED_HEAD>` is that literal 40-char SHA — the `HEAD_FULL_SHA=` line the ack re-query printed. Never substitute `$(git rev-parse HEAD)` or the 8-char display form: re-deriving HEAD here blesses whatever local HEAD is at merge time, including a commit that landed after classification.
 
 ```bash
+# One repository throughout (#1167): authorize, the merge and settle all resolve from this checkout.
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/approver-gap-admin.sh" authorize <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" <ADMIN_FLAG_PASSED> \
   && { gh pr merge <PR_NUMBER> --squash --delete-branch --admin --match-head-commit <REVIEWED_HEAD> || true; \
        bash "${CLAUDE_PLUGIN_ROOT}/scripts/approver-gap-admin.sh" settle <PR_NUMBER> "<WORKTREE_DIR>"; }
@@ -465,6 +588,8 @@ NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
 # classification block — NOT re-derived here; see the auto-admin block above for
 # why re-deriving at merge time defeats the guard.
 REVIEWED_HEAD=<full 40-char SHA — the HEAD_FULL_SHA from the classification block>
+# One repository throughout (#1167): the merge, the state query and the marker root resolve from this checkout.
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 gh pr merge <PR_NUMBER> --squash --delete-branch --match-head-commit "$REVIEWED_HEAD" || true
 # Verify via authoritative source — `gh pr merge` exit code is unreliable
 # when --delete-branch hits a post-merge worktree-checkout conflict (the
@@ -495,8 +620,39 @@ if [ "$MERGE_STATE" != "MERGED" ]; then
   # (no head guard) sail through pre-merge-gate.sh, which only re-checks CI on a
   # fresh same-PR marker — silently merging the newly pushed, unclassified head.
   # Remove it so any retry is forced back through a full grind round.
+  # Through the audited drain (#1167: the name is forge-guarded); probe first, since
+  # design-clear.sh --skip exits 1 on an absent marker. An unresolved root is reported.
   MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
-  [ -n "$MARKER_REPO_ROOT" ] && rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"
+  if [ -z "$MARKER_REPO_ROOT" ]; then
+    echo "⚠️  could not resolve the session checkout to remove the clean marker; re-run /pr-grind from it, which removes the marker only after checking its PR and that it is untracked"
+  else
+    f="$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"
+    if [ -e "$MARKER_REPO_ROOT/.claude" ] && [ ! -x "$MARKER_REPO_ROOT/.claude" ]; then
+      echo "⚠️  the state dir cannot be searched, so the clean marker may remain; restore its permissions, then re-run /pr-grind, which removes it only after checking its PR and that it is untracked"
+    fi
+    MPR=""; OTHER=0
+    RD=0; if [ -f "$f" ] && [ ! -L "$f" ]; then MPR=$(set -o pipefail; head -c 4097 "$f" | tr -d '\r' | awk 'NR == 1 {print $1}') || RD=1; fi
+    # Another PR's marker (its own --no-merge run) is not this run's to remove: the gate never
+    # honours it for this PR, so it is left in place and not reported.
+    if [ -n "$MPR" ] && [ "$MPR" != "<PR_NUMBER>" ]; then OTHER=1; fi
+    if [ "$RD" = 1 ]; then OTHER=1; echo "⚠️  the clean marker cannot be read, so it was left in place (and its provenance is unchecked); restore its permissions, then re-run /pr-grind, which removes it only after checking it is untracked"; fi
+    # Never drain a marker the checkout tracks (a branch switch can put one there meanwhile).
+    TRK=0
+    if [ "$OTHER" = 0 ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      # A helper that cannot be loaded counts as tracked: never drain on doubt.
+      if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 0
+           gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -ne 1 ] ); then
+        TRK=1
+      else
+        ( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || true
+      fi
+    fi
+    if [ "$TRK" = 1 ]; then
+      echo "⚠️  the clean marker is tracked by the repository (or git could not tell), so it was left in place; delete it from the repository with git rm -f (untracking it leaves a copy the gate honours), never by draining it"
+    elif [ "$OTHER" = 0 ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      echo "⚠️  the clean marker is still present; run: design-clear.sh --skip pr-grind-clean.local"
+    fi
+  fi
   exit 1
 fi
 # Consume the clean marker this merge spent (#842): GitHub reports MERGED, so the one
@@ -506,8 +662,10 @@ fi
 # behind is bound to a merged PR and its head (#505), so it authorizes nothing else.
 MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 MARKER_PR=""
-[ -n "$MARKER_REPO_ROOT" ] && read -r MARKER_PR _ 2>/dev/null <"$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" || true
-if [ "$MARKER_PR" = "<PR_NUMBER>" ]; then
+[ -n "$MARKER_REPO_ROOT" ] && MARKER_PR=$(head -c 4097 "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local" | tr -d '\r' | awk 'NR == 1 {print $1}') || true
+if [ "$MARKER_PR" = "<PR_NUMBER>" ] \
+   && ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" \
+        && { gate_skip_file_repo_controlled "$MARKER_REPO_ROOT" .claude/pr-grind-clean.local; [ $? -eq 1 ]; } ); then
   ( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) \
     || echo "⚠️  could not drain the spent clean marker; run: design-clear.sh --skip pr-grind-clean.local"
 fi
@@ -538,9 +696,26 @@ WAIVER_GRANTED=<0|1: 1 only if the waiver step exited 0 AND its stdout was exact
 NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
 # When --no-worktree, the dispatcher already runs in the user's worktree, so
 # the marker target is the same repo root we're in — no cross-worktree copy.
+# The same repository-location variables the writer clears, so every root resolves physically.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 if [ "$NO_WORKTREE" = "1" ]; then
-  REPO_ROOT=$(git rev-parse --show-toplevel)
-  mkdir -p "$REPO_ROOT/.claude"
+  # The marker block above already ran the writer at this same root, the session checkout (#1167).
+  # It must still be a checkout of the grind's clone: a cwd that moved elsewhere is refused.
+  common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$d" ] && ( cd "$d" && pwd -P ); }
+  REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT=""
+  [ -n "$REPO_ROOT" ] || { echo "pr-grind-clean-marker: repo: cannot resolve the session checkout" >&2; exit 1; }
+  C0=$(common_dir "<WORKTREE_DIR>") || C0=""
+  [ -n "$C0" ] && [ "$(common_dir "$REPO_ROOT")" = "$C0" ] \
+    || { echo "pr-grind-clean-marker: repo: the session checkout is not a checkout of the grind's clone" >&2; exit 1; }
+  # Only a pending marker proven untracked is removed: rm would delete repository contents.
+  if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
+    if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
+      rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
+    else
+      echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+    fi
+  fi
+else
   # Same `<PR> <REVIEWED_HEAD>` contract as the marker-write block above (#505): the
   # CLASSIFIED head (REVIEWED_HEAD), never a fresh headRefOid query.
   REVIEWED_HEAD=<full 40-char SHA — the HEAD_FULL_SHA from the classification block>
@@ -548,13 +723,61 @@ if [ "$NO_WORKTREE" = "1" ]; then
     echo "ABORT: REVIEWED_HEAD is not a full 40-char SHA — marker NOT written. Do not merge; re-run /pr-grind." >&2
     exit 1
   fi
-  printf '%s %s\n' "<PR_NUMBER>" "$REVIEWED_HEAD" > "$REPO_ROOT/.claude/pr-grind-clean.local"
-  rm -f "$REPO_ROOT/.claude/pr-pending-grind.local"
-else
-  ORIGINAL_REPO_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel)
-  mkdir -p "$ORIGINAL_REPO_ROOT/.claude"
-  cp .claude/pr-grind-clean.local "$ORIGINAL_REPO_ROOT/.claude/pr-grind-clean.local"
-  rm -f "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local"
+  AMBIENT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || AMBIENT_ROOT=""
+  [ -n "$AMBIENT_ROOT" ] \
+    || { echo "pr-grind-clean-marker: repo: cannot resolve the session checkout" >&2; exit 1; }
+  # The rollback below drains the session checkout's marker, so the session must still be a
+  # checkout of the grind's clone (a cwd that drifted to another clone holds that clone's own).
+  common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$d" ] && ( cd "$d" && pwd -P ); }
+  C0=$(common_dir "<WORKTREE_DIR>") || C0=""
+  [ -n "$C0" ] && [ "$(common_dir "$AMBIENT_ROOT")" = "$C0" ] \
+    || { echo "pr-grind-clean-marker: repo: the session checkout is not a checkout of the grind's clone" >&2; exit 1; }
+  ORIGINAL_REPO_ROOT=$(git -C <original-worktree-path> rev-parse --show-toplevel 2>/dev/null) || ORIGINAL_REPO_ROOT=""
+  rc=0   # every failure below is captured, so errexit cannot skip the rollback
+  if [ -z "$ORIGINAL_REPO_ROOT" ]; then
+    echo "pr-grind-clean-marker: repo: cannot resolve the original worktree" >&2
+    rc=1
+  elif [ "$(cd -P "$ORIGINAL_REPO_ROOT" && pwd -P)" != "$(cd -P "$AMBIENT_ROOT" && pwd -P)" ]; then
+    # A second root gets its own certified marker from its own writer run (#1167), not a copy.
+    ( cd <original-worktree-path> && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>" ) || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    # This run could not certify the second root, so the first root's marker is not left armed.
+    f="$AMBIENT_ROOT/.claude/pr-grind-clean.local"
+    if [ -e "$AMBIENT_ROOT/.claude" ] && [ ! -x "$AMBIENT_ROOT/.claude" ]; then
+      echo "pr-grind-clean-marker: drain: the session checkout's state dir cannot be searched after the second writer refused" >&2
+      exit 1
+    fi
+    MPR=""; OTHER=0
+    RD=0; if [ -f "$f" ] && [ ! -L "$f" ]; then MPR=$(set -o pipefail; head -c 4097 "$f" 2>/dev/null | tr -d '\r' | awk 'NR == 1 {print $1}') || RD=1; fi
+    # Another PR's marker (its own --no-merge run) is not this run's to remove: the gate never
+    # honours it for this PR, so it is left in place and not reported.
+    if [ -n "$MPR" ] && [ "$MPR" != "<PR_NUMBER>" ]; then OTHER=1; fi
+    if [ "$RD" = 1 ]; then
+      echo "pr-grind-clean-marker: drain: the session checkout's marker cannot be read after the second writer refused" >&2
+      exit 1
+    fi
+    # Never drain a marker the checkout tracks (a branch switch can put one there meanwhile).
+    if [ "$OTHER" = 0 ] && ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" \
+         && { gate_skip_file_repo_controlled "$AMBIENT_ROOT" .claude/pr-grind-clean.local; [ $? -eq 1 ]; } ) \
+       && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      ( cd "$AMBIENT_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || true
+    fi
+    if [ "$OTHER" = 0 ] && { [ -e "$f" ] || [ -L "$f" ]; }; then
+      # The first root's marker could not be withdrawn: route as a drain refusal (BAIL env).
+      echo "pr-grind-clean-marker: drain: the session checkout's marker survived the rollback after the second writer refused" >&2
+      exit 1
+    fi
+    exit "$rc"   # before the cd and the worktree removal; route it by the writer exit table
+  fi
+  # Only a pending marker proven untracked is removed: rm would delete repository contents.
+  if [ -e "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" ]; then
+    if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$ORIGINAL_REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
+      rm -f "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
+    else
+      echo "⚠️  left $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it (or git could not tell); delete it from the repository with git rm -f"
+    fi
+  fi
   cd <original-worktree-path>
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi

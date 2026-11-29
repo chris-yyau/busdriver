@@ -7263,6 +7263,11 @@ try:
         # the enroller first. Matched as a substring, like every entry here.
         "skip-baseref-check.local",
         "pr-grind-auto-admin-solo.local",
+        # #1167 — the pre-merge gate's proof that pr-grind's Completion ran. Written only by
+        # scripts/pr-grind-clean-marker.sh, which re-derives the ack ledger and the ADR 0064
+        # waiver before it writes; removed only through design-clear.sh --skip. A typed write
+        # would skip those checks, and a typed delete is the drain without its audit event.
+        "pr-grind-clean.local",
         # #779 — the ref fast-forward gate's authorization token. It AUTHORIZES a
         # ref move (one branch, one oid, single use), which puts it in the same
         # class as the review markers above, not with the inert state below: an
@@ -7356,11 +7361,11 @@ try:
         # Without this allowlist, builtin fallback (exit 3) creates a catch-22:
         # SKILL.md tells Claude to call the script, but the gate blocks it.
         if "write-review-marker" in cmd:
-            if re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
-                print("OK|")
-            else:
+            if not re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
                 print("BLOCK_MARKER_SCRIPT|write-review-marker.sh")
-            sys.exit(0)
+                sys.exit(0)
+            # #1167: an allowed invocation does not clear the REST of the command; the
+            # marker-write scan below still runs, so a compound line cannot ride on it.
         # Block shell redirects / tee / rm TARGETING marker files. ALWAYS
         # tokenizes (see _writes_marker) rather than pre-filtering on the raw
         # command, because shell quote concatenation can assemble a marker

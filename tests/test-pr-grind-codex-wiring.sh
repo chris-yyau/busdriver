@@ -245,7 +245,9 @@ TMPL_ADMIN=$(grep -c -- '--admin --match-head-commit <REVIEWED_HEAD>' "$SKILL" |
 # pr-grind-clean.local marker must be invalidated in BOTH merge blocks — else a
 # subsequent plain `gh pr merge` (no head guard) can sail through pre-merge-gate.sh
 # on the stale marker and merge an unclassified head.
-MARKER_RM_COUNT=$(grep -c 'rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"' "$MERGE_VIEW" || true)
+# Since #1167 the invalidation is the audited drain (a typed rm of the name is forge-guarded),
+# probed first because design-clear.sh --skip exits 1 on an absent marker.
+MARKER_RM_COUNT=$(grep -c '( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || true' "$MERGE_VIEW" || true)
 [ "$MARKER_RM_COUNT" -eq 2 ] && ok "clean marker invalidated on merge-state mismatch in both blocks" \
   || fail "expected 2 marker-invalidation sites, found $MARKER_RM_COUNT (#427 P1 gap)"
 # ordering: every marker-invalidation must be preceded (in the same failure branch)
@@ -253,7 +255,7 @@ MARKER_RM_COUNT=$(grep -c 'rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local
 # actually fires on the guard-rejection path rather than unconditionally.
 MARKER_ORDER_OK=$(awk '
   /MERGE_STATE" != "MERGED"/ { in_branch=1 }
-  in_branch && /rm -f "\$MARKER_REPO_ROOT\/\.claude\/pr-grind-clean\.local"/ { seen_rm=1 }
+  in_branch && /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \|\| true$/ { seen_rm=1 }
   in_branch && /exit 1/ {
     if (!seen_rm) { found_bad=1; exit }
     in_branch=0; seen_rm=0
@@ -265,7 +267,8 @@ MARKER_ORDER_OK=$(awk '
 # through the audited design-clear.sh path. Pin the count and that each drain sits
 # AFTER its MERGE_STATE guard's failure branch closes (so it runs only on success),
 # inside the `[ "$MARKER_PR" = ... ]` scope so another PR's marker is never drained.
-DRAIN_COUNT=$(grep -c 'design-clear.sh" --skip pr-grind-clean.local --yes' "$MERGE_VIEW" || true)
+# The success drains are the ones continued by `|| echo`; the removal drains (#1167) are counted in (i).
+DRAIN_COUNT=$(grep -c 'design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) \\$' "$MERGE_VIEW" || true)
 if [[ "$DRAIN_COUNT" -eq 2 ]]; then ok "spent clean marker drained post-merge in both blocks"
 else fail "expected 2 post-merge marker drains, found $DRAIN_COUNT (#842 regression)"; fi
 # The guard branch is closed by the `fi` AFTER its `exit 1`; a drain between the
@@ -279,11 +282,13 @@ drain_order() {
     # line directly above, its `|| echo` continuation below, then that `fi`.
     want == 2 { want=1; if ($0 !~ /^    \|\| echo /) { bad=1; exit }; next }
     want == 1 { want=0; if ($0 !~ /^fi$/) { bad=1; exit }; next }
-    /design-clear\.sh" --skip pr-grind-clean\.local --yes/ {
-      if (!(guard && closed) || prev !~ /^if \[ "\$MARKER_PR" = /) { bad=1; exit }
+    /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \\$/ {
+      # The drain sits under its PR check and the provenance check (#1167) that continues it.
+      if (!(guard && closed) || prev3 !~ /^if \[ "\$MARKER_PR" = / \
+          || prev !~ /\{ gate_skip_file_repo_controlled "\$MARKER_REPO_ROOT" \.claude\/pr-grind-clean\.local; \[ \$\? -eq 1 \]; \} \); then$/) { bad=1; exit }
       guard=0; n++; want=2
     }
-    { prev=$0 }
+    { prev3=prev2; prev2=prev; prev=$0 }
     END { print ((bad || want || n != 2) ? "BAD" : "OK") }' "$1"
 }
 DRAIN_ORDER_OK=$(drain_order "$MERGE_VIEW")
@@ -294,9 +299,9 @@ else fail "marker drain missing or not after its MERGE_STATE guard (#842)"; fi
 DRAIN_MUT="$(mktemp -t pr-grind-drain-mut.XXXXXX)"
 awk '
   /MERGE_STATE" != "MERGED"/ && !g { g=1 }
-  /design-clear\.sh" --skip pr-grind-clean\.local --yes/ && !moved_src { moved_src=1; next }
+  /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \\$/ && !moved_src { moved_src=1; next }
   { print }
-  g && !moved && /exit 1/ { print "  ( cd x && bash \"y/design-clear.sh\" --skip pr-grind-clean.local --yes )"; moved=1 }
+  g && !moved && /exit 1/ { print "  ( cd x && bash \"y/design-clear.sh\" --skip pr-grind-clean.local --yes >/dev/null ) \\"; moved=1 }
 ' "$MERGE_VIEW" >"$DRAIN_MUT"
 DRAIN_MUT_RESULT=$(drain_order "$DRAIN_MUT")
 rm -f "$DRAIN_MUT"
@@ -946,6 +951,20 @@ if grep -qF 'kody-ai stale: if HEAD is a merge-only commit,' "$SKILL_CORE" \
 else
   fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
 fi
+# #1167: every Completion fence that runs `gh pr merge` must not look like a repo/host override to
+# the pre-merge gate (gitcmd_detect.gh_pr_repo_override), or the gate blocks the merge it guards.
+_ovr=$(python3 -I - "$SCRIPT_DIR/hooks/gate-scripts/lib" "$SKILL_COMPLETION_DOC" <<'PY'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from gitcmd_detect import gh_pr_repo_override
+src = open(sys.argv[2]).read()
+bad = [str(i) for i, f in enumerate(re.findall(r"^```bash\n(.*?)^```$", src, re.S | re.M))
+       if "gh pr merge" in f and gh_pr_repo_override(re.sub(r"<[A-Za-z0-9][^<>]*>", "42", f), "merge")]
+print(" ".join(bad) if bad else "none")
+PY
+)
+[ "$_ovr" = none ] && ok "Completion's merge fences do not read as a repo override to the pre-merge gate" \
+  || fail "Completion merge fences read as a repo override (fence index: $_ovr)"
 # (k5) STALE_BOTS blocks kody-ai=none (ADR 0058 Decision 7) — run the real awk.
 # Since #1167 the verdict runs under pipefail and its failure exits 1: the program ends at
 # `') || {`, and the awk blocks a ledger with no kody-ai field at all.
@@ -1034,9 +1053,12 @@ grep -qE '^- \*\*anything else\*\* \(exit 1 `error: <reason>`.*run the same Ship
 _bad=$(awk '
   /^```bash$/ {on=1; armed=0; next} /^```$/ {on=0; next}
   on && index($0, "[ \"$KODY_WAIVER_REQUIRED\" = 0 ] || [ \"$WAIVER_GRANTED\" = 1 ]") {armed=1; pre++}
-  on && (/> "\$REPO_ROOT\/\.claude\/pr-grind-clean\.local"$/ || /^ *cp \.claude\/pr-grind-clean\.local /) {w++; if (!armed) printf "%d ", NR}
+  on && /scripts\/pr-grind-clean-marker\.sh"/ {w++; if (!armed) printf "%d ", NR}
+  on && (/> *"[^"]*pr-grind-clean\.local"/ || /^ *cp .*pr-grind-clean\.local/) {typed++; printf "typed:%d ", NR}
   END {printf "|%d|%d", pre, w}' "$SKILL_COMPLETION")
-[[ "$_bad" == "|2|3" ]] || K5C_BAD="$K5C_BAD [marker writes without the waiver precondition: $_bad]"
+# Since #1167 the marker is written only by the writer: the marker block, and the --no-merge
+# block's second root. A typed write would be forge-guarded, so none may remain.
+[[ "$_bad" == "|2|2" ]] || K5C_BAD="$K5C_BAD [marker writes without the waiver precondition: $_bad]"
 if [[ -z "$K5C_BAD" ]]; then
   ok "ADR 0064 waiver step passes the helper guard; first fence scannable; markers gated on waived; both failures run Shipping"
 else

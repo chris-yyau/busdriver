@@ -36,11 +36,13 @@
     // Each editing command can run page handlers before it returns, and its return value is not trusted (an
     // editor may handle the input itself): each one's outcome is checked instead. delete acts on the selection,
     // so it must still cover the whole sentence.
+    const inside = (sel) => !!sel && ed.contains(sel.anchorNode) && ed.contains(sel.focusNode);
     const clear = () => {
       if (!guard(S)) return false;
       document.execCommand('selectAll', false);
       const sel = document.getSelection();
-      if (!guard(S) || !sel || !ed.contains(sel.anchorNode) || !ed.contains(sel.focusNode) || String(sel).trim() !== S) return false;
+      if (!guard(S)) return false;
+      if (!inside(sel) || String(sel).trim() !== S) return false;
       document.execCommand('delete', false);
       return true;
     };
@@ -48,8 +50,7 @@
     if (!guard('')) return 'ERR draft';
     // Text that did not take, in a composer still ours and focused, is ERR focus; anything else is ERR draft.
     // insertText acts on the selection too, so it must sit inside the composer.
-    const at = document.getSelection();
-    if (!at || !ed.contains(at.anchorNode) || !ed.contains(at.focusNode)) return 'ERR draft';
+    if (!inside(document.getSelection())) return 'ERR draft';
     document.execCommand('insertText', false, S);
     if (!guard(S)) return document.activeElement === ed && safe(ed.textContent) ? 'ERR focus' : 'ERR draft';
 

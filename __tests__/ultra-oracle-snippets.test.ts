@@ -33,10 +33,9 @@ const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
   loose?: string; editors?: number; brk?: 'end' | 'middle'; readonly?: boolean }
-function dom(o: DomOpts = {}) {
-  const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
-  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
-  const form = {
+// The composer's form: its Send button, upload progress and attachment chips.
+function mockForm(o: DomOpts, sendBtn: unknown) {
+  return {
     querySelector: (s: string) =>
       s === 'button[aria-label="Send"]' ? (o.send === 'enabled' || o.send === 'disabled' ? sendBtn : null)
       : s === '[role=progressbar]' ? (o.progress ? {} : null)
@@ -44,15 +43,24 @@ function dom(o: DomOpts = {}) {
     querySelectorAll: (s: string) =>
       s === 'button[aria-label^="Remove "]' ? (o.removes ?? []).map((n) => ({ getAttribute: () => `Remove ${n}` })) : [],
   }
+}
+// The editor's querySelectorAll: the filler break, its paragraphs and any other elements.
+function editorAll(o: DomOpts, P: unknown) {
+  return (s: string): unknown[] => s === 'br.ProseMirror-trailingBreak'
+    ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
+    : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({})
+}
+function dom(o: DomOpts = {}) {
+  const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
+  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
+  const form = mockForm(o, sendBtn)
   const doc: Record<string, unknown> = { activeElement: null, body: { appendChild: () => {} } }
   const P = { get textContent() { return o.loose ?? ed.textContent } }
   const ed = {
     textContent: o.draft ?? '',
     get isContentEditable() { return !o.readonly },
     get childElementCount() { return (o.paras ?? 1) + (o.other ?? 0) },
-    querySelectorAll: (s: string) => s === 'br.ProseMirror-trailingBreak'
-      ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
-      : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({}),
+    querySelectorAll: editorAll(o, P),
     closest: (s: string) => (s === 'form' ? form : null),
     contains: (n: unknown) => n === ed,
     // the paragraph's own text; `loose` models text sitting outside it

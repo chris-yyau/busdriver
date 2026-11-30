@@ -702,7 +702,13 @@ fi
 
 # ── Helpers ────────────────────────────────────
 strip_ansi() {
-    perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g' 2>/dev/null || cat
+    # cat only when perl is absent: a perl that failed mid-write (a full disk) has
+    # already consumed its input, so a cat fallback would pass an empty copy (#1189).
+    if command -v perl >/dev/null 2>&1; then
+        perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g; END { close(STDOUT) or exit 1 }' 2>/dev/null
+    else
+        cat
+    fi
 }
 
 # Args: cli_name status duration output_file
@@ -1313,12 +1319,20 @@ _agy_guarded() {
         # swap any file the check kept on disk.
         local before="" after="" snap_rc=0 after_rc=0
         local t0=$SECONDS t1
-        # shellcheck disable=SC2310  # the status is read below
-        # The scanner's stderr would land in the response file and could pass an empty
-        # response for a draft; a failure is reported through the warning instead.
-        before="$(_agy_tree_state snap 2>/dev/null)" || snap_rc=$?
-        # Scan time is not charged to dispatch_one's retry budget.
-        _AGY_SCAN_SECS=$(( _AGY_SCAN_SECS + SECONDS - t0 ))
+        if [[ -n "$_AGY_PRIOR_SNAP" ]]; then
+            # A retry starts from the previous attempt's unchanged after-snapshot
+            # instead of walking the tree again (#1189). A write made between the
+            # attempts is then reported against this one, never missed.
+            before="$_AGY_PRIOR_SNAP"
+        else
+            # shellcheck disable=SC2310  # the status is read below
+            # The scanner's stderr would land in the response file and could pass an empty
+            # response for a draft; a failure is reported through the warning instead.
+            before="$(_agy_tree_state snap 2>/dev/null)" || snap_rc=$?
+            # Scan time is not charged to dispatch_one's retry budget.
+            _AGY_SCAN_SECS=$(( _AGY_SCAN_SECS + SECONDS - t0 ))
+        fi
+        _AGY_PRIOR_SNAP=""
         ( _BD_PT_LAUNCH_DIR="$ws"; "$@" ) || rc=$?
         # dispatch_one appends _AGY_TREE_WARNING to the output only after it has judged
         # the response, so a warning never passes for a draft. The exit code is left
@@ -1337,6 +1351,8 @@ _agy_guarded() {
 $(_agy_tree_state diff "$before" "$after" 2>/dev/null || echo "  (could not list the changed paths)")
 Inspect those paths before running git in this checkout or keeping any of it, and any under .git or a hooks directory first: a changed config or hook runs on the next git command."
                 _AGY_TREE_CHANGED=1
+            else
+                _AGY_PRIOR_SNAP="$after"
             fi
         elif [[ "$snap_rc" -ne 1 ]]; then
             _AGY_TREE_WARNING="WARNING: could not fingerprint the working tree before this read-only agy dispatch, so a write by agy would go unreported (#854). Check it, its .git config and hooks included, before keeping anything."
@@ -1410,7 +1426,7 @@ dispatch_one() {
     local _attempt=0
     # Set by _agy_guarded when a readonly agy dispatch changed the work tree, or the
     # check could not run (#854). The warning is appended once the response is judged.
-    local _AGY_TREE_CHANGED=0 _AGY_TREE_WARNING="" _AGY_SCAN_SECS=0
+    local _AGY_TREE_CHANGED=0 _AGY_TREE_WARNING="" _AGY_SCAN_SECS=0 _AGY_PRIOR_SNAP=""
     while [[ "$_attempt" -le "$_max_retries" ]]; do
     exit_code=0
     # The whole retry sequence — every attempt PLUS all backoff sleeps — is
@@ -1969,7 +1985,11 @@ dispatch_one() {
     if [[ "$exit_code" -eq 0 ]] && { [[ ! -s "$outfile" ]] || _is_bare_transient_notice_file "$outfile"; }; then
         exit_code=1
     fi
-    [[ -z "$_AGY_TREE_WARNING" ]] || printf '\n%s\n' "$_AGY_TREE_WARNING" >> "$outfile"
+    # An append that fails (a full disk) must not abort the dispatch under set -e,
+    # and the warning must still reach the operator, so it goes to stderr instead.
+    if [[ -n "$_AGY_TREE_WARNING" ]] && ! { printf '\n%s\n' "$_AGY_TREE_WARNING" >> "$outfile"; } 2>/dev/null; then
+        printf '%s\n' "$_AGY_TREE_WARNING" >&2 || true
+    fi
 
     local duration=$(( $(date +%s) - start ))
 
@@ -1987,7 +2007,12 @@ dispatch_one() {
 
     # Clean ANSI
     if [[ -f "$outfile" ]]; then
-        strip_ansi < "$outfile" > "${outfile}.clean" && mv "${outfile}.clean" "$outfile"
+        # A failed copy never replaces the draft.
+        if strip_ansi < "$outfile" > "${outfile}.clean" 2>/dev/null; then
+            mv "${outfile}.clean" "$outfile"
+        else
+            rm -f -- "${outfile}.clean" 2>/dev/null || true
+        fi
     fi
 
     # Determine status
@@ -2007,7 +2032,9 @@ dispatch_one() {
     # still exits non-zero, because there the refused voice IS the request.
     [[ "${_grok_refused:-0}" == "1" ]] && status="skipped"
 
-    echo "${status}|${duration}|${exit_code}" > "$meta"
+    # A full disk must not abort the dispatch before its draft is printed (#1189):
+    # without a meta file, read_meta reports the run as an error.
+    { echo "${status}|${duration}|${exit_code}" > "$meta"; } 2>/dev/null || rm -f -- "$meta" 2>/dev/null || true
 }
 
 # ── Read meta helper ───────────────────────────

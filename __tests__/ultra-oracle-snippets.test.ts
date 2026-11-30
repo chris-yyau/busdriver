@@ -35,13 +35,16 @@ interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; in
   loose?: string; editors?: number; brk?: 'end' | 'middle'; readonly?: boolean }
 // The composer's form: its Send button, upload progress and attachment chips.
 function mockForm(o: DomOpts, sendBtn: unknown) {
+  // Read o at query time: some tests change it while the snippet runs.
+  const removes = () => (o.removes ?? []).map((n) => ({ getAttribute: () => `Remove ${n}` }))
+  const one: Record<string, () => unknown> = {
+    'button[aria-label="Send"]': () => (o.send === 'enabled' || o.send === 'disabled' ? sendBtn : null),
+    '[role=progressbar]': () => (o.progress ? {} : null),
+    'button[aria-label^="Remove "]': () => removes()[0] ?? null,
+  }
   return {
-    querySelector: (s: string) =>
-      s === 'button[aria-label="Send"]' ? (o.send === 'enabled' || o.send === 'disabled' ? sendBtn : null)
-      : s === '[role=progressbar]' ? (o.progress ? {} : null)
-      : s === 'button[aria-label^="Remove "]' ? ((o.removes ?? []).length ? {} : null) : null,
-    querySelectorAll: (s: string) =>
-      s === 'button[aria-label^="Remove "]' ? (o.removes ?? []).map((n) => ({ getAttribute: () => `Remove ${n}` })) : [],
+    querySelector: (s: string) => one[s]?.() ?? null,
+    querySelectorAll: (s: string) => (s === 'button[aria-label^="Remove "]' ? removes() : []),
   }
 }
 // The editor's querySelectorAll: the filler break, its paragraphs and any other elements.

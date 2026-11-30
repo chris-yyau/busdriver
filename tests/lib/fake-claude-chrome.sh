@@ -172,7 +172,12 @@ batch() { # <step-json> with .batch = [call…]
   k=0
   while [ "$k" -lt "$cnt" ]; do pre "${ids[$k]}" "${names[$k]}" "${us[$k]}"; vs+=("$V"); ws+=("$W"); us[$k]="$U"; k=$((k + 1)); done
   k=0
-  while [ "$k" -lt "$cnt" ]; do V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}"; settle "${ids[$k]}" "${names[$k]}" "${res[$k]}"; k=$((k + 1)); done
+  while [ "$k" -lt "$cnt" ]; do
+    V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}"
+    settle "${ids[$k]}" "${names[$k]}" "${res[$k]}" || { echo "fake: could not settle ${names[$k]}" >&2; exit 98; }
+    if [ "$V" = allow ]; then printf '%s %s\n' "${names[$k]}" "${res[$k]}" >> "$F/executed" || { echo "fake: could not record ${names[$k]}" >&2; exit 98; }; fi
+    k=$((k + 1))
+  done
 }
 
 $JQ -cn --arg rd "$RD" '{type: "system", subtype: "init", cwd: $rd, tools: [], model: "sonnet"}'

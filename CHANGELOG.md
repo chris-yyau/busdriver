@@ -1,3 +1,10 @@
+## [6.1.39](https://github.com/chris-yyau/busdriver/compare/v6.1.38...v6.1.39) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** re-check the home page and refuse foreign drafts before the upload ([#1192](https://github.com/chris-yyau/busdriver/issues/1192)) ([#1205](https://github.com/chris-yyau/busdriver/issues/1205)) ([8125c3a](https://github.com/chris-yyau/busdriver/commit/8125c3a0e57d9a519b1ded12b36eb9d65ebefe40)), closes [#1202](https://github.com/chris-yyau/busdriver/issues/1202)
+
 ## [6.1.38](https://github.com/chris-yyau/busdriver/compare/v6.1.37...v6.1.38) (2026-11-28)
 
 

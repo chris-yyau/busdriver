@@ -592,9 +592,7 @@ write_marker 31
 GH_STUB_BASE_LOCK=404-listfail GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
     run_gate_test "404 whose listing printed array but failed → block (#1210)" "block" "$MERGE_INPUT"
 # 2i-4c. A relative TMPDIR still reads the lock into the right directory, even
-# when the hook process runs outside the repository it names in `cwd`. GNU
-# mktemp (CI) honours a relative TMPDIR; macOS mktemp does not, so this row only
-# tells the two gates apart on Linux.
+# when the hook process runs outside the repository it names in `cwd`.
 write_marker 31
 TOTAL=$((TOTAL + 1))
 case "$GATE_SCRIPT" in /*) _gate_abs=$GATE_SCRIPT ;; *) _gate_abs=$PWD/$GATE_SCRIPT ;; esac
@@ -607,6 +605,21 @@ if [[ "$_rc" -eq 0 ]] && ! grep -q '"block"' <<<"$_out"; then
     printf "  PASS  relative TMPDIR outside the repo still reads the base lock (#1210)\n"; PASS=$((PASS + 1))
 else
     printf "  FAIL  relative TMPDIR outside the repo (#1210) (got: %s)\n" "$_out"; FAIL=$((FAIL + 1))
+fi
+# 2i-4d. No lock directory outlives the hook, on allow or on block.
+_tw="$LOCK_FIX/tmpwatch"; mkdir -p "$_tw"
+write_marker 31
+TMPDIR="$_tw" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "lock dir run (allow) (#1210)" "allow" "$MERGE_INPUT"
+write_marker 31
+TMPDIR="$_tw" GH_STUB_BASE_LOCK="$LOCK_FIX/extra.lock" \
+GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nextra-base-check\tfail\t1s\thttps://x' \
+    run_gate_test "lock dir run (block) (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ -z "$(ls -A "$_tw")" ]; then
+    printf "  PASS  no lock directory left behind (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  lock directory left behind (#1210): %s\n" "$(ls -A "$_tw")"; FAIL=$((FAIL + 1))
 fi
 # 2i-5. A base commit that is not a full OID, or none at all → block.
 for _bad in '0123456' 'g123456789abcdef0123456789abcdef01234567' 'main'; do

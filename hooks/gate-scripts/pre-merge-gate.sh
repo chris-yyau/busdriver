@@ -206,7 +206,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 
 # ── Required-checks allowlist (with advisory-pattern fallback) ───────
 # When the PR base branch's .github/required-checks.lock (read from GitHub by
-# _base_lock_dir, #1210 — not the local checkout's copy) exists and declares
+# _base_lock_fetch, #1210 — not the local checkout's copy) exists and declares
 # `required[].name`, only failures of those checks block this gate.
 # This is the helmet drift-detector's source-of-truth registry and
 # matches what GitHub branch protection actually enforces — advisory
@@ -241,7 +241,7 @@ _relevant_check_counts() {
 # #1210: which checks count comes from the lock on the PR's BASE branch on GitHub,
 # i.e. reviewed code, never from the local checkout (an unmerged edit, or another
 # branch entirely). _base_oid names that base by commit (baseRefOid); callers read
-# it BEFORE `gh pr checks`, and _base_lock_dir confirms it is still the base
+# it BEFORE `gh pr checks`, and _base_lock_fetch confirms it is still the base
 # after reading the lock, so a PR retargeted while the gate collects its checks
 # cannot pair those checks with another base's lock.
 _base_oid() {
@@ -251,36 +251,40 @@ _base_oid() {
     printf '%s\n' "$oid"
 }
 
-# Prints a private directory to pass to _relevant_check_counts: it holds the lock
-# at base commit $3, or nothing when that commit has none (→ `all` mode). A 404
-# is read as "no lock" only after a listing of the same commit succeeds: the
-# contents API also answers 404 to a token that cannot read repository contents.
-# Returns 1 when the lock cannot be read, or the PR's base is no longer $3: the
-# caller blocks.
-_base_lock_dir() {
-    local repo_dir="$1" pr="$2" base="$3" dir err listing now
-    [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
-    dir=$(mktemp -d 2>/dev/null) || return 1
-    # Absolute before the cd below: a relative TMPDIR would otherwise name a
-    # different directory once gh runs from the repo.
-    case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
-    mkdir "$dir/.github" 2>/dev/null || { rm -rf "$dir"; return 1; }
+# The lock directory is made by the gate's own shell, not a command substitution,
+# so its EXIT trap (set before the directory exists, and the only remover) can
+# remove it whichever verdict the hook reaches. A hook killed by a signal is the
+# launcher's case, not this gate's (ADR 0050); it may leave a copy of the
+# repository's own lock for the OS temp sweep. Sets LOCK_DIR (absolute: a
+# relative TMPDIR would name another directory once gh runs from the repo).
+# Returns 1 when no directory can be made.
+_new_lock_dir() {
+    LOCK_DIR=""
+    trap 'rm -rf "$LOCK_DIR"' EXIT
+    # An explicit template, so every mktemp honours TMPDIR the same way.
+    LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pr-grind-lock.XXXXXX" 2>/dev/null) || { LOCK_DIR=""; return 1; }
+    case "$LOCK_DIR" in /*) ;; *) LOCK_DIR="$PWD/$LOCK_DIR" ;; esac
+    mkdir "$LOCK_DIR/.github" 2>/dev/null
+}
+
+# Fills $LOCK_DIR for _relevant_check_counts: the lock at base commit $3, or
+# nothing when that commit has none (→ `all` mode). A 404 is read as "no lock"
+# only after a listing of the same commit succeeds: the contents API also answers
+# 404 to a token that cannot read repository contents. Returns 1 when the lock
+# cannot be read, or the PR's base is no longer $3: the caller blocks.
+_base_lock_fetch() {
+    local repo_dir="$1" pr="$2" base="$3" lock="$LOCK_DIR/.github/required-checks.lock" err listing now
+    [[ "$base" =~ ^[0-9a-fA-F]{40}$ && -d "$LOCK_DIR/.github" ]] || return 1
     if ! err=$(cd "$repo_dir" && gh api -X GET -H 'Accept: application/vnd.github.raw' \
             "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$base" \
-            2>&1 >"$dir/.github/required-checks.lock"); then
-        rm -f "$dir/.github/required-checks.lock"
-        if ! { [[ "$err" == *"HTTP 404"* ]] \
-            && listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null) \
-            && [[ "$listing" == array ]]; }; then
-            rm -rf "$dir"
-            return 1
-        fi
+            2>&1 >"$lock"); then
+        rm -f "$lock"
+        [[ "$err" == *"HTTP 404"* ]] || return 1
+        listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null) || return 1
+        [[ "$listing" == array ]] || return 1
     fi
-    if ! now=$(_base_oid "$repo_dir" "$pr") || [[ "$now" != "$base" ]]; then
-        rm -rf "$dir"
-        return 1
-    fi
-    printf '%s\n' "$dir"
+    now=$(_base_oid "$repo_dir" "$pr") || return 1
+    [[ "$now" == "$base" ]]
 }
 
 # ── python3 pre-check ─────────────────────────────────────────────────
@@ -802,13 +806,11 @@ sys.stdout.write(data.decode("utf-8", "replace"))
                 block_emit "Pre-merge gate: unable to verify CI checks for PR #$PR_NUM (\`gh pr checks\` failed with exit $GH_EXIT). Resolve GitHub CLI/auth/network issues and retry."
                 exit 0
             fi
-            LOCK_DIR=$(_base_lock_dir "$REPO_DIR" "$PR_NUM" "$BASE_OID") || LOCK_DIR=""
-            if [[ -z "$LOCK_DIR" ]]; then
+            if ! _new_lock_dir || ! _base_lock_fetch "$REPO_DIR" "$PR_NUM" "$BASE_OID"; then
                 block_emit "Pre-merge gate: unable to read .github/required-checks.lock from PR #$PR_NUM's base commit on GitHub, or the base changed while the checks were read, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
                 exit 0
             fi
             COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$LOCK_DIR")
-            rm -rf "$LOCK_DIR"
             read -r FAILED PENDING MODE KEPT <<<"$COUNTS"
             # Fail-CLOSED: an empty/malformed helper output (python crash,
             # missing fields) would leave MODE unset and let `${FAILED:-0}`
@@ -895,12 +897,11 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$MERGE_PR_NUM" 2>&1) || GH_EXIT=$?
         if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
             : # CLI error — fall through to normal block
-        elif ! LOCK_DIR=$(_base_lock_dir "$REPO_DIR" "$MERGE_PR_NUM" "$BASE_OID"); then
+        elif ! _new_lock_dir || ! _base_lock_fetch "$REPO_DIR" "$MERGE_PR_NUM" "$BASE_OID"; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but .github/required-checks.lock could not be read from its base branch on GitHub (or the base changed while the checks were read), so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network access (the token must be able to read repository contents) and retry."
             exit 0
         else
             COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$LOCK_DIR")
-            rm -rf "$LOCK_DIR"
             read -r FAILED PENDING MODE KEPT <<<"$COUNTS"
             # Fail-CLOSED on empty/malformed helper output (see comment at
             # the marker-path site). Bootstrap path additionally requires

@@ -28,21 +28,21 @@ rec() { $JQ -r "$1" "$(ls -t "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.
 
 # --- the browser cutoff (§2, §4 precedence 3)
 for m in blocking background; do
-  uora_run "$m" ctx nav home find upload attached send id poll=PENDING '{"skew":100}' '{"hang":true}'
+  uora_run "$m" ctx nav home find recheck upload attached send id poll=PENDING '{"skew":100}' '{"hang":true}'
   want=timeout; [ "$m" = background ] && want=rc=124
   chk "$m: the cutoff during J-poll PENDING after UORA_ID -> timeout 124 with the id" "$want" timeout "0f0e0d0c"
 done
 [ "$(rec .cutoff)" = true ] && pass "record.json says the parent terminated the child at the cutoff" || fail "cutoff not recorded"
 [ "$(rec '.finished <= .deadline')" = true ] && pass "publication finished inside the reserve" || fail "published after the deadline"
-uora_run blocking ctx nav home find upload attached=PENDING '{"skew":100}' '{"hang":true}'
+uora_run blocking ctx nav home find recheck upload attached=PENDING '{"skew":100}' '{"hang":true}'
 chk "J-attached PENDING until the cutoff, no J-send -> timeout" timeout timeout
-uora_run blocking ctx nav home find upload attached send id poll dl get '{"skew":1000}' '{"hang":true}'
+uora_run blocking ctx nav home find recheck upload attached send id poll dl get '{"skew":1000}' '{"hang":true}'
 chk "the cutoff kills the child during J-archive after a clean SAVED -> ok" ok - "tab 101"
-uora_run blocking ctx nav home find upload attached send id poll '{"download":{"badhash":true}}' get '{"skew":1000}' '{"hang":true}'
+uora_run blocking ctx nav home find recheck upload attached send id poll '{"download":{"badhash":true}}' get '{"skew":1000}' '{"hang":true}'
 chk "SAVED + hash mismatch + cutoff -> hash-mismatch, not timeout" error hash-mismatch
-uora_run blocking ctx nav home find upload attached send id poll '{"download":{"mutate":".text = \"I\""}}' get '{"skew":1000}' '{"hang":true}'
+uora_run blocking ctx nav home find recheck upload attached send id poll '{"download":{"mutate":".text = \"I\""}}' get '{"skew":1000}' '{"hang":true}'
 chk "SAVED + verdict floor + cutoff -> verdict-floor" error verdict-floor
-uora_run blocking ctx nav home find upload attached send id poll '{"skew":1000}' '{"hang":true}'
+uora_run blocking ctx nav home find recheck upload attached send id poll '{"skew":1000}' '{"hang":true}'
 chk "DONE, no SAVED, then the cutoff -> timeout (on its own it would be child-died)" timeout timeout
 
 # --- the mutex wait counts once against the deadline (§2)
@@ -81,7 +81,7 @@ done
 
 # --- the process group (§4 "Hooks that outlive the child")
 for m in blocking background; do
-  uora_run "$m" ctx nav home find upload attached send id poll dl get archive close '{"linger":3}'
+  uora_run "$m" ctx nav home find recheck upload attached send id poll dl get archive close '{"linger":3}'
   want=ok; [ "$m" = background ] && want=rc=0
   chk "$m: exit 0 with a lingering descendant -> ok" "$want" - ""
   sleep 4
@@ -91,7 +91,7 @@ done
 [[ $- != *m* ]] && pass "the caller's shell has monitor mode off" || fail "monitor mode on"
 
 # --- two concurrent consults: the chrome-extension mutex orders them
-uora_scenario ctx nav home find upload attached send id poll '{"sleep":3}' dl get archive close exit0
+uora_scenario ctx nav home find recheck upload attached send id poll '{"sleep":3}' dl get archive close exit0
 rm -f "$F/launches" "$F/overlap" "$F/skew"; rmdir "$F/active.d" 2>/dev/null
 a="$(_uora_chrome_consult --prompt-file "$T/prompt.txt" --out "$T/out/ca.md" --mode background --timeout-cap-seconds 120)"
 b="$(_uora_chrome_consult --prompt-file "$T/prompt.txt" --out "$T/out/cb.md" --mode background --timeout-cap-seconds 120)"

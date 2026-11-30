@@ -11,7 +11,7 @@ uora_env
 mkdir -p "$T/repo" && git -C "$T/repo" init -q && cd "$T/repo" || exit 1   # the resolver needs a repo without the shims
 export PATH="$T/bin:$PATH"
 printf '{"ultraOracle":{"council":{"enabled":true},"brainstorming":{"enabled":true}}}\n' > "$HOME/.claude/busdriver.json"
-ARCHFAIL="ctx nav home find upload attached send id poll dl get archive=ERR\ archive\ 500 close exit0"
+ARCHFAIL="ctx nav home find recheck upload attached send id poll dl get archive=ERR\ archive\ 500 close exit0"
 
 # ultra-oracle-run.sh: NOTE on stdout, after the verdict
 eval "uora_scenario $ARCHFAIL"
@@ -43,7 +43,7 @@ if [ "$(grep -c '^ultra-oracle: .*cookiePath' "$T/w3.err")" = 1 ]; then
 
 # a tab left open on ok: tab-cleanup reaches the NOTE line
 printf '{"ultraOracle":{"brainstorming":{"enabled":true}}}\n' > "$HOME/.claude/busdriver.json"
-uora_scenario ctx nav home find upload attached send id poll dl get archive exit0
+uora_scenario ctx nav home find recheck upload attached send id poll dl get archive exit0
 tok="$(bash "$DIR/scripts/ultra-oracle-consult-run.sh" --mode blocking --prompt-file "$T/prompt.txt" --out "$T/out/w4.md" 2>"$T/w4.err")"
 if [ "$tok" = ok ] && grep -q '^NOTE: .*tab 101' "$T/w4.err"; then
   pass "tab-cleanup prints as NOTE on ok"; else fail "tab note: tok=$tok err=$(cat "$T/w4.err")"; fi

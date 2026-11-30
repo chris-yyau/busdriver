@@ -62,7 +62,9 @@ _uora_render_guard() {
     $_UORA_JQ -n --arg tag "$tag" --arg staged "$rd/uora-$tag.txt" --arg url "$_UORA_URL" --arg q "$_UORA_QUERY" "${args[@]}" '
       def r: "await (\n" + gsub("__UORA_TAG__"; $tag) + "\n)";
       {tag: $tag, staged: $staged, url: $url, query: $q,
-       snippets: {"j-home": ($j_home | r), "j-attached": ($j_attached | r), "j-send": ($j_send | r),
+       # J-recheck (revision 16) is J-home with one comment line at its top, so the recorder can tell the two apart.
+       snippets: {"j-home": ($j_home | r), "j-recheck": (("// j-recheck — J-home\u0027s check, run again right before the upload (revision 16)\n" + $j_home) | r),
+                  "j-attached": ($j_attached | r), "j-send": ($j_send | r),
                   "j-id": ($j_id | r), "j-poll": ($j_poll | r), "j-get": ($j_get | r), "j-archive": ($j_archive | r)}}' \
       > "$rd/guard.json" ) || return 1
   chmod 600 "$rd/guard.json" || return 1

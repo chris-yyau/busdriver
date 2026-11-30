@@ -39,21 +39,35 @@ $JQ -c 'if .type == "user" then .message.content |= map(if .type == "tool_result
 [ "$(fx '[.saved, .uora_id, .archive, .uploaded] | tostring')" = '[null,null,null,false]' ] \
   && pass "is_error results supply no SAVED, UORA_ID, ARCHIVED or upload" || fail "is_error counted as success: $(fx '[.saved, .uora_id, .archive, .uploaded]')"
 
-# --- live fixtures (Task 7): the facts program reads what the producer actually emits
+# --- live fixtures (Task 7): the facts program reads what the producer actually emits. The r1 capture
+# predates revision 16, so a synthesized J-recheck exchange (recheck-synth-*.jsonl, never observed live)
+# is spliced in right after find's result.
 LRD="$T/live"; mkdir -m 700 "$LRD"   # _uora_render_guard creates oob/ itself
-cp "$DIR/tests/fixtures/ultra-oracle/stream-ok.jsonl" "$LRD/stream.jsonl"
-cp "$DIR/tests/fixtures/ultra-oracle/decisions-ok.jsonl" "$LRD/decisions.jsonl"
+FXU="$DIR/tests/fixtures/ultra-oracle"
+r16() { # <live> <synth> <marker of the line to splice after>
+  awk -v f="$2" -v p="$3" '{ print } !d && index($0, p) { while ((getline l < f) > 0) print l; d = 1 }' "$1"
+}
+r16 "$FXU/stream-ok.jsonl" "$FXU/recheck-synth-stream.jsonl" '"content":[{"tool_use_id":"toolu_011NXS5DwXGBbHsxBgLVrRMu"' > "$T/stream-r16.jsonl"
+r16 "$FXU/decisions-ok.jsonl" "$FXU/recheck-synth-decisions.jsonl" '"id":"toolu_011NXS5DwXGBbHsxBgLVrRMu","half":"post"' > "$T/decisions-r16.jsonl"
+[ "$(grep -c toolu_01RcHkVq7nZ2bXw4yT9sLmPd "$T/stream-r16.jsonl")/$(grep -c toolu_01RcHkVq7nZ2bXw4yT9sLmPd "$T/decisions-r16.jsonl")" = 2/2 ] \
+  && pass "the synthesized J-recheck pair is spliced into both the stream and the log" || fail "J-recheck splice missed"
+cp "$T/stream-r16.jsonl" "$LRD/stream.jsonl"
+cp "$T/decisions-r16.jsonl" "$LRD/decisions.jsonl"
 tag="$($JQ -r 'select(.half == "pre" and .tool == "mcp__claude-in-chrome__file_upload") | .input.paths[0]' "$LRD/decisions.jsonl" | sed -n 's/.*uora-\([0-9a-f]\{16\}\)\.txt$/\1/p' | head -1)"
 staged="$($JQ -r 'select(.half == "pre" and .tool == "mcp__claude-in-chrome__file_upload") | .input.paths[0]' "$LRD/decisions.jsonl" | head -1)"
 _uora_render_guard "$LRD" "$tag" && $JQ --arg p "$staged" '.staged = $p' "$LRD/guard.json" > "$LRD/g" && mv "$LRD/g" "$LRD/guard.json.done"
 RD="$LRD"
+# The synthesized pair carries exactly what the renderer delivers today, so the recorder would latch it.
+# Compared inside jq: a command substitution would drop a trailing newline the recorder's own comparison sees.
+$JQ -e --slurpfile s "$FXU/recheck-synth-decisions.jsonl" '.snippets["j-recheck"] == ($s | map(select(.half == "post")) | .[0].input.text)' "$LRD/guard.json.done" >/dev/null \
+  && pass "the synthesized J-recheck record carries the rendered J-recheck text" || fail "synthesized J-recheck text is stale"
 [ "$(fx '.audit + " " + (.saved != null | tostring) + " " + (.uora_id != null | tostring)')" = "clean true true" ] \
-  && pass "the live r1 consult audits clean with SAVED and UORA_ID" || fail "live: $(fx .violations)"
+  && pass "the live r1 consult, with the synthesized J-recheck, audits clean with SAVED and UORA_ID" || fail "live: $(fx .violations)"
 # ToolSearch: the hook sees a default-filled max_results that the model's tool_use omits (2.1.332)
 tsmut() { # <jq for the stream's ToolSearch input> <jq for the logged ToolSearch input>
   $JQ -c "if .type == \"assistant\" then .message.content |= map(if .type == \"tool_use\" and .name == \"ToolSearch\" then .input |= ($1) else . end) else . end" \
-    "$DIR/tests/fixtures/ultra-oracle/stream-ok.jsonl" > "$LRD/stream.jsonl"
-  $JQ -c "if .tool == \"ToolSearch\" then .input |= ($2) else . end" "$DIR/tests/fixtures/ultra-oracle/decisions-ok.jsonl" > "$LRD/decisions.jsonl"
+    "$T/stream-r16.jsonl" > "$LRD/stream.jsonl"
+  $JQ -c "if .tool == \"ToolSearch\" then .input |= ($2) else . end" "$T/decisions-r16.jsonl" > "$LRD/decisions.jsonl"
 }
 tsmut 'del(.max_results)' '.max_results = 5'
 [ "$(fx .audit)" = clean ] && pass "ToolSearch max_results only in the hook payload -> clean" || fail "max_results default: $(fx .violations)"
@@ -84,9 +98,9 @@ grep -q '"name":"mcp__claude-in-chrome__tabs_close_mcp"' "$RD/stream.jsonl" || f
 sed -i.bak 's/"name":"mcp__claude-in-chrome__tabs_close_mcp"/"name":"mcp__claude-in-chrome__read_page"/' "$RD/stream.jsonl"
 [ "$(fx '[.violations[].why] | index("tool") != null')" = true ] && pass "same id and input under another tool name -> audit (tool)" || fail "tool substitution: $(fx .violations)"
 # §5: a snippet result outside the closed grammar ends the run as an error, wherever it sits
-mkrun ctx nav home find upload attached send id 'poll=hello there' poll dl get archive close exit0
+mkrun ctx nav home find recheck upload attached send id 'poll=hello there' poll dl get archive close exit0
 [ "$(fx '.audit + " " + ([.violations[].why] | join(","))')" = "audit nongrammar" ] && pass "a non-grammar J-poll result -> audit" || fail "nongrammar poll: $(fx .violations)"
-mkrun ctx nav home find upload attached send id poll dl get 'archive=archived' close exit0
+mkrun ctx nav home find recheck upload attached send id poll dl get 'archive=archived' close exit0
 [ "$(fx .audit)" = audit ] && pass "a non-grammar J-archive result after SAVED -> audit" || fail "nongrammar archive"
 mkrun $UORA_HAPPY
 printf '{"id":"x","half":"pre"' >> "$RD/decisions.jsonl"
@@ -99,7 +113,7 @@ printf '%s\n' '{"id":"toolu_fake4","half":"pre","tool":"mcp__claude-in-chrome__f
 [ "$(fx .audit)" = clean ] && pass "a busy line is not a violation" || fail "busy flagged"
 
 # --- forbidden denies
-mkrun ctx nav home find '{"tool":"file_upload","input":{"paths":["/etc/hosts"],"ref":"ref_7","tabId":101},"result":"x"}' exit0
+mkrun ctx nav home find recheck '{"tool":"file_upload","input":{"paths":["/etc/hosts"],"ref":"ref_7","tabId":101},"result":"x"}' exit0
 [ "$(fx '.audit + " " + .phase')" = "guard-denied setup" ] && pass "a foreign upload path: guard-denied, phase stays setup" || fail "foreign path"
 uora_scenario $UORA_HAPPY; sed -i.bak '$d' "$F/scenario.jsonl"
 printf '%s\n' '{"tool":"read_page","input":{"tabId":101},"result":"x"}' '{"exit":0}' >> "$F/scenario.jsonl"
@@ -107,9 +121,9 @@ mkrun_sc
 [ "$(fx .audit)" = guard-denied ] && pass "SAVED followed by a forbidden deny -> guard-denied" || fail "post-SAVED forbidden"
 
 # --- retryable denies and absence after SAVED are not violations
-mkrun ctx nav "{\"batch\":[$(_uora_std home),$(_uora_std find)]}" find upload attached send id poll dl get archive close exit0
+mkrun ctx nav "{\"batch\":[$(_uora_std home),$(_uora_std find)]}" find recheck upload attached send id poll dl get archive close exit0
 [ "$(fx .audit)" = clean ] && pass "J-home and find batched, find reissued after not-yet -> clean" || fail "batch: $(fx .violations)"
-mkrun ctx nav home find upload attached send id poll dl get 'archive!'
+mkrun ctx nav home find recheck upload attached send id poll dl get 'archive!'
 [ "$(fx .audit)" = clean ] && pass "an allowed J-archive with no result after SAVED -> clean" || fail "absence after SAVED"
 
 # --- phase table (§2)
@@ -122,39 +136,39 @@ mkrun @disc
 [ "$(pr)" = "setup unavailable extension-not-connected" ] && pass "disconnect fixture at setup" || fail "disconnect: $(pr)"
 mkrun @auth
 [ "$(pr)" = "setup unavailable claude-unavailable" ] && pass "signed-out fixture at setup" || fail "auth: $(pr)"
-mkrun ctx nav home find upload exit0;       [ "$(pr)" = "submitting error upload" ] && pass "upload, no J-send -> upload" || fail "no jsend: $(pr)"
-mkrun ctx nav home find upload 'attached=ERR upload' exit0; [ "$(pr)" = "submitting error upload" ] && pass "J-attached ERR upload" || fail "attached err: $(pr)"
-mkrun ctx nav home find upload attached 'send=ERR focus' exit0; [ "$(pr)" = "submitting error send" ] && pass "J-send ERR focus -> send" || fail "focus: $(pr)"
-mkrun ctx nav home find upload attached 'send=ERR send' exit0;  [ "$(pr)" = "submitting error send" ] && pass "J-send ERR send -> send" || fail "send: $(pr)"
+mkrun ctx nav home find recheck upload exit0;       [ "$(pr)" = "submitting error upload" ] && pass "upload, no J-send -> upload" || fail "no jsend: $(pr)"
+mkrun ctx nav home find recheck upload 'attached=ERR upload' exit0; [ "$(pr)" = "submitting error upload" ] && pass "J-attached ERR upload" || fail "attached err: $(pr)"
+mkrun ctx nav home find recheck upload attached 'send=ERR focus' exit0; [ "$(pr)" = "submitting error send" ] && pass "J-send ERR focus -> send" || fail "focus: $(pr)"
+mkrun ctx nav home find recheck upload attached 'send=ERR send' exit0;  [ "$(pr)" = "submitting error send" ] && pass "J-send ERR send -> send" || fail "send: $(pr)"
 for e in draft schema; do   # both return before send.click(), so nothing was sent
-  mkrun ctx nav home find upload attached "send=ERR $e" exit0; [ "$(pr)" = "submitting error send" ] && pass "J-send ERR $e -> send" || fail "$e: $(pr)"
+  mkrun ctx nav home find recheck upload attached "send=ERR $e" exit0; [ "$(pr)" = "submitting error send" ] && pass "J-send ERR $e -> send" || fail "$e: $(pr)"
 done
-mkrun ctx nav home find upload attached 'send!';                [ "$(pr)" = "submitting error submit-uncertain" ] && pass "J-send with no result -> submit-uncertain" || fail "jsend die: $(pr)"
-mkrun ctx nav home find upload attached send id=NOID exit0;     [ "$(pr)" = "submitting error submit-uncertain" ] && pass "SENT then NOID" || fail "noid: $(pr)"
-mkrun ctx nav home find 'upload!'; printf 'setup\n' > "$RD/phase"
+mkrun ctx nav home find recheck upload attached 'send!';                [ "$(pr)" = "submitting error submit-uncertain" ] && pass "J-send with no result -> submit-uncertain" || fail "jsend die: $(pr)"
+mkrun ctx nav home find recheck upload attached send id=NOID exit0;     [ "$(pr)" = "submitting error submit-uncertain" ] && pass "SENT then NOID" || fail "noid: $(pr)"
+mkrun ctx nav home find recheck 'upload!'; printf 'setup\n' > "$RD/phase"
 [ "$(fx .phase)" = submitting ] && pass "an allowed upload with no result -> submitting (fails closed)" || fail "upload die"
 # the defensive stream: an Uploaded result while phase still reads setup
-mkrun ctx nav home find upload exit0; printf 'setup\n' > "$RD/phase"
+mkrun ctx nav home find recheck upload exit0; printf 'setup\n' > "$RD/phase"
 [ "$(pr)" = "submitting error upload" ] && pass "Uploaded in the stream overrides phase setup" || fail "defensive: $(pr)"
 # an upload denied in a find/upload batch, then reissued and run: the run that succeeded counts
-mkrun ctx nav home "{\"batch\":[$(_uora_std find),$(_uora_std upload)]}" upload exit0; printf 'setup\n' > "$RD/phase"
+mkrun ctx nav home "{\"batch\":[$(_uora_std find),$(_uora_std upload)]}" recheck upload exit0; printf 'setup\n' > "$RD/phase"
 [ "$(fx '.audit + " " + .phase + " " + .presult + " " + (.uploaded | tostring)')" = "clean submitting error upload true" ] \
   && pass "a denied upload then a successful retry -> uploaded, submitting" || fail "upload retry: $(fx '[.audit, .phase, .presult, .uploaded]')"
-mkrun ctx nav home find "{\"tool\":\"file_upload\",\"input\":{\"paths\":[\"@STAGED@\"],\"ref\":\"ref_8\",\"tabId\":101},\"result\":\"x\",\"die\":true}"
+mkrun ctx nav home find recheck "{\"tool\":\"file_upload\",\"input\":{\"paths\":[\"@STAGED@\"],\"ref\":\"ref_8\",\"tabId\":101},\"result\":\"x\",\"die\":true}"
 [ "$(fx .phase)" = setup ] && pass "a denied upload with no result leaves setup" || fail "denied upload"
 for c in auth:401 rate:429 server:503 gone:404 binding: schema: origin: network:; do
   code="${c%%:*}" http="${c#*:}"
-  mkrun ctx nav home find upload attached send id "poll=ERR $code${http:+ $http}" exit0
+  mkrun ctx nav home find recheck upload attached send id "poll=ERR $code${http:+ $http}" exit0
   want="error $code"
   [ "$(fx .presult)" = "$want" ] && pass "submitted ERR $code" || fail "submitted $code: $(fx .presult)"
 done
-mkrun ctx nav home find upload attached send id 'poll=ERR timeout' exit0
+mkrun ctx nav home find recheck upload attached send id 'poll=ERR timeout' exit0
 [ "$(fx .presult)" = "error fetch-timeout" ] && pass "ERR timeout -> fetch-timeout" || fail "fetch-timeout"
-mkrun ctx nav home find upload attached send id 'poll=ERR weird' exit0
+mkrun ctx nav home find recheck upload attached send id 'poll=ERR weird' exit0
 [ "$(fx .presult)" = "error child-died" ] && pass "unlisted ERR -> terminal error" || fail "unlisted"
-mkrun ctx nav home find upload attached send id exit0
+mkrun ctx nav home find recheck upload attached send id exit0
 [ "$(fx .presult)" = "error child-died" ] && pass "exit 0 right after UORA_ID -> child-died" || fail "after id"
-mkrun ctx nav home find upload attached send id poll exit0
+mkrun ctx nav home find recheck upload attached send id poll exit0
 [ "$(fx .presult)" = "error child-died" ] && pass "exit 0 after DONE -> child-died" || fail "after done"
 mkrun ctx nav home find=x 'upload' exit0
 [ "$(fx .noref)" = true ] && pass "zero Attach files lines -> no-ref recorded" || fail "noref"

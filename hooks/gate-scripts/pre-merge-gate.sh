@@ -249,7 +249,7 @@ _relevant_check_counts() {
 # with a listing of a newer commit. Returns 1 when the lock cannot be read: the
 # caller blocks.
 _base_lock_dir() {
-    local repo_dir="$1" pr="$2" base dir err
+    local repo_dir="$1" pr="$2" base dir err listing
     base=$(cd "$repo_dir" && gh pr view "$pr" --json baseRefOid -q .baseRefOid 2>/dev/null) || return 1
     [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
     dir=$(mktemp -d 2>/dev/null) || return 1
@@ -265,7 +265,8 @@ _base_lock_dir() {
     fi
     rm -f "$dir/.github/required-checks.lock"
     if [[ "$err" == *"HTTP 404"* ]] \
-        && [[ "$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null)" == array ]]; then
+        && listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null) \
+        && [[ "$listing" == array ]]; then
         printf '%s\n' "$dir"
         return 0
     fi

@@ -87,11 +87,12 @@ if [ "${1:-}" = "api" ]; then
     *"/contents -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567} --jq type")
       # Root listing of the base ref: readable unless the test says otherwise.
       [ "${GH_STUB_BASE_LOCK:-}" = 404-noaccess ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      [ "${GH_STUB_BASE_LOCK:-}" = 404-listfail ] && { echo array; exit 1; }
       echo array; exit 0 ;;
     *) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
   esac
   case "${GH_STUB_BASE_LOCK:-}" in
-    404|404-noaccess) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    404|404-noaccess|404-listfail) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     ERR) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
     '') [ -f .github/required-checks.lock ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
         cat .github/required-checks.lock ;;
@@ -575,6 +576,9 @@ GH_STUB_BASE_LOCK=404 GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nCodeScen
 write_marker 31
 GH_STUB_BASE_LOCK=404-noaccess GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
     run_gate_test "unconfirmed 404 for the base lock → block (#1210)" "block" "$MERGE_INPUT"
+write_marker 31
+GH_STUB_BASE_LOCK=404-listfail GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "404 whose listing printed array but failed → block (#1210)" "block" "$MERGE_INPUT"
 # 2i-4c. A relative TMPDIR still reads the lock into the right directory, even
 # when the hook process runs outside the repository it names in `cwd`. GNU
 # mktemp (CI) honours a relative TMPDIR; macOS mktemp does not, so this row only

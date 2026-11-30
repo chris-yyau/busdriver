@@ -71,6 +71,11 @@ export GH_STUB_HEAD_OID="$GH_STUB_HEAD_OID_DEFAULT"
 GH_STUBDIR=$(mktemp -d)
 cat > "$GH_STUBDIR/gh" <<'STUB'
 #!/usr/bin/env bash
+[ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS_LOG:-}" ] && echo checks >> "$GH_STUB_CHECKS_LOG"
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RETARGET_FILE:-}" ]; then
+  # #1210: the PR is retargeted exactly while its checks are read.
+  printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_FILE"
+fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS:-}" ]; then
   printf '%s\n' "$GH_STUB_CHECKS"   # #1210: a test-chosen check table
   exit 0
@@ -84,6 +89,7 @@ if [ "${1:-}" = "api" ]; then
   # (GH_STUB_BASE_REF, answered as baseRefOid) is a server error.
   case "$*" in
     *"contents/.github/required-checks.lock -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}") ;;
+    *"contents/.github/required-checks.lock -f ref=${GH_STUB_RETARGET_TO:-none}") ;;
     *"/contents -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567} --jq type")
       # Root listing of the base ref: readable unless the test says otherwise.
       [ "${GH_STUB_BASE_LOCK:-}" = 404-noaccess ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
@@ -95,8 +101,8 @@ if [ "${1:-}" = "api" ]; then
     404|404-noaccess|404-listfail) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     ERR) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
     '') [ -f .github/required-checks.lock ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
-        cat .github/required-checks.lock ;;
-    *) cat "$GH_STUB_BASE_LOCK" ;;
+        cat .github/required-checks.lock || exit 1 ;;
+    *) cat "$GH_STUB_BASE_LOCK" || exit 1 ;;
   esac
   exit 0
 fi
@@ -125,7 +131,13 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   # not answer", which is what every fixture written before #664 assumes.
   case "$*" in
     *headRefOid*) printf '%s\n' "${GH_STUB_HEAD_OID:-}" ;;
-    *baseRefOid*) printf '%s\n' "${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}" ;;
+    *baseRefOid*)
+      # After a retarget (see `pr checks`), answer the new base.
+      if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
+        cat "$GH_STUB_RETARGET_FILE"
+      else
+        printf '%s\n' "${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}"
+      fi ;;
     *"--json state"*)
       # -R <repo> present → answer from GH_STUB_PR_STATE_NAMED, so a test can
       # prove WHICH repo the hook asked about, not merely that it asked.
@@ -602,7 +614,24 @@ for _bad in '0123456' 'g123456789abcdef0123456789abcdef01234567' 'main'; do
     GH_STUB_BASE_REF="$_bad" run_gate_test "base OID '$_bad' refused → block (#1210)" "block" "$MERGE_INPUT"
 done
 write_marker 31
-GH_STUB_BASE_REF="" run_gate_test "empty base OID refused → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$LOCK_FIX/checks.log"
+GH_STUB_CHECKS_LOG="$LOCK_FIX/checks.log" GH_STUB_BASE_REF="" \
+    run_gate_test "empty base OID refused → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$LOCK_FIX/checks.log" ]; then
+    printf "  PASS  an unreadable base OID blocks before reading the checks (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  an unreadable base OID still read the checks (#1210)\n"; FAIL=$((FAIL + 1))
+fi
+# 2i-5b. The PR is retargeted while the gate reads its checks → block. Both
+# bases serve a lock, so only a base read BEFORE the checks, confirmed AFTER the
+# lock, catches it: reading both after the checks would see one consistent base.
+write_marker 31
+_rt="$LOCK_FIX/retarget"; rm -f "$_rt"
+GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "base retargeted during the check read → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rt"
 # 2i-6. Both lock requests name the PR's base COMMIT, so they read one snapshot.
 write_marker 31
 GH_STUB_BASE_REF="fedcba9876543210fedcba9876543210fedcba98" \

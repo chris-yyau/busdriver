@@ -1,3 +1,10 @@
+## [6.1.43](https://github.com/chris-yyau/busdriver/compare/v6.1.42...v6.1.43) (2026-11-30)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** close ref-fingerprint gaps in the agy write check ([#1182](https://github.com/chris-yyau/busdriver/issues/1182)) ([#1216](https://github.com/chris-yyau/busdriver/issues/1216)) ([9f31525](https://github.com/chris-yyau/busdriver/commit/9f315258fb49b54d42c7fe99e98be3ba728bb255)), closes [#854](https://github.com/chris-yyau/busdriver/issues/854)
+
 ## [6.1.42](https://github.com/chris-yyau/busdriver/compare/v6.1.41...v6.1.42) (2026-11-30)
 
 

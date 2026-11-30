@@ -58,8 +58,13 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   # #505: the gate checks the marker's head SHA against the PR's live headRefOid.
   # Echo the SHA the fixture marker is written with so these Codex-warning cases
   # exercise the marker+CI allow path, not the SHA-mismatch block.
-  case "$*" in *headRefOid*) printf '%s\n' "${STUB_HEAD_OID:-}" ;; esac
+  case "$*" in
+    *headRefOid*) printf '%s\n' "${STUB_HEAD_OID:-}" ;;
+  esac
   exit 0
+fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [[ "$*" == *baseRef* ]]; then
+  echo "0123456789abcdef0123456789abcdef01234567 main"; exit 0   # #1210: the PR's base branch and tip
 fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
   # codex-active-repo.sh graphql. Emit one PR node; include a Codex review when
@@ -70,6 +75,13 @@ if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
     printf '%s' '{"data":{"repository":{"pullRequests":{"nodes":[{"reviews":{"nodes":[]},"reactions":{"nodes":[]}}]}}}}'
   fi
   exit 0
+fi
+if [ "${1:-}" = "api" ] && [[ "$*" == *"contents/.github/required-checks.lock -f ref=0123456789abcdef0123456789abcdef01234567" ]]; then
+  # #1210: the fixture repo's base has no lock → the gate's `all` mode.
+  echo "gh: Not Found (HTTP 404)" >&2; exit 1
+fi
+if [ "${1:-}" = "api" ] && [[ "$*" == *"/contents -f ref=0123456789abcdef0123456789abcdef01234567 --jq type" ]]; then
+  echo array; exit 0   # #1210: the base ref is readable, so the 404 means "no lock"
 fi
 if [ "${1:-}" = "api" ]; then
   # Engagement probe: `gh api --paginate <endpoint> --jq '<filter>'`. The stub

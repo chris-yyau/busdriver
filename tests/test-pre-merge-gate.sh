@@ -71,6 +71,61 @@ export GH_STUB_HEAD_OID="$GH_STUB_HEAD_OID_DEFAULT"
 GH_STUBDIR=$(mktemp -d)
 cat > "$GH_STUBDIR/gh" <<'STUB'
 #!/usr/bin/env bash
+[ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS_LOG:-}" ] && echo checks >> "$GH_STUB_CHECKS_LOG"
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RENAME_FILE:-}" ]; then
+  printf '%s\n' "$GH_STUB_RENAME_TO" > "$GH_STUB_RENAME_FILE"   # #1210: retarget to another branch, same tip
+fi
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RETARGET_FILE:-}" ]; then
+  # #1210: the PR is retargeted exactly while its checks are read.
+  printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_FILE"
+fi
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS:-}" ]; then
+  printf '%s\n' "$GH_STUB_CHECKS"   # #1210: a test-chosen check table
+  exit 0
+fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
+  # #1210: the PR's CURRENT base branch and its live tip, answered together; after
+  # a retarget (see `pr checks` / `pr diff`), the new tip, or a new branch name.
+  if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
+    oid=$(cat "$GH_STUB_RETARGET_FILE")
+  elif [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && [ -f "$GH_STUB_RETARGET_ON_DIFF" ]; then
+    oid=$(cat "$GH_STUB_RETARGET_ON_DIFF")
+  else
+    oid=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}
+  fi
+  if [ -n "${GH_STUB_RENAME_FILE:-}" ] && [ -f "$GH_STUB_RENAME_FILE" ]; then
+    name=$(cat "$GH_STUB_RENAME_FILE")
+  else
+    name=${GH_STUB_BASE_NAME-main}
+  fi
+  printf '%s %s\n' "$oid" "$name"; exit 0
+fi
+if [ "${1:-}" = "api" ]; then
+  # #1210: the gate reads the lock from the PR's base branch through the contents
+  # API. GH_STUB_BASE_LOCK names a file to serve, or 404 / 404-noaccess / ERR;
+  # unset serves this
+  # checkout's own lock (404 when absent), so fixtures written before #1210 see
+  # the same lock as before. A request for any ref but the PR's base commit
+  # (GH_STUB_BASE_REF, answered as the base branch tip) is a server error.
+  case "$*" in
+    *"contents/.github/required-checks.lock -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}") ;;
+    *"contents/.github/required-checks.lock -f ref=${GH_STUB_RETARGET_TO:-none}") ;;
+    *"/contents -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567} --jq type")
+      # Root listing of the base ref: readable unless the test says otherwise.
+      [ "${GH_STUB_BASE_LOCK:-}" = 404-noaccess ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      [ "${GH_STUB_BASE_LOCK:-}" = 404-listfail ] && { echo array; exit 1; }
+      echo array; exit 0 ;;
+    *) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
+  esac
+  case "${GH_STUB_BASE_LOCK:-}" in
+    404|404-noaccess|404-listfail) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    ERR) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+    '') [ -f .github/required-checks.lock ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        cat .github/required-checks.lock || exit 1 ;;
+    *) cat "$GH_STUB_BASE_LOCK" || exit 1 ;;
+  esac
+  exit 0
+fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ]; then
   python3 - <<'PY' 2>/dev/null || printf 'shellcheck\tpass\t1s\thttps://x\n'
 import json
@@ -82,6 +137,9 @@ for n in (names or ["shellcheck"]):
     print(f"{n}\tpass\t1s\thttps://x")
 PY
   exit 0
+fi
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ] && [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ]; then
+  printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_ON_DIFF"   # #1210: retarget during the diff
 fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ]; then
   # #719: GH_STUB_DIFF names a changed gate file; unset keeps today's empty diff.
@@ -498,6 +556,205 @@ if [ -f "$CLEAN_MARKER" ]; then
 else
     FAIL=$((FAIL + 1)); printf "  FAIL  preserves marker when head-SHA lookup fails\n"
 fi
+rm -f "$CLEAN_MARKER"
+
+# ── 2i. #1210: which checks count comes from the BASE branch's lock on GitHub ──
+# The local checkout's lock is whatever is checked out (an unmerged edit, another
+# branch); the base branch's copy is reviewed code. Each case proves the gate read
+# the base copy by giving the two copies different verdicts.
+LOCK_FIX=$(mktemp -d)
+_req_rows() {  # every name this checkout's lock requires, passing
+    python3 -c 'import json; [print(c["name"]+"\tpass\t1s\thttps://x") for c in json.load(open(".github/required-checks.lock"))["required"]]'
+}
+printf '%s' '{"required":[{"name":"shellcheck"},{"name":"extra-base-check"}]}' > "$LOCK_FIX/extra.lock"
+printf '%s' '{"required":[{"name":"shellcheck"}]}' > "$LOCK_FIX/narrow.lock"
+ALL_LOCAL_PASS=$(_req_rows)
+
+# 2i-1. The base requires a check the local lock does not list, and it fails:
+# the local allowlist would ignore it; the base one blocks.
+write_marker 31
+GH_STUB_BASE_LOCK="$LOCK_FIX/extra.lock" \
+GH_STUB_CHECKS="$ALL_LOCAL_PASS"$'\n'"extra-base-check"$'\t'"fail"$'\t'"1s"$'\t'"https://x" \
+    run_gate_test "base lock's extra required check failing → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-2. Reverse direction: a check only the LOCAL lock requires fails while every
+# check the base requires passes → allow, because the base decides.
+write_marker 31
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" \
+GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\ncommitlint\tfail\t1s\thttps://x' \
+    run_gate_test "check only the local lock requires failing → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-3. The base lock cannot be read → block, marker preserved.
+write_marker 31
+GH_STUB_BASE_LOCK=ERR run_gate_test "base lock unreadable → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ -f "$CLEAN_MARKER" ]; then
+    printf "  PASS  base lock unreadable preserves the marker (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  base lock unreadable removed the marker (#1210)\n"; FAIL=$((FAIL + 1))
+fi
+# 2i-4. No lock on the base (404) → `all` mode: any non-advisory failure blocks,
+# including one no lock names; all passing allows.
+write_marker 31
+GH_STUB_BASE_LOCK=404 GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nunlisted\tfail\t1s\thttps://x' \
+    run_gate_test "no base lock, unlisted check failing → block (#1210)" "block" "$MERGE_INPUT"
+write_marker 31
+GH_STUB_BASE_LOCK=404 GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nCodeScene Code Health Review\tfail\t1s\thttps://x' \
+    run_gate_test "no base lock, only advisory failing → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-4b. A 404 that a listing of the same ref cannot confirm (a token that cannot
+# read contents also gets 404) is not "no lock" → block.
+write_marker 31
+GH_STUB_BASE_LOCK=404-noaccess GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "unconfirmed 404 for the base lock → block (#1210)" "block" "$MERGE_INPUT"
+write_marker 31
+GH_STUB_BASE_LOCK=404-listfail GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "404 whose listing printed array but failed → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-4c. A relative TMPDIR still reads the lock into the right directory, even
+# when the hook process runs outside the repository it names in `cwd`.
+write_marker 31
+TOTAL=$((TOTAL + 1))
+case "$GATE_SCRIPT" in /*) _gate_abs=$GATE_SCRIPT ;; *) _gate_abs=$PWD/$GATE_SCRIPT ;; esac
+_in=$(jq -c --arg c "$PWD" '.cwd = $c' <<<"$MERGE_INPUT")
+mkdir -p "$LOCK_FIX/rel"
+_out=$(cd "$LOCK_FIX" && TMPDIR=rel GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" \
+    GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\ncommitlint\tfail\t1s\thttps://x' \
+    bash "$_gate_abs" <<<"$_in" 2>/dev/null) && _rc=0 || _rc=$?
+if [[ "$_rc" -eq 0 ]] && ! grep -q '"block"' <<<"$_out"; then
+    printf "  PASS  relative TMPDIR outside the repo still reads the base lock (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  relative TMPDIR outside the repo (#1210) (got: %s)\n" "$_out"; FAIL=$((FAIL + 1))
+fi
+# 2i-4d. No lock directory outlives the hook, on allow or on block.
+_tw="$LOCK_FIX/tmpwatch"; mkdir -p "$_tw"
+write_marker 31
+TMPDIR="$_tw" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "lock dir run (allow) (#1210)" "allow" "$MERGE_INPUT"
+write_marker 31
+TMPDIR="$_tw" GH_STUB_BASE_LOCK="$LOCK_FIX/extra.lock" \
+GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nextra-base-check\tfail\t1s\thttps://x' \
+    run_gate_test "lock dir run (block) (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ -z "$(ls -A "$_tw")" ]; then
+    printf "  PASS  no lock directory left behind (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  lock directory left behind (#1210): %s\n" "$(ls -A "$_tw")"; FAIL=$((FAIL + 1))
+fi
+# 2i-5. A base commit that is not a full OID, or none at all → block.
+for _bad in '0123456' 'g123456789abcdef0123456789abcdef01234567' 'main'; do
+    write_marker 31
+    GH_STUB_BASE_REF="$_bad" run_gate_test "base OID '$_bad' refused → block (#1210)" "block" "$MERGE_INPUT"
+done
+write_marker 31
+rm -f "$LOCK_FIX/checks.log"
+GH_STUB_CHECKS_LOG="$LOCK_FIX/checks.log" GH_STUB_BASE_REF="" \
+    run_gate_test "empty base OID refused → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ ! -s "$LOCK_FIX/checks.log" ]; then
+    printf "  PASS  an unreadable base OID blocks before reading the checks (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  an unreadable base OID still read the checks (#1210)\n"; FAIL=$((FAIL + 1))
+fi
+# 2i-5b. The base advances (or the PR is retargeted) while the gate reads its checks → block. Both
+# bases serve a lock, so only a base read BEFORE the checks, confirmed AFTER the
+# lock, catches it: reading both after the checks would see one consistent base.
+write_marker 31
+_rt="$LOCK_FIX/retarget"; rm -f "$_rt"
+GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "base retargeted during the check read → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rt"
+# A TMPDIR that cannot hold the lock blocks and says so, not "GitHub failed".
+write_marker 31
+TOTAL=$((TOTAL + 1))
+_td_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | TMPDIR="$LOCK_FIX/no-such-dir" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" \
+      GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' bash "$GATE_SCRIPT" 2>/dev/null || true)
+if grep -q '"block"' <<<"$_td_out" && grep -q 'temporary directory' <<<"$_td_out"; then
+    printf "  PASS  unusable TMPDIR blocks with a TMPDIR message (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  unusable TMPDIR message (#1210) (got: %s)\n" "$_td_out"; FAIL=$((FAIL + 1))
+fi
+# 2i-5c. Retargeted to ANOTHER branch that sits at the same commit, while the
+# checks are read → block: the base is named by branch and tip together.
+write_marker 31
+_rn="$LOCK_FIX/rename"; rm -f "$_rn"
+GH_STUB_RENAME_FILE="$_rn" GH_STUB_RENAME_TO="release/x" \
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "base retargeted to another branch at the same tip → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rn"
+# 2i-5d. Any branch name git allows is accepted, not just main.
+for _bn in 'release/2.0+hotfix' 'feat/a#b' 'develop'; do
+    write_marker 31
+    GH_STUB_BASE_NAME="$_bn" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+        run_gate_test "base branch '$_bn' resolves (#1210)" "allow" "$MERGE_INPUT"
+done
+write_marker 31
+GH_STUB_BASE_NAME="" run_gate_test "empty base branch name → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-6. Both lock requests name the PR's base COMMIT, so they read one snapshot.
+write_marker 31
+GH_STUB_BASE_REF="fedcba9876543210fedcba9876543210fedcba98" \
+    run_gate_test "lock read at the PR's own base commit → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-7. The gate pins its own helper copy (no working-tree self-resolve): run it
+# from a busdriver-shaped checkout whose helper would allow everything, with a
+# check the base lock requires failing. Self-resolve would exec that copy.
+write_marker 31
+TOTAL=$((TOTAL + 1))
+_fk="$LOCK_FIX/fake-checkout"; _fks="$_fk/$(basename "$MARKER_DIR")"; mkdir -p "$_fk/scripts" "$_fks"
+# The fake checkout is the merge target too (hook cwd and marker), so neither
+# checkout-resolution path can reach the real helper.
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$_fks/pr-grind-clean.local"
+git -C "$_fk" init -q || { echo "fixture: git init failed" >&2; exit 1; }
+git -C "$_fk" remote add origin https://github.com/chris-yyau/busdriver.git || { echo "fixture: remote add failed" >&2; exit 1; }
+# Literal source: the sentinel sits beside scripts/, found from the helper's own path.
+# shellcheck disable=SC2016
+printf '%s\n' '#!/bin/bash' 'touch "$(dirname "$0")/../ran"' 'echo "0 0 all 1"' > "$_fk/scripts/relevant-check-status.sh"
+_in=$(jq -c --arg c "$_fk" '.cwd = $c' <<<"$MERGE_INPUT")
+# The variable is set to 0 here so only the gate's own pin can disable self-resolve.
+_out=$(cd "$_fk" && BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=0 \
+    GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tfail\t1s\thttps://x' \
+    bash "$_gate_abs" <<<"$_in" 2>/dev/null) && _rc=0 || _rc=$?
+# The block must be the failing required check, returned cleanly, not an earlier failure.
+if [[ -e "$_fk/ran" ]]; then
+    printf "  FAIL  gate ran the checkout's working-tree helper (#1210)\n"; FAIL=$((FAIL + 1))
+elif [[ "$_rc" -eq 0 ]] && jq -e '.decision == "block" and (.reason | contains("required CI checks (per .github/required-checks.lock) are FAILING"))' <<<"$_out" >/dev/null 2>&1; then
+    printf "  PASS  gate never runs the checkout's working-tree helper (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  self-resolve fixture: expected the failing-check block with exit 0 (#1210) (rc=%s got: %s)\n" "$_rc" "$_out"; FAIL=$((FAIL + 1))
+fi
+# 2i-8. Bootstrap path (a gate-file PR, no marker): an unreadable base lock no
+# longer lets the CI-green bootstrap allow through.
+rm -f "$CLEAN_MARKER"
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_BASE_LOCK=ERR \
+    run_gate_test "bootstrap path, base lock unreadable → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+_bs_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_BASE_LOCK=ERR bash "$GATE_SCRIPT" 2>/dev/null || true)
+if grep -q 'could not be read from its base branch' <<<"$_bs_out"; then
+    printf "  PASS  bootstrap lock failure names the lock read, not a missing grind (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  bootstrap lock failure message (#1210) (got: %s)\n" "$_bs_out"; FAIL=$((FAIL + 1))
+fi
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
+    run_gate_test "bootstrap path, base lock readable and CI green → allow (#1210)" "allow" "$MERGE_INPUT"
+# A retarget during the diff that qualified the PR is caught too: the base is
+# read before the diff and confirmed after the lock (both bases serve a lock).
+_rtd="$LOCK_FIX/retarget-diff"; rm -f "$_rtd"
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_RETARGET_ON_DIFF="$_rtd" \
+GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
+    run_gate_test "bootstrap path, base retargeted during the diff → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rtd"
+_rn="$LOCK_FIX/rename"; rm -f "$_rn"
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_RENAME_FILE="$_rn" GH_STUB_RENAME_TO="release/x" \
+    run_gate_test "bootstrap path, base retargeted to another branch → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rn"
+rm -f "$CLEAN_MARKER"
+_td_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | TMPDIR="$LOCK_FIX/no-such-dir" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" bash "$GATE_SCRIPT" 2>/dev/null || true)
+TOTAL=$((TOTAL + 1))
+if grep -q '"block"' <<<"$_td_out" && grep -q 'temporary directory' <<<"$_td_out"; then
+    printf "  PASS  bootstrap path, unusable TMPDIR blocks with a TMPDIR message (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  bootstrap path, unusable TMPDIR message (#1210) (got: %s)\n" "$_td_out"; FAIL=$((FAIL + 1))
+fi
+rm -rf "$LOCK_FIX"
 rm -f "$CLEAN_MARKER"
 
 # ── 2f. Cross-repo guard is MERGE-SCOPED (#505) ──────────────────────────

@@ -278,7 +278,8 @@ _base_lock_fetch() {
     if ! err=$(cd "$repo_dir" && gh api -X GET -H 'Accept: application/vnd.github.raw' \
             "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$base" \
             2>&1 >"$lock"); then
-        rm -f "$lock"
+        # gh writes the error body to stdout, so the file must go before "no lock".
+        rm -f "$lock" && [[ ! -e "$lock" ]] || return 1
         [[ "$err" == *"HTTP 404"* ]] || return 1
         listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null) || return 1
         [[ "$listing" == array ]] || return 1

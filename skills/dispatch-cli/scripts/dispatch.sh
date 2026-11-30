@@ -839,9 +839,11 @@ log_event() {
 #     an edit makes it set something, and that edit is reported;
 #   * the repository's index is not watched (a read-only `git status` rewrites it, so it
 #     would raise false alarms): a `git add` alone is not reported, while a commit,
-#     branch or stash is, through HEAD and the refs;
+#     branch or stash is, through HEAD, the refs and the stash reflog;
 #   * with git older than 2.46, root refs other than HEAD (ORIG_HEAD, MERGE_HEAD) are
-#     not watched.
+#     not watched;
+#   * in a reftable repository with linked worktrees, a ref write made in another
+#     worktree changes the shared tables.list too, so it is reported as a write (#1182).
 # A finding that only moves one of these residuals belongs in a follow-up issue.
 # git runs with PATH and the password-database HOME (plus the caller's GIT_CONFIG* when
 # resolving hooks), and only as rev-parse and config: unlike `git status` neither
@@ -996,8 +998,95 @@ def git_dir_rows(git, top, prefix, rows):
         for n in (b"config", b"config.worktree"):
             keep(os.path.join(d, n))
     # Files git never lists as refs, but reads: the next merge's parents, the last fetch.
+    # A symlink is followed, so an in-place edit to its target is seen (#1182).
+    followed = set()
     for n in (b"MERGE_HEAD", b"FETCH_HEAD"):
+        followed.add(os.path.join(git_dir, n))
         keep(os.path.join(git_dir, n), False)
+    # The ref backend decides which files hold the refs and reflogs (#1182). A git too old
+    # to know the option echoes it back, and cannot read a reftable repository at all.
+    rc, out, warned = run_capped([git, "-C", top, "rev-parse", "--show-ref-format"])
+    ref_format = out.strip()
+    if rc or warned or ref_format not in (b"files", b"reftable", b"--show-ref-format"):
+        raise OSError("cannot tell the ref backend")  # reported as unchecked
+    if ref_format == b"reftable":
+        # The ref store itself: tables.list and the tables it names, which hold what the
+        # stash reflog and loose ref files below hold in a files repository. A new table
+        # is reached through tables.list, which every write rewrites.
+        for d in sorted({os.path.join(git_dir, b"reftable"), os.path.join(common, b"reftable")}):
+            listed = os.path.join(d, b"tables.list")
+            followed.add(listed)
+            keep(listed, False)
+            try:
+                f = open(listed, "rb")
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            with f:
+                data = f.read(MAX_SNAPSHOT + 1)  # bounded, whatever fstat says
+            if len(data) > MAX_SNAPSHOT:
+                raise OSError("tables.list too large")  # reported as unchecked
+            i = 0
+            while i < len(data):  # scanned in place: keep() enforces the path budget
+                j = data.find(b"\n", i)
+                j = len(data) if j < 0 else j
+                n = data[i:j]
+                if n and b"/" not in n and n not in (b".", b".."):
+                    followed.add(os.path.join(d, n))
+                    keep(os.path.join(d, n), False)
+                i = j + 1
+            del data
+    else:
+        # The stash reflog: dropping an older entry changes it and not refs/stash.
+        stash_log = one("--git-path", "logs/refs/stash")
+        followed.add(stash_log)
+        keep(stash_log, False)
+    # Loose refs as files: for-each-ref leaves out a symbolic ref whose target is gone, so
+    # deleting one changes no ref row (#1182). Packed refs hold no symbolic refs. In a
+    # linked worktree git reads its private namespaces from its own refs/ and the rest from
+    # the shared one, which also holds the main worktree's private namespaces. Symlinks are
+    # followed, file or directory.
+    linked = os.path.realpath(git_dir) != os.path.realpath(common)
+    private = {b"bisect", b"worktree", b"rewritten"}
+    if ref_format == b"reftable":
+        ref_dirs = ()
+    elif linked:  # (directory, top-level names it holds for this worktree: True = private only)
+        ref_dirs = ((os.path.join(git_dir, b"refs"), True), (os.path.join(common, b"refs"), False))
+    else:
+        ref_dirs = ((os.path.join(common, b"refs"), None),)
+    dirs = [0, 0]  # directories queued, and their path bytes
+    for d, only_private in ref_dirs:
+        if os.path.islink(d):
+            followed.add(d)  # with its target's identity: replacing that directory is seen
+            keep(d, False)  # refs/ itself as a link: repointing it is seen
+        seen = set()  # per walk: the two filter the same directory differently
+        stack = [d] if os.path.isdir(d) else []
+        while stack:
+            cur = stack.pop()
+            st = os.stat(cur)
+            if (st.st_dev, st.st_ino) in seen:
+                continue  # a directory reached twice, or a symlink loop
+            seen.add((st.st_dev, st.st_ino))
+            with os.scandir(cur) as it:
+                for e in it:
+                    if cur == d and only_private is not None and (e.name in private) != only_private:
+                        continue
+                    if e.name.startswith(b".") or e.name.endswith(b".lock"):
+                        continue  # git reads no ref named so: a dot component, or a lock
+                    if e.is_dir(follow_symlinks=True):
+                        # Its files, not its own times: a lock passing through changes those.
+                        # A symlink alias is kept itself, so removing it is seen even when
+                        # another alias already walked the directory.
+                        if e.is_symlink():
+                            followed.add(e.path)  # its target too; lock churn inside a linked directory is reported (safe direction)
+                            keep(e.path, False)
+                        dirs[0] += 1
+                        dirs[1] += len(e.path)
+                        if dirs[0] > MAX_PATHS or dirs[1] > MAX_SNAPSHOT:
+                            raise OSError("too many ref directories")  # reported as unchecked
+                        stack.append(e.path)
+                    else:
+                        followed.add(e.path)
+                        keep(e.path, False)
     # Every file git read config from, include.path and includeIf targets included.
     names = set()
     for env in (None, CALLER_ENV):
@@ -1071,11 +1160,11 @@ def git_dir_rows(git, top, prefix, rows):
         # The path as fingerprinted, never collapsed: "link/.." must name what changed.
         label = prefix + p[len(top) + 1:] if p.startswith(top + b"/") else p
         # Tagged, so the warning can always name a changed config file or hook.
-        row = [label.decode("utf-8", "surrogateescape"), sig_of(p, follow=paths[p])[1]]
+        row = [label.decode("utf-8", "surrogateescape"), sig_of(p, follow=paths[p] or p in followed)[1]]
         add(rows, json.dumps(row + ["git"] if paths[p] else row))
     # HEAD and every ref, as git itself resolves them: whatever the ref backend, wherever
     # the ref store links to, and only this worktree's own private refs. A commit, branch
-    # or stash changes one of these rows; the index is not watched (residual). Untagged,
+    # or new stash changes one of these rows; the index is not watched (residual). Untagged,
     # so they count toward the 50-path cap. Root refs (ORIG_HEAD, MERGE_HEAD, ...) need
     # git 2.46: an older git, which refuses --include-root-refs, is asked without it.
     def quiet(*q):
@@ -1331,7 +1420,8 @@ _agy_guarded() {
             # The scanner's stderr would land in the response file and could pass an empty
             # response for a draft; a failure is reported through the warning instead.
             before="$(_agy_tree_state snap 2>/dev/null)" || snap_rc=$?
-            # Scan time is not charged to dispatch_one's retry budget.
+            # Scan time is not charged to dispatch_one's retry budget, so retries can run
+            # past TIMEOUT by the scans' time: at most 20s each (#1182).
             _AGY_SCAN_SECS=$(( _AGY_SCAN_SECS + SECONDS - t0 ))
         fi
         _AGY_PRIOR_SNAP=""
@@ -1436,7 +1526,9 @@ dispatch_one() {
     # is the REMAINING budget (equals "$TIMEOUT" on the first attempt) and each
     # backoff is capped to the remaining budget, so neither the sleep nor the
     # attempt can overrun. Retries thus can't multiply the wall-clock to
-    # (retries+1)× the timeout.
+    # (retries+1)× the timeout. The one excess is a readonly agy dispatch's tree
+    # scans, refunded to the budget (#1182): each is capped at 20s, and there are two
+    # for the first attempt and one per retry, plus the diff that lists a change.
     local _now _budget _cap
     if [[ "$_attempt" -eq 0 ]]; then
         # The FIRST attempt always runs with the full budget — set it directly

@@ -775,9 +775,11 @@ fi
 ROUTE_TEXT=$(sed -n "${L_ROUTE},$((L_MARKER - 1))p" "$COMP")
 BLOCK_BASH=$(sed -n "${L_BLOCK},\$p" "$COMP" | awk '/^```bash/{f=1;next} f&&/^```/{exit} f')
 # shellcheck disable=SC2016  # literal shell text being searched for
-t "Shipping block removes both markers" \
-  has "$BLOCK_BASH" 'rm -f "$R/.claude/pr-grind-clean.local" "$R/.claude/pr-pending-grind.local"'
-writes_marker() { grep -E '(printf|cp|>).*pr-grind-clean\.local' <<<"$1" | grep -qvE '^[[:space:]]*(rm|\[)'; }
+t "Shipping block removes the clean marker through the audited drain (#1167)" \
+  has "$BLOCK_BASH" '( cd "$R" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || CLEAN_FAIL=1'
+# shellcheck disable=SC2016
+t "Shipping block removes the pending marker" has "$BLOCK_BASH" 'rm -f "$p" || CLEAN_FAIL=1'
+writes_marker() { grep -E '(printf|cp|>).*pr-grind-clean\.local|pr-grind-clean-marker\.sh' <<<"$1" | grep -qvE '^[[:space:]]*(rm|\[)'; }
 if writes_marker "$BLOCK_BASH"; then fail "Shipping block never writes or copies the clean marker"
 else pass "Shipping block never writes or copies the clean marker"; fi
 # shellcheck disable=SC2016
@@ -792,16 +794,19 @@ else pass "routing passes the head inline (no REVIEWED_HEAD= assignment)"; fi
 
 # Execute the Shipping block itself (placeholders substituted) in repos whose paths
 # contain a space, with markers pre-seeded in both roots.
-run_block() { # <session-repo> <orig-path> <no_worktree>
+BLOCK_PLUGIN_ROOT=$PWD   # the real design-clear.sh drains the seeded markers (#1167)
+run_block() { # <session-repo> <orig-path> <no_worktree> [<worktree-dir>]
   local blk
   blk=$(printf '%s\n' "$BLOCK_BASH" | sed -e "s|<0\|1 — see \"Resolve flag-to-state translations\" in START>|$3|" \
-    -e "s|<original-worktree-path>|\"$2\"|g" -e 's|<PR_NUMBER>|42|g')
-  (cd "$1" && bash -c "$blk") >/dev/null 2>&1
+    -e "s|<original-worktree-path>|$2|g" -e 's|<PR_NUMBER>|42|g' -e "s|<WORKTREE_DIR>|${4:-$1}|g")
+  (cd "$1" && CLAUDE_PLUGIN_ROOT="$BLOCK_PLUGIN_ROOT" bash -c "$blk") >/dev/null 2>&1
 }
 seed() { for r in "$@"; do mkdir -p "$r/.claude"; echo "42 $HEAD" > "$r/.claude/pr-grind-clean.local"; : > "$r/.claude/pr-pending-grind.local"; done; }
 gone() { for f in "$@"; do [ ! -e "$f" ] || return 1; done; }
 SP="$TMP/with space"; mkdir -p "$SP"
-git init -q "$SP/session repo"; git init -q "$SP/orig repo"
+git init -q "$SP/session repo"
+git -C "$SP/session repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$SP/session repo" worktree add -q --detach "$SP/orig repo"
 seed "$SP/session repo" "$SP/orig repo"
 run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
 if [ "$rc" = 0 ] && gone "$SP/session repo/.claude/pr-grind-clean.local" "$SP/orig repo/.claude/pr-grind-clean.local" "$SP/orig repo/.claude/pr-pending-grind.local"; then
@@ -809,6 +814,49 @@ if [ "$rc" = 0 ] && gone "$SP/session repo/.claude/pr-grind-clean.local" "$SP/or
 else
   fail "Shipping block (paths with spaces) exits 0 and removes markers in both roots (rc=$rc)"
 fi
+# Another PR's marker (its own --no-merge run) is not this PR's to remove: left, block exits 0.
+seed "$SP/session repo"; mkdir -p "$SP/orig repo/.claude"; echo "41 $HEAD" > "$SP/orig repo/.claude/pr-grind-clean.local"
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+if [ "$rc" = 0 ] && gone "$SP/session repo/.claude/pr-grind-clean.local" && [ "$(cat "$SP/orig repo/.claude/pr-grind-clean.local")" = "41 $HEAD" ]; then
+  pass "Shipping block leaves another PR's marker and still exits 0"
+else
+  fail "Shipping block leaves another PR's marker and still exits 0 (rc=$rc)"
+fi
+rm -f "$SP/orig repo/.claude/pr-grind-clean.local"
+# A grind worktree of another clone: neither root is this grind's to clean.
+seed "$SP/session repo"; git init -q "$SP/foreign clone"
+run_block "$SP/session repo" "$SP/orig repo" 0 "$SP/foreign clone"; rc=$?
+if [ "$rc" != 0 ] && [ -f "$SP/session repo/.claude/pr-grind-clean.local" ]; then
+  pass "Shipping block cleans nothing when the grind ran in another clone, and exits non-zero"
+else
+  fail "Shipping block cleans nothing when the grind ran in another clone, and exits non-zero (rc=$rc)"
+fi
+rm -f "$SP/session repo/.claude/pr-grind-clean.local"
+# Another PR's marker the checkout tracks is not this run's: left, and the handoff goes on.
+mkdir -p "$SP/orig repo/.claude"; echo "41 $HEAD" >"$SP/orig repo/.claude/pr-grind-clean.local"; git -C "$SP/orig repo" add -f .claude/pr-grind-clean.local
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+if [ "$rc" = 0 ] && [ "$(cat "$SP/orig repo/.claude/pr-grind-clean.local")" = "41 $HEAD" ]; then pass "Shipping block leaves another PR's tracked marker and exits 0"
+else fail "Shipping block leaves another PR's tracked marker and exits 0 (rc=$rc)"; fi
+git -C "$SP/orig repo" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$SP/orig repo/.claude/pr-grind-clean.local"
+# A pending marker the checkout tracks is left in place, and the block fails (#1167).
+seed "$SP/session repo" "$SP/orig repo"; git -C "$SP/orig repo" add -f .claude/pr-pending-grind.local
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+if [ "$rc" != 0 ] && [ -e "$SP/orig repo/.claude/pr-pending-grind.local" ]; then pass "Shipping block leaves a tracked pending marker and exits non-zero"
+else fail "Shipping block leaves a tracked pending marker and exits non-zero (rc=$rc)"; fi
+git -C "$SP/orig repo" rm -q -f --cached .claude/pr-pending-grind.local
+rm -f "$SP/session repo/.claude/pr-grind-clean.local" "$SP/orig repo/.claude/pr-grind-clean.local" "$SP/session repo/.claude/pr-pending-grind.local" "$SP/orig repo/.claude/pr-pending-grind.local"
+# A submodule under .claude with no marker: nothing to remove, so the Shipping handoff goes on.
+_gl=0; _oid=$(git -C "$SP/orig repo" rev-parse HEAD) || _gl=1
+git -C "$SP/orig repo" update-index --add --cacheinfo "160000,$_oid,.claude/vendor" || _gl=1
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+git -C "$SP/orig repo" update-index --force-remove .claude/vendor
+if [ "$_gl" = 0 ] && [ "$rc" = 0 ]; then pass "Shipping block exits 0 for a root with a submodule under .claude and no marker"
+else fail "Shipping block exits 0 for a root with a submodule under .claude and no marker (rc=$rc, fixture failed=$_gl)"; fi
+# No marker anywhere is the usual Shipping case: design-clear.sh --skip would exit 1 on it,
+# so the block must probe first and still exit 0.
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+if [ "$rc" = 0 ]; then pass "Shipping block with no marker in either root exits 0"
+else fail "Shipping block with no marker in either root exits 0 (rc=$rc)"; fi
 seed "$SP/session repo"
 run_block "$SP/session repo" "$SP/missing repo" 0; rc=$?
 if [ "$rc" != 0 ] && gone "$SP/session repo/.claude/pr-grind-clean.local"; then
@@ -816,6 +864,26 @@ if [ "$rc" != 0 ] && gone "$SP/session repo/.claude/pr-grind-clean.local"; then
 else
   fail "Shipping block: unresolvable original root still clears the session marker, then exits non-zero (rc=$rc)"
 fi
+
+# An original path that now holds another clone keeps its markers; the block exits non-zero.
+git init -q "$SP/other clone"; seed "$SP/other clone"
+run_block "$SP/session repo" "$SP/other clone" 0; rc=$?
+if [ "$rc" != 0 ] && [ -f "$SP/other clone/.claude/pr-grind-clean.local" ] && [ -f "$SP/other clone/.claude/pr-pending-grind.local" ]; then
+  pass "Shipping block leaves another repository's markers alone and exits non-zero"
+else
+  fail "Shipping block leaves another repository's markers alone and exits non-zero (rc=$rc)"
+fi
+# A marker the root's branch tracks is left in place (the drain would delete repo contents)
+# and the block exits non-zero.
+seed "$SP/orig repo"
+git -C "$SP/orig repo" add -f .claude/pr-grind-clean.local
+run_block "$SP/session repo" "$SP/orig repo" 0; rc=$?
+if [ "$rc" != 0 ] && [ -f "$SP/orig repo/.claude/pr-grind-clean.local" ]; then
+  pass "Shipping block leaves a tracked clean marker in place and exits non-zero"
+else
+  fail "Shipping block leaves a tracked clean marker in place and exits non-zero (rc=$rc)"
+fi
+git -C "$SP/orig repo" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$SP/orig repo/.claude/pr-grind-clean.local"
 
 L_EI=$(awk -v r="$L_ROUTE" 'NR>r && /^<EXTREMELY-IMPORTANT>/{print NR; exit}' "$COMP")
 qualified() { sed -n "${1}p" "$COMP" | grep -qiF -- "$QUAL"; }

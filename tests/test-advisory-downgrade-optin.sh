@@ -100,5 +100,23 @@ ROOT=$(mkrepo); mkdir -p "$ROOT/real"; ln -s "$ROOT/real" "$ROOT/.claude"; : > "
 out=$(run "$ROOT")
 assert_eq 0 "$out" "symlinked state dir → 0"
 
+# 13. A tracked case variant of the marker (#1167). On a case-insensitive filesystem the
+#     lowercase path opens the variant's file, so only a case-folding check rejects it.
+#     Index-only and HEAD-only variants → 0. (On a case-sensitive filesystem both are 0 trivially.)
+VAR=".Claude/PR-Grind-Advisory-Downgrade.local"
+ROOT=$(mkrepo); mkdir -p "$ROOT/.claude"; : > "$ROOT/.claude/$FILE"
+git -C "$ROOT" update-index --add --cacheinfo "100644,$(git -C "$ROOT" hash-object -w /dev/null),$VAR"
+out=$(run "$ROOT")
+assert_eq 0 "$out" "index-only case variant of the marker → 0"
+git -C "$ROOT" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q -m variant
+git -C "$ROOT" rm -q --cached "$VAR"
+out=$(run "$ROOT")
+assert_eq 0 "$out" "HEAD-only case variant of the marker → 0"
+
+# 14. Run through a symlink, the resolver refuses rather than source the lib beside the link → 0.
+ROOT=$(mkrepo); mkdir -p "$ROOT/.claude"; : > "$ROOT/.claude/$FILE"; ln -s "$S" "$TMPROOT/optin-link.sh"
+out=$( cd "$ROOT" && env BUSDRIVER_STATE_DIR=.claude "$BASH_BIN" "$TMPROOT/optin-link.sh" )
+assert_eq 0 "$out" "symlinked resolver → 0"
+
 echo "Results: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

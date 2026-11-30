@@ -929,7 +929,7 @@ If the dispatcher omitted `RESULT_FILE` (legacy dispatcher), use `/tmp/pr-grinde
 | Trap | Why |
 |------|----|
 | Looping rounds yourself | The dispatcher owns the loop. You do one round only. |
-| Writing `.claude/pr-grind-clean.local` | Dispatcher writes the marker after verifying state. |
+| Writing `.claude/pr-grind-clean.local` | Dispatcher writes the marker through `scripts/pr-grind-clean-marker.sh` after verifying state; a typed write is forge-guarded (#1167). |
 | Running `gh pr merge` | Dispatcher merges. |
 | Removing the worktree | Dispatcher cleans up. |
 | Fixing pre-existing issues flagged by automated reviewers | Only fix issues in YOUR PR's changed lines. |

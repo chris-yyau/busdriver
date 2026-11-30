@@ -417,6 +417,8 @@ This is the PR Codex-lead artifact. It is written ONLY by the litmus PR review, 
             _OPTIN="This is the user's pre-merge escape hatch. Run /pr-grind to clear the merge gate. Only the user creates this file, in their own terminal; it is valid from 30s after creation." ;;
         .merge-bypass-pending.local)
             _OPTIN="This is the pre-merge gate's record of a skip-pr-grind.local use. The pre-merge and post-merge hooks write and consume it; there is nothing to do by hand." ;;
+        pr-grind-clean.local)
+            _OPTIN="This is pr-grind's clean marker. Only scripts/pr-grind-clean-marker.sh writes it, at the end of /pr-grind, after re-checking the reviewer acks; run /pr-grind. To remove an untracked one, run design-clear.sh --skip pr-grind-clean.local; a tracked one is removed from the repository and from disk, then committed (untracking it leaves a copy the gate honours), never drained." ;;
         skip-baseref-check.local|pr-grind-auto-admin-solo.local)
             _OPTIN="This is the user's per-repo pr-grind opt-in, which is consent only the user gives. Only the user creates or removes it, in their own terminal; skills/pr-grind/SKILL.md says where it lives." ;;
     esac

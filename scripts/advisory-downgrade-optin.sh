@@ -45,41 +45,24 @@ FILE="pr-grind-advisory-downgrade.local"
 # BUSDRIVER_STATE_DIR is itself repo-injectable (a committed `.claude/settings.json` `env`
 # block can set arbitrary env vars). A MULTI-COMPONENT value like `alias/.claude` — with
 # `alias` a tracked symlink into a tracked dir — would slip a repo-controlled marker past
-# the final-component symlink checks below while `_repo_controlled` queries the lexical
+# the final-component symlink checks below while the tracked-file check queries the lexical
 # path. Require a plain single dir NAME; anything else (traversal / slash / empty) fails
 # CLOSED.
 case "$STATE_DIR" in ''|.|..|*/*) echo 0; exit 0 ;; esac
 
-# Return 0 (== "repo-controlled, REJECT") iff the marker <path>, inside the git work
-# tree rooted at <root>, is: in a gitlink/submodule state dir (mode 160000), OR present
-# in the index, OR present in HEAD's tree. FAIL-CLOSED: any git error returns 0 (reject).
-# Returns 1 only when provably none hold.
-_repo_controlled() {   # <marker_path> <repo_root>
-    local path="$1" root="$2" rel dir_rel stage tracked
-    rel="${path#"${root%/}"/}"
-    dir_rel=$(dirname "$rel")
-    stage=$(git -C "$root" ls-files --stage -- "$dir_rel" 2>/dev/null) || return 0
-    grep -q '^160000 ' <<<"$stage" && return 0
-    tracked=$(git -C "$root" ls-files -- "$rel" 2>/dev/null) || return 0
-    [[ -n "$tracked" ]] && return 0
-    # Is <rel> in HEAD's tree? `ls-tree` distinguishes the three outcomes `cat-file -e`
-    # conflates: rc==0+entry → present (repo-controlled); rc==0+empty → trees readable,
-    # marker absent (not repo-controlled); rc!=0 → a tree/subtree on the path is unreadable
-    # (root OR nested corruption) or the repo is unborn. `HEAD^{tree}` only proves the ROOT
-    # tree exists, so it misses a corrupt nested subtree — ls-tree does not. (Mirror of
-    # gate_skip_file_repo_controlled in hooks/gate-scripts/lib/resolve-repo-dir.sh — keep in sync.)
-    local head_entry rc
-    head_entry=$(git -C "$root" ls-tree HEAD -- "$rel" 2>/dev/null); rc=$?
-    if [[ "$rc" -eq 0 ]]; then
-        [[ -n "$head_entry" ]] && return 0              # in HEAD's tree → repo-controlled
-        return 1                                        # readable trees, marker absent → not repo-controlled
-    fi
-    # ls-tree errored: corrupt tree object, or unborn HEAD. `rev-parse --verify HEAD` is 0
-    # for a dangling/corrupt ref but 1 for unborn — splitting corrupt (fail CLOSED) from
-    # unborn (not repo-controlled).
-    git -C "$root" rev-parse -q --verify HEAD >/dev/null 2>&1 && return 0   # corrupt tree → fail CLOSED (reject)
-    return 1                                                                # unborn repo → not repo-controlled
-}
+# The shared gate helper decides "tracked": it folds case and Unicode normalization as APFS and
+# NTFS do, where a case-sensitive copy here accepted a tracked `.Claude/PR-Grind-Advisory-Downgrade.local`
+# as consent (#1167). Only its exit 1 proves untracked; a missing helper fails CLOSED.
+# PATH is the bulk enroller's allowlist, so a PATH set by a committed settings.json cannot choose the
+# git or python3 this decision runs (the writer pins /usr/bin/python3 the same way). Exported shell
+# functions are the caller's to refuse, since any command here could be one: SKILL.md runs this under
+# /bin/bash -p, which imports none, and the clean-marker writer runs it with them unset.
+export PATH=/usr/bin:/bin
+# The lib is found beside this file, so a symlink to it would source code beside the link: refuse one.
+[[ -L "${BASH_SOURCE[0]}" ]] && { echo 0; exit 0; }
+_dir=$(cd -P "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P) || { echo 0; exit 0; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+. "$_dir/../hooks/gate-scripts/lib/resolve-repo-dir.sh" 2>/dev/null || { echo 0; exit 0; }
 
 # Resolve the MAIN repo root from CWD's git dir (--git-common-dir's parent is the
 # main-repo root in BOTH worktree and plain-clone modes). Must be a queryable repo;
@@ -119,7 +102,7 @@ if [[ -n "$MAIN_ROOT" ]]; then
     pdir="${MAIN_ROOT%/}/${STATE_DIR}"
     if [[ -f "$ppath" && ! -L "$ppath" && ! -L "$pdir" ]] \
        && git -C "$MAIN_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
-       && ! _repo_controlled "$ppath" "$MAIN_ROOT"; then
+       && { gate_skip_file_repo_controlled "$MAIN_ROOT" "$STATE_DIR/$FILE"; [ $? -eq 1 ]; }; then
         echo 1
         exit 0
     fi

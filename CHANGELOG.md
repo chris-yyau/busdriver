@@ -1,3 +1,10 @@
+## [6.1.44](https://github.com/chris-yyau/busdriver/compare/v6.1.43...v6.1.44) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** pre-merge gate reads required-checks.lock from the PR base commit ([#1210](https://github.com/chris-yyau/busdriver/issues/1210)) ([#1214](https://github.com/chris-yyau/busdriver/issues/1214)) ([69f3bbf](https://github.com/chris-yyau/busdriver/commit/69f3bbf18c986386b4e11bb85cada3e3328740d0))
+
 ## [6.1.43](https://github.com/chris-yyau/busdriver/compare/v6.1.42...v6.1.43) (2026-11-30)
 
 

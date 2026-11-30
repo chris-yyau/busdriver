@@ -840,13 +840,14 @@ log_event() {
 #   * the repository's index is not watched (a read-only `git status` rewrites it, so it
 #     would raise false alarms): a `git add` alone is not reported, while a commit,
 #     branch or stash is, through HEAD, the refs and the stash reflog;
-#   * with git older than 2.46, root refs other than HEAD (ORIG_HEAD, MERGE_HEAD) are
-#     not watched;
+#   * with git older than 2.46, root refs other than HEAD, MERGE_HEAD and FETCH_HEAD
+#     (ORIG_HEAD, CHERRY_PICK_HEAD, ...) are not watched;
 #   * a ref lock created and removed inside a symlinked directory under refs/ is reported
 #     as a write: the link's target is fingerprinted with its ctime (#1182);
 #   * loose files under refs/ are watched by path, not by git's ref-name rules: a file git
 #     cannot use as a ref (refs/heads/topic~) and a legacy symlink symbolic ref are
-#     fingerprinted as files, so a write to one is reported (#1182; over-report only);
+#     fingerprinted as files, so a write to one is reported, and a tree under refs/ too
+#     large for the path budget reports the dispatch unchecked (#1182; both fail closed);
 #   * in a reftable repository with linked worktrees, a ref write made in another
 #     worktree changes the shared tables.list too, so it is reported as a write (#1182).
 # A finding that only moves one of these residuals belongs in a follow-up issue.

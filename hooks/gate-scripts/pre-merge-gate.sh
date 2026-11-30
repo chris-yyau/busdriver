@@ -253,6 +253,9 @@ _base_lock_dir() {
     base=$(cd "$repo_dir" && gh pr view "$pr" --json baseRefOid -q .baseRefOid 2>/dev/null) || return 1
     [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
     dir=$(mktemp -d 2>/dev/null) || return 1
+    # Absolute before the cd below: a relative TMPDIR would otherwise name a
+    # different directory once gh runs from the repo.
+    case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
     mkdir "$dir/.github" 2>/dev/null || { rm -rf "$dir"; return 1; }
     if err=$(cd "$repo_dir" && gh api -X GET -H 'Accept: application/vnd.github.raw' \
             "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$base" \

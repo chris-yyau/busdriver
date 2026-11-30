@@ -1174,6 +1174,19 @@ if [ -n "$K5H_SRC" ] && [ -z "$K5H_BAD" ]; then
 else
   fail "malformed exit on the reads' own values: src=[$K5H_SRC]$K5H_BAD"
 fi
+# (k5i) #1167: a post-wait head lookup that failed exits as the script's own failure, on the line
+# right after the lookup, before the head guard reports a move; a readable head falls through.
+K5I_SRC=$(grep -A2 -F "CODEX_HEAD_NOW=\$(gh pr view" "$ACK_REQUERY" | tail -1 || true)
+K5I_BAD=""
+_k5i() { env CODEX_HEAD_NOW="$1" bash -c "$K5I_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
+[ "$(_k5i '')" = $'completion-ack-requery: cannot read the PR head after the Codex grace\nrc=1' ] || K5I_BAD="$K5I_BAD [an empty lookup passed]"
+[ "$(_k5i 'not json')" = $'completion-ack-requery: cannot read the PR head after the Codex grace\nrc=1' ] || K5I_BAD="$K5I_BAD [a garbled lookup passed]"
+[ "$(_k5i ffffffffffffffffffffffffffffffffffffffff)" = $'reached\nrc=0' ] || K5I_BAD="$K5I_BAD [a readable head stopped]"
+if [[ $K5I_SRC == *'CODEX_HEAD_NOW =~'* ]] && [ -z "$K5I_BAD" ]; then
+  ok "a failed post-wait head lookup exits as the re-query's own failure (#1167)"
+else
+  fail "post-wait head lookup failure: src=[$K5I_SRC]$K5I_BAD"
+fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then
   ok "worker Step 2 Source 3 /reviews fetch uses --paginate"

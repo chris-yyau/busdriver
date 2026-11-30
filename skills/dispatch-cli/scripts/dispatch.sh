@@ -2008,9 +2008,8 @@ dispatch_one() {
     # Clean ANSI
     if [[ -f "$outfile" ]]; then
         # A failed copy never replaces the draft.
-        if strip_ansi < "$outfile" > "${outfile}.clean" 2>/dev/null; then
-            mv "${outfile}.clean" "$outfile"
-        else
+        if ! { strip_ansi < "$outfile" > "${outfile}.clean"; } 2>/dev/null \
+           || ! mv "${outfile}.clean" "$outfile" 2>/dev/null; then
             rm -f -- "${outfile}.clean" 2>/dev/null || true
         fi
     fi

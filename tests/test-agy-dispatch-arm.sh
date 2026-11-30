@@ -335,6 +335,19 @@ else
   fi
   chmod -R u+w "$ro_tmp"; rm -rf "$ro_tmp" "$wt_repo/post.md" "$wt_stub/ro.err"
 fi
+# An ANSI cleanup that fails mid-copy (a full disk) leaves the draft as it was: perl
+# has already consumed the input, so a cat fallback used to pass an empty copy.
+perl_stub="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for perl_stub"; exit 1; }
+printf '#!/bin/sh\n[ "$1" = -pe ] || exec /usr/bin/perl "$@"\nhead -c 3; cat > /dev/null; exit 1\n' > "$perl_stub/perl"
+chmod +x "$perl_stub/perl"; : > "$wt_count"
+out="$(cd "$wt_repo" && WT_ACTION=none WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
+  PATH="$perl_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>/dev/null)"
+if [[ "$out" == *"the draft"* ]]; then
+  pass "an ANSI cleanup that fails mid-copy leaves the draft intact"
+else
+  fail "a failed ANSI cleanup replaced the draft (out: $out)"
+fi
+rm -rf "$perl_stub"
 
 out="$(wt_run commit)"
 if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/heads/'* ]]; then

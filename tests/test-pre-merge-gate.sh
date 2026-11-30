@@ -692,12 +692,32 @@ GH_STUB_BASE_NAME="" run_gate_test "empty base branch name → block (#1210)" "b
 write_marker 31
 GH_STUB_BASE_REF="fedcba9876543210fedcba9876543210fedcba98" \
     run_gate_test "lock read at the PR's own base commit → allow (#1210)" "allow" "$MERGE_INPUT"
-# 2i-7. The gate pins its own helper copy (no working-tree self-resolve).
+# 2i-7. The gate pins its own helper copy (no working-tree self-resolve): run it
+# from a busdriver-shaped checkout whose helper would allow everything, with a
+# check the base lock requires failing. Self-resolve would exec that copy.
+write_marker 31
 TOTAL=$((TOTAL + 1))
-if grep -qE '^[[:space:]]*BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 \\$' "$GATE_SCRIPT"; then
-    printf "  PASS  gate disables the helper's working-tree self-resolve (#1210)\n"; PASS=$((PASS + 1))
+_fk="$LOCK_FIX/fake-checkout"; _fks="$_fk/$(basename "$MARKER_DIR")"; mkdir -p "$_fk/scripts" "$_fks"
+# The fake checkout is the merge target too (hook cwd and marker), so neither
+# checkout-resolution path can reach the real helper.
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$_fks/pr-grind-clean.local"
+git -C "$_fk" init -q || { echo "fixture: git init failed" >&2; exit 1; }
+git -C "$_fk" remote add origin https://github.com/chris-yyau/busdriver.git || { echo "fixture: remote add failed" >&2; exit 1; }
+# Literal source: the sentinel sits beside scripts/, found from the helper's own path.
+# shellcheck disable=SC2016
+printf '%s\n' '#!/bin/bash' 'touch "$(dirname "$0")/../ran"' 'echo "0 0 all 1"' > "$_fk/scripts/relevant-check-status.sh"
+_in=$(jq -c --arg c "$_fk" '.cwd = $c' <<<"$MERGE_INPUT")
+# The variable is set to 0 here so only the gate's own pin can disable self-resolve.
+_out=$(cd "$_fk" && BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=0 \
+    GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tfail\t1s\thttps://x' \
+    bash "$_gate_abs" <<<"$_in" 2>/dev/null) && _rc=0 || _rc=$?
+# The block must be the failing required check, returned cleanly, not an earlier failure.
+if [[ -e "$_fk/ran" ]]; then
+    printf "  FAIL  gate ran the checkout's working-tree helper (#1210)\n"; FAIL=$((FAIL + 1))
+elif [[ "$_rc" -eq 0 ]] && jq -e '.decision == "block" and (.reason | contains("required CI checks (per .github/required-checks.lock) are FAILING"))' <<<"$_out" >/dev/null 2>&1; then
+    printf "  PASS  gate never runs the checkout's working-tree helper (#1210)\n"; PASS=$((PASS + 1))
 else
-    printf "  FAIL  gate does not disable the helper's self-resolve (#1210)\n"; FAIL=$((FAIL + 1))
+    printf "  FAIL  self-resolve fixture: expected the failing-check block with exit 0 (#1210) (rc=%s got: %s)\n" "$_rc" "$_out"; FAIL=$((FAIL + 1))
 fi
 # 2i-8. Bootstrap path (a gate-file PR, no marker): an unreadable base lock no
 # longer lets the CI-green bootstrap allow through.

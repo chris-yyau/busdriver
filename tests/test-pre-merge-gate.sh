@@ -72,6 +72,9 @@ GH_STUBDIR=$(mktemp -d)
 cat > "$GH_STUBDIR/gh" <<'STUB'
 #!/usr/bin/env bash
 [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS_LOG:-}" ] && echo checks >> "$GH_STUB_CHECKS_LOG"
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RENAME_FILE:-}" ]; then
+  printf '%s\n' "$GH_STUB_RENAME_TO" > "$GH_STUB_RENAME_FILE"   # #1210: retarget to another branch, same tip
+fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RETARGET_FILE:-}" ]; then
   # #1210: the PR is retargeted exactly while its checks are read.
   printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_FILE"
@@ -80,13 +83,30 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS:-}" 
   printf '%s\n' "$GH_STUB_CHECKS"   # #1210: a test-chosen check table
   exit 0
 fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
+  # #1210: the PR's CURRENT base branch and its live tip, answered together; after
+  # a retarget (see `pr checks` / `pr diff`), the new tip, or a new branch name.
+  if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
+    oid=$(cat "$GH_STUB_RETARGET_FILE")
+  elif [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && [ -f "$GH_STUB_RETARGET_ON_DIFF" ]; then
+    oid=$(cat "$GH_STUB_RETARGET_ON_DIFF")
+  else
+    oid=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}
+  fi
+  if [ -n "${GH_STUB_RENAME_FILE:-}" ] && [ -f "$GH_STUB_RENAME_FILE" ]; then
+    name=$(cat "$GH_STUB_RENAME_FILE")
+  else
+    name=${GH_STUB_BASE_NAME-main}
+  fi
+  printf '%s %s\n' "$oid" "$name"; exit 0
+fi
 if [ "${1:-}" = "api" ]; then
   # #1210: the gate reads the lock from the PR's base branch through the contents
   # API. GH_STUB_BASE_LOCK names a file to serve, or 404 / 404-noaccess / ERR;
   # unset serves this
   # checkout's own lock (404 when absent), so fixtures written before #1210 see
   # the same lock as before. A request for any ref but the PR's base commit
-  # (GH_STUB_BASE_REF, answered as baseRefOid) is a server error.
+  # (GH_STUB_BASE_REF, answered as the base branch tip) is a server error.
   case "$*" in
     *"contents/.github/required-checks.lock -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}") ;;
     *"contents/.github/required-checks.lock -f ref=${GH_STUB_RETARGET_TO:-none}") ;;
@@ -134,15 +154,6 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   # not answer", which is what every fixture written before #664 assumes.
   case "$*" in
     *headRefOid*) printf '%s\n' "${GH_STUB_HEAD_OID:-}" ;;
-    *baseRefOid*)
-      # After a retarget (see `pr checks`), answer the new base.
-      if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
-        cat "$GH_STUB_RETARGET_FILE"
-      elif [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && [ -f "$GH_STUB_RETARGET_ON_DIFF" ]; then
-        cat "$GH_STUB_RETARGET_ON_DIFF"
-      else
-        printf '%s\n' "${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}"
-      fi ;;
     *"--json state"*)
       # -R <repo> present → answer from GH_STUB_PR_STATE_NAMED, so a test can
       # prove WHICH repo the hook asked about, not merely that it asked.
@@ -650,6 +661,22 @@ GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba98765432
 GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
     run_gate_test "base retargeted during the check read → block (#1210)" "block" "$MERGE_INPUT"
 rm -f "$_rt"
+# 2i-5c. Retargeted to ANOTHER branch that sits at the same commit, while the
+# checks are read → block: the base is named by branch and tip together.
+write_marker 31
+_rn="$LOCK_FIX/rename"; rm -f "$_rn"
+GH_STUB_RENAME_FILE="$_rn" GH_STUB_RENAME_TO="release/x" \
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "base retargeted to another branch at the same tip → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rn"
+# 2i-5d. Any branch name git allows is accepted, not just main.
+for _bn in 'release/2.0+hotfix' 'feat/a#b' 'develop'; do
+    write_marker 31
+    GH_STUB_BASE_NAME="$_bn" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+        run_gate_test "base branch '$_bn' resolves (#1210)" "allow" "$MERGE_INPUT"
+done
+write_marker 31
+GH_STUB_BASE_NAME="" run_gate_test "empty base branch name → block (#1210)" "block" "$MERGE_INPUT"
 # 2i-6. Both lock requests name the PR's base COMMIT, so they read one snapshot.
 write_marker 31
 GH_STUB_BASE_REF="fedcba9876543210fedcba9876543210fedcba98" \

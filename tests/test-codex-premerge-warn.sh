@@ -60,9 +60,11 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   # exercise the marker+CI allow path, not the SHA-mismatch block.
   case "$*" in
     *headRefOid*) printf '%s\n' "${STUB_HEAD_OID:-}" ;;
-    *baseRefOid*) printf '0123456789abcdef0123456789abcdef01234567\n' ;;   # #1210: the gate reads the lock at the base commit
   esac
   exit 0
+fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [[ "$*" == *baseRef* ]]; then
+  echo "0123456789abcdef0123456789abcdef01234567 main"; exit 0   # #1210: the PR's base branch and tip
 fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
   # codex-active-repo.sh graphql. Emit one PR node; include a Codex review when

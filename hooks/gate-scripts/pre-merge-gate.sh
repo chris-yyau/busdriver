@@ -240,15 +240,25 @@ _relevant_check_counts() {
 
 # #1210: which checks count comes from the lock on the PR's BASE branch on GitHub,
 # i.e. reviewed code, never from the local checkout (an unmerged edit, or another
-# branch entirely). _base_oid names that base by commit (baseRefOid); callers read
-# it BEFORE `gh pr checks`, and _base_lock_fetch confirms it is still the base
-# after reading the lock, so a PR retargeted while the gate collects its checks
-# cannot pair those checks with another base's lock.
+# branch entirely). _base_oid names that base by its branch and that branch's
+# live tip (baseRef; baseRefOid is frozen and misses a lock added to the base
+# since). Callers read it BEFORE `gh pr checks`,
+# and _base_lock_fetch confirms it is still the base tip after reading the lock,
+# so a PR retargeted, or a base advanced, while the gate collects its checks
+# cannot pair those checks with another lock.
 _base_oid() {
-    local oid
-    oid=$(cd "$1" && gh pr view "$2" --json baseRefOid -q .baseRefOid 2>/dev/null) || return 1
-    [[ "$oid" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
-    printf '%s\n' "$oid"
+    local got sha
+    # One GraphQL request returns the PR's CURRENT base branch and its live tip
+    # together: no window between reading the name and resolving it. The name
+    # travels with the tip, so the confirmation after the lock read also catches
+    # a retarget to another branch that sits at the same commit.
+    # shellcheck disable=SC2016  # $owner etc. are GraphQL variables, not shell
+    got=$(cd "$1" && gh api graphql -F owner='{owner}' -F repo='{repo}' -F pr="$2" \
+        -f query='query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){baseRef{name target{oid}}}}}' \
+        --jq '.data.repository.pullRequest.baseRef | "\(.target.oid) \(.name)"' 2>/dev/null) || return 1
+    sha=${got%% *}
+    [[ "$sha" =~ ^[0-9a-fA-F]{40}$ && "$got" == "$sha "?* ]] || return 1
+    printf '%s\n' "$got"
 }
 
 # The lock directory is made by the gate's own shell, not a command substitution,
@@ -267,21 +277,24 @@ _new_lock_dir() {
     mkdir "$LOCK_DIR/.github" 2>/dev/null
 }
 
-# Fills $LOCK_DIR for _relevant_check_counts: the lock at base commit $3, or
+# Fills $LOCK_DIR for _relevant_check_counts: the lock at the base commit named in
+# $3 (_base_oid's "<commit> <branch>"), or
 # nothing when that commit has none (→ `all` mode). A 404 is read as "no lock"
 # only after a listing of the same commit succeeds: the contents API also answers
 # 404 to a token that cannot read repository contents. Returns 1 when the lock
-# cannot be read, or the PR's base is no longer $3: the caller blocks.
+# cannot be read, or the PR's base (branch or tip) is no longer $3: the caller
+# blocks.
 _base_lock_fetch() {
-    local repo_dir="$1" pr="$2" base="$3" lock="$LOCK_DIR/.github/required-checks.lock" err listing now
-    [[ "$base" =~ ^[0-9a-fA-F]{40}$ && -d "$LOCK_DIR/.github" ]] || return 1
+    local repo_dir="$1" pr="$2" base="$3" lock="$LOCK_DIR/.github/required-checks.lock" err listing now commit
+    commit=${base%% *}   # $3 is _base_oid's "<commit> <branch>"
+    [[ "$commit" =~ ^[0-9a-fA-F]{40}$ && -d "$LOCK_DIR/.github" ]] || return 1
     if ! err=$(cd "$repo_dir" && gh api -X GET -H 'Accept: application/vnd.github.raw' \
-            "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$base" \
+            "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$commit" \
             2>&1 >"$lock"); then
         # gh writes the error body to stdout, so the file must go before "no lock".
         rm -f "$lock" && [[ ! -e "$lock" ]] || return 1
         [[ "$err" == *"HTTP 404"* ]] || return 1
-        listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null) || return 1
+        listing=$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$commit" --jq type 2>/dev/null) || return 1
         [[ "$listing" == array ]] || return 1
     fi
     now=$(_base_oid "$repo_dir" "$pr") || return 1
@@ -795,7 +808,7 @@ sys.stdout.write(data.decode("utf-8", "replace"))
             # and exit code separately to distinguish "check failed" from "CLI error".
             BASE_OID=$(_base_oid "$REPO_DIR" "$PR_NUM") || BASE_OID=""
             if [[ -z "$BASE_OID" ]]; then
-                block_emit "Pre-merge gate: unable to read PR #$PR_NUM's base commit (baseRefOid) on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
+                block_emit "Pre-merge gate: unable to read the tip of PR #$PR_NUM's base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
                 exit 0
             fi
             GH_EXIT=0
@@ -897,7 +910,7 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         | grep -cE "^hooks/(gate-scripts/|hooks\.json)" || true)
     if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
         if [[ -z "$BASE_OID" ]]; then
-            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but its base commit (baseRefOid) could not be read on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry."
+            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but the tip of its base branch could not be read on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry."
             exit 0
         fi
         GH_EXIT=0

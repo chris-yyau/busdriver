@@ -72,8 +72,6 @@ GH_STUBDIR=$(mktemp -d)
 cat > "$GH_STUBDIR/gh" <<'STUB'
 #!/usr/bin/env bash
 [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS_LOG:-}" ] && echo checks >> "$GH_STUB_CHECKS_LOG"
-# #1210: a check read after the base advanced answers GH_STUB_CHECKS2 when set.
-_second=; [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ] && _second=1
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RENAME_FILE:-}" ]; then
   printf '%s\n' "$GH_STUB_RENAME_TO" > "$GH_STUB_RENAME_FILE"   # #1210: retarget to another branch, same tip
 fi
@@ -82,16 +80,8 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_RETARGET_FI
   printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_FILE"
 fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS:-}" ]; then
-  if [ -n "$_second" ] && [ -n "${GH_STUB_CHECKS2:-}" ]; then printf '%s\n' "$GH_STUB_CHECKS2"
-  else printf '%s\n' "$GH_STUB_CHECKS"; fi   # #1210: a test-chosen check table
+  printf '%s\n' "$GH_STUB_CHECKS"   # #1210: a test-chosen check table
   exit 0
-fi
-if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [ -n "${GH_STUB_ADVANCE_FILE:-}" ]; then
-  # #1210: a base that advances on every read (same branch, counted in the file).
-  n=$(( $(cat "$GH_STUB_ADVANCE_FILE" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$GH_STUB_ADVANCE_FILE"
-  # GH_STUB_ADVANCE_THEN: from the third read on, a stable tip of that branch.
-  if [ -n "${GH_STUB_ADVANCE_THEN:-}" ] && [ "$n" -ge 3 ]; then printf '%040x %s\n' 3 "$GH_STUB_ADVANCE_THEN"; exit 0; fi
-  printf '%040x main\n' "$n"; exit 0
 fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
   # #1210: the PR's CURRENT base branch and its live tip, answered together; after
@@ -119,16 +109,12 @@ if [ "${1:-}" = "api" ]; then
   # (GH_STUB_BASE_REF, answered as the base branch tip) is a server error.
   case "$*" in
     *"contents/.github/required-checks.lock -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}") ;;
-    *"contents/.github/required-checks.lock -f ref=${GH_STUB_RETARGET_TO:-none}")
-      # The new tip may serve its own lock (GH_STUB_RETARGET_LOCK).
-      [ -n "${GH_STUB_RETARGET_LOCK:-}" ] && { cat "$GH_STUB_RETARGET_LOCK" || exit 1; exit 0; } ;;
+    *"contents/.github/required-checks.lock -f ref=${GH_STUB_RETARGET_TO:-none}") ;;
     *"/contents -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567} --jq type")
       # Root listing of the base ref: readable unless the test says otherwise.
       [ "${GH_STUB_BASE_LOCK:-}" = 404-noaccess ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
       [ "${GH_STUB_BASE_LOCK:-}" = 404-listfail ] && { echo array; exit 1; }
       echo array; exit 0 ;;
-    *"contents/.github/required-checks.lock -f ref="*)
-      [ -n "${GH_STUB_ADVANCE_FILE:-}" ] || { echo "gh: Server Error (HTTP 500)" >&2; exit 1; } ;;
     *) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
   esac
   case "${GH_STUB_BASE_LOCK:-}" in
@@ -666,64 +652,15 @@ if [ ! -s "$LOCK_FIX/checks.log" ]; then
 else
     printf "  FAIL  an unreadable base OID still read the checks (#1210)\n"; FAIL=$((FAIL + 1))
 fi
-# 2i-5b. The base branch advances while the gate reads its checks: the base,
-# the checks and the lock are read again, once, so a busy base does not deny
-# the merge, the new tip's lock is the one that counts, and so is the new table.
+# 2i-5b. The base advances (or the PR is retargeted) while the gate reads its checks → block. Both
+# bases serve a lock, so only a base read BEFORE the checks, confirmed AFTER the
+# lock, catches it: reading both after the checks would see one consistent base.
 write_marker 31
-_rt="$LOCK_FIX/retarget"; rm -f "$_rt" "$LOCK_FIX/checks.log"
-GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
-GH_STUB_CHECKS_LOG="$LOCK_FIX/checks.log" \
-GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
-    run_gate_test "base advanced during the check read → read again → allow (#1210)" "allow" "$MERGE_INPUT"
-TOTAL=$((TOTAL + 1))
-if [ "$(wc -l < "$LOCK_FIX/checks.log" | tr -d ' ')" = 2 ]; then
-    printf "  PASS  an advanced base reads the checks again (#1210)\n"; PASS=$((PASS + 1))
-else
-    printf "  FAIL  an advanced base did not read the checks again (#1210)\n"; FAIL=$((FAIL + 1))
-fi
-rm -f "$_rt"
-# The new tip's lock governs: the same failing unlisted check blocks only when
-# the new tip's lock requires it.
-for _nl in extra:block narrow:allow; do
-    write_marker 31
-    GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
-    GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_RETARGET_LOCK="$LOCK_FIX/${_nl%%:*}.lock" \
-    GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nextra-base-check\tfail\t1s\thttps://x' \
-        run_gate_test "base advanced: new tip's ${_nl%%:*} lock governs → ${_nl#*:} (#1210)" "${_nl#*:}" "$MERGE_INPUT"
-    rm -f "$_rt"
-done
-# The check table read after the advance is the one that counts.
-write_marker 31
+_rt="$LOCK_FIX/retarget"; rm -f "$_rt"
 GH_STUB_RETARGET_FILE="$_rt" GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
 GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
-GH_STUB_CHECKS2=$'shellcheck\tpending\t0\thttps://x' \
-    run_gate_test "base advanced: checks green, then pending on re-read → block (#1210)" "block" "$MERGE_INPUT"
+    run_gate_test "base retargeted during the check read → block (#1210)" "block" "$MERGE_INPUT"
 rm -f "$_rt"
-# A base that keeps advancing is read again once, then blocks.
-write_marker 31
-_adv="$LOCK_FIX/advance"; rm -f "$_adv"
-GH_STUB_ADVANCE_FILE="$_adv" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
-    run_gate_test "base advanced twice → block (#1210)" "block" "$MERGE_INPUT"
-TOTAL=$((TOTAL + 1))
-if [ "$(cat "$_adv" 2>/dev/null)" = 4 ]; then
-    printf "  PASS  an advancing base is re-read exactly once (#1210)\n"; PASS=$((PASS + 1))
-else
-    printf "  FAIL  advancing base read count (#1210) (got: %s, want 4)\n" "$(cat "$_adv" 2>/dev/null)"; FAIL=$((FAIL + 1))
-fi
-rm -f "$_adv"
-# Advanced, then retargeted before the second read: the second read is stable,
-# but on another branch → block, marker kept.
-write_marker 31
-GH_STUB_ADVANCE_FILE="$_adv" GH_STUB_ADVANCE_THEN="release/x" GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" \
-GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
-    run_gate_test "base advanced, then retargeted between reads → block (#1210)" "block" "$MERGE_INPUT"
-TOTAL=$((TOTAL + 1))
-if [ -f "$CLEAN_MARKER" ]; then
-    printf "  PASS  retarget between reads keeps the marker (#1210)\n"; PASS=$((PASS + 1))
-else
-    printf "  FAIL  retarget between reads removed the marker (#1210)\n"; FAIL=$((FAIL + 1))
-fi
-rm -f "$_adv"
 # A TMPDIR that cannot hold the lock blocks and says so, not "GitHub failed".
 write_marker 31
 TOTAL=$((TOTAL + 1))
@@ -777,12 +714,12 @@ else
 fi
 GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
     run_gate_test "bootstrap path, base lock readable and CI green → allow (#1210)" "allow" "$MERGE_INPUT"
-# The base is read before the diff that qualified the PR, and any change to it
-# blocks here, an advance too: the diff was read against the old tip.
+# A retarget during the diff that qualified the PR is caught too: the base is
+# read before the diff and confirmed after the lock (both bases serve a lock).
 _rtd="$LOCK_FIX/retarget-diff"; rm -f "$_rtd"
 GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_RETARGET_ON_DIFF="$_rtd" \
 GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
-    run_gate_test "bootstrap path, base advanced during the diff → block (#1210)" "block" "$MERGE_INPUT"
+    run_gate_test "bootstrap path, base retargeted during the diff → block (#1210)" "block" "$MERGE_INPUT"
 rm -f "$_rtd"
 _rn="$LOCK_FIX/rename"; rm -f "$_rn"
 GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_RENAME_FILE="$_rn" GH_STUB_RENAME_TO="release/x" \

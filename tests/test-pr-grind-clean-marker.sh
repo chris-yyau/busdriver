@@ -148,7 +148,7 @@ grep -q 'Exit 1 with .❌ BLOCKED: AI reviewer(s) with stale ack at merge time.:
   && ok "a first re-query exit 1 routes through the marker withdrawal" \
   || no "a first re-query exit 1 routes through the marker withdrawal" ""
 reset; seed; FAKE_LIVE=ffffffffffffffffffffffffffffffffffffffff; std; refused "a moved live head refuses (head)" head
-reset; FAKE_LIVE=""; std; refused "an unreadable live head refuses (head)" head
+reset; FAKE_LIVE=""; std; refused "an unreadable live head refuses (env): no evidence the head moved" env
 reset; seed; FAKE_REPO=x/y; std
 [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: "* ]] && [ -e "$MK" ] && ok "a repo mismatch refuses (repo) before touching the checkout" || no "repo mismatch" "rc=$RC err=$ERR"
 reset; run -- 12 O R "$OTHER" "$SHA" ""; refused "a WORKTREE_DIR from another clone refuses (repo)" repo

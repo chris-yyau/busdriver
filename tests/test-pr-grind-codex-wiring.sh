@@ -363,22 +363,21 @@ fi
 # bot that posts CHANGES_REQUESTED during it would still read as passing.
 # #606: the discriminator is `${CODEX_REGRACE}` — the pre-wait line ends
 # `chatgpt-codex-connector=$(bash "$ACK_SCRIPT" ...)` and can never satisfy a pattern
-# that requires that token. Requiring EVERY non-Codex bot to show
-# `$(bash "$ACK_SCRIPT" ...)` on the SAME line also blocks partial re-folds (e.g.
-# a single bot only): every registered bot must be re-derived from ack-ledger,
-# not carried forward as literals, or a mid-wait CHANGES_REQUESTED still reads as passing.
-# Each ACK_SCRIPT argument is an EXACT shell field token, not a prefix: the
-# whitespace after every bot login is the shell argument terminator, so shadowed
-# args (`cubic-dev-ai-shadow`, `cubic-dev-ai,shadow`) are rejected. Each ledger
-# FIELD is comma-delimited with its exact fail-CLOSED `2>/dev/null || echo stale`
-# fallback (a `|| true` fallback would let an ack-ledger failure yield an empty
-# field that the literal-`stale` STALE_BOTS filter cannot block), and a prefixed
-# field name (`x-coderabbitai=`) cannot satisfy it. The `^[[:space:]]*` start
+# that requires that token. Kody is re-derived from ack-ledger on the two lines directly
+# above (#1167: an assigned read with a `|| KODY_REGRACE=malformed` fallback, then its
+# normalization), pinned by adjacency below, so it is never carried forward as a literal and a
+# mid-wait CHANGES_REQUESTED cannot still read as passing. The ACK_SCRIPT argument is an EXACT
+# shell field token, not a prefix (`kody-ai-shadow` is rejected), and a prefixed field name
+# (`x-kody-ai=`) cannot satisfy the ledger pattern. The `^[[:space:]]*` start
 # anchor requires an EXECUTABLE assignment — a commented-out `# FRESH_ACKS=...`
 # line cannot match — and the closing `"$` anchors the complete assignment to the
 # end of the line (CodeRabbit + litmus + cubic, PR #609).
 # shellcheck disable=SC2016  # POSTWAIT_LEDGER is a single-quoted grep -E regex; the literal backslashes are the point
-POSTWAIT_LEDGER='^[[:space:]]*FRESH_ACKS="kody-ai=\$\(bash "\$ACK_SCRIPT" kody-ai 2>/dev/null \|\| echo stale\),chatgpt-codex-connector=\$\{CODEX_REGRACE\}"$' 
+POSTWAIT_LEDGER='^[[:space:]]*FRESH_ACKS="kody-ai=\$\{KODY_REGRACE\},chatgpt-codex-connector=\$\{CODEX_REGRACE\}"$'
+# shellcheck disable=SC2016  # single-quoted grep -E regexes
+POSTWAIT_KODY_READ='^[[:space:]]*KODY_REGRACE=\$\(bash "\$ACK_SCRIPT" kody-ai 2>/dev/null\) \|\| KODY_REGRACE=malformed$'
+# shellcheck disable=SC2016
+POSTWAIT_KODY_NORM='^[[:space:]]*\[\[ \$KODY_REGRACE == none \|\| \$KODY_REGRACE == stale \|\| \$KODY_REGRACE == skipped-unlicensed \|\| -n \$HEAD_SHA && \$KODY_REGRACE == "\$HEAD_SHA" \]\] \|\| KODY_REGRACE=malformed$'
 # shellcheck disable=SC2310  # hasre returns status by design; the harness counts failures instead of exiting
 if hasre "$POSTWAIT_LEDGER"; then
   ok "full ledger (kody-ai + Codex) recomputed after the wait (post-wait line)"
@@ -393,6 +392,15 @@ if [[ "$POSTWAIT_LEDGER_COUNT" -eq 1 ]]; then
   ok "post-wait ledger pattern matches exactly one line"
 else
   fail "post-wait ledger pattern matches $POSTWAIT_LEDGER_COUNT lines — expected exactly 1 (pre-wait line must not satisfy it)"
+fi
+# #1167: the Kody read and its normalization are the two lines directly above the post-wait ledger.
+_pm=$(grep -nE "$POSTWAIT_LEDGER" "$SKILL" | head -1 | cut -d: -f1 || true)
+_pr=$(grep -nE "$POSTWAIT_KODY_READ" "$SKILL" | cut -d: -f1 || true)
+_pn=$(grep -nE "$POSTWAIT_KODY_NORM" "$SKILL" | cut -d: -f1 || true)
+if [[ -n "$_pm" && "$_pr" == "$((_pm - 2))" && "$_pn" == "$((_pm - 1))" ]]; then
+  ok "post-wait Kody read and normalization sit directly above the post-wait ledger (#1167)"
+else
+  fail "post-wait Kody read/normalization not adjacent to the ledger: ledger=[$_pm] read=[$_pr] norm=[$_pn]"
 fi
 # Positional tie (Codex + cubic + CodeRabbit, PR #609): the discriminator
 # `${CODEX_REGRACE}` could be carried by ANOTHER assignment — e.g. the pre-wait
@@ -661,7 +669,7 @@ rm -f "$POSTWAIT_GONE"
 # `kody-ai` arg to `kody-ai-shadow`; the boundary class must reject it.
 BOT_SHADOW=$(mktemp)
 sed 's/kody-ai 2>\/dev\/null/kody-ai-shadow 2>\/dev\/null/' "$SKILL" > "$BOT_SHADOW"
-if grep -qE "$POSTWAIT_LEDGER" "$BOT_SHADOW"; then
+if grep -qE "$POSTWAIT_KODY_READ" "$BOT_SHADOW"; then
   fail "post-wait ledger pattern accepts a shadowed bot arg (kody-ai-shadow) — ACK_SCRIPT args must be exact field tokens"
 else
   ok "post-wait ledger pattern rejects shadowed bot args (exact field tokens)"
@@ -672,7 +680,8 @@ rm -f "$BOT_SHADOW"
 # ledger — the field boundary is part of the pattern. Mutation: prefix the
 # kody-ai field name on the post-wait line.
 PREFIX_FIELD=$(mktemp)
-sed 's/FRESH_ACKS="kody-ai=\$(bash/FRESH_ACKS="x-kody-ai=\$(bash/' "$SKILL" > "$PREFIX_FIELD"
+sed 's/FRESH_ACKS="kody-ai=\${KODY_REGRACE}/FRESH_ACKS="x-kody-ai=\${KODY_REGRACE}/' "$SKILL" > "$PREFIX_FIELD"
+grep -q 'FRESH_ACKS="x-kody-ai=' "$PREFIX_FIELD" || fail "prefix mutation did not apply (the post-wait ledger changed shape)"
 if grep -qE "$POSTWAIT_LEDGER" "$PREFIX_FIELD"; then
   fail "post-wait ledger pattern accepts a prefixed field name (x-kody-ai=) — ledger fields must be exact"
 else
@@ -1113,14 +1122,57 @@ grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed' "$ACK_REQ
   && grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_REGRACE=malformed' "$ACK_REQUERY" \
   && ! grep -qE 'chatgpt-codex-connector 2>/dev/null.*(echo stale|=stale)' "$ACK_REQUERY" \
   || K5E_BAD="$K5E_BAD [a failed Codex ledger read is not malformed on both reads]"
+grep -qxF 'KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed' "$ACK_REQUERY" \
+  && [ "$(grep -c 'kody-ai 2>/dev/null' "$ACK_REQUERY")" = 2 ] \
+  && ! grep -qE 'kody-ai 2>/dev/null \|\| echo' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a failed Kody ledger read is not malformed on both reads]"
 grep -q '^export GH_HOST=github.com$' "$ACK_REQUERY" || K5E_BAD="$K5E_BAD [GH_HOST not pinned to github.com]"
 # One exit, at the verdict, covers both Codex reads (the positional pins keep the post-wait block intact).
-[ "$(grep -c 'completion-ack-requery: the Codex ack ledger gave no verdict' "$ACK_REQUERY")" = 1 ] \
-  || K5E_BAD="$K5E_BAD [a malformed Codex read does not exit as the script's own failure]"
+[ "$(grep -c 'completion-ack-requery: the Kody or Codex ack ledger gave no verdict' "$ACK_REQUERY")" = 1 ] \
+  && grep -qF "grep -qxE '(kody-ai|chatgpt-codex-connector)=malformed'" "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a malformed Kody or Codex read does not exit as the script's own failure]"
 if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
   ok "the first Codex read becomes malformed unless it is none, stale or this HEAD (#1167)"
 else
   fail "first Codex read normalization: src=[$K5E_SRC]$K5E_BAD"
+fi
+# (k5g) #1167: the first Kody read is assigned, then normalized: a failed read (whatever it printed)
+# or an off-contract value becomes malformed; none, stale, the ADR 0064 token and this HEAD pass.
+K5G_SRC=$(grep -A1 -xF 'KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed' "$ACK_REQUERY" || true)
+K5G_BAD=""
+K5G_FAKE=$(mktemp)
+printf '%s\n' '#!/bin/bash' 'printf "%s" "$FAKE_OUT"; exit "$FAKE_RC"' > "$K5G_FAKE"
+for _p in 'abcd1234|0|abcd1234' 'none|0|none' 'stale|0|stale' 'skipped-unlicensed|0|skipped-unlicensed' \
+          'partial|0|malformed' 'deadbeef|0|malformed' 'stale|1|malformed' 'partial|1|malformed' '|1|malformed' '|0|malformed'; do
+  IFS='|' read -r _o _c _w <<< "$_p"
+  _got=$(FAKE_OUT=$_o FAKE_RC=$_c ACK_SCRIPT=$K5G_FAKE HEAD_SHA=abcd1234 bash -c "$K5G_SRC"$'\n''printf %s "$KODY_ACK"')
+  [ "$_got" = "$_w" ] || K5G_BAD="$K5G_BAD [$_o/rc$_c -> $_got, want $_w]"
+done
+rm -f "$K5G_FAKE"
+if [ -n "$K5G_SRC" ] && [ -z "$K5G_BAD" ]; then
+  ok "a failed or off-contract Kody read becomes malformed (#1167)"
+else
+  fail "first Kody read normalization: src=[$K5G_SRC]$K5G_BAD"
+fi
+# (k5h) #1167: a malformed read exits as the script's own failure even after a failed post-wait head
+# lookup has rewritten FRESH_ACKS as all stale (a moved head too: a broken ledger takes precedence),
+# and a later successful Kody read supersedes the first.
+K5H_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /ack ledger gave no verdict/ {getline; print; getline; print; exit}' "$ACK_REQUERY")
+K5H_BAD=""
+_k5h() { env "$@" HEAD_SHA=abcd1234 HEAD_FULL_SHA=abcd1234abcd1234abcd1234abcd1234abcd1234 REVALIDATED_DOWNGRADE= bash -c "$K5H_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
+_K5H_EXIT=$'completion-ack-requery: the Kody or Codex ack ledger gave no verdict\nrc=1'
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 KODY_REGRACE=malformed CODEX_REGRACE=none)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [post-wait Kody failure after a failed head lookup]"
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 CODEX_ACK=none CODEX_REGRACE=malformed)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [post-wait Codex failure after a failed head lookup]"
+[ "$(_k5h FRESH_ACKS=kody-ai=abcd1234,chatgpt-codex-connector=none KODY_ACK=malformed KODY_REGRACE=abcd1234 CODEX_REGRACE=none)" = $'reached\nrc=0' ] \
+  || K5H_BAD="$K5H_BAD [a successful post-wait Kody read did not supersede the first]"
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 KODY_REGRACE=malformed CODEX_REGRACE=none CODEX_HEAD_NOW=ffffffffffffffffffffffffffffffffffffffff)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [a moved head hid a malformed read]"
+if [ -n "$K5H_SRC" ] && [ -z "$K5H_BAD" ]; then
+  ok "a malformed read exits as the re-query's own failure, a moved head included (#1167)"
+else
+  fail "malformed exit on the reads' own values: src=[$K5H_SRC]$K5H_BAD"
 fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then

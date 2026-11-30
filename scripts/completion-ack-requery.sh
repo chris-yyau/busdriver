@@ -187,7 +187,13 @@ case "$CODEX_ACK" in
   none | stale | "$HEAD_SHA") : ;;
   *) CODEX_ACK=malformed ;;
 esac
-FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=$CODEX_ACK"
+# Kody likewise: a failed read, or one outside the ledger's contract (none, stale, the ADR 0064 token
+# or this HEAD), is malformed, which exits below as the script's own failure (#1167). The read is
+# assigned first: a fallback appended inside $( ) would join whatever the ledger printed before failing.
+KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed
+[[ $KODY_ACK == none || $KODY_ACK == stale || $KODY_ACK == skipped-unlicensed || -n $HEAD_SHA && $KODY_ACK == "$HEAD_SHA" ]] || KODY_ACK=malformed
+FRESH_ACKS="kody-ai=$KODY_ACK,chatgpt-codex-connector=$CODEX_ACK"
+KODY_REGRACE=""   # set only by the post-wait re-read below, never inherited
 # Codex first-engagement grace. If Codex resolved to `none` — zero reaction/
 # review on the PR — it may simply not have posted its initial 👀 on a just-
 # pushed HEAD yet; without this a Codex-ONLY repo (no registered bots forcing
@@ -473,7 +479,7 @@ if [ "$CODEX_DONE" = "none" ]; then
   # while FRESH_ACKS still carries its stale-but-passing SHA — authorizing the merge
   # on data known to be out of date. Recomputing all six closes it: any bot that
   # re-engaged now reads `stale` and blocks below, exactly as on the normal path.
-  # Same fail-CLOSED `|| echo stale` as the original computation.
+  # Kody is read and normalized exactly as in the original computation.
   # Normalize the Codex verdict before it is folded in. CODEX_REGRACE is already
   # seeded from CODEX_DONE above, so it cannot currently be empty — this is
   # belt-and-braces against a future edit that moves or drops that seed: an EMPTY
@@ -496,7 +502,9 @@ if [ "$CODEX_DONE" = "none" ]; then
     none | stale | "$HEAD_SHA") : ;;
     *) CODEX_REGRACE=malformed ;;   # blocked by the verdict, never released as a stale (#1167)
   esac
-  FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=${CODEX_REGRACE}"
+  KODY_REGRACE=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_REGRACE=malformed
+  [[ $KODY_REGRACE == none || $KODY_REGRACE == stale || $KODY_REGRACE == skipped-unlicensed || -n $HEAD_SHA && $KODY_REGRACE == "$HEAD_SHA" ]] || KODY_REGRACE=malformed
+  FRESH_ACKS="kody-ai=${KODY_REGRACE},chatgpt-codex-connector=${CODEX_REGRACE}"
   # HEAD-MOVED GUARD (fail-CLOSED). Everything above classifies acks against
   # HEAD_SHA captured BEFORE the wait, but the later `gh pr merge` targets whatever
   # the PR points at NOW. A push landing during the window would therefore carry
@@ -606,12 +614,14 @@ STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v down
   $2 == "stale" && !($1 in skip) { print $1 }
   END { if (!seen) print "kody-ai"; if (!cseen) print "chatgpt-codex-connector" }
 ') || { echo "completion-ack-requery: cannot classify the acks (the verdict pipeline failed)" >&2; exit 1; }
-# A Codex read with no verdict (either read) is the script's own failure, not a reviewer to wait
-# for: exit as one, so the writer and Completion route it to env, not another round (#1167).
-# Residual: when the post-wait head lookup failed too, the HEAD guard has already made every entry
-# stale, so that double failure re-runs the review loop instead. It still writes no marker.
-if printf '%s\n' "$FRESH_ACKS" | tr ',' '\n' | grep -qx 'chatgpt-codex-connector=malformed'; then
-  echo "completion-ack-requery: the Codex ack ledger gave no verdict" >&2
+# A Codex read with no verdict (either read), or a Kody read with none on the read the verdict uses (a
+# later successful read supersedes it), is the script's own failure, not a reviewer to wait for: exit
+# as one, so the writer and Completion route it to env, not another round (#1167). The reads' own
+# values are checked too, since the post-wait head guard may have rewritten FRESH_ACKS as all stale.
+# A broken ledger takes precedence over a moved head: another review round cannot repair it.
+if [ "${KODY_REGRACE:-$KODY_ACK}" = malformed ] || [ "${CODEX_REGRACE:-$CODEX_ACK}" = malformed ] \
+   || printf '%s\n' "$FRESH_ACKS" | tr ',' '\n' | grep -qxE '(kody-ai|chatgpt-codex-connector)=malformed'; then
+  echo "completion-ack-requery: the Kody or Codex ack ledger gave no verdict" >&2
   exit 1
 fi
 if [ -n "$STALE_BOTS" ]; then

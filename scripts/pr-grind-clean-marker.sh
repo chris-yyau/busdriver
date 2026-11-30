@@ -243,7 +243,7 @@ fi
 # ── 5. The live head, last before the write ──────────────────────────────────────────────
 _LIVE=$(gh pr view "$PR" -R "$OWNER/$REPO" --json headRefOid -q .headRefOid 2>/dev/null) || _LIVE=""
 _LIVE=$(printf '%s' "$_LIVE" | tr 'A-F' 'a-f')
-[[ $_LIVE =~ ^[0-9a-f]{40}$ ]] || refuse head "cannot read the live head of PR #$PR"
+[[ $_LIVE =~ ^[0-9a-f]{40}$ ]] || refuse env "cannot read the live head of PR #$PR"
 [ "$_LIVE" = "$REVIEWED_HEAD" ] || refuse head "PR #$PR is now at $_LIVE, not the reviewed $REVIEWED_HEAD"
 
 # ── 5b. Another PR's marker gives way only now that this run has earned its own ─────────

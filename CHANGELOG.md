@@ -1,3 +1,10 @@
+## [6.1.40](https://github.com/chris-yyau/busdriver/compare/v6.1.39...v6.1.40) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** make pr-grind-clean.local writable only by a trusted writer ([#1167](https://github.com/chris-yyau/busdriver/issues/1167)) ([#1206](https://github.com/chris-yyau/busdriver/issues/1206)) ([c17e668](https://github.com/chris-yyau/busdriver/commit/c17e6689f892604096a5e3f2a1e4e947c9f8c0eb)), closes [#1185](https://github.com/chris-yyau/busdriver/issues/1185) [release#2](https://github.com/release/issues/2)
+
 ## [6.1.39](https://github.com/chris-yyau/busdriver/compare/v6.1.38...v6.1.39) (2026-11-30)
 
 

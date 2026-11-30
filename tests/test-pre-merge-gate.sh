@@ -71,6 +71,34 @@ export GH_STUB_HEAD_OID="$GH_STUB_HEAD_OID_DEFAULT"
 GH_STUBDIR=$(mktemp -d)
 cat > "$GH_STUBDIR/gh" <<'STUB'
 #!/usr/bin/env bash
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ] && [ -n "${GH_STUB_CHECKS:-}" ]; then
+  printf '%s\n' "$GH_STUB_CHECKS"   # #1210: a test-chosen check table
+  exit 0
+fi
+if [ "${1:-}" = "api" ]; then
+  # #1210: the gate reads the lock from the PR's base branch through the contents
+  # API. GH_STUB_BASE_LOCK names a file to serve, or 404 / 404-noaccess / ERR;
+  # unset serves this
+  # checkout's own lock (404 when absent), so fixtures written before #1210 see
+  # the same lock as before. A request for any ref but the PR's base commit
+  # (GH_STUB_BASE_REF, answered as baseRefOid) is a server error.
+  case "$*" in
+    *"contents/.github/required-checks.lock -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}") ;;
+    *"/contents -f ref=${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567} --jq type")
+      # Root listing of the base ref: readable unless the test says otherwise.
+      [ "${GH_STUB_BASE_LOCK:-}" = 404-noaccess ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+      echo array; exit 0 ;;
+    *) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
+  esac
+  case "${GH_STUB_BASE_LOCK:-}" in
+    404|404-noaccess) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+    ERR) echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1 ;;
+    '') [ -f .github/required-checks.lock ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        cat .github/required-checks.lock ;;
+    *) cat "$GH_STUB_BASE_LOCK" ;;
+  esac
+  exit 0
+fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "checks" ]; then
   python3 - <<'PY' 2>/dev/null || printf 'shellcheck\tpass\t1s\thttps://x\n'
 import json
@@ -96,6 +124,7 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   # not answer", which is what every fixture written before #664 assumes.
   case "$*" in
     *headRefOid*) printf '%s\n' "${GH_STUB_HEAD_OID:-}" ;;
+    *baseRefOid*) printf '%s\n' "${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}" ;;
     *"--json state"*)
       # -R <repo> present → answer from GH_STUB_PR_STATE_NAMED, so a test can
       # prove WHICH repo the hook asked about, not merely that it asked.
@@ -498,6 +527,88 @@ if [ -f "$CLEAN_MARKER" ]; then
 else
     FAIL=$((FAIL + 1)); printf "  FAIL  preserves marker when head-SHA lookup fails\n"
 fi
+rm -f "$CLEAN_MARKER"
+
+# ── 2i. #1210: which checks count comes from the BASE branch's lock on GitHub ──
+# The local checkout's lock is whatever is checked out (an unmerged edit, another
+# branch); the base branch's copy is reviewed code. Each case proves the gate read
+# the base copy by giving the two copies different verdicts.
+LOCK_FIX=$(mktemp -d)
+_req_rows() {  # every name this checkout's lock requires, passing
+    python3 -c 'import json; [print(c["name"]+"\tpass\t1s\thttps://x") for c in json.load(open(".github/required-checks.lock"))["required"]]'
+}
+printf '%s' '{"required":[{"name":"shellcheck"},{"name":"extra-base-check"}]}' > "$LOCK_FIX/extra.lock"
+printf '%s' '{"required":[{"name":"shellcheck"}]}' > "$LOCK_FIX/narrow.lock"
+ALL_LOCAL_PASS=$(_req_rows)
+
+# 2i-1. The base requires a check the local lock does not list, and it fails:
+# the local allowlist would ignore it; the base one blocks.
+write_marker 31
+GH_STUB_BASE_LOCK="$LOCK_FIX/extra.lock" \
+GH_STUB_CHECKS="$ALL_LOCAL_PASS"$'\n'"extra-base-check"$'\t'"fail"$'\t'"1s"$'\t'"https://x" \
+    run_gate_test "base lock's extra required check failing → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-2. Reverse direction: a check only the LOCAL lock requires fails while every
+# check the base requires passes → allow, because the base decides.
+write_marker 31
+GH_STUB_BASE_LOCK="$LOCK_FIX/narrow.lock" \
+GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\ncommitlint\tfail\t1s\thttps://x' \
+    run_gate_test "check only the local lock requires failing → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-3. The base lock cannot be read → block, marker preserved.
+write_marker 31
+GH_STUB_BASE_LOCK=ERR run_gate_test "base lock unreadable → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ -f "$CLEAN_MARKER" ]; then
+    printf "  PASS  base lock unreadable preserves the marker (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  base lock unreadable removed the marker (#1210)\n"; FAIL=$((FAIL + 1))
+fi
+# 2i-4. No lock on the base (404) → `all` mode: any non-advisory failure blocks,
+# including one no lock names; all passing allows.
+write_marker 31
+GH_STUB_BASE_LOCK=404 GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nunlisted\tfail\t1s\thttps://x' \
+    run_gate_test "no base lock, unlisted check failing → block (#1210)" "block" "$MERGE_INPUT"
+write_marker 31
+GH_STUB_BASE_LOCK=404 GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x\nCodeScene Code Health Review\tfail\t1s\thttps://x' \
+    run_gate_test "no base lock, only advisory failing → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-4b. A 404 that a listing of the same ref cannot confirm (a token that cannot
+# read contents also gets 404) is not "no lock" → block.
+write_marker 31
+GH_STUB_BASE_LOCK=404-noaccess GH_STUB_CHECKS=$'shellcheck\tpass\t1s\thttps://x' \
+    run_gate_test "unconfirmed 404 for the base lock → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-5. A base commit that is not a full OID, or none at all → block.
+for _bad in '0123456' 'g123456789abcdef0123456789abcdef01234567' 'main'; do
+    write_marker 31
+    GH_STUB_BASE_REF="$_bad" run_gate_test "base OID '$_bad' refused → block (#1210)" "block" "$MERGE_INPUT"
+done
+write_marker 31
+GH_STUB_BASE_REF="" run_gate_test "empty base OID refused → block (#1210)" "block" "$MERGE_INPUT"
+# 2i-6. Both lock requests name the PR's base COMMIT, so they read one snapshot.
+write_marker 31
+GH_STUB_BASE_REF="fedcba9876543210fedcba9876543210fedcba98" \
+    run_gate_test "lock read at the PR's own base commit → allow (#1210)" "allow" "$MERGE_INPUT"
+# 2i-7. The gate pins its own helper copy (no working-tree self-resolve).
+TOTAL=$((TOTAL + 1))
+if grep -qE '^[[:space:]]*BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 \\$' "$GATE_SCRIPT"; then
+    printf "  PASS  gate disables the helper's working-tree self-resolve (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  gate does not disable the helper's self-resolve (#1210)\n"; FAIL=$((FAIL + 1))
+fi
+# 2i-8. Bootstrap path (a gate-file PR, no marker): an unreadable base lock no
+# longer lets the CI-green bootstrap allow through.
+rm -f "$CLEAN_MARKER"
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_BASE_LOCK=ERR \
+    run_gate_test "bootstrap path, base lock unreadable → block (#1210)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+_bs_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_BASE_LOCK=ERR bash "$GATE_SCRIPT" 2>/dev/null || true)
+if grep -q 'could not be read from its base branch' <<<"$_bs_out"; then
+    printf "  PASS  bootstrap lock failure names the lock read, not a missing grind (#1210)\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  bootstrap lock failure message (#1210) (got: %s)\n" "$_bs_out"; FAIL=$((FAIL + 1))
+fi
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
+    run_gate_test "bootstrap path, base lock readable and CI green → allow (#1210)" "allow" "$MERGE_INPUT"
+rm -rf "$LOCK_FIX"
 rm -f "$CLEAN_MARKER"
 
 # ── 2f. Cross-repo guard is MERGE-SCOPED (#505) ──────────────────────────

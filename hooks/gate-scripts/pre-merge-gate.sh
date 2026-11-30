@@ -205,7 +205,8 @@ raise SystemExit(0 if append(sys.argv[1], sys.argv[2]) else 1)
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 
 # ── Required-checks allowlist (with advisory-pattern fallback) ───────
-# When <repo>/.github/required-checks.lock exists and declares
+# When the PR base branch's .github/required-checks.lock (read from GitHub by
+# _base_lock_dir, #1210 — not the local checkout's copy) exists and declares
 # `required[].name`, only failures of those checks block this gate.
 # This is the helmet drift-detector's source-of-truth registry and
 # matches what GitHub branch protection actually enforces — advisory
@@ -231,8 +232,42 @@ _relevant_check_counts() {
     # "1 0 all 0" on any internal error; this wrapper adds a second guard.
     local repo_dir="$1" _hd
     _hd=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)
-    bash "$_hd/../../scripts/relevant-check-status.sh" "$repo_dir" "$ADVISORY_PATTERN" 2>/dev/null \
+    # #1210: run this plugin's helper, never the checkout's working-tree copy.
+    BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 \
+        bash "$_hd/../../scripts/relevant-check-status.sh" "$repo_dir" "$ADVISORY_PATTERN" 2>/dev/null \
         || printf '1 0 all 0\n'
+}
+
+# #1210: which checks count comes from the lock on the PR's BASE branch on GitHub,
+# i.e. reviewed code, never from the local checkout (an unmerged edit, or another
+# branch entirely). Prints a private directory to pass to _relevant_check_counts:
+# it holds that lock, or nothing when the base has none (→ `all` mode). A 404 is
+# read as "no lock" only after a listing of the same ref succeeds: the contents
+# API also answers 404 to a token that cannot read the repository's contents.
+# Both requests name the base by its commit (baseRefOid), not the branch, so they
+# read one snapshot: a base that advances between them cannot pair "no lock here"
+# with a listing of a newer commit. Returns 1 when the lock cannot be read: the
+# caller blocks.
+_base_lock_dir() {
+    local repo_dir="$1" pr="$2" base dir err
+    base=$(cd "$repo_dir" && gh pr view "$pr" --json baseRefOid -q .baseRefOid 2>/dev/null) || return 1
+    [[ "$base" =~ ^[0-9a-fA-F]{40}$ ]] || return 1
+    dir=$(mktemp -d 2>/dev/null) || return 1
+    mkdir "$dir/.github" 2>/dev/null || { rm -rf "$dir"; return 1; }
+    if err=$(cd "$repo_dir" && gh api -X GET -H 'Accept: application/vnd.github.raw' \
+            "repos/{owner}/{repo}/contents/.github/required-checks.lock" -f "ref=$base" \
+            2>&1 >"$dir/.github/required-checks.lock"); then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+    rm -f "$dir/.github/required-checks.lock"
+    if [[ "$err" == *"HTTP 404"* ]] \
+        && [[ "$(cd "$repo_dir" && gh api -X GET "repos/{owner}/{repo}/contents" -f "ref=$base" --jq type 2>/dev/null)" == array ]]; then
+        printf '%s\n' "$dir"
+        return 0
+    fi
+    rm -rf "$dir"
+    return 1
 }
 
 # ── python3 pre-check ─────────────────────────────────────────────────
@@ -749,7 +784,13 @@ sys.stdout.write(data.decode("utf-8", "replace"))
                 block_emit "Pre-merge gate: unable to verify CI checks for PR #$PR_NUM (\`gh pr checks\` failed with exit $GH_EXIT). Resolve GitHub CLI/auth/network issues and retry."
                 exit 0
             fi
-            COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$REPO_DIR")
+            LOCK_DIR=$(_base_lock_dir "$REPO_DIR" "$PR_NUM") || LOCK_DIR=""
+            if [[ -z "$LOCK_DIR" ]]; then
+                block_emit "Pre-merge gate: unable to read .github/required-checks.lock from PR #$PR_NUM's base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
+                exit 0
+            fi
+            COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$LOCK_DIR")
+            rm -rf "$LOCK_DIR"
             read -r FAILED PENDING MODE KEPT <<<"$COUNTS"
             # Fail-CLOSED: an empty/malformed helper output (python crash,
             # missing fields) would leave MODE unset and let `${FAILED:-0}`
@@ -831,8 +872,12 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$MERGE_PR_NUM" 2>&1) || GH_EXIT=$?
         if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
             : # CLI error — fall through to normal block
+        elif ! LOCK_DIR=$(_base_lock_dir "$REPO_DIR" "$MERGE_PR_NUM"); then
+            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but .github/required-checks.lock could not be read from its base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network access (the token must be able to read repository contents) and retry."
+            exit 0
         else
-            COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$REPO_DIR")
+            COUNTS=$(printf '%s\n' "$CHECKS_OUTPUT" | _relevant_check_counts "$LOCK_DIR")
+            rm -rf "$LOCK_DIR"
             read -r FAILED PENDING MODE KEPT <<<"$COUNTS"
             # Fail-CLOSED on empty/malformed helper output (see comment at
             # the marker-path site). Bootstrap path additionally requires

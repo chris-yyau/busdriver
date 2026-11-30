@@ -221,6 +221,7 @@ case "$WT_ACTION" in
     /usr/bin/python3 -c 'import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))' "$WT_ORIG" "$dir/dirty.md" || { echo "restore failed"; exit 1; } ;;
   once_new) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }; echo drafted > "$dir/post.md" ;;
   ro_out) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt; chmod 555 "$TMPDIR" ;;
+  ro_file) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt ;;
   sub)   echo again >> "$dir/sub/inner.md" ;;
   same)  /usr/bin/python3 -c 'import os,sys; p=sys.argv[1]; st=os.stat(p); d=open(p,"rb").read(); open(p,"wb").write(bytes(255-b for b in d)); os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))' "$dir/dirty.md" ;;
   hook)  printf '#!/bin/sh\n' > "$dir/.git/hooks/pre-commit" ;;
@@ -350,6 +351,19 @@ else
     pass "an unwritable response file sends the warning to stderr, prints the draft, and reports an error"
   else
     fail "an unwritable response file lost the warning or the draft (rc=$rc out: $out err: $err)"
+  fi
+  chmod -R u+w "$ro_tmp"; rm -rf "$ro_tmp" "$wt_repo/post.md" "$wt_stub/ro.err"
+  # Only the response file unwritable: the meta file is written, and must still
+  # report an error, because the response lacks the warning.
+  ro_tmp="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ro_tmp"; exit 1; }
+  : > "$wt_count"; rc=0
+  out="$(cd "$wt_repo" && TMPDIR="$ro_tmp" WT_ACTION=ro_file WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRY_DELAY=0 \
+    PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>"$wt_stub/ro.err")" || rc=$?
+  err="$(cat "$wt_stub/ro.err")"
+  if [[ "$rc" == 1 && "$out" == *"the draft"* && "$err" == *"WARNING: the working tree changed"* ]]; then
+    pass "a response file that cannot take the warning reports an error even when the meta file is written"
+  else
+    fail "a response file that could not take the warning was reported as a success (rc=$rc out: $out err: $err)"
   fi
   chmod -R u+w "$ro_tmp"; rm -rf "$ro_tmp" "$wt_repo/post.md" "$wt_stub/ro.err"
 fi

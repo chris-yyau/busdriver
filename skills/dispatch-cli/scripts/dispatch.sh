@@ -1989,8 +1989,10 @@ dispatch_one() {
     fi
     # An append that fails (a full disk) must not abort the dispatch under set -e,
     # and the warning must still reach the operator, so it goes to stderr instead.
+    # The run is then an error: the response file lacks the warning.
     if [[ -n "$_AGY_TREE_WARNING" ]] && ! { printf '\n%s\n' "$_AGY_TREE_WARNING" >> "$outfile"; } 2>/dev/null; then
         printf '%s\n' "$_AGY_TREE_WARNING" >&2 || true
+        [[ "$exit_code" -ne 0 ]] || exit_code=1
     fi
 
     local duration=$(( $(date +%s) - start ))

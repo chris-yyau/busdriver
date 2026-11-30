@@ -172,18 +172,50 @@ def _scan_step(cmd, i, quote):
     return i + 1, quote
 
 
-def _scan_ok(cmd):
-    """One quote-balanced segment, no live expansion, substitution or operator."""
-    if "\n" in cmd or "\r" in cmd:
-        return False
-    if any(ch in cmd for ch in _SUBSTITUTION_CHARS):
+_LITERAL_ONLY = frozenset(_SUBSTITUTION_CHARS + "\r\n")
+
+
+def _live_literal_only(cmd, i):
+    """`$`, a backtick or a newline at i, bare or behind a backslash."""
+    if cmd[i] == "\\":
+        return cmd[i + 1:i + 2] in _LITERAL_ONLY
+    return cmd[i] in _LITERAL_ONLY
+
+
+def _refused_at(cmd, i, quote, at_word_start):
+    """Whether _scan_ok refuses character i before stepping past it."""
+    if quote == "'":
+        return False                      # single quotes keep every character literal
+    if _live_literal_only(cmd, i):
+        return True
+    if quote:
+        return False                      # a `#` inside double quotes is literal
+    return at_word_start and cmd[i] == "#"
+
+
+def _scan_ok(cmd, quoted_literals=False):
+    """One quote-balanced segment, no live expansion, substitution or operator.
+
+    quoted_literals lets `$`, a backtick and a newline through inside single
+    quotes only: the one context where bash and shlex both keep every
+    character literal. Double quotes and backslashes are where they disagree,
+    so there the strict rule holds, escaped or not. The amend path needs this
+    (#1175), and a refusal costs a retype, never a deadlock: every message has
+    a single-quoted spelling (`'it'\\''s'` for a quote). An unquoted `#` that
+    starts a word is refused too: a comment's quotes are not quotes.
+    """
+    if not quoted_literals and any(ch in cmd for ch in _LITERAL_ONLY):
         return False
     quote = ""
+    word_start = True
     i, n = 0, len(cmd)
     while i < n:
+        if _refused_at(cmd, i, quote, quoted_literals and word_start):
+            return False
         step = _scan_step(cmd, i, quote)
         if step is None:
             return False
+        word_start = not quote and cmd[i] in " \t"
         i, quote = step
     return not quote
 
@@ -214,6 +246,84 @@ def _commit_form_ok(words):
         else:
             return False
     return saw_message
+
+
+def _option_step(words, i):
+    """(next index, gave a message) for one allowlisted option at i, or None."""
+    w = words[i]
+    if w in _FLAGS_NOARG:
+        return i + 1, False
+    if w in _FLAGS_ARG:
+        # the message operand, never a flag
+        return (i + 2, True) if i + 1 < len(words) else None
+    if _attached_message(w):
+        return i + 1, True
+    return None
+
+
+def _attached_message(w):
+    """`--message=<msg>` or `-m<msg>`: an option word carrying its message."""
+    if w.startswith("--message="):
+        return True
+    return w.startswith("-m") and len(w) > 2
+
+
+def _amend_step(words, i):
+    """(next index, gave a message, amends counted) for the word at i, or None."""
+    if words[i] == "--amend":
+        return i + 1, False, 1
+    if words[i] == "--no-edit":
+        return i + 1, True, 0
+    step = _option_step(words, i)
+    return None if step is None else (step[0], step[1], 0)
+
+
+def _amend_form_ok(words):
+    """`git commit --amend` that can only rewrite the last commit's message (#1175).
+
+    Same token-equality reading as _commit_form_ok. No pathspec, no -a, no
+    abbreviation, no --no-amend: each of those commits content the gate's empty
+    staged-diff check never saw. A message source is required, since a bare
+    amend opens core.editor.
+    """
+    if len(words) < 3 or words[:2] != ["git", "commit"]:
+        return False
+    amends = 0
+    saw_message = False
+    i = 2
+    while i < len(words):
+        step = _amend_step(words, i)
+        if step is None:
+            return False
+        i, gave_message, amended = step
+        saw_message = saw_message or gave_message
+        amends += amended
+    return amends == 1 and saw_message
+
+
+def _payload_command():
+    """The hook payload's Bash command string, or None when it has none."""
+    try:
+        d = json.load(sys.stdin)
+        inp = d.get("tool_input", d.get("toolInput", {}))
+        if isinstance(inp, str):
+            inp = json.loads(inp)
+        cmd = inp.get("command", "") if isinstance(inp, dict) else ""
+    except Exception:
+        return None
+    return cmd if isinstance(cmd, str) else None
+
+
+def _amend_main():
+    """Exit 0 only when the hook payload is one literal message-only amend."""
+    cmd = _payload_command()
+    if cmd is None or not _scan_ok(cmd, quoted_literals=True):
+        return 1
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return 1
+    return 0 if _amend_form_ok(words) else 1
 
 
 def _config_get(repo, env, key, as_bool=False):
@@ -516,6 +626,8 @@ def _settings_inert(repo, state_dir):
 
 
 def main(argv):
+    if argv == ["--amend"]:
+        return _amend_main()
     if len(argv) != 3:
         return 1
     repo, hook_cwd, state_dir = argv
@@ -534,15 +646,8 @@ def main(argv):
     except (OSError, _ReadTimeout):
         return 1
 
-    try:
-        d = json.load(sys.stdin)
-        inp = d.get("tool_input", d.get("toolInput", {}))
-        if isinstance(inp, str):
-            inp = json.loads(inp)
-        cmd = inp.get("command", "") if isinstance(inp, dict) else ""
-    except Exception:
-        return 1
-    if not isinstance(cmd, str) or not cmd.strip():
+    cmd = _payload_command()
+    if cmd is None or not cmd.strip():
         return 1
 
     if not _scan_ok(cmd):

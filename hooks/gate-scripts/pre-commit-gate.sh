@@ -509,13 +509,22 @@ gate_merge_in_progress() {
 # `IS_AMEND=1 AND git diff --cached --quiet` is what keeps this bypass
 # tight.
 #
-# Soft-spot: `git commit --amend <file>` (path-arg form) stages the
-# file internally AFTER this hook fires, so `git diff --cached --quiet`
-# returns true and we auto-pass without reviewing the staged change.
-# This is the same soft-spot as `git commit -a` and chained
-# `git add && git commit` (see "ACCEPTED RISK" block below). Not a new
-# class of risk — the existing risk model accepts it.
-if [ "$IS_AMEND" = "1" ] && ! gate_merge_in_progress "$REPO_DIR"; then
+# #1175: IS_AMEND alone is not enough. It is set by any `--amend` token, so
+# an option value (`--shallow-file --amend`, `-m --amend`), a pathspec
+# (`--amend f`), `-a`, another index or repo (`--git-dir`, `GIT_INDEX_FILE=`,
+# `env`, `-c core.indexfile=`), or shell around it (`$MSG`, `;`, `&&`) all
+# committed content this empty-diff check never saw. The auto-pass now also
+# needs commit_scope.py to certify the WHOLE call is one literal
+# `git commit --amend` with only --no-edit, -q and -m/--message words.
+# Anything else, `cd x && git commit --amend --no-edit` included, is reviewed.
+# Re-implementing git's option parser to accept more shapes is what #1172
+# tried for six rounds; do not widen the allowlist without the same tests.
+_amend_is_message_only() {
+    printf '%s' "$HOOK_DATA" | python3 -I "$_GATE_LIB/commit_scope.py" --amend 2>/dev/null
+}
+# SC2310: every failure of the helper means "no auto-pass", the safe side.
+# shellcheck disable=SC2310
+if [ "$IS_AMEND" = "1" ] && ! gate_merge_in_progress "$REPO_DIR" && _amend_is_message_only; then
     if git -C "$REPO_DIR" diff --cached --quiet 2>/dev/null; then
         # --amend with empty staged diff → commit-message-only rewrite
         # No new content to review; allow.
@@ -586,12 +595,9 @@ fi
 #
 # Audit trail: H4 finding, Sprint 1 (2026-03-19). Council rated HIGH (accepted).
 #
-# Related soft-spot: `git commit --amend <file>` (path-arg form) — the
-# file is staged internally AFTER this hook fires, so `git diff --cached
-# --quiet` returns true and the amend bypass allows the commit without
-# reviewing the new content. Same class of risk as chained `git add &&
-# git commit`. Not a new risk category — explicitly noted here so future
-# maintainers recognize it as an examined gap, not an oversight.
+# The amend auto-pass no longer shares this gap: it requires one literal
+# message-only `git commit --amend` (#1175), so a pathspec or a chained
+# `git add` sends the amend through review.
 # ─────────────────────────────────────────────────────────────────────────
 
 # Skip overrides

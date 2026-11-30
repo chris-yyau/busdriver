@@ -172,18 +172,37 @@ def _scan_step(cmd, i, quote):
     return i + 1, quote
 
 
-def _scan_ok(cmd):
-    """One quote-balanced segment, no live expansion, substitution or operator."""
-    if "\n" in cmd or "\r" in cmd:
+def _scan_ok(cmd, quoted_literals=False):
+    """One quote-balanced segment, no live expansion, substitution or operator.
+
+    quoted_literals lets `$`, a backtick and a newline through inside single
+    quotes only: the one context where bash and shlex both keep every
+    character literal. Double quotes and backslashes are where they disagree,
+    so there the strict rule holds, escaped or not. The amend path needs this
+    (#1175), and a refusal costs a retype, never a deadlock: every message has
+    a single-quoted spelling (`'it'\\''s'` for a quote). An unquoted `#` that
+    starts a word is refused too: a comment's quotes are not quotes.
+    """
+    if not quoted_literals and (
+        "\n" in cmd or "\r" in cmd or any(ch in cmd for ch in _SUBSTITUTION_CHARS)
+    ):
         return False
-    if any(ch in cmd for ch in _SUBSTITUTION_CHARS):
-        return False
+    literal_only = _SUBSTITUTION_CHARS + "\r\n"
     quote = ""
+    word_start = True
     i, n = 0, len(cmd)
     while i < n:
+        ch = cmd[i]
+        if quote != "'":
+            escaped = cmd[i + 1:i + 2] if ch == "\\" else ""
+            if ch in literal_only or (escaped and escaped in literal_only):
+                return False
+        if quoted_literals and not quote and ch == "#" and word_start:
+            return False
         step = _scan_step(cmd, i, quote)
         if step is None:
             return False
+        word_start = not quote and ch in " \t"
         i, quote = step
     return not quote
 
@@ -214,6 +233,61 @@ def _commit_form_ok(words):
         else:
             return False
     return saw_message
+
+
+def _amend_form_ok(words):
+    """`git commit --amend` that can only rewrite the last commit's message (#1175).
+
+    Same token-equality reading as _commit_form_ok. No pathspec, no -a, no
+    abbreviation, no --no-amend: each of those commits content the gate's empty
+    staged-diff check never saw. A message source is required, since a bare
+    amend opens core.editor.
+    """
+    if len(words) < 3 or words[0] != "git" or words[1] != "commit":
+        return False
+    amends = 0
+    saw_message = False
+    i, n = 2, len(words)
+    while i < n:
+        w = words[i]
+        if w == "--amend":
+            amends += 1
+            i += 1
+        elif w == "--no-edit":
+            saw_message = True
+            i += 1
+        elif w in _FLAGS_NOARG:
+            i += 1
+        elif w in _FLAGS_ARG:
+            if i + 1 >= n:
+                return False
+            saw_message = True
+            i += 2                        # the message operand, never a flag
+        elif w.startswith("--message=") or (w.startswith("-m") and len(w) > 2):
+            saw_message = True
+            i += 1
+        else:
+            return False
+    return amends == 1 and saw_message
+
+
+def _amend_main():
+    """Exit 0 only when the hook payload is one literal message-only amend."""
+    try:
+        d = json.load(sys.stdin)
+        inp = d.get("tool_input", d.get("toolInput", {}))
+        if isinstance(inp, str):
+            inp = json.loads(inp)
+        cmd = inp.get("command", "") if isinstance(inp, dict) else ""
+    except Exception:
+        return 1
+    if not isinstance(cmd, str) or not _scan_ok(cmd, quoted_literals=True):
+        return 1
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return 1
+    return 0 if _amend_form_ok(words) else 1
 
 
 def _config_get(repo, env, key, as_bool=False):
@@ -516,6 +590,8 @@ def _settings_inert(repo, state_dir):
 
 
 def main(argv):
+    if argv == ["--amend"]:
+        return _amend_main()
     if len(argv) != 3:
         return 1
     repo, hook_cwd, state_dir = argv

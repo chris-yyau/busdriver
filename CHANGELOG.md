@@ -1,3 +1,10 @@
+## [6.1.41](https://github.com/chris-yyau/busdriver/compare/v6.1.40...v6.1.41) (2026-11-30)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** reuse the agy tree snapshot on retry and survive a full disk ([#1189](https://github.com/chris-yyau/busdriver/issues/1189)) ([#1211](https://github.com/chris-yyau/busdriver/issues/1211)) ([84357d5](https://github.com/chris-yyau/busdriver/commit/84357d5ab95eb6cf00c7de87de1c20fa5176e2d3))
+
 ## [6.1.40](https://github.com/chris-yyau/busdriver/compare/v6.1.39...v6.1.40) (2026-11-30)
 
 

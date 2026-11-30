@@ -256,6 +256,7 @@ case "$WT_ACTION" in
   alias_rm) rm "$dir/.git/refs/remotes/a2" || exit 1 ;;
   refs_repoint) ln -sfn "$WT_EXT2" "$dir/.git/refs" || exit 1 ;;  # refs/ itself repointed
   refs_replace) { mv "$WT_EXT1" "$WT_EXT1.old" && mv "$WT_EXT2" "$WT_EXT1"; } || exit 1 ;;  # the link's target directory swapped  # one of two aliases of the same directory
+  link_lock) { echo x > "$WT_EXT/zz.lock" && rm "$WT_EXT/zz.lock"; } || exit 1 ;;  # a lock inside a linked ref directory
   ref_lock) { echo x > "$dir/.git/refs/heads/zz.lock" && rm "$dir/.git/refs/heads/zz.lock"; } || exit 1 ;;  # a lock that came and went
   lw_dangle) rm "$WT_MAIN/.git/refs/remotes/z/HEAD" || exit 1 ;;  # a dangling symbolic ref in the shared refs/
   stray_loose) { mkdir -p "$dir/.git/logs/refs" && echo x > "$dir/.git/refs/stray" && echo x > "$dir/.git/logs/refs/stash"; } || exit 1 ;;  # unused in a reftable repository
@@ -601,6 +602,19 @@ if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs"
   pass "repointing a symlinked refs/ directory is reported"
 else
   fail "a repointed refs/ symlink went unreported (out: $out)"
+fi
+# Inside a symlinked ref directory the target's ctime changes, and that is watched.
+ext_ll="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_ll"; exit 1; }
+if ! { mkdir -p "$ext_ll/d" "$wt_repo/.git/refs/remotes" && ln -s "$ext_ll/d" "$wt_repo/.git/refs/remotes/ll"; }; then
+  echo "FAIL: could not set up the linked lock fixture" >&2; exit 1
+fi
+out="$(WT_EXT="$ext_ll/d" wt_run link_lock)"
+rm -f "$wt_repo/.git/refs/remotes/ll"; rm -rf "$ext_ll"
+# Documented residual: the link's target is fingerprinted with its ctime, so this reads as a write.
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'refs/remotes/ll'* ]]; then
+  pass "a lock passing through a symlinked ref directory is reported (the documented safe-direction residual)"
+else
+  fail "a symlinked ref directory's target metadata is no longer watched (out: $out)"
 fi
 # A ref lock that came and went changes refs/heads' own times but no ref.
 out="$(wt_run ref_lock)"

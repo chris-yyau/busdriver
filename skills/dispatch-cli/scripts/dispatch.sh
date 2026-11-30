@@ -842,6 +842,8 @@ log_event() {
 #     branch or stash is, through HEAD, the refs and the stash reflog;
 #   * with git older than 2.46, root refs other than HEAD (ORIG_HEAD, MERGE_HEAD) are
 #     not watched;
+#   * a ref lock created and removed inside a symlinked directory under refs/ is reported
+#     as a write: the link's target is fingerprinted with its ctime (#1182);
 #   * in a reftable repository with linked worktrees, a ref write made in another
 #     worktree changes the shared tables.list too, so it is reported as a write (#1182).
 # A finding that only moves one of these residuals belongs in a follow-up issue.
@@ -1018,10 +1020,12 @@ def git_dir_rows(git, top, prefix, rows):
             followed.add(listed)
             keep(listed, False)
             try:
-                f = open(listed, "rb")
+                fd = os.open(listed, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO must not block the scan
             except (FileNotFoundError, NotADirectoryError):
                 continue
-            with f:
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("tables.list is not a regular file")  # reported as unchecked
                 data = f.read(MAX_SNAPSHOT + 1)  # bounded, whatever fstat says
             if len(data) > MAX_SNAPSHOT:
                 raise OSError("tables.list too large")  # reported as unchecked
@@ -1053,10 +1057,10 @@ def git_dir_rows(git, top, prefix, rows):
         ref_dirs = ((os.path.join(git_dir, b"refs"), True), (os.path.join(common, b"refs"), False))
     else:
         ref_dirs = ((os.path.join(common, b"refs"), None),)
-    dirs = [0, 0]  # directories queued, and their path bytes
+    dirs = [0, 0]  # entries seen, and the path bytes of those kept
     for d, only_private in ref_dirs:
         if os.path.islink(d):
-            followed.add(d)  # with its target's identity: replacing that directory is seen
+            followed.add(d)  # with its target's signature: replacing or re-permissioning it is seen
             keep(d, False)  # refs/ itself as a link: repointing it is seen
         seen = set()  # per walk: the two filter the same directory differently
         stack = [d] if os.path.isdir(d) else []
@@ -1067,22 +1071,31 @@ def git_dir_rows(git, top, prefix, rows):
                 continue  # a directory reached twice, or a symlink loop
             seen.add((st.st_dev, st.st_ino))
             with os.scandir(cur) as it:
+                entries = []
                 for e in it:
+                    dirs[0] += 1  # every entry seen, ignored ones too, is charged
+                    if dirs[0] > MAX_PATHS:
+                        raise OSError("too many ref entries")  # reported as unchecked
                     if cur == d and only_private is not None and (e.name in private) != only_private:
                         continue
                     if e.name.startswith(b".") or e.name.endswith(b".lock"):
                         continue  # git reads no ref named so: a dot component, or a lock
+                    dirs[1] += len(e.path)  # its path bytes, before it is held
+                    if dirs[1] > MAX_SNAPSHOT:
+                        raise OSError("too many ref entries")  # reported as unchecked
+                    entries.append(e)
+                entries.sort(key=lambda e: e.name)  # one order in both snapshots, so aliases label alike
+                for e in entries:
                     if e.is_dir(follow_symlinks=True):
                         # Its files, not its own times: a lock passing through changes those.
                         # A symlink alias is kept itself, so removing it is seen even when
                         # another alias already walked the directory.
                         if e.is_symlink():
-                            followed.add(e.path)  # its target too; lock churn inside a linked directory is reported (safe direction)
+                            # Its target's full signature, ctime included: that is the only trace of
+                            # an ACL, flag or owner change. A lock passing through a linked directory
+                            # therefore reads as a write (residual, the safe direction).
+                            followed.add(e.path)
                             keep(e.path, False)
-                        dirs[0] += 1
-                        dirs[1] += len(e.path)
-                        if dirs[0] > MAX_PATHS or dirs[1] > MAX_SNAPSHOT:
-                            raise OSError("too many ref directories")  # reported as unchecked
                         stack.append(e.path)
                     else:
                         followed.add(e.path)

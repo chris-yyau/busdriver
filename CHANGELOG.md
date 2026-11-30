@@ -1,3 +1,10 @@
+## [6.1.42](https://github.com/chris-yyau/busdriver/compare/v6.1.41...v6.1.42) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** limit the amend auto-pass to one literal message-only amend ([#1175](https://github.com/chris-yyau/busdriver/issues/1175)) ([#1212](https://github.com/chris-yyau/busdriver/issues/1212)) ([8a5909e](https://github.com/chris-yyau/busdriver/commit/8a5909e6ae3be02570741de58b2d8a61bb3a6e46))
+
 ## [6.1.41](https://github.com/chris-yyau/busdriver/compare/v6.1.40...v6.1.41) (2026-11-30)
 
 

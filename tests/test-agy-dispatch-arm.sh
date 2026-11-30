@@ -216,6 +216,12 @@ case "$WT_ACTION" in
   edit)  echo again >> "$dir/dirty.md" ;;
   flaky) echo drafted > "$dir/post.md"; echo "Error: 503 Service Unavailable"; exit 1 ;;
   silent) echo drafted > "$dir/post.md"; exit 0 ;;
+  once)  [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; } ;;
+  once_restore) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }
+    /usr/bin/python3 -c 'import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))' "$WT_ORIG" "$dir/dirty.md" || { echo "restore failed"; exit 1; } ;;
+  once_new) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }; echo drafted > "$dir/post.md" ;;
+  ro_out) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt; chmod 555 "$TMPDIR" ;;
+  ro_file) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt ;;
   sub)   echo again >> "$dir/sub/inner.md" ;;
   same)  /usr/bin/python3 -c 'import os,sys; p=sys.argv[1]; st=os.stat(p); d=open(p,"rb").read(); open(p,"wb").write(bytes(255-b for b in d)); os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))' "$dir/dirty.md" ;;
   hook)  printf '#!/bin/sh\n' > "$dir/.git/hooks/pre-commit" ;;
@@ -252,7 +258,7 @@ git -C "$wt_repo" init -q && echo base > "$wt_repo/dirty.md"
 wt_run() {  # $1 = WT_ACTION; extra args go to dispatch.sh
   local action="$1"; shift
   : > "$wt_count"
-  (cd "$wt_repo" && WT_ACTION="$action" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x "$@" 2>&1)
+  (cd "$wt_repo" && WT_ACTION="$action" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x "$@" 2>&1)
 }
 
 out="$(wt_run none)"
@@ -284,6 +290,106 @@ else
   fail "a writing attempt was retried or its warning lost (calls=$calls out: $out)"
 fi
 rm -f "$wt_repo/post.md"
+
+# A retry reuses the previous attempt's unchanged snapshot (#1189): no false warning
+# on a clean retry, and a write in the retry is still reported.
+out="$(wt_run once)"; calls="$(wc -l < "$wt_count" | tr -d ' ')"
+if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* && "$calls" == 2 ]]; then
+  pass "a clean retry after a transient failure reports nothing"
+else
+  fail "a clean retry was reported as a write or not retried (calls=$calls out: $out)"
+fi
+out="$(wt_run once_new)"; calls="$(wc -l < "$wt_count" | tr -d ' ')"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'"post.md"'* && "$calls" == 2 ]]; then
+  pass "a write made in a retry is reported against the reused snapshot"
+else
+  fail "a write in a retry was missed (calls=$calls out: $out)"
+fi
+rm -f "$wt_repo/post.md"
+# A write made during the backoff sleep is seen only if the retry reused the first
+# attempt's snapshot: a fresh scan after the sleep would already contain it.
+sleep_stub="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for sleep_stub"; exit 1; }
+printf '#!/bin/sh\n[ -n "$WT_SLEEP_WRITE" ] && echo between > "$WT_SLEEP_WRITE"\nexec /bin/sleep "$@"\n' > "$sleep_stub/sleep"
+chmod +x "$sleep_stub/sleep"; : > "$wt_count"
+out="$(cd "$wt_repo" && WT_ACTION=once WT_COUNT="$wt_count" WT_SLEEP_WRITE="$wt_repo/between.md" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=1 \
+  PATH="$sleep_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"; calls="$(wc -l < "$wt_count" | tr -d ' ')"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'"between.md"'* && "$calls" == 2 ]]; then
+  pass "a retry reuses the previous attempt's snapshot instead of scanning the tree again"
+else
+  fail "a retry scanned the tree again, or the backoff write was missed (calls=$calls out: $out)"
+fi
+rm -f "$wt_repo/between.md"
+# A retry that puts back the content a backoff write replaced is still reported: the
+# reused snapshot holds ctime, which a write cannot restore (content and mtime can).
+copy_ns='import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))'
+/usr/bin/python3 -c "$copy_ns" "$wt_repo/dirty.md" "$sleep_stub/orig" || { echo "FAIL — could not copy dirty.md"; exit 1; }
+m0="$(/usr/bin/python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$wt_repo/dirty.md")"; : > "$wt_count"
+out="$(cd "$wt_repo" && WT_ACTION=once_restore WT_ORIG="$sleep_stub/orig" WT_COUNT="$wt_count" WT_SLEEP_WRITE="$wt_repo/dirty.md" \
+  BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=1 PATH="$sleep_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"; calls="$(wc -l < "$wt_count" | tr -d ' ')"
+# Only ctime may differ from the first attempt's snapshot: same inode, size, content and mtime.
+same_but_ctime="$(/usr/bin/python3 -c 'import os,sys; b=os.stat(sys.argv[2]); print(int(b.st_mtime_ns==int(sys.argv[3]) and open(sys.argv[1],"rb").read()==open(sys.argv[2],"rb").read()))' "$sleep_stub/orig" "$wt_repo/dirty.md" "$m0")"
+if [[ "$same_but_ctime" == 1 && "$out" == *"WARNING: the working tree changed"* && "$out" == *'"dirty.md"'* && "$calls" == 2 ]]; then
+  pass "a retry that restores a file's earlier content and mtime is still reported"
+else
+  fail "a retry that restored a file's earlier content went unreported (restored=$same_but_ctime calls=$calls out: $out)"
+fi
+/usr/bin/python3 -c "$copy_ns" "$sleep_stub/orig" "$wt_repo/dirty.md" || { echo "FAIL — could not restore dirty.md"; exit 1; }
+rm -rf "$sleep_stub"
+
+# A response file and output directory that cannot be written (a full disk) must
+# not abort the dispatch under set -e: the warning goes to stderr, the draft is
+# still printed, and the run is reported as an error (#1189).
+if [[ "$(id -u)" == 0 ]]; then
+  echo "skip — root ignores the read-only response file"
+else
+  ro_tmp="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ro_tmp"; exit 1; }
+  : > "$wt_count"; rc=0
+  out="$(cd "$wt_repo" && TMPDIR="$ro_tmp" WT_ACTION=ro_out WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRY_DELAY=0 \
+    PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>"$wt_stub/ro.err")" || rc=$?
+  err="$(cat "$wt_stub/ro.err")"
+  if [[ "$rc" == 1 && "$out" == *"the draft"* && "$out" != *"WARNING:"* && "$err" == *"WARNING: the working tree changed"* ]]; then
+    pass "an unwritable response file sends the warning to stderr, prints the draft, and reports an error"
+  else
+    fail "an unwritable response file lost the warning or the draft (rc=$rc out: $out err: $err)"
+  fi
+  chmod -R u+w "$ro_tmp"; rm -rf "$ro_tmp" "$wt_repo/post.md" "$wt_stub/ro.err"
+  # Only the response file unwritable: the meta file is written, and must still
+  # report an error, because the response lacks the warning.
+  ro_tmp="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ro_tmp"; exit 1; }
+  : > "$wt_count"; rc=0
+  out="$(cd "$wt_repo" && TMPDIR="$ro_tmp" WT_ACTION=ro_file WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRY_DELAY=0 \
+    PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>"$wt_stub/ro.err")" || rc=$?
+  err="$(cat "$wt_stub/ro.err")"
+  if [[ "$rc" == 1 && "$out" == *"the draft"* && "$err" == *"WARNING: the working tree changed"* ]]; then
+    pass "a response file that cannot take the warning reports an error even when the meta file is written"
+  else
+    fail "a response file that could not take the warning was reported as a success (rc=$rc out: $out err: $err)"
+  fi
+  chmod -R u+w "$ro_tmp"; rm -rf "$ro_tmp" "$wt_repo/post.md" "$wt_stub/ro.err"
+fi
+# An ANSI cleanup that fails mid-copy (a full disk) leaves the draft as it was: perl
+# has already consumed the input, so a cat fallback used to pass an empty copy.
+perl_stub="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for perl_stub"; exit 1; }
+printf '#!/bin/sh\n[ "$1" = -pe ] || exec /usr/bin/perl "$@"\nhead -c 3; cat > /dev/null; exit 1\n' > "$perl_stub/perl"
+chmod +x "$perl_stub/perl"; : > "$wt_count"
+out="$(cd "$wt_repo" && WT_ACTION=none WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
+  PATH="$perl_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>/dev/null)"
+if [[ "$out" == *"the draft"* ]]; then
+  pass "an ANSI cleanup that fails mid-copy leaves the draft intact"
+else
+  fail "a failed ANSI cleanup replaced the draft (out: $out)"
+fi
+# A rename of the cleaned copy that fails leaves the draft and does not abort.
+printf '#!/bin/sh\nfor a; do last=$a; done\ncase "$last" in */dispatch-agy-*.txt) : > "$WT_MV_HIT"; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$perl_stub/mv"
+rm -f "$perl_stub/perl"; chmod +x "$perl_stub/mv"; : > "$wt_count"; rc=0
+out="$(cd "$wt_repo" && WT_ACTION=none WT_COUNT="$wt_count" WT_MV_HIT="$perl_stub/hit" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
+  PATH="$perl_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>/dev/null)" || rc=$?
+if [[ -e "$perl_stub/hit" && "$rc" == 0 && "$out" == *"the draft"* ]]; then
+  pass "a failed rename of the cleaned copy leaves the draft and does not abort"
+else
+  fail "a failed rename of the cleaned copy aborted the dispatch or lost the draft (rc=$rc out: $out)"
+fi
+rm -rf "$perl_stub"
 
 out="$(wt_run commit)"
 if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/heads/'* ]]; then

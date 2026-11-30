@@ -118,6 +118,9 @@ for n in (names or ["shellcheck"]):
 PY
   exit 0
 fi
+if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ] && [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ]; then
+  printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_ON_DIFF"   # #1210: retarget during the diff
+fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ]; then
   # #719: GH_STUB_DIFF names a changed gate file; unset keeps today's empty diff.
   [ -n "${GH_STUB_DIFF:-}" ] && printf '%s\n' "$GH_STUB_DIFF"
@@ -135,6 +138,8 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
       # After a retarget (see `pr checks`), answer the new base.
       if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
         cat "$GH_STUB_RETARGET_FILE"
+      elif [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && [ -f "$GH_STUB_RETARGET_ON_DIFF" ]; then
+        cat "$GH_STUB_RETARGET_ON_DIFF"
       else
         printf '%s\n' "${GH_STUB_BASE_REF-0123456789abcdef0123456789abcdef01234567}"
       fi ;;
@@ -671,6 +676,13 @@ else
 fi
 GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
     run_gate_test "bootstrap path, base lock readable and CI green → allow (#1210)" "allow" "$MERGE_INPUT"
+# A retarget during the diff that qualified the PR is caught too: the base is
+# read before the diff and confirmed after the lock (both bases serve a lock).
+_rtd="$LOCK_FIX/retarget-diff"; rm -f "$_rtd"
+GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_RETARGET_ON_DIFF="$_rtd" \
+GH_STUB_RETARGET_TO="fedcba9876543210fedcba9876543210fedcba98" \
+    run_gate_test "bootstrap path, base retargeted during the diff → block (#1210)" "block" "$MERGE_INPUT"
+rm -f "$_rtd"
 rm -rf "$LOCK_FIX"
 rm -f "$CLEAN_MARKER"
 

@@ -872,12 +872,6 @@ fi
 # run the NEW code from the PR branch, so they are the right authority for
 # gate-modifying PRs. If CI all passes, allow the merge with telemetry.
 if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
-    # Subshell groups the cd+gh chain so SC2015's A && B || C pattern doesn't
-    # apply: the `|| true` catches grep -c exiting 1 (no matches), not the
-    # cd or gh failure modes (those are intended to suppress to empty output
-    # via the inner `2>/dev/null` and absent stdout, then grep -c yields 0).
-    GATE_FILES_CHANGED=$( (cd "$REPO_DIR" && gh pr diff "$MERGE_PR_NUM" --name-only 2>/dev/null) \
-        | grep -cE "^hooks/(gate-scripts/|hooks\.json)" || true)
     # Scope the bootstrap bypass to the busdriver plugin repo itself. A gate-
     # modifying PR is only meaningful here; any OTHER repo that happens to have
     # hooks/gate-scripts/ or hooks/hooks.json paths must NOT inherit this
@@ -888,8 +882,20 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
        grep -q '"name"[[:space:]]*:[[:space:]]*"busdriver"' "$REPO_DIR/.claude-plugin/plugin.json" 2>/dev/null; then
         IS_BUSDRIVER_REPO=true
     fi
-    if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
+    # #1210: read the base BEFORE the diff that decides eligibility, so the
+    # confirmation after the lock read also covers a retarget during the diff.
+    # Only here, where the exception can apply: other repos never use it.
+    BASE_OID=""
+    if [[ "$IS_BUSDRIVER_REPO" == true ]]; then
         BASE_OID=$(_base_oid "$REPO_DIR" "$MERGE_PR_NUM") || BASE_OID=""
+    fi
+    # Subshell groups the cd+gh chain so SC2015's A && B || C pattern doesn't
+    # apply: the `|| true` catches grep -c exiting 1 (no matches), not the
+    # cd or gh failure modes (those are intended to suppress to empty output
+    # via the inner `2>/dev/null` and absent stdout, then grep -c yields 0).
+    GATE_FILES_CHANGED=$( (cd "$REPO_DIR" && gh pr diff "$MERGE_PR_NUM" --name-only 2>/dev/null) \
+        | grep -cE "^hooks/(gate-scripts/|hooks\.json)" || true)
+    if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
         if [[ -z "$BASE_OID" ]]; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but its base commit (baseRefOid) could not be read on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry."
             exit 0

@@ -1076,7 +1076,9 @@ def git_dir_rows(git, top, prefix, rows):
                     dirs[0] += 1  # every entry seen, ignored ones too, is charged
                     if dirs[0] > MAX_PATHS:
                         raise OSError("too many ref entries")  # reported as unchecked
-                    if cur == d and only_private is not None and (e.name in private) != only_private:
+                    # Private namespaces are directories: a loose ref named refs/bisect is shared.
+                    if cur == d and only_private is not None \
+                            and (e.name in private and e.is_dir(follow_symlinks=True)) != only_private:
                         continue
                     if e.name.startswith(b".") or e.name.endswith(b".lock"):
                         continue  # git reads no ref named so: a dot component, or a lock

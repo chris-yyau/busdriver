@@ -262,6 +262,7 @@ case "$WT_ACTION" in
   stray_loose) { mkdir -p "$dir/.git/logs/refs" && echo x > "$dir/.git/refs/stray" && echo x > "$dir/.git/logs/refs/stash"; } || exit 1 ;;  # unused in a reftable repository
   ref_ext) printf 'ref: refs/remotes/y/gone2\n' > "$WT_EXT" || exit 1 ;;  # in place, through a symlinked loose ref
   bisect_main) git -C "$WT_MAIN" update-ref refs/bisect/bad HEAD || exit 1 ;;  # the main worktree's private ref
+  lw_bisect_file) rm "$WT_MAIN/.git/refs/bisect" || exit 1 ;;  # a shared loose ref that only looks private
   lw_stale) { mkdir -p "$WT_LWGIT/refs/heads" && echo x > "$WT_LWGIT/refs/heads/stale"; } || exit 1 ;;  # git reads refs/heads from the shared refs/  # a directory a files repository never reads
   ext_tip)  # a new commit object, written in place into the ref's target outside the checkout
     l="$dir/.git/refs/heads/$(git -C "$dir" symbolic-ref --short HEAD)"
@@ -574,7 +575,7 @@ if ! { mkdir -p "$ext_al/d" "$wt_repo/.git/refs/remotes" && printf 'ref: refs/re
 fi
 out="$(wt_run alias_rm)"
 rm -f "$wt_repo/.git/refs/remotes/a1" "$wt_repo/.git/refs/remotes/a2"; rm -rf "$ext_al"
-if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'refs/remotes/a2'* ]]; then
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/remotes/a2"'* ]]; then
   pass "removing one of two aliases of a refs directory is reported"
 else
   fail "removing a refs directory alias went unreported (out: $out)"
@@ -642,7 +643,8 @@ git -C "$wt_repo" worktree add -q --detach "$lw_tmp/lw" || { echo "FAIL: could n
 : > "$wt_count"
 out="$(cd "$lw_tmp/lw" && WT_ACTION=bisect_main WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
   BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
-lw_git="$(git -C "$lw_tmp/lw" rev-parse --absolute-git-dir)" && [[ "$lw_git" == "$wt_repo/.git/worktrees/"* ]] \
+lw_git="$(git -C "$lw_tmp/lw" rev-parse --absolute-git-dir)" \
+  && [[ "$(cd "$lw_git/../.." && pwd -P)" == "$(cd "$wt_repo/.git" && pwd -P)" ]] \
   || { echo "FAIL: could not resolve the linked worktree's git directory (got: $lw_git)" >&2; exit 1; }
 : > "$wt_count"
 lw_stale_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_stale WT_LWGIT="$lw_git" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
@@ -653,6 +655,16 @@ rm -rf "$lw_git/refs/heads/stale"
 if ! { mv "$lw_git/refs" "$lw_git/refs.real" && ln -s "$wt_repo/.git/refs" "$lw_git/refs" \
   && mkdir -p "$wt_repo/.git/refs/remotes/z" && printf 'ref: refs/remotes/z/gone\n' > "$wt_repo/.git/refs/remotes/z/HEAD"; }; then
   echo "FAIL: could not set up the linked refs symlink fixture" >&2; exit 1
+fi
+# A loose ref named exactly refs/bisect is shared, not private: deleting it is seen.
+if ! { mv "$wt_repo/.git/refs/bisect" "$lw_tmp/bisect.saved" && printf 'ref: refs/heads/gone\n' > "$wt_repo/.git/refs/bisect"; }; then
+  echo "FAIL: could not create the refs/bisect fixture" >&2; exit 1
+fi
+: > "$wt_count"
+lw_bisect_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_bisect_file WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
+  BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
+if ! { rm -f "$wt_repo/.git/refs/bisect" && mv "$lw_tmp/bisect.saved" "$wt_repo/.git/refs/bisect"; }; then
+  echo "FAIL: could not restore refs/bisect" >&2; exit 1
 fi
 : > "$wt_count"
 lw_dangle_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_dangle WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
@@ -673,6 +685,11 @@ if [[ "$lw_dangle_out" == *"WARNING: the working tree changed"* && "$lw_dangle_o
   pass "a linked worktree whose refs/ links to the shared one still watches the shared refs"
 else
   fail "a dangling symbolic ref deletion went unreported through a linked refs/ symlink (out: $lw_dangle_out)"
+fi
+if [[ "$lw_bisect_out" == *"WARNING: the working tree changed"* && "$lw_bisect_out" == *'/.git/refs/bisect"'* ]]; then
+  pass "a shared loose ref named refs/bisect is watched from a linked worktree"
+else
+  fail "deleting a shared refs/bisect file went unreported from a linked worktree (out: $lw_bisect_out)"
 fi
 if [[ "$lw_stale_out" == *"the draft"* && "$lw_stale_out" != *"WARNING:"* ]]; then
   pass "a file git does not read under a linked worktree's own refs/heads is not reported"

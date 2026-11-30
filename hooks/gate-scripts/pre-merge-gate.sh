@@ -244,8 +244,9 @@ _relevant_check_counts() {
 # live tip (baseRef; baseRefOid is frozen and misses a lock added to the base
 # since). Callers read it BEFORE `gh pr checks`,
 # and _base_lock_fetch confirms it is still the base tip after reading the lock,
-# so a PR retargeted, or a base advanced, while the gate collects its checks
-# cannot pair those checks with another lock.
+# so a PR retargeted while the gate collects its checks cannot pair those checks
+# with another branch's lock. On the marker path a base that only advanced
+# (same branch) is read again, once, together with the checks and the lock.
 _base_oid() {
     local got sha
     # One GraphQL request returns the PR's CURRENT base branch and its live tip
@@ -281,9 +282,9 @@ _new_lock_dir() {
 # $3 (_base_oid's "<commit> <branch>"), or
 # nothing when that commit has none (→ `all` mode). A 404 is read as "no lock"
 # only after a listing of the same commit succeeds: the contents API also answers
-# 404 to a token that cannot read repository contents. Returns 1 when the lock
-# cannot be read, or the PR's base (branch or tip) is no longer $3: the caller
-# blocks.
+# 404 to a token that cannot read repository contents. Returns 2 when the base
+# branch only advanced (same name, new tip), 1 when the lock cannot be read or
+# the PR's base is now another branch: either way the lock is not usable.
 _base_lock_fetch() {
     local repo_dir="$1" pr="$2" base="$3" lock="$LOCK_DIR/.github/required-checks.lock" err listing now commit
     commit=${base%% *}   # $3 is _base_oid's "<commit> <branch>"
@@ -298,7 +299,9 @@ _base_lock_fetch() {
         [[ "$listing" == array ]] || return 1
     fi
     now=$(_base_oid "$repo_dir" "$pr") || return 1
-    [[ "$now" == "$base" ]]
+    [[ "$now" == "$base" ]] && return 0
+    [[ "${now#* }" == "${base#* }" ]] && return 2
+    return 1
 }
 
 # ── python3 pre-check ─────────────────────────────────────────────────
@@ -806,21 +809,39 @@ sys.stdout.write(data.decode("utf-8", "replace"))
         if command -v gh &>/dev/null; then
             # gh pr checks exits 1 when any check has failed — capture output
             # and exit code separately to distinguish "check failed" from "CLI error".
-            BASE_OID=$(_base_oid "$REPO_DIR" "$PR_NUM") || BASE_OID=""
-            if [[ -z "$BASE_OID" ]]; then
-                block_emit "Pre-merge gate: unable to read the tip of PR #$PR_NUM's base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
+            if ! _new_lock_dir; then
+                block_emit "Pre-merge gate: could not create a temporary directory under ${TMPDIR:-/tmp} to hold PR #$PR_NUM's base lock (#1210). Fix TMPDIR (it must name a writable directory) and retry. Marker preserved."
                 exit 0
             fi
-            GH_EXIT=0
-            CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$PR_NUM" 2>&1) || GH_EXIT=$?
-            # Detect CLI errors vs check failures: valid output contains tab-separated
-            # check results (pass/fail/pending). If gh errored, output is an error message
-            # without these markers.
-            if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
-                block_emit "Pre-merge gate: unable to verify CI checks for PR #$PR_NUM (\`gh pr checks\` failed with exit $GH_EXIT). Resolve GitHub CLI/auth/network issues and retry."
-                exit 0
-            fi
-            if ! _new_lock_dir || ! _base_lock_fetch "$REPO_DIR" "$PR_NUM" "$BASE_OID"; then
+            # A base that only advanced while the checks were read (2) is read
+            # again once, with the checks and the lock, so a busy base does not
+            # deny every merge and no check table outlives the lock it is paired with.
+            for _read in 1 2; do
+                BASE_OID=$(_base_oid "$REPO_DIR" "$PR_NUM") || BASE_OID=""
+                if [[ -z "$BASE_OID" ]]; then
+                    block_emit "Pre-merge gate: unable to read the tip of PR #$PR_NUM's base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
+                    exit 0
+                fi
+                # Only the branch first read may advance: a retarget between reads blocks.
+                if [[ "$_read" -eq 2 && "${BASE_OID#* }" != "$BASE_NAME" ]]; then
+                    block_emit "Pre-merge gate: PR #$PR_NUM's base branch changed while the gate read it, so which checks are required cannot be taken from reviewed code (#1210). Retry. Marker preserved."
+                    exit 0
+                fi
+                BASE_NAME=${BASE_OID#* }
+                GH_EXIT=0
+                CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$PR_NUM" 2>&1) || GH_EXIT=$?
+                # Detect CLI errors vs check failures: valid output contains tab-separated
+                # check results (pass/fail/pending). If gh errored, output is an error message
+                # without these markers.
+                if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
+                    block_emit "Pre-merge gate: unable to verify CI checks for PR #$PR_NUM (\`gh pr checks\` failed with exit $GH_EXIT). Resolve GitHub CLI/auth/network issues and retry."
+                    exit 0
+                fi
+                LOCK_RC=0
+                _base_lock_fetch "$REPO_DIR" "$PR_NUM" "$BASE_OID" || LOCK_RC=$?
+                [[ "$LOCK_RC" -eq 2 && "$_read" -eq 1 ]] || break
+            done
+            if [[ "$LOCK_RC" -ne 0 ]]; then
                 block_emit "Pre-merge gate: unable to read .github/required-checks.lock from PR #$PR_NUM's base commit on GitHub, or the base changed while the checks were read, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
                 exit 0
             fi
@@ -917,7 +938,12 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$MERGE_PR_NUM" 2>&1) || GH_EXIT=$?
         if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
             : # CLI error — fall through to normal block
-        elif ! _new_lock_dir || ! _base_lock_fetch "$REPO_DIR" "$MERGE_PR_NUM" "$BASE_OID"; then
+        elif ! _new_lock_dir; then
+            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but no temporary directory could be created under ${TMPDIR:-/tmp} to hold its base lock (#1210). Fix TMPDIR (it must name a writable directory) and retry."
+            exit 0
+        # Any base change blocks here, an advance too: the diff that made this PR
+        # eligible was read against the old tip.
+        elif ! _base_lock_fetch "$REPO_DIR" "$MERGE_PR_NUM" "$BASE_OID"; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but .github/required-checks.lock could not be read from its base branch on GitHub (or the base changed while the checks were read), so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network access (the token must be able to read repository contents) and retry."
             exit 0
         else

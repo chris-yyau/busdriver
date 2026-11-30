@@ -772,7 +772,9 @@ ON_LOOP_EXHAUSTED — two flavors, branch on which counter overflowed.
                           "still reviewing" signal is a check-run the downgrade cannot see).
 
                           1. Opt-in gate: run the resolver and proceed ONLY if it prints `1`:
-                             `OPTIN=$(bash "<PLUGIN_ROOT>/scripts/advisory-downgrade-optin.sh")`.
+                             `OPTIN=$(/bin/bash -p "<PLUGIN_ROOT>/scripts/advisory-downgrade-optin.sh")`
+                             (`-p`: exported shell functions are not imported, so none can stand in
+                             for the git or python3 the decision runs).
                              It returns `1` iff the per-repo file
                              `<STATE_DIR>/pr-grind-advisory-downgrade.local` (`<STATE_DIR>` =
                              `${BUSDRIVER_STATE_DIR:-.claude}`) is present at the main-repo root AND
@@ -912,7 +914,8 @@ COMPLETION:
   │   stdout `merge`/exit 0 → continue below; exit 10 → rm both markers, post one
   │   Shipping kick unless --no-merge (scripts/shipping-kick.py, ADR 0055), report
   │   Ready for Shipping, STOP; anything else → rm both markers, BAIL env. Never merge.
-  ├── Write .claude/pr-grind-clean.local at repo root (exit 0 only). ⚠ The marker MUST stay exactly
+  ├── Write .claude/pr-grind-clean.local at repo root (exit 0 only), only through scripts/pr-grind-clean-marker.sh,
+  │   which re-runs the ack re-query and the ADR 0064 waiver and checks the live head first (#1167). ⚠ The marker MUST stay exactly
   │   TWO whitespace-separated fields — `<PR_NUMBER> <REVIEWED_HEAD>` (#505). `pre-merge-gate.sh`
   │   reads field 1 as the PR (any non-digit ⇒ corrupt: marker deleted, merge blocked) and
   │   field 2 as the 40-hex commit the grind actually validated, which it compares against
@@ -926,7 +929,7 @@ COMPLETION:
   │   released list (DOWNGRADED_BOTS) to the operator in the completion message so
   │   the release is visible, never silent.
   ├── default → gh pr merge --squash --delete-branch
-  ├── --no-merge (exit 0 only) → write marker to original-worktree repo root, report ready
+  ├── --no-merge (exit 0 only) → run the writer at the original-worktree repo root when it differs, report ready
   └── Cleanup ephemeral worktree (skip if NO_WORKTREE=1)
 
 BAIL:

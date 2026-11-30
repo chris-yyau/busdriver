@@ -150,5 +150,47 @@ for pair in "touch .claude/skip-pr-grind.local|Only the user creates this file" 
     else no "message: $c" "reason=${r:-<empty>}"; fi
 done
 
+echo "── F. pr-grind-clean.local: only its writer writes it, only the drain removes it (#1167) ──"
+
+M=pr-grind-clean.local
+assert_block Write file_path ".claude/$M" "$M" 'Write of the clean marker blocks'
+assert_block Edit file_path "$TMP/.claude/$M" "$M" 'Edit of the clean marker blocks'
+for c in "printf '12 %s\n' abc > .claude/$M" "echo 12 abc >> .claude/$M" "cp /tmp/x .claude/$M" \
+         "echo 12 | tee .claude/$M" "rm -f .claude/$M" "mv /tmp/x .claude/$M" "touch .claude/$M"; do
+    assert_block Bash command "$c" "$M" "blocks: $c"
+done
+assert_ok "cat .claude/$M" 'cat of the clean marker stays allowed'
+assert_ok "test -e .claude/$M && echo yes" 'test -e of the clean marker stays allowed'
+assert_ok "read -r P S < .claude/$M" 'read < the clean marker stays allowed'
+assert_ok "bash scripts/design-clear.sh --skip $M --yes" 'the audited drain stays allowed'
+# The litmus writer allowlist clears only its own invocation, never the rest of the line.
+assert_ok 'bash /opt/p/skills/litmus/scripts/write-review-marker.sh builtin' 'the litmus marker writer call stays allowed'
+assert_block Bash command "bash /opt/p/skills/litmus/scripts/write-review-marker.sh builtin; printf '12 abc' > .claude/$M" "$M" 'a marker write riding on an allowed litmus call blocks'
+assert_ok '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" 12 "o" "r" "/w" "$REVIEWED_HEAD" ""' 'the writer call stays allowed'
+
+# Every Completion fence that names the marker must pass the guard as the dispatcher
+# pastes it, placeholders substituted (drift in completion.md fails here).
+COMPLETION="$ROOT/skills/pr-grind/references/completion.md"
+FENCES="$TMP/fences"; mkdir -p "$FENCES"
+awk -v d="$FENCES" '
+  /^```bash$/ {on=1; buf=""; next}
+  on && /^```$/ {on=0; if (buf ~ /pr-grind-clean/) {n++; f=d "/" n; printf "%s", buf > f; close(f)}; next}
+  on {buf = buf $0 "\n"}' "$COMPLETION"
+NF_COUNT=$(find "$FENCES" -type f | wc -l | tr -d ' ')
+[ "$NF_COUNT" -ge 4 ] && ok "found $NF_COUNT Completion fences naming the marker" || no 'Completion fences naming the marker' "found $NF_COUNT"
+for f in "$FENCES"/*; do
+    body=$(sed -E 's/<[A-Za-z0-9][^<>]*>/PLACEHOLDER/g' "$f")
+    got="$(verdict Bash command "$body")"
+    if [[ "$got" == "OK|" ]]; then ok "Completion fence $(basename "$f") passes the guard"
+    else no "Completion fence $(basename "$f") passes the guard" "got=$got first=$(head -n 1 "$f")"; fi
+done
+
+r="$(reason "touch .claude/$M")"
+if [[ "$r" == *"scripts/pr-grind-clean-marker.sh"* && "$r" == *"design-clear.sh --skip $M"* && "$r" != *skip-litmus.local* ]]; then
+    ok "message: the clean marker names its writer and the drain"
+else
+    no "message: the clean marker names its writer and the drain" "reason=${r:-<empty>}"
+fi
+
 printf '\n════ premerge-state-forge: %d passed, %d failed ════\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

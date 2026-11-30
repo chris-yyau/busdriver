@@ -221,6 +221,62 @@ write_marker 31
 run_gate_test "allows gh pr merge with fresh marker" "allow" "$MERGE_INPUT"
 rm -f "$CLEAN_MARKER"
 
+# 2.1 #1167: the marker is honoured only as a regular file the repo does not carry.
+gate_reason() { # <input> -> the block reason, or empty
+    # A reason counts only on a real deny: both decision fields must say so.
+    printf '%s' "$1" | bash "$GATE_SCRIPT" 2>/dev/null \
+      | jq -r 'select(.decision == "block" and .hookSpecificOutput.permissionDecision == "deny") | .reason // empty' 2>/dev/null
+}
+expect_reason() { # <name> <input> <substring>
+    TOTAL=$((TOTAL + 1))
+    local r; r=$(gate_reason "$2")
+    if [[ "$r" == *"$3"* ]]; then printf "  PASS  %s\n" "$1"; PASS=$((PASS + 1))
+    else printf "  FAIL  %s (reason: %s)\n" "$1" "${r:0:200}"; FAIL=$((FAIL + 1)); fi
+}
+LINK_TARGET="$(mktemp)"
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$LINK_TARGET"
+ln -s "$LINK_TARGET" "$CLEAN_MARKER"
+run_gate_test "blocks a symlinked marker even when its target is valid (#1167)" "block" "$MERGE_INPUT"
+expect_reason "  ...with the symlink message" "$MERGE_INPUT" "is a symlink"
+rm -f "$CLEAN_MARKER" "$LINK_TARGET"
+ln -s "$MARKER_DIR/no-such-target" "$CLEAN_MARKER"
+expect_reason "blocks a dangling symlinked marker with the symlink message (#1167)" "$MERGE_INPUT" "is a symlink"
+rm -f "$CLEAN_MARKER"
+# The marker reached through a symlinked state dir: the leaf is a regular file, the dir is not.
+SDIR_REAL="$(mktemp -d)"
+mv "$MARKER_DIR" "$MARKER_DIR.real-$$" 2>/dev/null || true
+ln -s "$SDIR_REAL" "$MARKER_DIR"
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$SDIR_REAL/pr-grind-clean.local"
+expect_reason "blocks a marker reached through a symlinked state dir (#1167)" "$MERGE_INPUT" "without following a symlink"
+rm -f "$MARKER_DIR"; rm -rf "$SDIR_REAL"
+mv "$MARKER_DIR.real-$$" "$MARKER_DIR" 2>/dev/null || mkdir -p "$MARKER_DIR"
+expect_reason "the no-marker block names the writer, not a hand write (#1167)" "$MERGE_INPUT" "scripts/pr-grind-clean-marker.sh"
+# A valid first line followed by more than 4096 bytes is not a marker (never parsed from a prefix).
+{ printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT"; head -c 4200 /dev/zero | tr '\0' x; } > "$CLEAN_MARKER"
+expect_reason "blocks a marker longer than 4096 bytes (#1167)" "$MERGE_INPUT" "could not be read as a regular file"
+rm -f "$CLEAN_MARKER"
+# A marker the repository itself carries: committed in a scratch repo, then the gate run there.
+TRK="$(mktemp -d)"
+git -C "$TRK" -c init.defaultBranch=main init -q
+mkdir -p "$TRK/$MARKER_DIR"
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$TRK/$MARKER_DIR/pr-grind-clean.local"
+git -C "$TRK" add -f "$MARKER_DIR/pr-grind-clean.local"
+git -C "$TRK" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -qm marker
+TRK_INPUT=$(jq -c --arg c "$TRK" '.cwd = $c' <<<"$MERGE_INPUT")
+expect_reason "blocks a marker committed in the repository (#1167)" "$TRK_INPUT" "tracked by the repository"
+rm -rf "$TRK"
+# An UNTRACKED marker: passes the provenance check, until a submodule appears under the state dir.
+TRK="$(mktemp -d)"
+git -C "$TRK" -c init.defaultBranch=main init -q
+git -C "$TRK" -c user.email=t@t -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m init
+mkdir -p "$TRK/$MARKER_DIR"
+printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$TRK/$MARKER_DIR/pr-grind-clean.local"
+TRK_INPUT=$(jq -c --arg c "$TRK" '.cwd = $c' <<<"$MERGE_INPUT")
+run_gate_test "an untracked marker with no submodule is honoured (#1167)" "allow" "$TRK_INPUT"
+git -C "$TRK" update-index --add --cacheinfo "160000,$(git -C "$TRK" rev-parse HEAD),$MARKER_DIR/vendor"
+expect_reason "the same untracked marker is refused once its state dir holds a submodule (#1167)" "$TRK_INPUT" "holds a submodule"
+rm -rf "$TRK"
+
 # ── 2a. #667: an AUTHORIZED merge must leave a post-hoc record ──────────
 # The whole point: a merge the gate authorized and a merge the gate never saw
 # (run from a shell outside the harness, where no PreToolUse hook fires) used to
@@ -321,8 +377,10 @@ mkdir -p "$ISO_STATE-real"
 ln -s "$ISO_STATE-real" "$ISO_STATE"
 printf '%s %s\n' 31 "$GH_STUB_HEAD_OID_DEFAULT" > "$ISO_STATE/pr-grind-clean.local"
 SYMDIR_OUT=$(BUSDRIVER_STATE_DIR="$ISO_STATE" bash "$GATE_SCRIPT" <<<"$MERGE_INPUT" 2>/dev/null || true)
+# Since #1167 the marker read itself refuses a symlinked state dir, earlier than the audit
+# append, so either fail-closed message is the expected block.
 if printf '%s' "$SYMDIR_OUT" | grep -q '"block"' \
-   && printf '%s' "$SYMDIR_OUT" | grep -q 'could not be durably recorded'; then
+   && printf '%s' "$SYMDIR_OUT" | grep -qE 'could not be durably recorded|without following a symlink'; then
     printf "  PASS  blocks when the state dir itself is a symlink (#667 fail-closed)\n"
     PASS=$((PASS + 1))
 else

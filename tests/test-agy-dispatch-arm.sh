@@ -244,7 +244,26 @@ case "$WT_ACTION" in
   stray_rt) echo x > "$dir/.git/reftable/t.ref" ;;
   symref) git -C "$dir" symbolic-ref refs/remotes/o/HEAD refs/remotes/o/b || exit 1 ;;  # same commit, new target
   orig)   git -C "$dir" update-ref ORIG_HEAD HEAD || exit 1 ;;  # a root ref alone
-  merge_head) mv "$dir/.git/MERGE_HEAD.new" "$dir/.git/MERGE_HEAD" || exit 1 ;;  # a directory a files repository never reads
+  merge_head) mv "$dir/.git/MERGE_HEAD.new" "$dir/.git/MERGE_HEAD" || exit 1 ;;
+  merge_ext) printf 'b\n' > "$WT_EXT" || exit 1 ;;  # in place, through MERGE_HEAD's symlink target
+  dangle_rm) rm "$dir/.git/refs/remotes/o/HEAD" || exit 1 ;;  # a symbolic ref whose target is gone
+  stash_drop) "${WT_GIT:-git}" -C "$dir" stash drop -q 'stash@{1}' || exit 1 ;;  # an older entry: refs/stash stays put
+  dangle_ext) rm "$dir/.git/refs/remotes/x/HEAD" || exit 1 ;;  # under a symlinked refs/ directory
+  stray_tl) { mkdir -p "$dir/.git/reftable" && echo x > "$dir/.git/reftable/tables.list"; } || exit 1 ;;  # unused in a files repository
+  rt_table) f="$(head -n 1 "$dir/.git/reftable/tables.list")" && [ -n "$f" ] && touch -m -t 200001010000 "$dir/.git/reftable/$f" || exit 1 ;;  # an active table changed in place
+  rt_stray) echo x > "$dir/.git/reftable/stray.ref" || exit 1 ;;  # a file tables.list does not name
+  dot_ref) { mkdir -p "$dir/.git/refs/.hidden" && echo x > "$dir/.git/refs/.hidden/f"; } || exit 1 ;;  # git reads no dot-prefixed ref
+  alias_rm) rm "$dir/.git/refs/remotes/a2" || exit 1 ;;
+  refs_repoint) ln -sfn "$WT_EXT2" "$dir/.git/refs" || exit 1 ;;  # refs/ itself repointed
+  refs_replace) { mv "$WT_EXT1" "$WT_EXT1.old" && mv "$WT_EXT2" "$WT_EXT1"; } || exit 1 ;;  # the link's target directory swapped  # one of two aliases of the same directory
+  link_lock) { echo x > "$WT_EXT/zz.lock" && rm "$WT_EXT/zz.lock"; } || exit 1 ;;  # a lock inside a linked ref directory
+  ref_lock) { echo x > "$dir/.git/refs/heads/zz.lock" && rm "$dir/.git/refs/heads/zz.lock"; } || exit 1 ;;  # a lock that came and went
+  lw_dangle) rm "$WT_MAIN/.git/refs/remotes/z/HEAD" || exit 1 ;;  # a dangling symbolic ref in the shared refs/
+  stray_loose) { mkdir -p "$dir/.git/logs/refs" && echo x > "$dir/.git/refs/stray" && echo x > "$dir/.git/logs/refs/stash"; } || exit 1 ;;  # unused in a reftable repository
+  ref_ext) printf 'ref: refs/remotes/y/gone2\n' > "$WT_EXT" || exit 1 ;;  # in place, through a symlinked loose ref
+  bisect_main) git -C "$WT_MAIN" update-ref refs/bisect/bad HEAD || exit 1 ;;  # the main worktree's private ref
+  lw_bisect_file) rm "$WT_MAIN/.git/refs/bisect" || exit 1 ;;  # a shared loose ref that only looks private
+  lw_stale) { mkdir -p "$WT_LWGIT/refs/heads" && echo x > "$WT_LWGIT/refs/heads/stale"; } || exit 1 ;;  # git reads refs/heads from the shared refs/  # a directory a files repository never reads
   ext_tip)  # a new commit object, written in place into the ref's target outside the checkout
     l="$dir/.git/refs/heads/$(git -C "$dir" symbolic-ref --short HEAD)"
     v="$(git -C "$dir" -c user.name=t -c user.email=t@t commit-tree -p HEAD -m y 'HEAD^{tree}')" || { echo "commit-tree failed"; exit 1; }
@@ -467,6 +486,216 @@ if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/MERGE
 else
   fail "a MERGE_HEAD write was not reported (out: $out)"
 fi
+# #1182: a symlinked MERGE_HEAD is followed, so an in-place edit to its target is seen.
+ext_mh="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_mh"; exit 1; }
+if ! { printf 'a\n' > "$ext_mh/mh" && ln -s "$ext_mh/mh" "$wt_repo/.git/MERGE_HEAD"; }; then
+  echo "FAIL: could not stage the symlinked MERGE_HEAD fixture" >&2; exit 1
+fi
+out="$(WT_EXT="$ext_mh/mh" wt_run merge_ext)"
+rm -f "$wt_repo/.git/MERGE_HEAD"; rm -rf "$ext_mh"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/MERGE_HEAD"'* ]]; then
+  pass "an in-place edit to a symlinked MERGE_HEAD's target is reported"
+else
+  fail "an edit through a symlinked MERGE_HEAD was not reported (out: $out)"
+fi
+# #1182: for-each-ref leaves out a symbolic ref whose target is gone; deleting one is seen.
+if ! { git -C "$wt_repo" update-ref refs/remotes/o/b "$h" && git -C "$wt_repo" symbolic-ref refs/remotes/o/HEAD refs/remotes/o/b \
+  && git -C "$wt_repo" update-ref -d refs/remotes/o/b; }; then
+  echo "FAIL: could not set up the dangling symbolic-ref fixture" >&2; exit 1
+fi
+out="$(wt_run dangle_rm)"
+rm -f "$wt_repo/.git/refs/remotes/o/HEAD"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/remotes/o/HEAD"'* ]]; then
+  pass "deleting a symbolic ref whose target is gone is reported"
+else
+  fail "a dangling symbolic ref was deleted unreported (out: $out)"
+fi
+# #1182: dropping an older stash entry changes only the stash reflog.
+if ! { echo s > "$wt_repo/st.md" && git -C "$wt_repo" add st.md \
+  && git -C "$wt_repo" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q -m st \
+  && echo 1 >> "$wt_repo/st.md" && git -C "$wt_repo" -c user.name=t -c user.email=t@t stash push -q -- st.md \
+  && echo 2 >> "$wt_repo/st.md" && git -C "$wt_repo" -c user.name=t -c user.email=t@t stash push -q -- st.md; }; then
+  echo "FAIL: could not set up the stash fixture" >&2; exit 1
+fi
+stash0="$(git -C "$wt_repo" rev-parse refs/stash)"
+out="$(wt_run stash_drop)"
+stash1="$(git -C "$wt_repo" rev-parse refs/stash)"
+git -C "$wt_repo" stash clear || { echo "FAIL: could not clear the stash fixture" >&2; exit 1; }
+if [[ "$stash0" == "$stash1" && "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/logs/refs/stash"'* ]]; then
+  pass "dropping an older stash entry is reported through the stash reflog"
+else
+  fail "an older stash entry was dropped unreported (tip kept: $([[ "$stash0" == "$stash1" ]] && echo yes || echo no); out: $out)"
+fi
+# #1182: a symlinked stash reflog is followed, so an in-place edit to its target is seen.
+ext_sl="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_sl"; exit 1; }
+if ! { mkdir -p "$wt_repo/.git/logs/refs" && printf 'a\n' > "$ext_sl/stash" && ln -s "$ext_sl/stash" "$wt_repo/.git/logs/refs/stash"; }; then
+  echo "FAIL: could not set up the symlinked stash reflog fixture" >&2; exit 1
+fi
+out="$(WT_EXT="$ext_sl/stash" wt_run merge_ext)"
+rm -f "$wt_repo/.git/logs/refs/stash"; rm -rf "$ext_sl"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/logs/refs/stash"'* ]]; then
+  pass "an in-place edit to a symlinked stash reflog's target is reported"
+else
+  fail "an edit through a symlinked stash reflog was not reported (out: $out)"
+fi
+# #1182: a tables.list in a files repository is never read, so writing one is no write.
+out="$(wt_run stray_tl)"
+rm -rf "$wt_repo/.git/reftable"
+if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* ]]; then
+  pass "a reftable tables.list in a files repository is not fingerprinted"
+else
+  fail "a stray tables.list in a files repository raised a warning (out: $out)"
+fi
+# #1182: a symlinked loose ref file is followed, so retargeting it in place is seen.
+ext_rf="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_rf"; exit 1; }
+if ! { mkdir -p "$wt_repo/.git/refs/remotes/y" && printf 'ref: refs/remotes/y/gone1\n' > "$ext_rf/HEAD" \
+  && ln -s "$ext_rf/HEAD" "$wt_repo/.git/refs/remotes/y/HEAD"; }; then
+  echo "FAIL: could not set up the symlinked loose ref fixture" >&2; exit 1
+fi
+out="$(WT_EXT="$ext_rf/HEAD" wt_run ref_ext)"
+rm -rf "$wt_repo/.git/refs/remotes/y" "$ext_rf"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/remotes/y/HEAD"'* ]]; then
+  pass "an in-place retarget of a symlinked loose ref is reported"
+else
+  fail "a retarget through a symlinked loose ref went unreported (out: $out)"
+fi
+# #1182: git reads no ref under a dot-prefixed name, so a write there is no write.
+out="$(wt_run dot_ref)"
+rm -rf "$wt_repo/.git/refs/.hidden"
+if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* ]]; then
+  pass "a dot-prefixed directory under refs/ is not fingerprinted"
+else
+  fail "a dot-prefixed directory under refs/ raised a warning (out: $out)"
+fi
+# Two symlinked aliases of one directory holding a dangling symbolic ref: removing either is seen.
+ext_al="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_al"; exit 1; }
+if ! { mkdir -p "$ext_al/d" "$wt_repo/.git/refs/remotes" && printf 'ref: refs/remotes/a1/gone\n' > "$ext_al/d/HEAD" \
+  && ln -s "$ext_al/d" "$wt_repo/.git/refs/remotes/a1" && ln -s "$ext_al/d" "$wt_repo/.git/refs/remotes/a2"; }; then
+  echo "FAIL: could not set up the aliased refs directory fixture" >&2; exit 1
+fi
+out="$(wt_run alias_rm)"
+rm -f "$wt_repo/.git/refs/remotes/a1" "$wt_repo/.git/refs/remotes/a2"; rm -rf "$ext_al"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/remotes/a2"'* ]]; then
+  pass "removing one of two aliases of a refs directory is reported"
+else
+  fail "removing a refs directory alias went unreported (out: $out)"
+fi
+# refs/ itself as a symlink: repointing it at a copy is seen.
+ext_rr="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_rr"; exit 1; }
+if ! { git -C "$wt_repo" pack-refs --all && cp -R "$wt_repo/.git/refs" "$ext_rr/r1" && cp -R "$wt_repo/.git/refs" "$ext_rr/r2" \
+  && mv "$wt_repo/.git/refs" "$ext_rr/orig" && ln -s "$ext_rr/r1" "$wt_repo/.git/refs"; }; then
+  echo "FAIL: could not set up the symlinked refs root fixture" >&2; exit 1
+fi
+out="$(WT_EXT2="$ext_rr/r2" wt_run refs_repoint)"
+if ! { ln -sfn "$ext_rr/r1" "$wt_repo/.git/refs" && cp -R "$ext_rr/r1" "$ext_rr/r2.tmp" && rm -rf "$ext_rr/r2" && mv "$ext_rr/r2.tmp" "$ext_rr/r2"; }; then
+  echo "FAIL: could not reset the symlinked refs root fixture" >&2; exit 1
+fi
+out2="$(WT_EXT1="$ext_rr/r1" WT_EXT2="$ext_rr/r2" wt_run refs_replace)"
+if ! { rm -f "$wt_repo/.git/refs" && mv "$ext_rr/orig" "$wt_repo/.git/refs" && rm -rf "$ext_rr"; }; then
+  echo "FAIL: could not restore the refs root fixture" >&2; exit 1
+fi
+if [[ "$out2" == *"WARNING: the working tree changed"* && "$out2" == *'".git/refs"'* ]]; then
+  pass "replacing the directory a symlinked refs/ points at is reported"
+else
+  fail "a replaced refs/ target directory went unreported (out: $out2)"
+fi
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs"'* ]]; then
+  pass "repointing a symlinked refs/ directory is reported"
+else
+  fail "a repointed refs/ symlink went unreported (out: $out)"
+fi
+# Inside a symlinked ref directory the target's ctime changes, and that is watched.
+ext_ll="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_ll"; exit 1; }
+if ! { mkdir -p "$ext_ll/d" "$wt_repo/.git/refs/remotes" && ln -s "$ext_ll/d" "$wt_repo/.git/refs/remotes/ll"; }; then
+  echo "FAIL: could not set up the linked lock fixture" >&2; exit 1
+fi
+out="$(WT_EXT="$ext_ll/d" wt_run link_lock)"
+rm -f "$wt_repo/.git/refs/remotes/ll"; rm -rf "$ext_ll"
+# Documented residual: the link's target is fingerprinted with its ctime, so this reads as a write.
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'refs/remotes/ll'* ]]; then
+  pass "a lock passing through a symlinked ref directory is reported (the documented safe-direction residual)"
+else
+  fail "a symlinked ref directory's target metadata is no longer watched (out: $out)"
+fi
+# A ref lock that came and went changes refs/heads' own times but no ref.
+out="$(wt_run ref_lock)"
+if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* ]]; then
+  pass "a ref lock created and removed under refs/heads is not reported"
+else
+  fail "a transient ref lock raised a warning (out: $out)"
+fi
+# #1182: a symlinked directory under refs/ is followed.
+ext_rd="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for ext_rd"; exit 1; }
+if ! { mkdir -p "$ext_rd/x" "$wt_repo/.git/refs/remotes" && printf 'ref: refs/remotes/x/gone\n' > "$ext_rd/x/HEAD" \
+  && ln -s "$ext_rd/x" "$wt_repo/.git/refs/remotes/x"; }; then
+  echo "FAIL: could not set up the symlinked refs directory fixture" >&2; exit 1
+fi
+out="$(wt_run dangle_ext)"
+rm -f "$wt_repo/.git/refs/remotes/x"; rm -rf "$ext_rd"
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/remotes/x/HEAD"'* ]]; then
+  pass "a symbolic ref deleted under a symlinked refs directory is reported"
+else
+  fail "a deletion under a symlinked refs directory went unreported (out: $out)"
+fi
+# #1182: in a linked worktree, the main worktree's private refs are not this one's writes.
+lw_tmp="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for lw_tmp"; exit 1; }
+git -C "$wt_repo" worktree add -q --detach "$lw_tmp/lw" || { echo "FAIL: could not add the linked worktree fixture" >&2; exit 1; }
+: > "$wt_count"
+out="$(cd "$lw_tmp/lw" && WT_ACTION=bisect_main WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
+  BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
+lw_git="$(git -C "$lw_tmp/lw" rev-parse --absolute-git-dir)" \
+  && [[ "$(cd "$lw_git/../.." && pwd -P)" == "$(cd "$wt_repo/.git" && pwd -P)" ]] \
+  || { echo "FAIL: could not resolve the linked worktree's git directory (got: $lw_git)" >&2; exit 1; }
+: > "$wt_count"
+lw_stale_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_stale WT_LWGIT="$lw_git" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
+  BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
+rm -rf "$lw_git/refs/heads/stale"
+# The linked worktree's own refs/ as a symlink to the shared one, and a dangling symbolic
+# ref there: both walks must cover it, each with its own filter.
+if ! { mv "$lw_git/refs" "$lw_git/refs.real" && ln -s "$wt_repo/.git/refs" "$lw_git/refs" \
+  && mkdir -p "$wt_repo/.git/refs/remotes/z" && printf 'ref: refs/remotes/z/gone\n' > "$wt_repo/.git/refs/remotes/z/HEAD"; }; then
+  echo "FAIL: could not set up the linked refs symlink fixture" >&2; exit 1
+fi
+# A loose ref named exactly refs/bisect is shared, not private: deleting it is seen.
+if ! { mv "$wt_repo/.git/refs/bisect" "$lw_tmp/bisect.saved" && printf 'ref: refs/heads/gone\n' > "$wt_repo/.git/refs/bisect"; }; then
+  echo "FAIL: could not create the refs/bisect fixture" >&2; exit 1
+fi
+: > "$wt_count"
+lw_bisect_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_bisect_file WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
+  BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
+if ! { rm -f "$wt_repo/.git/refs/bisect" && mv "$lw_tmp/bisect.saved" "$wt_repo/.git/refs/bisect"; }; then
+  echo "FAIL: could not restore refs/bisect" >&2; exit 1
+fi
+: > "$wt_count"
+lw_dangle_out="$(cd "$lw_tmp/lw" && WT_ACTION=lw_dangle WT_MAIN="$wt_repo" WT_COUNT="$wt_count" BUSDRIVER_CLI_RETRIES=3 \
+  BUSDRIVER_CLI_RETRY_DELAY=0 PATH="$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"
+if ! { rm -f "$lw_git/refs" && mv "$lw_git/refs.real" "$lw_git/refs" && rm -rf "$wt_repo/.git/refs/remotes/z"; }; then
+  echo "FAIL: could not restore the linked refs symlink fixture" >&2; exit 1
+fi
+if ! { git -C "$wt_repo" update-ref -d refs/bisect/bad && git -C "$wt_repo" worktree remove --force "$lw_tmp/lw" && rm -rf "$lw_tmp"; }; then
+  echo "FAIL: could not remove the linked worktree fixture" >&2; exit 1
+fi
+lw_out="$out"
+if [[ "$lw_out" == *"the draft"* && "$lw_out" != *"WARNING:"* ]]; then
+  pass "a bisect ref written in the main worktree is not reported from a linked worktree"
+else
+  fail "the main worktree's private ref was reported as a write in a linked worktree (out: $lw_out)"
+fi
+if [[ "$lw_dangle_out" == *"WARNING: the working tree changed"* && "$lw_dangle_out" == *'refs/remotes/z/HEAD'* ]]; then
+  pass "a linked worktree whose refs/ links to the shared one still watches the shared refs"
+else
+  fail "a dangling symbolic ref deletion went unreported through a linked refs/ symlink (out: $lw_dangle_out)"
+fi
+if [[ "$lw_bisect_out" == *"WARNING: the working tree changed"* && "$lw_bisect_out" == *'/.git/refs/bisect"'* ]]; then
+  pass "a shared loose ref named refs/bisect is watched from a linked worktree"
+else
+  fail "deleting a shared refs/bisect file went unreported from a linked worktree (out: $lw_bisect_out)"
+fi
+if [[ "$lw_stale_out" == *"the draft"* && "$lw_stale_out" != *"WARNING:"* ]]; then
+  pass "a file git does not read under a linked worktree's own refs/heads is not reported"
+else
+  fail "a stale file under a linked worktree's own refs/heads raised a warning (out: $lw_stale_out)"
+fi
 
 # A reftable/ directory git does not read (a files repository) is not walked, so a write
 # there is no false warning and its size cannot exhaust the path budget; a reftable
@@ -495,6 +724,47 @@ else
     pass "a commit in a reftable repository is reported through its ref store"
   else
     fail "a commit in a reftable repository was not reported (out: $out)"
+  fi
+  # #1182: a reftable repository keeps reflogs in its tables, which tables.list tracks.
+  if ! { echo s > "$rt_repo/st.md" && "$scan_git" -C "$rt_repo" add st.md \
+    && "$scan_git" -C "$rt_repo" -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t commit -q -m st \
+    && echo 1 >> "$rt_repo/st.md" && "$scan_git" -C "$rt_repo" -c user.name=t -c user.email=t@t stash push -q -- st.md \
+    && echo 2 >> "$rt_repo/st.md" && "$scan_git" -C "$rt_repo" -c user.name=t -c user.email=t@t stash push -q -- st.md; }; then
+    echo "FAIL: could not set up the reftable stash fixture" >&2; exit 1
+  fi
+  files_repo="$wt_repo"; wt_repo="$rt_repo"
+  out="$(WT_GIT="$scan_git" wt_run stash_drop)"
+  wt_repo="$files_repo"
+  if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'tables.list'* ]]; then
+    pass "dropping an older stash entry in a reftable repository is reported"
+  else
+    fail "an older stash entry was dropped unreported in a reftable repository (out: $out)"
+  fi
+  # Every table is watched, not only tables.list: a table changed in place is reported.
+  files_repo="$wt_repo"; wt_repo="$rt_repo"
+  out="$(WT_GIT="$scan_git" wt_run rt_table)"
+  wt_repo="$files_repo"
+  if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'.git/reftable/'* ]]; then
+    pass "a reftable table changed in place is reported"
+  else
+    fail "an in-place change to a reftable table went unreported (out: $out)"
+  fi
+  files_repo="$wt_repo"; wt_repo="$rt_repo"
+  out="$(WT_GIT="$scan_git" wt_run rt_stray)"
+  wt_repo="$files_repo"; rm -f "$rt_repo/.git/reftable/stray.ref"
+  if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* ]]; then
+    pass "a file in reftable/ that tables.list does not name is not fingerprinted"
+  else
+    fail "an unlisted file in reftable/ raised a warning (out: $out)"
+  fi
+  # Loose ref files and a stash reflog file are never read in a reftable repository.
+  files_repo="$wt_repo"; wt_repo="$rt_repo"
+  out="$(WT_GIT="$scan_git" wt_run stray_loose)"
+  wt_repo="$files_repo"
+  if [[ "$out" == *"the draft"* && "$out" != *"WARNING:"* ]]; then
+    pass "stray loose ref and stash reflog files in a reftable repository are not fingerprinted"
+  else
+    fail "stray loose ref files in a reftable repository raised a warning (out: $out)"
   fi
 fi
 rm -rf "$rt_tmp"

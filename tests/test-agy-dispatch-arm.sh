@@ -217,6 +217,8 @@ case "$WT_ACTION" in
   flaky) echo drafted > "$dir/post.md"; echo "Error: 503 Service Unavailable"; exit 1 ;;
   silent) echo drafted > "$dir/post.md"; exit 0 ;;
   once)  [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; } ;;
+  once_restore) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }
+    /usr/bin/python3 -c 'import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))' "$WT_ORIG" "$dir/dirty.md" || { echo "restore failed"; exit 1; } ;;
   once_new) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }; echo drafted > "$dir/post.md" ;;
   ro_out) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt; chmod 555 "$TMPDIR" ;;
   sub)   echo again >> "$dir/sub/inner.md" ;;
@@ -315,7 +317,23 @@ if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'"between.md
 else
   fail "a retry scanned the tree again, or the backoff write was missed (calls=$calls out: $out)"
 fi
-rm -rf "$sleep_stub" "$wt_repo/between.md"
+rm -f "$wt_repo/between.md"
+# A retry that puts back the content a backoff write replaced is still reported: the
+# reused snapshot holds ctime, which a write cannot restore (content and mtime can).
+copy_ns='import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))'
+/usr/bin/python3 -c "$copy_ns" "$wt_repo/dirty.md" "$sleep_stub/orig" || { echo "FAIL — could not copy dirty.md"; exit 1; }
+m0="$(/usr/bin/python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$wt_repo/dirty.md")"; : > "$wt_count"
+out="$(cd "$wt_repo" && WT_ACTION=once_restore WT_ORIG="$sleep_stub/orig" WT_COUNT="$wt_count" WT_SLEEP_WRITE="$wt_repo/dirty.md" \
+  BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=1 PATH="$sleep_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>&1)"; calls="$(wc -l < "$wt_count" | tr -d ' ')"
+# Only ctime may differ from the first attempt's snapshot: same inode, size, content and mtime.
+same_but_ctime="$(/usr/bin/python3 -c 'import os,sys; b=os.stat(sys.argv[2]); print(int(b.st_mtime_ns==int(sys.argv[3]) and open(sys.argv[1],"rb").read()==open(sys.argv[2],"rb").read()))' "$sleep_stub/orig" "$wt_repo/dirty.md" "$m0")"
+if [[ "$same_but_ctime" == 1 && "$out" == *"WARNING: the working tree changed"* && "$out" == *'"dirty.md"'* && "$calls" == 2 ]]; then
+  pass "a retry that restores a file's earlier content and mtime is still reported"
+else
+  fail "a retry that restored a file's earlier content went unreported (restored=$same_but_ctime calls=$calls out: $out)"
+fi
+/usr/bin/python3 -c "$copy_ns" "$sleep_stub/orig" "$wt_repo/dirty.md" || { echo "FAIL — could not restore dirty.md"; exit 1; }
+rm -rf "$sleep_stub"
 
 # A response file and output directory that cannot be written (a full disk) must
 # not abort the dispatch under set -e: the warning goes to stderr, the draft is
@@ -346,6 +364,16 @@ if [[ "$out" == *"the draft"* ]]; then
   pass "an ANSI cleanup that fails mid-copy leaves the draft intact"
 else
   fail "a failed ANSI cleanup replaced the draft (out: $out)"
+fi
+# A rename of the cleaned copy that fails leaves the draft and does not abort.
+printf '#!/bin/sh\nfor a; do last=$a; done\ncase "$last" in */dispatch-agy-*.txt) : > "$WT_MV_HIT"; exit 1 ;; esac\nexec /bin/mv "$@"\n' > "$perl_stub/mv"
+rm -f "$perl_stub/perl"; chmod +x "$perl_stub/mv"; : > "$wt_count"; rc=0
+out="$(cd "$wt_repo" && WT_ACTION=none WT_COUNT="$wt_count" WT_MV_HIT="$perl_stub/hit" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
+  PATH="$perl_stub:$wt_stub:$PATH" "$DISPATCH" --cli agy --prompt x 2>/dev/null)" || rc=$?
+if [[ -e "$perl_stub/hit" && "$rc" == 0 && "$out" == *"the draft"* ]]; then
+  pass "a failed rename of the cleaned copy leaves the draft and does not abort"
+else
+  fail "a failed rename of the cleaned copy aborted the dispatch or lost the draft (rc=$rc out: $out)"
 fi
 rm -rf "$perl_stub"
 

@@ -1322,7 +1322,9 @@ _agy_guarded() {
         if [[ -n "$_AGY_PRIOR_SNAP" ]]; then
             # A retry starts from the previous attempt's unchanged after-snapshot
             # instead of walking the tree again (#1189). A write made between the
-            # attempts is then reported against this one, never missed.
+            # attempts is then reported against this one, never missed, and a retry that
+            # restores earlier content is still seen: the snapshot holds ctime, which a
+            # write cannot set back (within the filesystem's timestamp resolution).
             before="$_AGY_PRIOR_SNAP"
         else
             # shellcheck disable=SC2310  # the status is read below

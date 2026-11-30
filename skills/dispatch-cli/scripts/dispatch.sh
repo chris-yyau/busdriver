@@ -844,6 +844,9 @@ log_event() {
 #     not watched;
 #   * a ref lock created and removed inside a symlinked directory under refs/ is reported
 #     as a write: the link's target is fingerprinted with its ctime (#1182);
+#   * loose files under refs/ are watched by path, not by git's ref-name rules: a file git
+#     cannot use as a ref (refs/heads/topic~) and a legacy symlink symbolic ref are
+#     fingerprinted as files, so a write to one is reported (#1182; over-report only);
 #   * in a reftable repository with linked worktrees, a ref write made in another
 #     worktree changes the shared tables.list too, so it is reported as a write (#1182).
 # A finding that only moves one of these residuals belongs in a follow-up issue.

@@ -1,3 +1,10 @@
+## [6.1.45](https://github.com/chris-yyau/busdriver/compare/v6.1.44...v6.1.45) (2026-12-01)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** watch the HEAD file in the agy write check ([#1182](https://github.com/chris-yyau/busdriver/issues/1182)) ([#1218](https://github.com/chris-yyau/busdriver/issues/1218)) ([9f3fed8](https://github.com/chris-yyau/busdriver/commit/9f3fed8cbe1a5e27ce209a3b359ccc71f4289aec))
+
 ## [6.1.44](https://github.com/chris-yyau/busdriver/compare/v6.1.43...v6.1.44) (2026-11-30)
 
 

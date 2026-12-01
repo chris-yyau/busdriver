@@ -110,6 +110,7 @@ run_block() {
     REVIEWER_1_CLI="$cli"
     _REV_TIMEOUT=1200
     FULL_PROMPT="design spec"
+    SLOT_EMPHASIS_1="slot emphasis"  # the block passes it to _bp_canary_prompt (set -u is back on)
     RUN_ID=r-cur; CURRENT_ITERATION=3; SPEC_HASH=h-cur
     SCRIPT_DIR="$PWD/skills/blueprint-review/scripts"
     [[ -n "$_bp_helper" ]] && eval "$_bp_helper"

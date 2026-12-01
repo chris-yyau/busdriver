@@ -88,6 +88,11 @@ $SENT
   if ( _bp_canary_prompt H T codex ) >/dev/null 2>&1; then echo "BAD omitted emphasis argument accepted"; else echo "OK omitted emphasis argument fails"; fi
   if ( _bp_canary_prompt H T codex "" ) >/dev/null 2>&1; then echo "BAD empty emphasis argument accepted"; else echo "OK empty emphasis argument fails"; fi
 ) > "$FRAME_OUT" 2>&1
+frame_rc=$?
+[[ "$frame_rc" == 0 ]] && ok "frame checks ran to completion (rc=0)" || bad "frame-check subshell exited rc=$frame_rc"
+frame_ok=$(grep -c '^OK ' "$FRAME_OUT")
+# 3 slots x 2 CLIs + the two required-argument checks
+[[ "$frame_ok" == 8 ]] && ok "all 8 frame checks reported" || bad "only $frame_ok of 8 frame checks reported"
 while IFS= read -r line; do
   case "$line" in OK\ *) ok "${line#OK }" ;; BAD\ *) bad "${line#BAD }" ;; *) bad "unexpected output: $line" ;; esac
 done < "$FRAME_OUT"

@@ -4,6 +4,6 @@ This emphasis is not a restriction. Do the full review described below, then spe
 - How each part fails: bad or missing input, partial writes, a crash midway, concurrent runs, timeouts, a dependency that is absent.
 - Where a check fails open: an error, an empty value or an unparseable input that ends in "allow" or "pass".
 - Trust boundaries: which inputs someone other than the operator controls, and whether the design validates them.
-- Claims about current behavior: read the repository code the design touches and cite file:line. Only a line you actually read counts as a citation. A claim you could not check against the code is a "low" issue that names the claim.
+- Claims about current behavior: read the repository code the design touches and cite file:line. Only a line you actually read counts as a citation. A claim you could not check against the code is not a finding by itself: skip it unless the design's reliance on it has a stated concrete consequence.
 
 Use the JSON schema and categories below unchanged.

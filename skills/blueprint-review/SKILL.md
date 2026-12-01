@@ -62,9 +62,9 @@ Three-tier model with Claude as arbiter:
 
 | Component | Focus | Typical Time |
 |-----------|-------|--------------|
-| Reviewer 1 | Comprehensive (all aspects) | 1-5min |
-| Reviewer 2 | Comprehensive (all aspects) | 1-5min |
-| Reviewer 3 | Comprehensive (all aspects) | 1-5min |
+| Reviewer 1 | Comprehensive + emphasis: simplification and alternatives | 1-5min |
+| Reviewer 2 | Comprehensive + emphasis: adversarial failure paths | 1-5min |
+| Reviewer 3 | Comprehensive + emphasis: factual claims (capped external lookups) | 1-5min |
 | Reviewer 1 + 2 + 3 | Parallel execution | 1-5min (wall clock) |
 | Claude arbiter (fresh subagent) | Codebase validation + verdict | 2-5min |
 
@@ -96,11 +96,11 @@ Reviewer CLIs are configurable via `.claude/busdriver.json` using the `routes` o
 
 Each slot names one CLI. A missing grok resolves reviewer_3 to none. A missing reviewer_1/_2 CLI falls through to auto-detect (codex, then agy, then builtin) and typically collapses into DUPLICATE_MODE. A runtime failure is recorded runtime-failed. In each case coverage is DEGRADED and PASS is withheld (#355). reviewer_1/reviewer_2 collisions enter DUPLICATE_MODE, and reviewer_3 collisions skip that voice.
 
-| Role | Route key | Default |
-|------|-----------|---------|
-| Reviewer 1 | `blueprint-review.reviewer_1` | agy |
-| Reviewer 2 | `blueprint-review.reviewer_2` | codex |
-| Reviewer 3 | `blueprint-review.reviewer_3` | grok (default: none if grok not installed) |
+| Role | Route key | Default | Slot emphasis (`prompts/slot_emphasis_N.txt`) |
+|------|-----------|---------|------|
+| Reviewer 1 | `blueprint-review.reviewer_1` | agy | Simplification and alternatives |
+| Reviewer 2 | `blueprint-review.reviewer_2` | codex | Adversarial failure paths, file:line citations |
+| Reviewer 3 | `blueprint-review.reviewer_3` | grok (default: none if grok not installed) | Factual claims; at most five external lookups, public identifiers only in queries |
 | Arbiter | (hardcoded) | claude — dispatched as a fresh subagent whose pin **tracks the calling session's model, clamped to an `opus` floor** (not otherwise configurable — the arbiter must be a Claude-family agent with codebase tools; see Arbiter Dispatch Protocol). `opus` by default; **`fable` automatically when the calling session runs `fable`** (`driver_fable`, ADR 0025); `fable` also via the per-run **"ultimate arbiter"** trigger phrase when driving `opus` (ADR 0028 — no persistent config opt-in). Both fable triggers use a `model: fable` Agent subagent falling back to `opus` if unavailable (see Arbiter Dispatch Protocol) |
 
 If reviewer_1 and reviewer_2 resolve to the same CLI, the system runs single-reviewer mode for that pair (one execution, output copied to both paths, logged as degradation). If reviewer_3 collides with reviewer_1 or reviewer_2, the reviewer_3 voice is skipped entirely (no duplicate copy — arbitration proceeds with two voices) to avoid combinatorial 3-way copying for an edge case.
@@ -636,7 +636,9 @@ Monitor(command: "sleep 35 && echo READY", timeout: 45)
 
 ## Version History
 
-**v3.11 (current, 2026-10-14):** Accountable continuation (#948, ADR 0057). `init-design-review.sh --continue <design_file> [--max-iterations N]` continues a parked, ceiling-stopped or unfinished continued review without resetting it: the parked attempt is counted once, the histories are carried (a write-site uncountable park drops its placeholder `0`), the blocker comes from the new park-time `pre_park_progress_status` (or a legacy derivation, refusing the one ambiguous shape), the stopped round is archived with a manifest and a ledger line, and `fresh_round_required` refuses `--claude-only` until a full round runs. A fresh init of such a slug, and a loop re-run of a park or ceiling stop, are refused; so is a loop run while a killed continuation's leftovers exist. `--continue` refuses while the shared pointer names another review the loop could still run, and the loop resolves the pointer once at start and pins its review directory, so a later pointer move never redirects it; it holds `.loop.pid` in that directory for its whole run, and `--continue`, stale cleanup and a fresh init each wait for it to exit. Tests: `tests/test-blueprint-continuation.sh`.
+**v3.12 (current, 2026-12-01):** One emphasis per reviewer slot (`docs/specs/2026-12-01-blueprint-review-slot-emphasis-design.md`). Every slot still gets the shared comprehensive prompt; `prompts/slot_emphasis_{1,2,3}.txt` adds a focus in front of it (slot 1 simplification and alternatives, slot 2 adversarial failure paths, slot 3 factual claims). The emphasis follows the **slot**, not the CLI, so a route override keeps it in place, and a collapsed slot (DUPLICATE_MODE, a REVIEWER_3_DUPLICATE skip) contributes none. The loop loads all three in the parent shell before the stale-artifact cleanup and the UltraOracle dispatch; a missing, unreadable, empty or blank file exits 1 with nothing cleaned or dispatched and the iteration unchanged. No schema, coverage or verdict change. Compatibility: on agy 1.1.x, which has only the argv rung, the emphasis (~0.9-1.2 KB) counts against the argv ceiling, so a design that fit just under it before now exceeds it; that review is refused loudly (receipt `argv_refused`, PASS withheld). Use agy >=1.2 (stream rung, no ceiling) or route that slot to codex. Tests: `tests/test-blueprint-slot-emphasis.sh`.
+
+**v3.11 (2026-10-14):** Accountable continuation (#948, ADR 0057). `init-design-review.sh --continue <design_file> [--max-iterations N]` continues a parked, ceiling-stopped or unfinished continued review without resetting it: the parked attempt is counted once, the histories are carried (a write-site uncountable park drops its placeholder `0`), the blocker comes from the new park-time `pre_park_progress_status` (or a legacy derivation, refusing the one ambiguous shape), the stopped round is archived with a manifest and a ledger line, and `fresh_round_required` refuses `--claude-only` until a full round runs. A fresh init of such a slug, and a loop re-run of a park or ceiling stop, are refused; so is a loop run while a killed continuation's leftovers exist. `--continue` refuses while the shared pointer names another review the loop could still run, and the loop resolves the pointer once at start and pins its review directory, so a later pointer move never redirects it; it holds `.loop.pid` in that directory for its whole run, and `--continue`, stale cleanup and a fresh init each wait for it to exit. Tests: `tests/test-blueprint-continuation.sh`.
 
 **v3.10 (2026-07-25):** Dropped the persistent `.ultimate.surfaces.arbiter` USER-config opt-in (ADR 0028). Arbiter elevation to `fable` while driving `opus` is now the **in-band "ultimate arbiter" trigger phrase only** — the operator types it that run and the executing session pins `model: fable` at dispatch on that signal. There is no config or environment-variable transport for the arbiter pin (the executor chooses the arbiter model at dispatch on every path; no arbiter code reads a flag). Rationale: the config flag was prose-gated only on the arbiter path (ADR 0019 retired its code guard along with `dispatch-gateway-arbiter.sh`), so nothing in the live dispatch ever read it — an opus driver got an opus arbiter even with the flag set. An in-band trigger the executing session directly observes is strictly more reliable than an out-of-band flag (config OR exported env var) that the arbiter path has no reader for. No behavior lost that ever worked; the never-honored persistent opt-in is gone. `model_pin_status` values are unchanged (`ultimate_arbiter_fable`/`ultimate_arbiter_unavailable` now cover only the trigger-phrase elevation). Default arbiter (driver-tracked, opus floor — ADR 0025) and the automatic `driver_fable` path are untouched. Council's Mythos Witness keeps its `.ultimate.surfaces.council` config opt-in (still code-gated in `council/SKILL.md`) — this change is arbiter-only.
 

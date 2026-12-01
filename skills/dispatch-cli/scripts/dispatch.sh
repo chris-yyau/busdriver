@@ -1004,9 +1004,11 @@ def git_dir_rows(git, top, prefix, rows):
         for n in (b"config", b"config.worktree"):
             keep(os.path.join(d, n))
     # Files git never lists as refs, but reads: the next merge's parents, the last fetch.
+    # HEAD as a file too: git resolves a symbolic ref chain to its end in every listing,
+    # so repointing HEAD at an alias of the same branch shows nowhere else (#1182).
     # A symlink is followed, so an in-place edit to its target is seen (#1182).
     followed = set()
-    for n in (b"MERGE_HEAD", b"FETCH_HEAD"):
+    for n in (b"HEAD", b"MERGE_HEAD", b"FETCH_HEAD"):
         followed.add(os.path.join(git_dir, n))
         keep(os.path.join(git_dir, n), False)
     # The ref backend decides which files hold the refs and reflogs (#1182). A git too old

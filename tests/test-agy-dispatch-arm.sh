@@ -243,6 +243,7 @@ case "$WT_ACTION" in
   ignored_edit) echo k=w >> "$dir/cache/deep/x.bin" ;;
   stray_rt) echo x > "$dir/.git/reftable/t.ref" ;;
   symref) git -C "$dir" symbolic-ref refs/remotes/o/HEAD refs/remotes/o/b || exit 1 ;;  # same commit, new target
+  head_alias) git -C "$dir" symbolic-ref HEAD refs/heads/hal || exit 1 ;;  # an alias of the same branch
   orig)   git -C "$dir" update-ref ORIG_HEAD HEAD || exit 1 ;;  # a root ref alone
   merge_head) mv "$dir/.git/MERGE_HEAD.new" "$dir/.git/MERGE_HEAD" || exit 1 ;;
   merge_ext) printf 'b\n' > "$WT_EXT" || exit 1 ;;  # in place, through MERGE_HEAD's symlink target
@@ -464,6 +465,19 @@ if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/refs/
   pass "a symbolic ref moved to another branch at the same commit is reported"
 else
   fail "a symbolic ref retarget was not reported (out: $out)"
+fi
+# #1182: every git listing resolves HEAD's chain to its end, so only the HEAD file shows
+# HEAD repointed at an alias of the branch it already names.
+br="$(git -C "$wt_repo" symbolic-ref HEAD)" || { echo "FAIL: HEAD is not a symbolic ref" >&2; exit 1; }
+git -C "$wt_repo" symbolic-ref refs/heads/hal "$br" || { echo "FAIL: could not set up the HEAD alias fixture" >&2; exit 1; }
+out="$(wt_run head_alias)"
+if ! { git -C "$wt_repo" symbolic-ref HEAD "$br" && git -C "$wt_repo" symbolic-ref --delete refs/heads/hal; }; then
+  echo "FAIL: could not remove the HEAD alias fixture" >&2; exit 1
+fi
+if [[ "$out" == *"WARNING: the working tree changed"* && "$out" == *'".git/HEAD"'* ]]; then
+  pass "HEAD repointed at an alias of the same branch is reported"
+else
+  fail "HEAD repointed at a branch alias was not reported (out: $out)"
 fi
 # The git the scanner resolves, so a fixture only expects what that git can report.
 scan_git="$(bash -c 'source "$1" && _bd_resolve_git && printf %s "$_bd_git"' _ "$RESOLVE")" || scan_git=""

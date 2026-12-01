@@ -1,3 +1,10 @@
+# [6.2.0](https://github.com/chris-yyau/busdriver/compare/v6.1.45...v6.2.0) (2026-12-01)
+
+
+### Features
+
+* **blueprint-review:** give each reviewer slot its own emphasis ([#1220](https://github.com/chris-yyau/busdriver/issues/1220)) ([79780ed](https://github.com/chris-yyau/busdriver/commit/79780edc2e336f7d5606fc882ecb9ae898429e87))
+
 ## [6.1.45](https://github.com/chris-yyau/busdriver/compare/v6.1.44...v6.1.45) (2026-12-01)
 
 

@@ -6,5 +6,5 @@ This emphasis is not a restriction. Do the full review described below, then spe
 - Rebuilding something that already exists in this repository, the standard library, the platform or an installed dependency. Name what exists and where.
 - A materially different approach the document never considered.
 
-Severity of alternatives: a proposed alternative or simplification that does not make the design fail a goal it states is always "low"; file it as "medium" or higher only when you name the stated goal the current design fails and give a concrete fix within this design. This rule covers alternatives only. Rate defects (bugs, data loss, security, missing pieces) by the shared rubric below as usual.
+Severity of alternatives: rate a proposed alternative or simplification "low", unless the current design fails a goal it states and your alternative fixes that. Only then may it be "medium" or higher, and the issue must name that goal and give the concrete fix within this design. This rule covers alternatives only. Rate defects (bugs, data loss, security, missing pieces) by the shared rubric below as usual.
 Use the JSON schema and categories below unchanged.

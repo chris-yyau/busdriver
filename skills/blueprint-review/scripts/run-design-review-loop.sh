@@ -393,6 +393,10 @@ _bp_new_canary() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
 # The slot's emphasis (prompts/slot_emphasis_N.txt, loaded by the parent shell before any
 # dispatch) sits between that checkout line and the shared FULL_PROMPT, so the head canary
 # stays line 1 and the checkout line stays line 2.
+# Compatibility: on agy 1.1.x (argv rung, no stream rung) the emphasis (~0.9-1.2 KB) counts
+# against the argv ceiling, so a design that fit just under it before now exceeds it. That
+# case is refused loudly, not worked around: execute_review names the ceiling, the receipt
+# carries `argv_refused` and PASS is withheld. Use agy >=1.2 or route that slot to codex.
 _bp_canary_prompt() {  # <head nonce> <tail nonce> <cli> <slot emphasis text>
   local route="" emphasis="${4:?_bp_canary_prompt: slot emphasis text required}"
   [[ "${3##*/}" == "agy" ]] && route="Reviewed checkout (absolute path; resolve relative file references against it, read-only): $PWD"$'\n\n'

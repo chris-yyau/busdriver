@@ -6,6 +6,9 @@
     "blueprint-review.reviewer_3": ["grok"],
     "council.pragmatist": ["agy"],
     "council.critic": ["codex"],
-    "council.researcher": ["grok"]
+    "council.researcher": ["grok"],
+    "brainstorming.prior_art": ["grok"],
+    "brainstorming.in_repo": ["codex"],
+    "brainstorming.divergent": ["agy"]
   }
 }

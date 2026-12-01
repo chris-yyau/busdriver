@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# Brainstorming Step 2.6 three-role dispatch (docs/specs/2026-12-02-brainstorming-three-role-dispatch-design.md).
+# Static: both fences classify OK with 20 lines of headroom, carry no heredoc or comment, and the
+# dispatch fence's gate exemption rests on its literal dispatcher path (mutation included).
+# Run: the dispatch fence is EXECUTED from the live SKILL.md under bash and zsh against a stub
+# resolver and dispatcher in a fake plugin root. Resolver: the three legacy defaults.
+set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SKILL_MD="$ROOT/skills/brainstorming/SKILL.md"
+CLASSIFIER="$ROOT/hooks/gate-scripts/lib/marker_check.py"
+LIBDIR="$ROOT/hooks/gate-scripts/lib"
+PASS=0
+FAIL=0
+ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
+no() { FAIL=$((FAIL + 1)); printf '  FAIL  %s :: %s\n' "$1" "${2:-}"; }
+skip() { printf '  skip  %s\n' "$1"; }
+
+ZSH="$(command -v zsh || true)"
+_tmp="$(mktemp -d)" || exit 1
+WORK="$(cd "$_tmp" && pwd -P)" || exit 1
+trap 'pkill -f "$WORK/" 2>/dev/null; rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/cwd" || exit 1
+have_zsh() {
+    if [[ -n "$ZSH" ]]; then return 0; fi
+    if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then no "$1" "zsh not installed in CI (#821)"; else skip "$1 (zsh not installed)"; fi
+    return 1
+}
+
+# ── Extraction ─────────────────────────────────────────────────────────────────
+SEC="$(awk '/^## Step 2\.6/ {f=1; next} f && /^## / {exit} f' "$SKILL_MD")"
+fence_n() { printf '%s\n' "$SEC" | awk -v n="$1" '/^```bash$/ {c++; if (c==n) {f=1; next}} f && /^```$/ {exit} f'; }
+template() { printf '%s\n' "$SEC" | awk -v h="#### Template: $1" '$0==h {f=1; next} f && /^```text$/ {g=1; next} g && /^```$/ {exit} g'; }
+PREP="$(fence_n 1)"
+DISP="$(fence_n 2)"
+SUFFIX=Ab12Cd
+DISP_S="${DISP/brainstorm.SUFFIX/brainstorm.$SUFFIX}"
+if [[ -n "$PREP" && -n "$DISP" && "$DISP_S" != "$DISP" && "$PREP" == *mktemp* && "$DISP" == *resolve_role_cli* ]]; then
+    ok "extract: prepare and dispatch fences found in Step 2.6"
+else
+    no "extract" "prep=${#PREP} disp=${#DISP}"
+fi
+
+# ── Static ─────────────────────────────────────────────────────────────────────
+verdict() {
+    local payload
+    payload=$(python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" 2>/dev/null) || { printf 'ERROR'; return; }
+    python3 -I "$CLASSIFIER" <<<"$payload" 2>/dev/null || printf 'ERROR'
+}
+_pad20="$(printf '# pad padding padding padding padding\n%.0s' {1..20})"$'\n'
+_s1=1; _d1=""
+for _f in "$PREP" "$DISP_S"; do
+    _v1=$(verdict "$_f"); _v2=$(verdict "$_pad20$_f")
+    [[ "$_v1" == 'OK|' && "$_v2" == 'OK|' ]] || { _s1=0; _d1+="bare=$_v1 padded=$_v2 "; }
+done
+[[ $_s1 -eq 1 ]] && ok "static: both fences classify OK, bare and with 20 comment lines" || no "static: classifier budget" "$_d1"
+
+if ! grep -q '<<' <<<"$PREP$DISP" && ! grep -qE '^[[:space:]]*#' <<<"$PREP"$'\n'"$DISP"; then
+    ok "static: no heredoc and no comment in either fence"
+else
+    no "static: heredoc/comment" "a fence carries a heredoc or a comment line"
+fi
+
+gatefn() { # <module> <function> <command> -> True/False
+    python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+mod = __import__(sys.argv[2])
+print(getattr(mod, sys.argv[3])(sys.argv[4]))' "$LIBDIR" "$1" "$2" "$3" 2>/dev/null || printf 'ERROR'
+}
+_m=$(gatefn cmdword is_file_mod "$DISP_S"); _e=$(gatefn delib_gate is_exempt "$DISP_S"); _p=$(gatefn cmdword is_file_mod "$PREP")
+if [[ "$_m" == True && "$_e" == True && "$_p" == False ]]; then
+    ok "static: dispatch fence is file-modifying and delib-exempt; prepare fence is not file-modifying"
+else
+    no "static: gate classification" "disp file_mod=$_m exempt=$_e prep file_mod=$_p"
+fi
+_mut="${DISP_S//skills\/dispatch-cli\/scripts\//skills/dispatch-cli/bin/}"
+_me=$(gatefn delib_gate is_exempt "$_mut")
+[[ "$_mut" != "$DISP_S" && "$_me" == False ]] && ok "static/mutation: rewritten dispatcher path loses the exemption" || no "static/mutation" "exempt=$_me"
+
+QS='Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.'
+_q=1
+for _r in prior_art in_repo divergent; do
+    _t="$(template "$_r")"
+    [[ -n "$_t" && "$_t" == *"$QS"* && "$_t" == *'<BRIEF>'* ]] || { _q=0; no "static: template $_r" "missing, or lacks the query sentence or <BRIEF>"; }
+done
+[[ $_q -eq 1 ]] && ok "static: all three templates carry the query sentence verbatim and a <BRIEF> slot"
+
+SPEC_MD="$ROOT/docs/specs/2026-12-02-brainstorming-three-role-dispatch-design.md"
+SPEC_DISP="$(awk '/^```bash$/ {c++; if (c==2) {f=1; next}} f && /^```$/ {exit} f' "$SPEC_MD")"
+if [[ -n "$SPEC_DISP" && "$SPEC_DISP" == "$DISP" ]]; then ok "static: the design doc's dispatch fence matches SKILL.md"; else no "static: spec drift" "design doc and SKILL.md dispatch fences differ"; fi
+
+if ! grep -q 'marker_check' "$SKILL_MD"; then ok "static: SKILL.md never names the classifier script"; else no "static: classifier named"; fi
+
+# ── Run ────────────────────────────────────────────────────────────────────────
+mkplugin() { # <casedir>
+    local p="$1/plugin"
+    mkdir -p "$p/scripts/lib" "$p/skills/dispatch-cli/scripts"
+    cat > "$p/scripts/lib/resolve-cli.sh" <<'EOF'
+resolve_role_cli() {
+  case "$1" in
+    brainstorming.prior_art) printf '%s\n' "${STUB_CLI_prior_art:-grok}" ;;
+    brainstorming.in_repo)   printf '%s\n' "${STUB_CLI_in_repo:-codex}" ;;
+    brainstorming.divergent) printf '%s\n' "${STUB_CLI_divergent:-agy}" ;;
+  esac
+}
+EOF
+    cat > "$p/skills/dispatch-cli/scripts/dispatch.sh" <<'EOF'
+#!/bin/bash
+cli="$2"
+role="$(head -n 1)"
+role="${role#ROLE=}"
+printf 'HD=%s\n' "${HINDSIGHT_DISABLED-unset}" > "$STUB_LOG.$role"
+mv="STUB_MODE_$role"
+case "${!mv:-ok}" in
+  ok) echo "Dispatching to $cli" >&2; echo "ANSWER-$role-$cli"; echo "$cli -> ok (1s) | saved: /tmp/saved-$role" >&2; exit 0 ;;
+  fail124) echo "ANSWER-partial-$role"; echo "$cli -> timeout (300s) | saved: /tmp/saved-$role" >&2; exit 124 ;;
+  empty) echo "$cli -> ok (1s) | saved: /tmp/saved-$role" >&2; exit 0 ;;
+  sleep) sleep 6; exit 0 ;;
+esac
+EOF
+    chmod +x "$p/skills/dispatch-cli/scripts/dispatch.sh"
+}
+newcase() { local d="$WORK/$1"; mkdir -p "$d/home/.claude/brainstorm.$SUFFIX"; mkplugin "$d"
+    local r; for r in prior_art in_repo divergent; do printf 'ROLE=%s\nbrief\n' "$r" > "$d/home/.claude/brainstorm.$SUFFIX/$r.txt"; done
+    printf '%s' "$d"; }
+mkcmd() { # <shell> <casedir> [preamble...]
+    local shell=$1 d=$2; shift 2
+    {
+        if [[ "$shell" == *zsh ]]; then printf 'setopt errexit pipefail\n'; else printf 'set -euo pipefail\n'; fi
+        printf 'printf "%%s\\n" "$$" > %q\n' "$d/pid"
+        printf 'unset CLAUDE_PLUGIN_ROOT\nexport BUSDRIVER_PLUGIN_ROOT=%q STUB_LOG=%q HINDSIGHT_DISABLED=0\n' "$d/plugin" "$d/log"
+        local e; for e in "$@"; do printf 'export %s\n' "$e"; done
+        printf '%s\n' "$DISP_S"
+    } > "$d/cmd"
+}
+run_case() { # <shell> <casedir> [preamble...] -> rc; out/err in casedir; cwd is $RUN_CWD (default: $WORK/cwd, outside both the fake plugin and any checkout)
+    local shell=$1 d=$2; shift 2
+    mkcmd "$shell" "$d" "$@"
+    (cd "${RUN_CWD:-$WORK/cwd}" && HOME="$d/home" perl -e 'alarm shift; exec @ARGV' 30 "$shell" "$d/cmd" > "$d/out" 2> "$d/err")
+}
+gone() { [[ ! -e "$1/home/.claude/brainstorm.$SUFFIX" ]]; }
+
+run_suite() { # <shell> <label>
+    local sh=$1 L=$2 d rc
+    d=$(newcase "$L-ok"); run_case "$sh" "$d"; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" && grep -qxF '=== in_repo (codex, exit=0) ===' "$d/out" \
+        && grep -qxF '=== divergent (agy, exit=0) ===' "$d/out" && grep -qF 'saved: /tmp/saved-in_repo' "$d/out" \
+        && ! grep -q 'ANSWER-' "$d/out" && gone "$d"; then
+        ok "$L run: all ok — three headers, saved lines, no inline answers, dir removed"
+    else no "$L run: all ok" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+    if [[ "$(cat "$d/log.prior_art" 2>/dev/null)" == 'HD=1' && "$(cat "$d/log.in_repo" 2>/dev/null)" == 'HD=0' && "$(cat "$d/log.divergent" 2>/dev/null)" == 'HD=0' ]]; then
+        ok "$L run: HINDSIGHT_DISABLED=1 reaches prior_art only; others keep the caller's value"
+    else no "$L run: hindsight" "pa=$(cat "$d/log.prior_art" 2>/dev/null) ir=$(cat "$d/log.in_repo" 2>/dev/null)"; fi
+
+    d=$(newcase "$L-124"); run_case "$sh" "$d" STUB_MODE_in_repo=fail124; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qxF '=== in_repo (codex, exit=124) ===' "$d/out" && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" \
+        && grep -qxF '=== divergent (agy, exit=0) ===' "$d/out" && gone "$d"; then
+        ok "$L run: one role exits 124 — every header still prints"
+    else no "$L run: exit 124" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-none"); run_case "$sh" "$d" STUB_CLI_divergent=none; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qxF '=== divergent (none) ===' "$d/out" && grep -qxF '(not dispatched: none)' "$d/out" && [[ ! -e "$d/log.divergent" ]]; then
+        ok "$L run: unresolved role prints not dispatched and is never launched"
+    else no "$L run: none" "rc=$rc out=$(cat "$d/out")"; fi
+
+    d=$(newcase "$L-empty"); run_case "$sh" "$d" STUB_MODE_prior_art=empty; rc=$?
+    if [[ $rc -eq 0 ]] && grep -A1 -xF '=== prior_art (grok, exit=0) ===' "$d/out" | grep -qxF '(no output)'; then
+        ok "$L run: empty answer prints (no output)"
+    else no "$L run: empty" "rc=$rc out=$(cat "$d/out")"; fi
+
+    d=$(newcase "$L-same"); run_case "$sh" "$d" STUB_CLI_prior_art=codex STUB_CLI_divergent=codex; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (codex, exit=0) ===' "$d/out" && grep -qxF '=== divergent (codex, exit=0) ===' "$d/out" \
+        && grep -qF 'saved: /tmp/saved-prior_art' "$d/out" && grep -qF 'saved: /tmp/saved-divergent' "$d/out"; then
+        ok "$L run: roles routed to one CLI stay keyed by role"
+    else no "$L run: same cli" "rc=$rc out=$(cat "$d/out")"; fi
+
+    d=$(newcase "$L-noprompt"); rm -f "$d/home/.claude/brainstorm.$SUFFIX/in_repo.txt"; run_case "$sh" "$d"; rc=$?
+    if [[ $rc -ne 0 ]] && grep -qF 'brainstorming: prompt file missing or empty' "$d/err" && ! grep -q '^===' "$d/out" \
+        && [[ ! -e "$d/log.prior_art" && ! -e "$d/log.divergent" ]] && gone "$d"; then
+        ok "$L run: a missing prompt file stops the fence before any role launches"
+    else no "$L run: missing prompt" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-term"); mkcmd "$sh" "$d" STUB_MODE_prior_art=sleep STUB_MODE_in_repo=sleep STUB_MODE_divergent=sleep
+    local t0 p i
+    # Capture through a pipe, as the harness does: a stub holding the fence's stdout would keep it open.
+    (cd "$WORK/cwd" && HOME="$d/home" "$sh" "$d/cmd" 2> "$d/err"; echo "rc=$?" >&2) 2> "$d/rcfile" | cat > "$d/out" &
+    p=$!
+    i=0
+    until [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -s "$d/pid" ]] || (( i++ >= 50 )); do sleep 0.1; done
+    t0=$SECONDS
+    kill -TERM "$(cat "$d/pid")" 2>/dev/null
+    wait "$p"
+    rc=$(sed -n 's/^rc=//p' "$d/rcfile")
+    if [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -n "$rc" && "$rc" != 0 ]] && (( SECONDS - t0 < 4 )) && ! grep -q '^===' "$d/out" && gone "$d"; then
+        ok "$L run: SIGTERM after all stubs started exits non-zero, releases the capture pipe at once, prints no headers, removes the dir"
+    else no "$L run: SIGTERM" "rc=$rc t=$((SECONDS - t0)) out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+    pkill -f "$d/plugin" 2>/dev/null || :
+}
+run_suite bash bash
+if have_zsh "zsh run suite"; then run_suite "$ZSH" zsh; fi
+
+# ── Resolver ───────────────────────────────────────────────────────────────────
+res_out="$(
+  set -uo pipefail
+  repo="$WORK/rrepo"; mkdir -p "$repo/.claude" "$WORK/rhome" && git init -q "$repo" || exit 1
+  export HOME="$WORK/rhome"
+  unset BUSDRIVER_REVIEW_CLI
+  cd "$repo" || exit 1
+  # shellcheck source=/dev/null
+  source "$ROOT/scripts/lib/resolve-cli.sh"
+  AVAIL="grok codex agy"
+  # shellcheck disable=SC2329  # invoked by the sourced resolver
+  is_trusted_review_cli_available() { [[ " $AVAIL " == *" $1 "* ]]; }
+  r() { printf '%s,' "$(resolve_role_cli brainstorming.prior_art)" "$(resolve_role_cli brainstorming.in_repo)" "$(resolve_role_cli brainstorming.divergent)"; echo; }
+  r
+  AVAIL=""; r
+  AVAIL="grok codex agy"; BUSDRIVER_REVIEW_CLI=codex r
+  printf '{"version":1,"defaults":{"primary":"agy"}}\n' > "$repo/.claude/busdriver.json"; r
+)"
+expected=$'grok,codex,agy,\nnone,none,none,\ncodex,codex,codex,\nagy,agy,agy,'
+[[ "$res_out" == "$expected" ]] && ok "resolver: defaults grok/codex/agy; none when missing; env override; concrete defaults.primary wins" \
+    || no "resolver" "got: $res_out"
+
+printf '\n%s PASS, %s FAIL\n' "$PASS" "$FAIL"
+[[ $FAIL -eq 0 ]]

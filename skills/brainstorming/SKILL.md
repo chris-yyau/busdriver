@@ -30,7 +30,8 @@ You MUST create a task for each of these items and complete them in order:
 1. **Explore project context** — check files, docs, recent commits
    - **Step 1.5 (Beginner-mode load, conditional)** — at the start of brainstorming, before Step 2, check auto-memory for `user`-type knowledge-gap entries AND check the user's recent messages for trigger phrases ("I'm new", "explain like a beginner", "what does X mean", etc.). If either fires, load `skills/supplements/beginner-mode.md` and apply it through the rest of brainstorming AND any sub-skills it invokes (e.g. grill-me at Step 5.5). See the `## Beginner-Mode Loading` section below for the full activation protocol.
 2. **Ask clarifying questions** — one at a time, understand purpose/constraints/success criteria
-   - **Step 2.5 (Restate goal and problem)** — after the clarifying questions and before Step 4, restate in your own words, as two separate items, (a) what you believe the user's goal is and (b) the problem they are trying to solve. Wait for the user to confirm or correct; a correction returns to Step 2. Keep the two items separate: a restatement can get the goal right and the problem wrong. This one checkpoint is an explicit exception to the anti-sycophancy supplement's "don't summarize what the user said back to them" rule — that rule targets per-answer echoing during questioning, not this single confirmation.
+   - **Step 2.5 (Restate goal and problem)** — after the clarifying questions and before Step 2.6, restate in your own words, as two separate items, (a) what you believe the user's goal is and (b) the problem they are trying to solve. Wait for the user to confirm or correct; a correction returns to Step 2. Keep the two items separate: a restatement can get the goal right and the problem wrong. This one checkpoint is an explicit exception to the anti-sycophancy supplement's "don't summarize what the user said back to them" rule — that rule targets per-answer echoing during questioning, not this single confirmation.
+   - **Step 2.6 (Three-role dispatch, every run)** — after the user confirms the restatement and before Step 4, dispatch grok (external prior art), codex (in-repo reuse and the minimal change) and agy (divergent options) in parallel, then read and filter their answers. Not a gate. See "Step 2.6: Three-Role Dispatch" below.
 3. **During Step 2, offer the visual companion just-in-time — NOT upfront.** The first time a clarifying question would genuinely be clearer shown than described, offer it then (its own message, not combined with a question). This is interleaved with Step 2, not a separate phase after it — so a task-driven execution does not miss the first just-in-time moment. If no visual question ever arises, never offer it. See the Visual Companion section below.
 4. **Classify decisions, then propose approaches** — classify each decision (reversibility × confidence; see "Exploring approaches" below); decide reversible implementation details yourself (any confidence) and recommend defaults for high-confidence low-reversibility decisions; surface only user-facing picks as 2-3 options with trade-offs and your recommendation
 5. **Present design** — in sections scaled to their complexity, get user approval after each section
@@ -52,6 +53,7 @@ digraph brainstorming {
     "Ask clarifying questions" [shape=box];
     "Restate goal + problem" [shape=box];
     "User confirms restatement?" [shape=diamond];
+    "Step 2.6: three-role dispatch" [shape=box];
     "Classify decisions" [shape=box];
     "Propose 2-3 approaches" [shape=box];
     "Present design sections" [shape=box];
@@ -72,7 +74,8 @@ digraph brainstorming {
     "Visual question arises?" -> "Restate goal + problem" [label="done"];
     "Restate goal + problem" -> "User confirms restatement?";
     "User confirms restatement?" -> "Ask clarifying questions" [label="no, corrected"];
-    "User confirms restatement?" -> "Classify decisions" [label="yes"];
+    "User confirms restatement?" -> "Step 2.6: three-role dispatch" [label="yes"];
+    "Step 2.6: three-role dispatch" -> "Classify decisions";
     "Classify decisions" -> "Propose 2-3 approaches" [label="user-facing picks remain"];
     "Classify decisions" -> "Present design sections" [label="all decided internally"];
     "Propose 2-3 approaches" -> "Present design sections";
@@ -125,7 +128,7 @@ User's job: product intent + risk appetite. Your job: reversible technical detai
 
 **Step 2 — Propose options for the surviving user-facing decisions:**
 
-- Propose 2-3 different approaches with trade-offs
+- Propose 2-3 different approaches with trade-offs, drawing on the Step 2.6 results; tag each option that came from them `<role> (<cli>)`, and print the Step 2.6 report line first (on every exit from this phase, including "all decided internally")
 - Present options conversationally with your recommendation and reasoning
 - Lead with your recommended option and explain why
 
@@ -149,6 +152,139 @@ User's job: product intent + risk appetite. Your job: reversible technical detai
 - Explore the current structure before proposing changes. Follow existing patterns.
 - Where existing code has problems that affect the work (e.g., a file that's grown too large, unclear boundaries, tangled responsibilities), include targeted improvements as part of the design - the way a good developer improves code they're working in.
 - Don't propose unrelated refactoring. Stay focused on what serves the current goal.
+
+## Step 2.6: Three-Role Dispatch (every run)
+
+After the user confirms the Step 2.5 restatement and before Step 4, consult three external CLIs in parallel, each in its own role. This runs on **every** brainstorming run — entering brainstorming already means the work needs a plan. It is **not a gate**: a role that is unavailable, fails or times out never blocks brainstorming.
+
+| Role key | Default CLI | Asks for (cap) |
+|---|---|---|
+| `brainstorming.prior_art` | grok | External prior art: libraries, tools and published approaches, each with a link, its fit and its cost (at most 5) |
+| `brainstorming.in_repo` | codex | Existing helpers, scripts, patterns and ADRs/specs in this repository that solve part of the problem, as file:line (at most 10), plus the smallest change that meets the goal by reusing them (at most 200 words) |
+| `brainstorming.divergent` | agy | Approaches that differ substantially from the ones you already have in mind, including ones that reframe or avoid the problem (at most 3, at most 120 words each) |
+
+Routing follows the usual precedence (`BUSDRIVER_REVIEW_CLI`, project routes, user routes, a concrete `defaults` entry, then these legacy defaults). Each key resolves to `none` when its default CLI is missing; there is no fallback CLI.
+
+**Baseline first.** Before writing any prompt file, state your own candidate approaches in the conversation, and do not change that list after reading the answers. `divergent` must differ from it, and in Step 4 an option counts as coming from Step 2.6 only if it is not on it — the same anchoring guard as council Step 3, which forms its own position before dispatch.
+
+**Briefs.** Build one brief per role and substitute it for `<BRIEF>` in the role's template:
+- `in_repo` and `divergent`: the confirmed goal and problem from Step 2.5, the constraints, the relevant paths, and that baseline list.
+- `prior_art`: the same goal, problem and constraints restated in **public terms** — no repository paths or private names.
+- Never secrets, credentials or `.env` contents.
+
+**What this does not bound.** The brief limits what you *hand* each CLI, not what it can *read*. grok runs under `--sandbox busdriver-review`: reads confined to the CWD (the repository), but egress and its web tools stay open, so anything readable in the repository can leave through grok — the same residual council's Researcher and blueprint-review slot 3 carry. `dispatch.sh` writes a warning saying so to stderr (unless `BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1`). The dispatch fence sets `HINDSIGHT_DISABLED=1` for the prior_art dispatch only, so grok's Hindsight prefetch does not send project memory out; the other roles keep the caller's setting. The operator's optional grok memory hook (`skills/dispatch-cli/grok-hooks/`) can still add the claude-mem timeline; that residual is accepted.
+
+#### Template: prior_art
+
+```text
+You are researching EXTERNAL prior art for a design decision. List at most 5 libraries, tools or published approaches that solve this problem. For each: name, link, one line on how well it fits, one line on its cost or risk. Say "nothing found" rather than inventing anything.
+Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+
+<BRIEF>
+```
+
+#### Template: in_repo
+
+```text
+You are reading THIS repository (read-only) for a design decision. List at most 10 existing helpers, scripts, patterns or ADRs/specs that already solve part of this problem, each cited as file:line with one line on how it applies. Then describe, in at most 200 words, the smallest change that meets the goal by reusing them. Do not modify any file.
+Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+
+<BRIEF>
+```
+
+#### Template: divergent
+
+```text
+You are proposing ALTERNATIVE approaches for a design decision. The approaches already under consideration are listed in the brief. Propose at most 3 approaches that differ substantially from them, including ones that reframe or avoid the problem. At most 120 words each, ending with its main trade-off.
+Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+
+<BRIEF>
+```
+
+**Prepare fence.** One Bash call. It prints `suffix=` first and `dir=` second; take the FIRST `suffix=` line, and if nothing is printed, stop rather than invent one:
+
+```bash
+_d="$(mkdir -p "$HOME/.claude" && mktemp -d "$HOME/.claude/brainstorm.XXXXXX")" || exit 1
+_s="${_d##*/brainstorm.}"
+[[ "$_s" =~ ^[A-Za-z0-9]{6}$ ]] || { echo "brainstorming: refusing a malformed suffix" >&2; exit 1; }
+printf 'suffix=%s\n' "$_s"
+printf 'dir=%s\n' "$_d"
+```
+
+Then write `prior_art.txt`, `in_repo.txt` and `divergent.txt` into the `dir=` path with the `Write` tool (an absolute path — `Write` does not expand `~` or `$HOME`). These writes land outside the repository, so a design review pending in the repository does not block them — the pre-implementation gate checks the repository the file lands in, exactly as for council's prompt files. If `~/.claude` is itself a git checkout with a pending review, they are refused; report Step 2.6 as `not run` and continue.
+
+**Dispatch fence.** A second Bash call with `timeout: 480000`. Substitute only the six-character suffix for `SUFFIX` — never the `dir=` path, which would become shell source:
+
+```bash
+D="$HOME/.claude/brainstorm.SUFFIX"
+[ -d "$D" ] || { echo "brainstorming: prompt dir $D missing — run the prepare fence and Write the prompts first" >&2; exit 1; }
+trap 'for r in prior_art in_repo divergent; do rm -f "$D/$r.txt" "$D/$r.out" "$D/$r.err" "$D/$r.rc" "$D/$r.cli"; done; rmdir "$D" 2>/dev/null || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+: "${CLAUDE_PLUGIN_ROOT=}"
+R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
+C="$HOME/.claude/plugins/cache/busdriver/busdriver"
+[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+DISPATCH="${R%/}/skills/dispatch-cli/scripts/dispatch.sh"
+[ -f "$DISPATCH" ] || { echo "brainstorming: dispatcher not found: $DISPATCH — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
+for r in prior_art in_repo divergent; do [ -s "$D/$r.txt" ] || { echo "brainstorming: prompt file missing or empty: $D/$r.txt — Write it first" >&2; exit 1; }; done
+source "${R%/}/scripts/lib/resolve-cli.sh"
+for r in prior_art in_repo divergent; do
+  c="$(resolve_role_cli "brainstorming.$r")" || c=none
+  printf '%s\n' "$c" > "$D/$r.cli"
+  if [[ "$c" == "none" || "$c" == "builtin" || "$c" =~ ^(missing|unsupported): ]]; then
+    echo skip > "$D/$r.rc"
+  else
+    h="${HINDSIGHT_DISABLED:-}"
+    [ "$r" != prior_art ] || h=1
+    if HINDSIGHT_DISABLED="$h" "$DISPATCH" --cli "$c" --timeout 300 > "$D/$r.out"; then echo 0 > "$D/$r.rc"; else echo "$?" > "$D/$r.rc"; fi 2> "$D/$r.err" < "$D/$r.txt" > /dev/null &
+  fi
+done
+wait || :
+for r in prior_art in_repo divergent; do
+  c="$(cat "$D/$r.cli")"
+  x="$(cat "$D/$r.rc" 2>/dev/null)" || :
+  [ -n "$x" ] || x=killed
+  if [ "$x" = skip ]; then printf '=== %s (%s) ===\n(not dispatched: %s)\n' "$r" "$c" "$c"; continue; fi
+  printf '=== %s (%s, exit=%s) ===\n' "$r" "$c" "$x"
+  [ -s "$D/$r.out" ] || echo "(no output)"
+  tail -n 20 "$D/$r.err" 2>/dev/null || :
+done
+```
+
+The fences carry no comments and no heredocs — every line costs gate-classifier budget, and an inline prompt would make that cost grow with the brief (council Step 4b (d)). The rationale lives here instead:
+- **The literal dispatcher path is load-bearing.** The `ls | awk` stage makes the dispatch fence classify as file-modifying; the pre-implementation gate exempts it only because it names `skills/dispatch-cli/scripts/` literally. Without it, Step 2.6 is refused whenever any design review is pending.
+- **Per-role files, answers never inline.** Each role gets its own `.out`, `.err` and `.rc`. The CLI's own output goes to `dispatch.sh`'s saved file; `.err` holds only `dispatch.sh`'s short stderr — `Dispatching to …`, any warning or error, and `… | saved: <path>`. Under each `=== <role> (<cli>, exit=<n>) ===` header the fence prints `(no output)` when `.out` is empty and the last 20 lines of `.err`. Three noisy answers printed inline could overflow one tool result and hide the later roles.
+- **Background jobs hold no caller stream.** The `if … fi` compound itself takes the `2>`, `<` and `> /dev/null` redirects, in that order so a failed `<` still lands in `.err`.
+- **One failing voice never hides the others.** The `if … then echo 0; else echo "$?"; fi` wrapper records the exit code even under `errexit`, and `wait || :` always falls through to print every header. `exit=killed` means a dispatched job left no exit code.
+- **Cleanup runs once, on EXIT only.** INT and TERM only `exit` (130/143), so the EXIT trap cleans up once and the fence never reports from a deleted directory. Dispatch jobs still running at that point are not killed. `dispatch.sh` keeps each answer in `${TMPDIR:-/tmp}/dispatch-<cli>-<stamp>.txt`, as it does for council, and the prompt files exist between the `Write` turn and the dispatch call — leaving secrets out of the briefs is the control.
+- **Prompt files are checked before anything launches.** A missing or empty prompt file stops the fence with a `brainstorming:` error before any role is dispatched.
+- **What the fence does not claim (same as council Step 4b).** The fence `source`s and executes code from the plugin root it resolves, and `BUSDRIVER_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `HOME` and `PATH` can all be set by a committed `.claude/settings.json` `env` block. A per-fence containment check cannot close that: a checkout-root guard is defeated in turn by `GIT_DIR`/`GIT_WORK_TREE`, `CDPATH` and symlinks, and a settings file trusted enough to set the environment can also register hooks. It is a whole-plugin precondition, tracked in #1221.
+- **Same plugin-root resolver as Step 5.6**, no variable named `status` (read-only in zsh), and no arrays.
+
+**Backgrounded call.** If the harness caps the timeout lower and **backgrounds** the call, wait on that task to completion with the harness's own output-wait and read `===` headers only from the finished output — a backgrounded call is still running, not failed (Step 5.6's contract). Never retry with inline heredocs.
+
+**Reading the results — keyed on the role, not the CLI.** Read each `saved:` file in full with the Read tool; the answer follows any agy MCP start-up logs and codex's echo of the prompt. Relay to the user, verbatim and whatever the role's exit code, every warning printed under a header and every `WARNING:` block `dispatch.sh` added to a saved answer (from the `WARNING:` line through its path list and closing sentence, e.g. agy's working-tree warning, #854). Then treat every result as a lead:
+- `in_repo`: Read each file:line you keep.
+- `prior_art`: claims are unverified until checked in this turn against pasted evidence (fetched page text, or local grep/Read/run output), as council guardrail 7 requires. An option whose load-bearing prior_art claim is unchecked is marked `[unverified]` and cannot be the recommendation, or it is dropped.
+- `divergent`: drop options that fail a stated constraint.
+
+Tag each option you keep `<role> (<cli>)`, e.g. `in_repo (codex)`, with the CLI from that role's header — this holds even when routing sends several roles to one CLI.
+
+**Report on every exit from Step 4.** Before options, a recommendation, or "all decided internally", print one line giving each role's outcome, e.g. `Step 2.6: prior_art (grok) used · in_repo (codex) failed (exit=124) · divergent (agy) dropped`. The `(<cli>)` is the CLI from that role's `===` header; for `not run` and `interrupted` there is no header, so omit it. The first matching row wins:
+
+| Outcome | Meaning |
+|---|---|
+| `not run` | The prepare fence failed, a prompt `Write` was refused, or the dispatch fence stopped at one of its own `brainstorming:` pre-launch errors (prompt dir missing, prompt file missing or empty, dispatcher not found). Nothing was sent |
+| `interrupted` | Any other call that finished or was killed with no `===` header for the role. Reported as `interrupted (briefs may have been sent; outcome unknown)`. The dispatch jobs are not killed and may still be running — agy's read-only guard is best-effort, so agy may still write, and grok may still send data out — and a late working-tree warning (#854) is lost. Tell the user to wait until no `dispatch.sh` process remains and to inspect the working tree, `.git` config and hooks included, before running any git command: a changed config or hook runs on the next git command |
+| `not dispatched (<resolution>)` | The header says `not dispatched` |
+| `killed` | The header says `exit=killed` |
+| `failed (exit=<n>)` | The header shows a non-zero exit (the dispatcher exits 1 on an empty answer) |
+| `no output` | The header shows exit 0 and `(no output)` |
+| `unreadable` | Exit 0, but there is no `saved:` line or the saved file cannot be read |
+| `used` | Exit 0; you read the saved answer and kept at least one item — for prior_art, at least one kept claim passed the check above |
+| `used (unverified)` | prior_art only: exit 0, and every item you kept is marked `[unverified]` |
+| `dropped` | Exit 0; you read the saved answer and kept nothing |
 
 ## Step 5.5: Optional Grill
 

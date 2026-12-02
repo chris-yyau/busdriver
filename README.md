@@ -101,8 +101,8 @@ Set `BUSDRIVER_REVIEW_CLI` to choose your review backend:
 
 | CLI | Used by | Install |
 |-----|---------|---------|
-| **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council | `npm install -g @openai/codex` |
-| **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose` | See the linked docs |
+| **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council, brainstorming in-repo reuse (default) | `npm install -g @openai/codex` |
+| **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose`, brainstorming divergent options (default) | See the linked docs |
 | **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs |
 
 ### Per-role routing (optional)

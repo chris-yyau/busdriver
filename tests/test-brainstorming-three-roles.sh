@@ -56,6 +56,12 @@ for _f in "$PREP" "$DISP_S"; do
 done
 [[ $_s1 -eq 1 ]] && ok "static: both fences classify OK, bare and with 20 comment lines" || no "static: classifier budget" "$_d1"
 
+_trap="$(grep -m1 "^trap '" <<<"$DISP")"
+if [[ "$_trap" == *'rm -f "$D/prior_art.txt"'* && "$_trap" != *'$r'* ]]; then
+    ok "static: EXIT trap removes files by literal name (no variable-built rm target)"
+else
+    no "static: trap rm targets" "$_trap"
+fi
 if ! grep -q '<<' <<<"$PREP$DISP" && ! grep -qE '^[[:space:]]*#' <<<"$PREP"$'\n'"$DISP"; then
     ok "static: no heredoc and no comment in either fence"
 else
@@ -79,7 +85,7 @@ _mut="${DISP_S//skills\/dispatch-cli\/scripts\//skills/dispatch-cli/bin/}"
 _me=$(gatefn delib_gate is_exempt "$_mut")
 [[ "$_mut" != "$DISP_S" && "$_me" == False ]] && ok "static/mutation: rewritten dispatcher path loses the exemption" || no "static/mutation" "exempt=$_me"
 
-QS='Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.'
+QS='Query limit: an external search or fetch may contain only public product names, version numbers, published API identifiers and general technical terms. Check repository paths, internal names and other text quoted from this brief locally only; never put them in a search query.'
 _q=1
 for _r in prior_art in_repo divergent; do
     _t="$(template "$_r")"
@@ -112,6 +118,7 @@ cli="$2"
 role="$(head -n 1)"
 role="${role#ROLE=}"
 printf 'HD=%s\n' "${HINDSIGHT_DISABLED-unset}" > "$STUB_LOG.$role"
+printf '%s\n' "$(pwd -P)" > "$STUB_LOG.cwd.$role"
 mv="STUB_MODE_$role"
 case "${!mv:-ok}" in
   ok) echo "Dispatching to $cli" >&2; echo "ANSWER-$role-$cli"; echo "$cli -> ok (1s) | saved: /tmp/saved-$role" >&2; exit 0 ;;
@@ -122,7 +129,7 @@ esac
 EOF
     chmod +x "$p/skills/dispatch-cli/scripts/dispatch.sh"
 }
-newcase() { local d="$WORK/$1"; mkdir -p "$d/home/.claude/brainstorm.$SUFFIX"; mkplugin "$d"
+newcase() { local d="$WORK/$1"; mkdir -p "$d/home/.claude/brainstorm.$SUFFIX" "$d/tmp"; mkplugin "$d"
     local r; for r in prior_art in_repo divergent; do printf 'ROLE=%s\nbrief\n' "$r" > "$d/home/.claude/brainstorm.$SUFFIX/$r.txt"; done
     printf '%s' "$d"; }
 mkcmd() { # <shell> <casedir> [preamble...]
@@ -130,7 +137,7 @@ mkcmd() { # <shell> <casedir> [preamble...]
     {
         if [[ "$shell" == *zsh ]]; then printf 'setopt errexit pipefail\n'; else printf 'set -euo pipefail\n'; fi
         printf 'printf "%%s\\n" "$$" > %q\n' "$d/pid"
-        printf 'unset CLAUDE_PLUGIN_ROOT\nexport BUSDRIVER_PLUGIN_ROOT=%q STUB_LOG=%q HINDSIGHT_DISABLED=0\n' "$d/plugin" "$d/log"
+        printf 'unset CLAUDE_PLUGIN_ROOT\nexport BUSDRIVER_PLUGIN_ROOT=%q STUB_LOG=%q HINDSIGHT_DISABLED=0 TMPDIR=%q\n' "$d/plugin" "$d/log" "$d/tmp"
         local e; for e in "$@"; do printf 'export %s\n' "$e"; done
         printf '%s\n' "$DISP_S"
     } > "$d/cmd"
@@ -153,6 +160,11 @@ run_suite() { # <shell> <label>
     if [[ "$(cat "$d/log.prior_art" 2>/dev/null)" == 'HD=1' && "$(cat "$d/log.in_repo" 2>/dev/null)" == 'HD=0' && "$(cat "$d/log.divergent" 2>/dev/null)" == 'HD=0' ]]; then
         ok "$L run: HINDSIGHT_DISABLED=1 reaches prior_art only; others keep the caller's value"
     else no "$L run: hindsight" "pa=$(cat "$d/log.prior_art" 2>/dev/null) ir=$(cat "$d/log.in_repo" 2>/dev/null)"; fi
+    local pcwd; pcwd="$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
+    if [[ "$pcwd" == "$(cd "$d/tmp" && pwd -P)/brainstorm-cwd."* && "$(cat "$d/log.cwd.in_repo" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] \
+        && [[ -z "$(ls -A "$d/tmp")" ]]; then
+        ok "$L run: prior_art on grok runs in an empty TMPDIR directory (removed after); in_repo keeps the caller's cwd"
+    else no "$L run: prior_art cwd" "pa=$pcwd ir=$(cat "$d/log.cwd.in_repo" 2>/dev/null) tmp=$(ls -A "$d/tmp")"; fi
 
     d=$(newcase "$L-124"); run_case "$sh" "$d" STUB_MODE_in_repo=fail124; rc=$?
     if [[ $rc -eq 0 ]] && grep -qxF '=== in_repo (codex, exit=124) ===' "$d/out" && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" \
@@ -174,6 +186,7 @@ run_suite() { # <shell> <label>
     if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (codex, exit=0) ===' "$d/out" && grep -qxF '=== divergent (codex, exit=0) ===' "$d/out" \
         && grep -qF 'saved: /tmp/saved-prior_art' "$d/out" && grep -qF 'saved: /tmp/saved-divergent' "$d/out"; then
         ok "$L run: roles routed to one CLI stay keyed by role"
+        [[ "$(cat "$d/log.cwd.prior_art" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] && ok "$L run: prior_art on codex keeps the caller's cwd" || no "$L run: prior_art on codex cwd" "$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
     else no "$L run: same cli" "rc=$rc out=$(cat "$d/out")"; fi
 
     d=$(newcase "$L-noprompt"); rm -f "$d/home/.claude/brainstorm.$SUFFIX/in_repo.txt"; run_case "$sh" "$d"; rc=$?
@@ -181,6 +194,11 @@ run_suite() { # <shell> <label>
         && [[ ! -e "$d/log.prior_art" && ! -e "$d/log.divergent" ]] && gone "$d"; then
         ok "$L run: a missing prompt file stops the fence before any role launches"
     else no "$L run: missing prompt" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-relroot"); RUN_CWD="$d" run_case "$sh" "$d" BUSDRIVER_PLUGIN_ROOT=plugin; rc=$?; unset RUN_CWD
+    if [[ $rc -ne 0 ]] && grep -qF 'plugin root must be an absolute path' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
+        ok "$L run: a relative plugin root is refused before anything launches"
+    else no "$L run: relative root" "rc=$rc err=$(cat "$d/err")"; fi
 
     d=$(newcase "$L-term"); mkcmd "$sh" "$d" STUB_MODE_prior_art=sleep STUB_MODE_in_repo=sleep STUB_MODE_divergent=sleep
     local t0 p i
@@ -193,8 +211,9 @@ run_suite() { # <shell> <label>
     kill -TERM "$(cat "$d/pid")" 2>/dev/null
     wait "$p"
     rc=$(sed -n 's/^rc=//p' "$d/rcfile")
-    if [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -n "$rc" && "$rc" != 0 ]] && (( SECONDS - t0 < 4 )) && ! grep -q '^===' "$d/out" && gone "$d"; then
-        ok "$L run: SIGTERM after all stubs started exits non-zero, releases the capture pipe at once, prints no headers, removes the dir"
+    if [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -n "$rc" && "$rc" != 0 ]] && (( SECONDS - t0 < 4 )) && ! grep -q '^===' "$d/out" \
+        && ! gone "$d" && grep -qF "logs are kept in $d/home/.claude/brainstorm.$SUFFIX" "$d/err"; then
+        ok "$L run: SIGTERM after all stubs started exits non-zero at once, prints no headers, keeps the logs and names the dir"
     else no "$L run: SIGTERM" "rc=$rc t=$((SECONDS - t0)) out=$(cat "$d/out") err=$(cat "$d/err")"; fi
     pkill -f "$d/plugin" 2>/dev/null || :
 }

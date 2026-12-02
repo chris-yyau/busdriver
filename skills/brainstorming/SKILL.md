@@ -172,13 +172,13 @@ Routing follows the usual precedence (`BUSDRIVER_REVIEW_CLI`, project routes, us
 - `prior_art`: the same goal, problem and constraints restated in **public terms** — no repository paths or private names.
 - Never secrets, credentials or `.env` contents.
 
-**What this does not bound.** The brief limits what you *hand* each CLI, not what it can *read*. grok runs under `--sandbox busdriver-review`: reads confined to the CWD (the repository), but egress and its web tools stay open, so anything readable in the repository can leave through grok — the same residual council's Researcher and blueprint-review slot 3 carry. `dispatch.sh` writes a warning saying so to stderr (unless `BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1`). The dispatch fence sets `HINDSIGHT_DISABLED=1` for the prior_art dispatch only, so grok's Hindsight prefetch does not send project memory out; the other roles keep the caller's setting. The operator's optional grok memory hook (`skills/dispatch-cli/grok-hooks/`) can still add the claude-mem timeline; that residual is accepted.
+**What this does not bound.** The brief limits what you *hand* each CLI, not what it can *read*. grok runs under `--sandbox busdriver-review`: reads confined to its working directory, but egress and its web tools stay open. For prior_art that directory is empty (see the dispatch fence notes), so grok gets only the brief; if an operator routes in_repo or divergent to grok, it runs in the repository and anything readable there can leave through it — the same residual council's Researcher and blueprint-review slot 3 carry. `dispatch.sh` writes a warning saying so to stderr (unless `BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1`). The dispatch fence sets `HINDSIGHT_DISABLED=1` for the prior_art dispatch only, so grok's Hindsight prefetch does not send project memory out; the other roles keep the caller's setting. The operator's optional grok memory hook (`skills/dispatch-cli/grok-hooks/`) can still add the claude-mem timeline; that residual is accepted.
 
 #### Template: prior_art
 
 ```text
 You are researching EXTERNAL prior art for a design decision. List at most 5 libraries, tools or published approaches that solve this problem. For each: name, link, one line on how well it fits, one line on its cost or risk. Say "nothing found" rather than inventing anything.
-Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+Query limit: an external search or fetch may contain only public product names, version numbers, published API identifiers and general technical terms. Check repository paths, internal names and other text quoted from this brief locally only; never put them in a search query.
 
 <BRIEF>
 ```
@@ -187,7 +187,7 @@ Query limit: an external search or fetch may contain only public product names, 
 
 ```text
 You are reading THIS repository (read-only) for a design decision. List at most 10 existing helpers, scripts, patterns or ADRs/specs that already solve part of this problem, each cited as file:line with one line on how it applies. Then describe, in at most 200 words, the smallest change that meets the goal by reusing them. Do not modify any file.
-Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+Query limit: an external search or fetch may contain only public product names, version numbers, published API identifiers and general technical terms. Check repository paths, internal names and other text quoted from this brief locally only; never put them in a search query.
 
 <BRIEF>
 ```
@@ -196,7 +196,7 @@ Query limit: an external search or fetch may contain only public product names, 
 
 ```text
 You are proposing ALTERNATIVE approaches for a design decision. The approaches already under consideration are listed in the brief. Propose at most 3 approaches that differ substantially from them, including ones that reframe or avoid the problem. At most 120 words each, ending with its main trade-off.
-Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from this brief locally only; never put them in a search query.
+Query limit: an external search or fetch may contain only public product names, version numbers, published API identifiers and general technical terms. Check repository paths, internal names and other text quoted from this brief locally only; never put them in a search query.
 
 <BRIEF>
 ```
@@ -211,20 +211,23 @@ printf 'suffix=%s\n' "$_s"
 printf 'dir=%s\n' "$_d"
 ```
 
-Then write `prior_art.txt`, `in_repo.txt` and `divergent.txt` into the `dir=` path with the `Write` tool (an absolute path — `Write` does not expand `~` or `$HOME`). These writes land outside the repository, so a design review pending in the repository does not block them — the pre-implementation gate checks the repository the file lands in, exactly as for council's prompt files. If `~/.claude` is itself a git checkout with a pending review, they are refused; report Step 2.6 as `not run` and continue.
+Then write `prior_art.txt`, `in_repo.txt` and `divergent.txt` into the `dir=` path with the `Write` tool (an absolute path — `Write` does not expand `~` or `$HOME`). These writes land outside the repository, so a design review pending in the repository does not block them — the pre-implementation gate checks the repository the file lands in, exactly as for council's prompt files. If `~/.claude` is itself a git checkout with a pending review, they are refused; report Step 2.6 as `not run`. **If any prompt `Write` is refused or skipped, still run the dispatch fence:** its EXIT trap is armed before the prompt-file check, so it stops before dispatching anything and removes every file it names, including the briefs already written. Never reuse a suffix: a retry starts again from the prepare fence, whose fresh `mktemp -d` directory holds no earlier brief that a skipped `Write` could leave behind.
 
 **Dispatch fence.** A second Bash call with `timeout: 480000`. Substitute only the six-character suffix for `SUFFIX` — never the `dir=` path, which would become shell source:
 
 ```bash
 D="$HOME/.claude/brainstorm.SUFFIX"
 [ -d "$D" ] || { echo "brainstorming: prompt dir $D missing — run the prepare fence and Write the prompts first" >&2; exit 1; }
-trap 'for r in prior_art in_repo divergent; do rm -f "$D/$r.txt" "$D/$r.out" "$D/$r.err" "$D/$r.rc" "$D/$r.cli"; done; rmdir "$D" 2>/dev/null || true' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+E=
+trap 'rm -f "$D/prior_art.txt" "$D/prior_art.out" "$D/prior_art.err" "$D/prior_art.rc" "$D/prior_art.cli" "$D/in_repo.txt" "$D/in_repo.out" "$D/in_repo.err" "$D/in_repo.rc" "$D/in_repo.cli" "$D/divergent.txt" "$D/divergent.out" "$D/divergent.err" "$D/divergent.rc" "$D/divergent.cli"; rmdir "$E" "$D" 2>/dev/null || true' EXIT
+trap 'trap - EXIT; echo "brainstorming: interrupted — dispatches may still be running; their logs are kept in $D (empty working dir: $E)" >&2; exit 130' INT
+trap 'trap - EXIT; echo "brainstorming: interrupted — dispatches may still be running; their logs are kept in $D (empty working dir: $E)" >&2; exit 143' TERM
+E="$(mktemp -d "${TMPDIR:-/tmp}/brainstorm-cwd.XXXXXX")" || { echo "brainstorming: cannot create an empty working directory under ${TMPDIR:-/tmp}" >&2; exit 1; }
 : "${CLAUDE_PLUGIN_ROOT=}"
 R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
 C="$HOME/.claude/plugins/cache/busdriver/busdriver"
 [ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+[ "${R#/}" != "$R" ] || { echo "brainstorming: plugin root must be an absolute path: $R" >&2; exit 1; }
 DISPATCH="${R%/}/skills/dispatch-cli/scripts/dispatch.sh"
 [ -f "$DISPATCH" ] || { echo "brainstorming: dispatcher not found: $DISPATCH — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
 for r in prior_art in_repo divergent; do [ -s "$D/$r.txt" ] || { echo "brainstorming: prompt file missing or empty: $D/$r.txt — Write it first" >&2; exit 1; }; done
@@ -236,8 +239,10 @@ for r in prior_art in_repo divergent; do
     echo skip > "$D/$r.rc"
   else
     h="${HINDSIGHT_DISABLED:-}"
+    w=.
     [ "$r" != prior_art ] || h=1
-    if HINDSIGHT_DISABLED="$h" "$DISPATCH" --cli "$c" --timeout 300 > "$D/$r.out"; then echo 0 > "$D/$r.rc"; else echo "$?" > "$D/$r.rc"; fi 2> "$D/$r.err" < "$D/$r.txt" > /dev/null &
+    [ "$r" != prior_art ] || [ "$c" != grok ] || w="$E"
+    if ( cd "$w" && HINDSIGHT_DISABLED="$h" "$DISPATCH" --cli "$c" --timeout 300 > "$D/$r.out" ); then echo 0 > "$D/$r.rc"; else echo "$?" > "$D/$r.rc"; fi 2> "$D/$r.err" < "$D/$r.txt" > /dev/null &
   fi
 done
 wait || :
@@ -248,25 +253,27 @@ for r in prior_art in_repo divergent; do
   if [ "$x" = skip ]; then printf '=== %s (%s) ===\n(not dispatched: %s)\n' "$r" "$c" "$c"; continue; fi
   printf '=== %s (%s, exit=%s) ===\n' "$r" "$c" "$x"
   [ -s "$D/$r.out" ] || echo "(no output)"
-  tail -n 20 "$D/$r.err" 2>/dev/null || :
+  cat "$D/$r.err" 2>/dev/null || :
 done
 ```
 
 The fences carry no comments and no heredocs — every line costs gate-classifier budget, and an inline prompt would make that cost grow with the brief (council Step 4b (d)). The rationale lives here instead:
 - **The literal dispatcher path is load-bearing.** The `ls | awk` stage makes the dispatch fence classify as file-modifying; the pre-implementation gate exempts it only because it names `skills/dispatch-cli/scripts/` literally. Without it, Step 2.6 is refused whenever any design review is pending.
-- **Per-role files, answers never inline.** Each role gets its own `.out`, `.err` and `.rc`. The CLI's own output goes to `dispatch.sh`'s saved file; `.err` holds only `dispatch.sh`'s short stderr — `Dispatching to …`, any warning or error, and `… | saved: <path>`. Under each `=== <role> (<cli>, exit=<n>) ===` header the fence prints `(no output)` when `.out` is empty and the last 20 lines of `.err`. Three noisy answers printed inline could overflow one tool result and hide the later roles.
+- **Per-role files, answers never inline.** Each role gets its own `.out`, `.err` and `.rc`. The CLI's own output goes to `dispatch.sh`'s saved file; `.err` holds only `dispatch.sh`'s short stderr — `Dispatching to …`, any warning or error, and `… | saved: <path>`. Under each `=== <role> (<cli>, exit=<n>) ===` header the fence prints `(no output)` when `.out` is empty and all of `.err` — normally a few lines; it grows only when `dispatch.sh` could not append agy's working-tree warning (#854) to the saved answer, and then it is the only full copy of that warning, printed whole rather than tailed. If the tool result is cut off, say so and treat the affected roles as `interrupted`; keeping that warning out of stderr is tracked in #1222. Three noisy answers printed inline could overflow one tool result and hide the later roles.
+- **The trap names every file literally.** Claude Code's built-in removal check refuses an `rm` whose target is built from two variables (`"$D/$r.txt"`), so the EXIT trap lists all fifteen files by name, as council's does — checked with a real run.
 - **Background jobs hold no caller stream.** The `if … fi` compound itself takes the `2>`, `<` and `> /dev/null` redirects, in that order so a failed `<` still lands in `.err`.
 - **One failing voice never hides the others.** The `if … then echo 0; else echo "$?"; fi` wrapper records the exit code even under `errexit`, and `wait || :` always falls through to print every header. `exit=killed` means a dispatched job left no exit code.
-- **Cleanup runs once, on EXIT only.** INT and TERM only `exit` (130/143), so the EXIT trap cleans up once and the fence never reports from a deleted directory. Dispatch jobs still running at that point are not killed. `dispatch.sh` keeps each answer in `${TMPDIR:-/tmp}/dispatch-<cli>-<stamp>.txt`, as it does for council, and the prompt files exist between the `Write` turn and the dispatch call — leaving secrets out of the briefs is the control.
+- **prior_art on grok runs from an empty directory.** When prior_art resolves to grok, its dispatch runs with an empty `mktemp -d` directory under `${TMPDIR:-/tmp}` as its working directory (not under `$HOME`: grok's preflight walks up to the nearest `.git`). grok's sandbox confines its reads to its working directory — checked live: from such a directory grok reported both the repository README and `~/.claude/busdriver.json` as blocked. The switch is keyed on role AND CLI: codex and agy are not confined to their working directory, and codex refuses to run outside a git repository. The plugin root must be absolute so the dispatch path survives the `cd`. A relative `TMPDIR` is unsupported (the same repo-settable-environment class as #1221): after the `cd`, the dispatch either fails (`failed`) or, with `TMPDIR=.`, saves its answer inside the working directory under a relative `saved:` path that cannot be read from the caller's directory (`unreadable`), and that directory is then left behind in the caller's checkout — grok's reads stay confined either way. The routing check runs from the caller's directory, so when the caller's checkout is rooted at `$HOME` grok can be refused there and prior_art shows `not dispatched`: visible, never silent.
+- **Cleanup on a normal exit; an interrupt keeps the logs.** The EXIT trap is armed before anything can fail and removes the fence's files and the empty directory on every normal exit, pre-launch errors included. INT and TERM first drop the EXIT trap, print `interrupted — … logs are kept in <dir>` and exit 130/143: the dispatch jobs are not killed, and deleting their `.err` files would lose the `saved:` line and any late warning. `dispatch.sh` keeps each answer in `${TMPDIR:-/tmp}/dispatch-<cli>-<stamp>.txt`, as it does for council, and the prompt files exist between the `Write` turn and the dispatch call — leaving secrets out of the briefs is the control.
 - **Prompt files are checked before anything launches.** A missing or empty prompt file stops the fence with a `brainstorming:` error before any role is dispatched.
 - **What the fence does not claim (same as council Step 4b).** The fence `source`s and executes code from the plugin root it resolves, and `BUSDRIVER_PLUGIN_ROOT`, `CLAUDE_PLUGIN_ROOT`, `HOME` and `PATH` can all be set by a committed `.claude/settings.json` `env` block. A per-fence containment check cannot close that: a checkout-root guard is defeated in turn by `GIT_DIR`/`GIT_WORK_TREE`, `CDPATH` and symlinks, and a settings file trusted enough to set the environment can also register hooks. It is a whole-plugin precondition, tracked in #1221.
 - **Same plugin-root resolver as Step 5.6**, no variable named `status` (read-only in zsh), and no arrays.
 
 **Backgrounded call.** If the harness caps the timeout lower and **backgrounds** the call, wait on that task to completion with the harness's own output-wait and read `===` headers only from the finished output — a backgrounded call is still running, not failed (Step 5.6's contract). Never retry with inline heredocs.
 
-**Reading the results — keyed on the role, not the CLI.** Read each `saved:` file in full with the Read tool; the answer follows any agy MCP start-up logs and codex's echo of the prompt. Relay to the user, verbatim and whatever the role's exit code, every warning printed under a header and every `WARNING:` block `dispatch.sh` added to a saved answer (from the `WARNING:` line through its path list and closing sentence, e.g. agy's working-tree warning, #854). Then treat every result as a lead:
+**Reading the results — keyed on the role, not the CLI.** Read each `saved:` file in full with the Read tool; the answer follows any agy MCP start-up logs and codex's echo of the prompt. If any agy working-tree warning (#854) appears, stop and have the user inspect the listed paths before you run any git command yourself, Step 8b's commit included. The same stop applies, until the user confirms the inspection, whenever any role is `interrupted` or `killed`, or an agy-routed role's `.err` has no `saved:` line or its saved file cannot be Read in full: in those cases a warning could not have been seen. Relay to the user, verbatim and whatever the role's exit code, every warning printed under a header and every `WARNING:` block `dispatch.sh` added to a saved answer (from the `WARNING:` line through its path list and closing sentence, e.g. agy's working-tree warning, #854). Then treat every result as a lead:
 - `in_repo`: Read each file:line you keep.
-- `prior_art`: claims are unverified until checked in this turn against pasted evidence (fetched page text, or local grep/Read/run output), as council guardrail 7 requires. An option whose load-bearing prior_art claim is unchecked is marked `[unverified]` and cannot be the recommendation, or it is dropped.
+- `prior_art`: claims are unverified until checked in this turn against pasted evidence (fetched page text, or local grep/Read/run output), as council guardrail 7 requires. An option whose load-bearing prior_art claim is unchecked is marked `[unverified]` and cannot be the recommendation, or it is dropped. The same rule applies to any external factual claim, from any role, that an option depends on.
 - `divergent`: drop options that fail a stated constraint.
 
 Tag each option you keep `<role> (<cli>)`, e.g. `in_repo (codex)`, with the CLI from that role's header — this holds even when routing sends several roles to one CLI.
@@ -275,15 +282,15 @@ Tag each option you keep `<role> (<cli>)`, e.g. `in_repo (codex)`, with the CLI 
 
 | Outcome | Meaning |
 |---|---|
-| `not run` | The prepare fence failed, a prompt `Write` was refused, or the dispatch fence stopped at one of its own `brainstorming:` pre-launch errors (prompt dir missing, prompt file missing or empty, dispatcher not found). Nothing was sent |
-| `interrupted` | Any other call that finished or was killed with no `===` header for the role. Reported as `interrupted (briefs may have been sent; outcome unknown)`. The dispatch jobs are not killed and may still be running — agy's read-only guard is best-effort, so agy may still write, and grok may still send data out — and a late working-tree warning (#854) is lost. Tell the user to wait until no `dispatch.sh` process remains and to inspect the working tree, `.git` config and hooks included, before running any git command: a changed config or hook runs on the next git command |
+| `not run` | The prepare fence failed, a prompt `Write` was refused, or the dispatch fence printed one of its own `brainstorming:` pre-launch errors — any `brainstorming:` line other than `interrupted`. Nothing was sent |
+| `interrupted` | Any other call that finished or was killed with no `===` header for the role. Reported as `interrupted (briefs may have been sent; outcome unknown)`. Whether the dispatches survived is unknown: a signal to the fence alone leaves them running, and a harness timeout may or may not reach them — so answers may be missing or incomplete, agy (whose read-only guard is best-effort) may have written, and grok may have sent data out. For every `interrupted` role, tell the user to do two things in order. First, wait at least 6 minutes after the interruption (longer than the 300s dispatch budget) and until `pgrep -f dispatch-cli/scripts/dispatch.sh` prints no PIDs, running no git command and deleting neither kept directory meanwhile. This narrows the window but cannot prove every CLI has exited: the fence can neither wait for nor stop them (#1222). Do not use name-based matching such as `pgrep agy`, which also matches unrelated processes. The `dispatch.sh` pattern can still match another session's dispatches; that only makes the wait longer, never shorter. Then inspect the working tree, `.git` config and hooks included, before any git command (a changed config or hook runs on the next git command, #854). If the fence printed `logs are kept in <dir>`, also give both paths: any `saved:` line in `<dir>/<role>.err` names an answer file, where agy's working-tree warning is appended; the user deletes both directories when done. With no such line (e.g. SIGKILL), say a `~/.claude/brainstorm.*` directory holding the briefs may remain. Do not wait and do not clean up yourself |
 | `not dispatched (<resolution>)` | The header says `not dispatched` |
-| `killed` | The header says `exit=killed` |
+| `killed` | The header says `exit=killed`. Give the same wait-then-inspect advice as `interrupted` |
 | `failed (exit=<n>)` | The header shows a non-zero exit (the dispatcher exits 1 on an empty answer) |
 | `no output` | The header shows exit 0 and `(no output)` |
 | `unreadable` | Exit 0, but there is no `saved:` line or the saved file cannot be read |
-| `used` | Exit 0; you read the saved answer and kept at least one item — for prior_art, at least one kept claim passed the check above |
-| `used (unverified)` | prior_art only: exit 0, and every item you kept is marked `[unverified]` |
+| `used (unverified)` | Exit 0, at least one item kept, and every item you kept is marked `[unverified]` |
+| `used` | Exit 0; you read the saved answer and kept at least one item that is not `[unverified]` |
 | `dropped` | Exit 0; you read the saved answer and kept nothing |
 
 ## Step 5.5: Optional Grill

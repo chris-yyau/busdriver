@@ -1463,7 +1463,11 @@ fi
 # ── grok memory hook + Hindsight prefetch (behaviour, not source text) ─────
 MEM_HOOK="$REPO_ROOT/skills/dispatch-cli/grok-hooks/busdriver-memory.py"
 _mh_tmp="$(/usr/bin/mktemp -d)"
-_mh() { /usr/bin/env -i PATH=/usr/bin:/bin GROK_SESSION_ID="$1" "${@:3}" /usr/bin/python3 -I "$MEM_HOOK" "$2" </dev/null; }
+# Every run gets a private absolute TMPDIR by default, so no case writes or
+# prunes the shared /tmp. A case may override it after the default.
+_mh_dir="$_mh_tmp/m"
+/bin/mkdir -p "$_mh_dir"
+_mh() { /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$_mh_dir" GROK_SESSION_ID="$1" "${@:3}" /usr/bin/python3 -I "$MEM_HOOK" "$2" </dev/null; }
 _mh_len() { /usr/bin/python3 -I -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; print(c.split("BEGIN UNTRUSTED MEMORY -----\n", 1)[-1].count("h"), len(c) < 10000, "untrusted reference data" in c and c.endswith("----- END UNTRUSTED MEMORY -----"))'; }
 
 _big="$(/usr/bin/python3 -I -c 'print("h" * 20000)')"
@@ -1473,7 +1477,13 @@ if [[ "$(printf '%s' "$_out" | _mh_len)" == "9500 True True" ]]; then
 else
   fail "memory hook: oversized Hindsight text was not capped to 9500, framed as untrusted, and kept under 10k"
 fi
-if [[ -z "$(_mh "t$$-a" hindsight BUSDRIVER_GROK_HINDSIGHT=x)" ]]; then
+if [[ -f "$_mh_dir/busdriver-grok-mem-hindsight-t$$-a" ]]; then
+  pass "memory hook: the marker lands in the absolute TMPDIR grok was given"
+else
+  fail "memory hook: no marker in the TMPDIR grok was given — it would fall back to the denied /tmp"
+fi
+_out="$(_mh "t$$-a" hindsight BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -z "$_out" ]]; then
   pass "memory hook: emits once per session per source"
 else
   fail "memory hook: re-emitted on a second tool call in the same session"
@@ -1520,7 +1530,7 @@ _port="$(/bin/cat "$_mh_tmp/port")"
 _out="unset"
 [[ -n "$_port" ]] && _out="$(_mh "t$$-f" claude-mem CLAUDE_MEM_WORKER_PORT="$_port" GROK_WORKSPACE_ROOT=/x)"
 wait "$_stub_pid" 2>/dev/null
-if [[ -z "$_out" && ! -e "/tmp/busdriver-grok-mem-claude-mem-t$$-f" ]]; then
+if [[ -z "$_out" && ! -e "$_mh_dir/busdriver-grok-mem-claude-mem-t$$-f" ]]; then
   pass "memory hook: a work-state-only Claude Mem response sends nothing and leaves no marker"
 else
   fail "memory hook: a work-state-only response was forwarded or left its marker ($_out)"
@@ -1531,12 +1541,74 @@ if [[ $_rc -eq 0 && "$_err" == *"claude-mem skipped"* ]]; then
 else
   fail "memory hook: an unreachable worker did not exit 0 with a skip line (rc=$_rc)"
 fi
-if [[ ! -e "/tmp/busdriver-grok-mem-claude-mem-t$$-e" ]]; then
+if [[ ! -e "$_mh_dir/busdriver-grok-mem-claude-mem-t$$-e" ]]; then
   pass "memory hook: a failed fetch leaves no marker, so the next tool call retries"
 else
   fail "memory hook: a failed fetch left its marker, suppressing Claude Mem for the rest of the session"
 fi
-/bin/rm -f /tmp/busdriver-grok-mem-*-t$$-*
+
+# The marker directory: TMPDIR only when it is absolute, else /tmp — never
+# tempfile.gettempdir(), whose last resort is the cwd (the reviewed checkout).
+# The __main__ guard lets the module load without running the hook.
+_md="$(/usr/bin/python3 -I -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("bdmem", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(" ".join(mod._marker_dir(e) for e in ({}, {"TMPDIR": ""}, {"TMPDIR": "rel/dir"}, {"TMPDIR": "/abs/dir"})))
+' "$MEM_HOOK" </dev/null 2>&1)"
+if [[ "$_md" == "/tmp /tmp /tmp /abs/dir" ]]; then
+  pass "memory hook: unset, empty and relative TMPDIR fall back to /tmp; an absolute one is used"
+else
+  fail "memory hook: _marker_dir returned [$_md], expected [/tmp /tmp /tmp /abs/dir]"
+fi
+
+# An unusable TMPDIR (grok's sessions dir missing): silent, exit 0, and nothing
+# written into the working directory — this holds even as root.
+/bin/mkdir -p "$_mh_tmp/cwd"
+_out="$(cd "$_mh_tmp/cwd" && _mh "t$$-g" hindsight TMPDIR="$_mh_tmp/missing" BUSDRIVER_GROK_HINDSIGHT=x)"; _rc=$?
+_ls="$(/bin/ls -A "$_mh_tmp/cwd")"
+if [[ $_rc -eq 0 && -z "$_out" && -z "$_ls" ]]; then
+  pass "memory hook: a missing TMPDIR emits nothing, exits 0 and writes nothing in the cwd"
+else
+  fail "memory hook: a missing TMPDIR gave rc=$_rc, output [$_out], or wrote into the cwd"
+fi
+
+# Pruning and the 24-hour window. Ages are set with os.utime, a link's own time
+# with follow_symlinks=False.
+_age() { /usr/bin/python3 -I -c 'import os, sys, time; t = time.time() - 90000; [os.utime(p, (t, t), follow_symlinks=False) for p in sys.argv[1:]]' "$@"; }
+_pd="$_mh_tmp/p"
+/bin/mkdir -p "$_pd/busdriver-grok-mem-dir"
+: > "$_pd/busdriver-grok-mem-hindsight-old"
+: > "$_pd/busdriver-grok-mem-hindsight-fresh"
+: > "$_pd/other-file"
+: > "$_pd/busdriver-grok-mem-debug.log"
+: > "$_mh_tmp/sentinel"
+/bin/ln -s "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
+_age "$_pd/busdriver-grok-mem-hindsight-old" "$_pd/other-file" "$_pd/busdriver-grok-mem-debug.log" "$_pd/busdriver-grok-mem-dir" "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
+# An empty source and a failing source create nothing lasting, so they prune nothing.
+_mh "t$$-h" hindsight TMPDIR="$_pd" >/dev/null
+_mh "t$$-i" claude-mem TMPDIR="$_pd" CLAUDE_MEM_WORKER_PORT=1 >/dev/null 2>&1
+if [[ -e "$_pd/busdriver-grok-mem-hindsight-old" ]]; then
+  pass "memory hook: an empty or failing source prunes nothing"
+else
+  fail "memory hook: an empty or failing source pruned another session's marker"
+fi
+_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -n "$_out" && ! -e "$_pd/busdriver-grok-mem-hindsight-old" && -e "$_pd/busdriver-grok-mem-hindsight-fresh" \
+      && -e "$_pd/other-file" && -e "$_pd/busdriver-grok-mem-debug.log" && -d "$_pd/busdriver-grok-mem-dir" && -L "$_pd/busdriver-grok-mem-link" && -e "$_mh_tmp/sentinel" ]]; then
+  pass "memory hook: a delivery prunes only stale regular marker files"
+else
+  fail "memory hook: pruning kept a stale marker, or removed a fresh marker, a non-marker (including a look-alike name), a directory or a link"
+fi
+# The current session's own marker, once a day old, is renewed and delivered again.
+_age "$_pd/busdriver-grok-mem-hindsight-t$$-j"
+_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -n "$_out" ]]; then
+  pass "memory hook: a session's marker older than 24 hours is renewed and the context sent again"
+else
+  fail "memory hook: a day-old marker still suppressed delivery"
+fi
 
 # The prefetch must leave the value empty, and never trip `set -e`, when
 # Hindsight is not installed under the trusted home.

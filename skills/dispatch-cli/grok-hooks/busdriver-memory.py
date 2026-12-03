@@ -3,23 +3,53 @@
 
 grok never shows SessionStart or UserPromptSubmit hook context to the model
 (vectorize-io/hindsight#5467); only tool hooks reach it. So this runs after a
-tool call and emits each source once per session, one source per hook entry
-because grok clips each hook's additionalContext at 10,000 characters.
+tool call and emits each source once per session (again after 24 hours in a
+longer session), one source per hook entry because grok clips each hook's
+additionalContext at 10,000 characters. Dedup is best-effort: two concurrent
+tool hooks can both renew a stale marker and deliver twice.
 
 Read-only. Claude Mem: a GET to the local worker. Hindsight: the text busdriver
 prefetched outside the sandbox (BUSDRIVER_GROK_HINDSIGHT), because the
-busdriver-review sandbox cannot run node or read the Hindsight token.
+busdriver-grok-review sandbox cannot run node or read the Hindsight token.
 Any failure emits nothing and exits 0, so grok is never blocked.
 """
 import contextlib
 import json
 import os
 import re
+import stat
 import sys
+import time
 import urllib.parse
 import urllib.request
 
 CAP = 9500
+PREFIX = "busdriver-grok-mem-"
+# Exactly the names this hook creates, so pruning never takes anything else.
+MARKER_RE = re.compile(r"busdriver-grok-mem-(?:claude-mem|hindsight)-[A-Za-z0-9_-]+")
+DAY = 86400
+
+
+def _marker_dir(environ):
+    # Not tempfile.gettempdir(): when the temp roots are unusable it falls back,
+    # as a last resort, to the cwd, which is the reviewed checkout.
+    d = environ.get("TMPDIR", "")
+    return d if os.path.isabs(d) else "/tmp"
+
+
+def _stale_own_file(st, now):
+    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mtime < now - DAY
+
+
+def _prune(directory, now):
+    # Only this user's regular marker files older than a day; links are skipped.
+    with contextlib.suppress(OSError), os.scandir(directory) as entries:
+        for e in entries:
+            if not MARKER_RE.fullmatch(e.name):
+                continue
+            with contextlib.suppress(OSError):
+                if e.is_file(follow_symlinks=False) and _stale_own_file(os.lstat(e.path), now):
+                    os.unlink(e.path)
 
 
 def worker_port():
@@ -58,7 +88,13 @@ def main():
     sid = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("GROK_SESSION_ID", ""))
     if src not in ("claude-mem", "hindsight") or not sid:
         return
-    marker = f"/tmp/busdriver-grok-mem-{src}-{sid}"
+    now = time.time()
+    directory = _marker_dir(os.environ)
+    marker = os.path.join(directory, f"{PREFIX}{src}-{sid}")
+    # A marker older than a day is renewed, so a long session gets its context again.
+    with contextlib.suppress(OSError):
+        if _stale_own_file(os.lstat(marker), now):
+            os.unlink(marker)
     try:
         os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
     except OSError:
@@ -79,9 +115,11 @@ def main():
             "----- BEGIN UNTRUSTED MEMORY -----\n" + text + "\n----- END UNTRUSTED MEMORY -----"
         )
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
+        _prune(directory, now)
     else:
         with contextlib.suppress(OSError):
             os.unlink(marker)  # nothing sent yet, so a later tool call may still deliver
 
 
-main()
+if __name__ == "__main__":
+    main()

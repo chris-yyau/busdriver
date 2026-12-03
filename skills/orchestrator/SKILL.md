@@ -77,7 +77,7 @@ DO NOT skip phases after your entry point. Only exception: small specific tasks 
 
 ### Phase 1: Discovery → `busdriver:brainstorming`
 
-Use Skill tool, not EnterPlanMode. Load `architect` agent for complex design. UI/UX: route by page type per `tasks-catalog.md` (landing page, other public pages, app UI); read `DESIGN.md` (or a legacy `.impeccable.md`) if present. Consider `council` if 2+ viable approaches. Consider `busdriver:grill-me` if the chosen approach has stakes (auth/payments/migration/irreversible/PII/prod) or ≥3 unresolved sub-decisions or spans ≥3 subsystems — brainstorming offers this automatically at Step 5.5.
+Use Skill tool, not EnterPlanMode. Load `architect` agent for complex design. UI/UX: Read `tasks-catalog.md` and route by page type (landing page, other public pages, everything else); read `DESIGN.md` (or a legacy `.impeccable.md`) if present. Consider `council` if 2+ viable approaches. Consider `busdriver:grill-me` if the chosen approach has stakes (auth/payments/migration/irreversible/PII/prod) or ≥3 unresolved sub-decisions or spans ≥3 subsystems — brainstorming offers this automatically at Step 5.5.
 **NEXT:** Phase 2. INVOKE `busdriver:writing-plans`. Do NOT start coding.
 
 ### Phase 2: Planning → `busdriver:writing-plans`

@@ -8,16 +8,16 @@
 
 ## Routes
 
-Use Skill tool unless marked "agent" (Agent tool) or "command" (`/name`). For every design row, read `DESIGN.md` (or a legacy `.impeccable.md`) first if present; its palette and type win over every design skill. For visual work, if the named plugin is absent, use `impeccable:impeccable`, then `document-skills:frontend-design`; Design Setup needs Impeccable.
+Use Skill tool unless marked "agent" (Agent tool) or "command" (`/name`). For every design row, read `DESIGN.md` (or a legacy `.impeccable.md`) first if present; its palette and type win over every design skill. For visual work, if the named plugin is absent, use `impeccable:impeccable`, then `document-skills:frontend-design`; Design Setup needs Impeccable. Some versions register `taste-skill:taste-skill` as `taste-skill:design-taste-frontend`.
 
 | Task | Trigger keywords | Route(s) |
 |------|-----------------|----------|
 | **Authentication** | login, signup, OAuth | `security-review` |
 | **Landing page** | landing page | `landing-page-design` *(personal; if absent, settle these in discovery)* first, for strategy, structure and copy (Part A only). Then `taste-skill:taste-skill` (separately installed plugin) for all visuals |
 | **Other public pages** | marketing site, portfolio, product page | `taste-skill:taste-skill` for visuals |
-| **UI/UX Design** | design, UI review, make it look better, styling, dashboard, app UI | App UI and dashboards only; public pages use the two rows above. `impeccable:impeccable` (separately installed plugin). |
+| **UI/UX Design** | design, UI review, make it look better, styling, dashboard, app UI | Everything that is not a public page (app UI, dashboards, emails): `impeccable:impeccable` (separately installed plugin). |
 | **Design Setup** | impeccable, design context, brand setup | `impeccable:impeccable` — `init` writes `PRODUCT.md`, `document` writes `DESIGN.md` |
-| **Design Refinement** | polish, critique, audit UI, animate, make bolder/quieter | App UI and dashboards only; for a public page use the visual route in its row above. `impeccable:impeccable` with one of these verbs: `polish`, `critique`, `audit`, `harden`, `distill`, `clarify`, `colorize`, `bolder`, `quieter`, `delight`, `animate`, `overdrive`, `extract`, `typeset`, `layout`, `adapt`, `optimize`, `onboard` |
+| **Design Refinement** | polish, critique, audit UI, animate, make bolder/quieter | On a public page, use the visual route in its row above for everything except `audit`, `harden`, `optimize` and `extract`. Those four, and all other surfaces, use `impeccable:impeccable` with one of these verbs: `polish`, `critique`, `audit`, `harden`, `distill`, `clarify`, `colorize`, `bolder`, `quieter`, `delight`, `animate`, `overdrive`, `extract`, `typeset`, `layout`, `adapt`, `optimize`, `onboard` |
 | **Image assets** | generate an image, make a logo, hero image, icon, texture, sprite, mockup, reference board, edit this image | `busdriver:imagegen` (router → codex / agy / grok image tools). Video is unavailable — see the skill's Video section |
 | **Skill Creation** | create/edit skill | `busdriver:writing-skills` |
 | **Verification** | verify, build+lint+test | `/verify` command |

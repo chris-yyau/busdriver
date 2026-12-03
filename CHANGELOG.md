@@ -1,3 +1,10 @@
+# [6.3.0](https://github.com/chris-yyau/busdriver/compare/v6.2.0...v6.3.0) (2026-12-03)
+
+
+### Features
+
+* **orchestrator:** route design work by page type ([#1230](https://github.com/chris-yyau/busdriver/issues/1230)) ([2739796](https://github.com/chris-yyau/busdriver/commit/2739796d2215890a42110dab8c7142f63b8fa85b))
+
 # [6.2.0](https://github.com/chris-yyau/busdriver/compare/v6.1.45...v6.2.0) (2026-12-01)
 
 

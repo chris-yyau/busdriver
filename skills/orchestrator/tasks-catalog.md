@@ -13,9 +13,11 @@ Use Skill tool unless marked "agent" (Agent tool) or "command" (`/name`).
 | Task | Trigger keywords | Route(s) |
 |------|-----------------|----------|
 | **Authentication** | login, signup, OAuth | `security-review` |
-| **UI/UX Design** | design, UI review, make it look better, styling, landing page, dashboard | `impeccable:impeccable` (separately installed plugin — owns design end-to-end). Load `.impeccable.md` if present. Generic fallback: `document-skills:frontend-design` |
-| **Design Setup** | impeccable, design context, brand setup | `impeccable:shape` (one-time → `.impeccable.md`) |
-| **Design Refinement** | polish, critique, audit UI, animate, make bolder/quieter | Impeccable commands: `/polish`, `/critique`, `/audit`, `/normalize`, `/harden`, `/distill`, `/clarify`, `/colorize`, `/bolder`, `/quieter`, `/delight`, `/animate`, `/overdrive`, `/arrange`, `/extract`, `/typeset`, `/layout`, `/adapt`, `/optimize`, `/onboard` |
+| **Landing page** | landing page | `landing-page-design` *(personal)* first, for strategy, structure and copy (Part A only). Then `taste-skill:taste-skill` (separately installed plugin; if absent, `impeccable:impeccable`) for all visuals |
+| **Other public pages** | marketing site, portfolio, product page | `taste-skill:taste-skill` for visuals; if absent, `impeccable:impeccable` |
+| **UI/UX Design** | design, UI review, make it look better, styling, dashboard, app UI | App UI and dashboards only; public pages use the two rows above. `impeccable:impeccable` (separately installed plugin). Read `DESIGN.md` first if present; its palette and type win over every design skill. Generic fallback: `document-skills:frontend-design` |
+| **Design Setup** | impeccable, design context, brand setup | `impeccable:impeccable` — `init` writes `PRODUCT.md`, `document` writes `DESIGN.md` |
+| **Design Refinement** | polish, critique, audit UI, animate, make bolder/quieter | App UI and dashboards only; for a public page use `taste-skill:taste-skill`. `impeccable:impeccable` with one of these verbs: `polish`, `critique`, `audit`, `harden`, `distill`, `clarify`, `colorize`, `bolder`, `quieter`, `delight`, `animate`, `overdrive`, `extract`, `typeset`, `layout`, `adapt`, `optimize`, `onboard` |
 | **Image assets** | generate an image, make a logo, hero image, icon, texture, sprite, mockup, reference board, edit this image | `busdriver:imagegen` (router → codex / agy / grok image tools). Video is unavailable — see the skill's Video section |
 | **Skill Creation** | create/edit skill | `busdriver:writing-skills` |
 | **Verification** | verify, build+lint+test | `/verify` command |

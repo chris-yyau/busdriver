@@ -63,10 +63,13 @@ linux=0
 # keeps a /PRIVATE/TMP spelling on a case-insensitive volume, and on a
 # case-sensitive one /private/TMP is a different directory.
 under_temp() {
-  local p="$1" r roots
+  local p="$1" r t roots
   if [[ "$linux" == 1 ]]; then
-    for r in /tmp/ /var/tmp/; do
-      [[ "${p%/}/" == "$r"* ]] && return 0
+    # the root's own spelling and, where the root is a link, its target's
+    for r in /tmp /var/tmp; do
+      [[ "${p%/}/" == "$r/"* ]] && return 0
+      t="$(cd -P -- "$r" 2>/dev/null && pwd -P)" || continue
+      [[ -n "$t" && "$t" != / && "${p%/}/" == "${t%/}/"* ]] && return 0
     done
     return 1
   fi

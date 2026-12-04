@@ -1953,6 +1953,26 @@ if [[ -n "$_out" && -e "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsigh
 else
   fail "memory hook: pruned through a linked ~/.grok, or sent nothing"
 fi
+# Outside ~/.grok/sessions, even a stale file named exactly like this session's
+# marker is left alone (no renewal there).
+_ps="$_mh_tmp/samename"; /bin/mkdir -p "$_ps"; printf 'keep' > "$_ps/busdriver-grok-mem-hindsight-t$$-n"; _age "$_ps/busdriver-grok-mem-hindsight-t$$-n"
+_mh "t$$-n" hindsight TMPDIR="$_ps" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x >/dev/null
+if [[ "$(/bin/cat "$_ps/busdriver-grok-mem-hindsight-t$$-n" 2>/dev/null)" == keep ]]; then
+  pass "memory hook: outside ~/.grok/sessions a stale same-name file is neither removed nor replaced"
+else
+  fail "memory hook: outside ~/.grok/sessions the renewal path removed or replaced a same-name file"
+fi
+# A drop-box TMPDIR (write and search, no read): delivered once, then deduplicated.
+_db="$_mh_tmp/dropbox"; /bin/mkdir -p "$_db"; /bin/chmod 300 "$_db"
+_out="$(_mh "t$$-o" hindsight TMPDIR="$_db" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
+_out2="$(_mh "t$$-o" hindsight TMPDIR="$_db" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
+_dbm=0; [[ -f "$_db/busdriver-grok-mem-hindsight-t$$-o" ]] && _dbm=1
+/bin/chmod 700 "$_db"
+if [[ -n "$_out" && -z "$_out2" && $_dbm == 1 ]]; then
+  pass "memory hook: a TMPDIR it can write but not list still delivers once per session"
+else
+  fail "memory hook: a write-and-search-only TMPDIR gave [$_out] then [$_out2], marker=$_dbm"
+fi
 # Any other TMPDIR: a delivery there prunes nothing, a stale look-alike included.
 _po="$_mh_tmp/other"; /bin/mkdir -p "$_po"; : > "$_po/busdriver-grok-mem-hindsight-old"; _age "$_po/busdriver-grok-mem-hindsight-old"
 _out="$(_mh "t$$-k" hindsight TMPDIR="$_po" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"

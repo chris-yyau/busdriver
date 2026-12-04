@@ -60,7 +60,8 @@ def read_expect(path):
     return exp
 
 
-MAX_BYTES = 64 << 20  # one probe run's records are kilobytes; refuse anything this big
+MAX_BYTES = 8 << 20  # one probe run's records are kilobytes; refuse anything this big
+MAX_RECORDS = 100000  # and bound what parsing them can allocate
 
 
 def read_regular(path, dir_fd=None):
@@ -90,7 +91,13 @@ def jsonl(path, dir_fd=None):
     # LF only (U+2028 is legal inside a JSON string), one line at a time
     # decoded as UTF-8 first: bytes would let json autodetect UTF-16, which the
     # UTF-8 token scan below could not see into
-    return [json.loads(raw.decode("utf-8")) for raw in io.BytesIO(read_regular(path, dir_fd)) if raw.strip()]
+    out = []
+    for raw in io.BytesIO(read_regular(path, dir_fd)):
+        if raw.strip():
+            if len(out) >= MAX_RECORDS:
+                raise OSError(f"{path} has more than {MAX_RECORDS} records")
+            out.append(json.loads(raw.decode("utf-8")))
+    return out
 
 
 def main():

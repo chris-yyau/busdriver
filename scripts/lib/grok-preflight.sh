@@ -462,6 +462,11 @@ if [[ "$linux" == 1 ]]; then
     printf '%s\n' "$deny" | /usr/bin/grep -qF "$comp" && why linux-deny-shape
   done
   printf '%s\n' "$deny" | /usr/bin/grep -qE '"/private/(tmp|var/folders|var/tmp)(/\*\*)?"' && why linux-deny-shape
+  # a deny path grok cannot bind makes it refuse to start: "/var/tmp" only
+  # where that directory exists
+  if [[ ! -d /var/tmp ]]; then
+    printf '%s\n' "$deny" | /usr/bin/grep -qF '"/var/tmp"' && why linux-deny-shape
+  fi
   for req in '"**/.grok"' '"**/.claude"' '"**/.cursor"' \
              '"**/.env"' '"**/.env.*"' '"**/*.pem"' '"**/*.key"' '"/tmp"'; do
     printf '%s\n' "$deny" | /usr/bin/grep -qF "$req" || why profile-grok-review

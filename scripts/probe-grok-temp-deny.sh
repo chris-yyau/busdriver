@@ -65,9 +65,11 @@ work="$(/usr/bin/mktemp -d)" || setup_fail "mktemp for the work directory"
 cd "$ctl_real" || setup_fail "cd $ctl_real"
 
 # Provenance: what ran, and which grok.
-if /usr/bin/git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1; then
-  dirty="$(/usr/bin/git -C "$ROOT" status --porcelain)"
-  echo "source: $ROOT @ $(/usr/bin/git -C "$ROOT" rev-parse HEAD) (clean: $([[ -z "$dirty" ]] && echo yes || echo no))"
+if [[ -e "$ROOT/.git" ]]; then
+  # An empty environment (no inherited GIT_DIR or config) and rev-parse only:
+  # status would run a configured fsmonitor helper with your permissions.
+  head="$(/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/git -c core.fsmonitor=false -C "$ROOT" rev-parse HEAD 2>/dev/null)" || head="?"
+  echo "source: $ROOT @ $head"
 else
   echo "source: $ROOT (installed plugin $(/usr/bin/python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$ROOT/.claude-plugin/plugin.json" 2>/dev/null))"
 fi

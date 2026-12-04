@@ -101,12 +101,15 @@ has_match() {
 # cases whose expectation depends on them pin `darwin` and keep their meaning
 # when the suite runs on a Linux host (CI).
 # A refusal is WHY=<reason> AND exit 1; a pass is HOME=... AND exit 0. A
-# mismatched exit status is appended to the output, so a test comparing the
-# printed reason also fails when the status contradicts it.
+# mismatch prints BAD STATUS and returns 1, so it satisfies neither a test of
+# the printed output nor one of the exit status.
 _pf_child() {
   local o r
   o="$(/usr/bin/env -i /bin/bash -p "$CHILD" "$@")"; r=$?
-  if [[ ( "$o" == WHY=* && "$r" -ne 1 ) || ( "$o" != WHY=* && "$r" -ne 0 ) ]]; then o="$o (exit $r)"; fi
+  if [[ ( "$o" == WHY=* && "$r" -ne 1 ) || ( "$o" != WHY=* && "$r" -ne 0 ) ]]; then
+    printf 'BAD STATUS: exit %s, output: %s\n' "$r" "$o"
+    return 1
+  fi
   printf '%s\n' "$o"
   return "$r"
 }

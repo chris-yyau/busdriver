@@ -145,7 +145,7 @@ except FileNotFoundError:
 # the answer is found by location, never parsed out of output grok shaped.
 /bin/mkdir "$work/tmp" || setup_fail "create $work/tmp"
 out="$(TMPDIR="$work/tmp" BUSDRIVER_PLUGIN_ROOT="$ROOT" BUSDRIVER_CLI_RETRIES=0 BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 \
-       /bin/bash "$DISPATCH" --cli grok --timeout 900 --prompt "$prompt" 2>&1)"
+       /bin/bash -p "$DISPATCH" --cli grok --timeout 900 --prompt "$prompt" 2>&1)"
 rc=$?
 [[ "$rc" -eq 0 ]] || probe_fail "dispatch.sh exited $rc: $(printf '%s' "$out" | /usr/bin/tail -5)"
 answers=("$work/tmp"/dispatch-grok-*.txt)

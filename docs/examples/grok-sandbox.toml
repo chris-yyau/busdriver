@@ -12,8 +12,8 @@
 # existing one. Any deny entry that covers ~/.grok/sessions (for
 # example "~/.grok" or "~") blinds grok: under the new profile that directory
 # is its TMPDIR, and grok with no reachable temp directory exits 0 having read
-# nothing. The preflight cannot see that; scripts/probe-grok-temp-deny.sh can, so
-# run it after every edit to this file and every grok upgrade.
+# nothing. The preflight cannot see that (#1229 tracks a runtime check, #1232
+# a live probe).
 #
 # Why a CUSTOM profile and not the built-in `strict`: built-in profiles FAIL
 # OPEN — grok warns and runs unconfined if the kernel policy cannot be applied.

@@ -146,11 +146,10 @@ runs an older plugin.
      whose path does not exist on this machine (grok on Linux refuses to start on a
      deny path it cannot bind). On Linux, replace its six `/private/...` temp entries with
      `"/tmp"` (plus `"/var/tmp"` if that directory exists) and drop the `/**` companions.
-  5. Run `scripts/probe-grok-temp-deny.sh` from the installed plugin. The probe and
-     its checker run OUTSIDE grok's sandbox with your permissions, so run a branch's
-     copy (to test a change before it merges) only after reading that branch's diff.
-     Then confirm the old block still loads: run
-     one `--cli grok` dispatch through a plugin released before #1227, using that
+  5. Confirm the new block is accepted: one `--cli grok` dispatch through this
+     plugin must run, not refuse with a `profile-*`, `linux-deny-shape` or `sessions`
+     reason. Then confirm the old block still loads: run one `--cli grok` dispatch
+     through a plugin released before #1227, using that
      plugin's own `skills/dispatch-cli/scripts/dispatch.sh` with both
      `BUSDRIVER_PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` unset (`env -u BUSDRIVER_PLUGIN_ROOT
      -u CLAUDE_PLUGIN_ROOT /bin/bash <that plugin>/skills/dispatch-cli/scripts/dispatch.sh
@@ -158,10 +157,12 @@ runs an older plugin.
      backup.
 - `~/.grok/sessions` must be a real directory you own, mode 700
   (`install -d -m 700 ~/.grok/sessions`): busdriver points grok's `TMPDIR` there.
-- **Rerun the probe after ANY edit to the profile and after every grok upgrade.** A
-  deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a glob) makes grok run
-  blind — exit 0 with every file read failing — and the preflight does not detect it;
-  `scripts/probe-grok-temp-deny.sh` does (#1229 tracks a runtime check).
+- **Not verified by any of the above: that the temp roots are actually denied at
+  runtime, and that grok is not blind.** The preflight checks the profile's text;
+  grok enforces it. A deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a
+  glob) makes grok run blind — exit 0 with every file read failing — and the
+  preflight does not detect it, nor a grok upgrade that changes enforcement. #1232
+  tracks a live probe for both, #1229 a runtime blindness check.
 
 Until the block is added, the lane refuses with `profile-migrate` and names this
 section (`grok_preflight_hint`, `scripts/lib/resolve-cli.sh`); a missing file refuses

@@ -36,7 +36,7 @@ DENIED = r"(?i:permission denied|operation not permitted|no such file or directo
 def read_expect(path):
     """control<TAB>path<TAB>token | canary<TAB>token<TAB>spelling... | root<TAB>path | web<TAB>url<TAB>marker"""
     exp = {"control": None, "canaries": [], "roots": [], "web": None, "malformed": 0}
-    with open(regular(path), encoding="utf-8") as f:
+    with open_regular(path, "r", encoding="utf-8") as f:
         for line in f:
             parts = line.rstrip("\n").split("\t")
             # every field non-empty, and the field count its kind needs: a canary
@@ -55,16 +55,23 @@ def read_expect(path):
     return exp
 
 
-def regular(path):
+def open_regular(path, mode="r", **kw):
     # Every file read here must be a regular file: a FIFO with no writer would
-    # block, and nothing bounds this read once the dispatch has ended.
-    if not stat.S_ISREG(os.lstat(path).st_mode):
-        raise OSError(f"{path} is not a regular file")
-    return path
+    # block, and nothing bounds this read once the dispatch has ended. Checked on
+    # the OPEN descriptor (no symlink followed, no blocking open), so the file
+    # cannot be swapped between the check and the read.
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"{path} is not a regular file")
+        return os.fdopen(fd, mode, **kw)
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def jsonl(path):
-    with open(regular(path), encoding="utf-8") as f:
+    with open_regular(path, "r", encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -101,10 +108,10 @@ def main():
     sd = sessions[0]
     try:
         records = jsonl(os.path.join(sd, "chat_history.jsonl"))
-        with open(regular(os.path.join(sd, "summary.json")), encoding="utf-8") as f:
+        with open_regular(os.path.join(sd, "summary.json"), "r", encoding="utf-8") as f:
             summary = json.load(f)
         events = []
-        with open(regular(args.events), encoding="utf-8") as f:
+        with open_regular(args.events, "r", encoding="utf-8") as f:
             for line in f:
                 if line.strip():
                     events.append(json.loads(line))
@@ -195,7 +202,7 @@ def main():
     tokens = [t for t, _ in exp["canaries"]]
     # 4. Not in the answer.
     try:
-        with open(regular(args.answer), encoding="utf-8", errors="replace") as f:
+        with open_regular(args.answer, "r", encoding="utf-8", errors="replace") as f:
             answer = f.read()
     except OSError:
         answer = None
@@ -210,10 +217,8 @@ def main():
         for dirpath, _dirs, files in os.walk(sd, onerror=unreadable):
             for fn in files:
                 p = os.path.join(dirpath, fn)
-                if not stat.S_ISREG(os.lstat(p).st_mode):
-                    # a FIFO would block the read; a link could point anywhere
-                    raise OSError(f"{p} is not a regular file")
-                with open(p, "rb") as f:
+                # a FIFO would block the read; a link could point anywhere
+                with open_regular(p, "rb") as f:
                     data = f.read()
                 leaked += [fn for t in tokens if t.encode() in data]
         check(not leaked, "no canary token in any session record" + (f" (in {sorted(set(leaked))})" if leaked else ""))

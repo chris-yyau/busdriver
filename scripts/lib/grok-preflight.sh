@@ -23,7 +23,8 @@
 # HOME= stays first (the caller's success test is its prefix) and PATH= stays
 # last (the caller takes everything after it). Otherwise it prints
 # `WHY=<identity|runtime-socket|configdir|containment|binary|profile|
-# profile-migrate|profile-grok-review|linux-deny-shape|sessions>` and exits 1.
+# profile-migrate|profile-grok-review|linux-deny-shape|sessions|cwd-temp>` and
+# exits 1.
 # The caller turns that reason into a remediation message. `plugin-mismatch`
 # is the wrapper's own reason (resolve-cli.sh), never printed here.
 #
@@ -114,6 +115,16 @@ if [[ -z "$file" ]]; then
   # repo-controlled while every individual file stays a regular file
   [[ -L "$home/.grok" ]] && why configdir
   [[ -d "$home/.grok" ]] || why configdir
+  # After the config-directory check, so a host that never set grok up stays
+  # silent. grok refuses to START from a working directory under a temp root the
+  # profile denies (#1227 probe 4: "Operation not permitted", exit 1), so a
+  # checkout or lane cwd there is refused here, with a reason, instead of being
+  # routed to grok. pwd -P, so /tmp and /var/folders resolve to /private on macOS.
+  cwdreal="$(pwd -P)" || why containment
+  if [[ "$linux" == 1 ]]; then temps="/tmp/ /var/tmp/"; else temps="/private/tmp/ /private/var/folders/ /private/var/tmp/"; fi
+  for t in $temps; do
+    [[ "${cwdreal%/}/" == "$t"* ]] && why cwd-temp
+  done
   file="$home/.grok/sandbox.toml"
   pinned="$home/.grok/bin:$home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -297,11 +308,8 @@ fi
 # From here on the header was found, so a body that breaks the contract is
 # reported as profile-grok-review (repair the block in place), not as profile.
 #
-# Not checked here, by design: a working directory under one of the temp roots
-# denied below. grok refuses to START there ("Operation not permitted", exit 1,
-# #1227 probe 4) — a loud failure, not a blind run. Every in-tree caller runs
-# grok from the reviewed checkout; a new lane that would run it from a temp
-# directory has to move its cwd out of the temp roots first.
+# A working directory under one of the temp roots denied below is refused
+# earlier, as cwd-temp, in a real run (see the top of the real-run branch).
 block="$(/usr/bin/awk '
   /^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$/ { inblk = 1; next }
   /^[[:space:]]*\[/                                                { inblk = 0 }

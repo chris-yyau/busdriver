@@ -299,8 +299,9 @@ fi
 #
 # Not checked here, by design: a working directory under one of the temp roots
 # denied below. grok refuses to START there ("Operation not permitted", exit 1,
-# #1227 probe 4) — a loud failure, not a blind run — and the spec records it as
-# a consequence: such a lane (brainstorming's prior_art) moves its cwd instead.
+# #1227 probe 4) — a loud failure, not a blind run. Every in-tree caller runs
+# grok from the reviewed checkout; a new lane that would run it from a temp
+# directory has to move its cwd out of the temp roots first.
 block="$(/usr/bin/awk '
   /^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$/ { inblk = 1; next }
   /^[[:space:]]*\[/                                                { inblk = 0 }

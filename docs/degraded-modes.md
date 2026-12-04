@@ -111,6 +111,26 @@ Short version:
 3. Set `BUSDRIVER_REVIEW_CLI=agy` for this session, or `=builtin` for agent-based fallback
 4. If quota exhausted → `LITMUS_PR_FAST=1` to skip multi-agent review (logged to bypass-log)
 
+### "pr-grind calls a killed litmus a review judgment"
+
+pr-grind's in-process litmus (`scripts/dispatcher-commit-block.sh`, Step 5) classifies `run-review-loop.sh`'s exit before it treats the run as a verdict. A child killed by a signal used to fall through to `litmus unrecognized exit code` and bail as `judgment`, which on #827 was read as a review rejection. No review had finished (#831).
+
+| Exit | `bail_category` | Reason |
+|------|-----------------|--------|
+| 0 | (continues to the marker) | A PASS still has to match the marker below this step |
+| 1 | `judgment` | `litmus exit 1` plus `terminal_status` from the state file. With that field absent, stdout `STALL DETECTED` is `stall`, `Max iterations` is `max_iterations`, and `FAIL - Issues found` is `review_findings`. `infra_failure` is the fallback when the field and all three strings are absent |
+| 2 | `judgment` | `litmus exit 2: review budget exceeded` |
+| 3 | `judgment` | `litmus exit 3: review infrastructure unavailable (BUILTIN fallback only)` |
+| 124 | `judgment` | `litmus exit 124: timeout (21-min cap reached)`. This arm is its own case. It is not the signal test below |
+| greater than 128, and `kill -l` on this host names it | `env` | `litmus exited N (128+N = SIGNAME, the status of a signal kill) before a verdict; infrastructure, not a review result` |
+| anything else, including 255 and a status `kill -l` does not name | `judgment` | `litmus unrecognized exit code: N` |
+
+A status in that range is the shell's report for signal N (`143` is `SIGTERM` where the host defines TERM). The reason states what the status means. A script may `exit 143`, so the line does not claim a kill was observed. Either way no verdict was reached, and the category is `env`. The fix loop is for `judgment`.
+
+When no verdict was reached, the captured stdout is copied before the bail returns. That covers exit 1 with `infra_failure`, `setup_error`, or an unrecognized `terminal_status`, plus both arms of the final case (the signal-range `env` bail and the unrecognized `judgment` bail). `review_findings`, `stall`, and `max_iterations` leave their findings in the reason and do not take this copy.
+
+The copy is `mktemp` of `<git-common-dir>/pr-grind-litmus-<PR>.XXXXXX`, created with `umask 077`, so the file is mode 0600. The reason gains `; litmus output kept at <path>`. The copy is best effort: a failure leaves the suffix off and does not turn the bail into a crash. Nothing deletes the file. Concurrent dispatchers share the common dir, so removing `pr-grind-litmus-*` can delete a copy another bail has just named. Remove the one path the reason printed, after reading it.
+
 ### "UltraOracle returned no verdict"
 
 Since 4.0.0 the consult is one guarded `claude -p --chrome --model sonnet` child driving the operator's signed-in Chrome (`scripts/lib/ultra-oracle.sh`, [ADR 0061](adr/0061-ultraoracle-chrome-extension-transport.md)). The `oracle` CLI is not on this path. Read the token, then the siblings of `--out`.

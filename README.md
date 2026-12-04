@@ -57,6 +57,16 @@ Consumption is logged to `.claude/bypass-log.jsonl`. Treat that log as a record 
 
 A file younger than 30 seconds is rejected. Treat that as a **timing heuristic, not an authentication boundary**: it raises the cost of an agent arming its own bypass inside a single turn, but nothing here establishes that a human created the file. Detection, not prevention.
 
+The pre-implementation forge guard is the control on a tool call for four merge-path names (`MARKER_FILES` in `hooks/gate-scripts/lib/marker_check.py`). Write, Edit, MultiEdit, and Bash that create, change, or delete them are blocked (#1178, #1180):
+
+| Name | What the block tells the agent |
+|------|--------------------------------|
+| `skip-pr-grind.local` | Run `/pr-grind`. Only the user creates this file, in their own terminal. It is valid from 30 seconds after creation |
+| `.merge-bypass-pending.local` | The pre-merge and post-merge hooks write and consume this record of a `skip-pr-grind.local` use. There is nothing to do by hand |
+| `skip-baseref-check.local`, `pr-grind-auto-admin-solo.local` | Per-repo pr-grind opt-ins. Only the user creates or removes them. `skills/pr-grind/SKILL.md` says where each lives |
+
+The block does not point at `skip-litmus.local`. Each name is matched against `str.casefold()` of the path or the shell word (#1185). ASCII case is the common hit: `.claude/SKIP-PR-GRIND.local` matches `skip-pr-grind.local`. The same fold maps eleven further characters onto ASCII — long s and the Kelvin sign, sharp s to `ss`, and the ff, fi, fl, and st ligatures — every code point whose case or normal form is ASCII, as this check measured. Folding runs on every volume. On a case-sensitive one it only over-blocks a name no gate reads. The operator's own terminal is outside the hook, so `touch` there still creates the file, and the 30-second check still applies.
+
 The old environment-variable bypasses (`SKIP_LITMUS`, …) were removed in [#325](https://github.com/chris-yyau/busdriver/pull/325) / ADR 0016: a committed `settings.json` `env` block is merged into the session, which made env-based skips a PR-injectable bypass lever. Gate env is now sanitized.
 
 That closed the `env` lever, not the settings file. A committed `.claude/settings.json` can still switch the gates off wholesale: `disableAllHooks: true` is honoured from repository-controlled settings and silences every hook, exec-form registrations included (measured — see the probe table in [ADR 0049](docs/adr/0049-hook-exec-form-launch-boundary.md), where it is recorded as residual **R1**). No plugin can close it, because no hook runs to do the closing. Treat it as a **platform limit**: the mitigations are all out-of-repo — a global `core.hooksPath`, branch protection's required checks, and reading a PR's settings diff before checking the branch out. `tests/test-disable-all-hooks-r1.sh` pins busdriver's own tree clean of the key; that protects this repository, not yours.

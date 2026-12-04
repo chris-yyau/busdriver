@@ -4,6 +4,7 @@
 # have; the checker is a pure parser, so its verdicts are pinned here: one
 # complete record passes, and each defect the probe exists to catch fails.
 set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CHECK="$REPO_ROOT/scripts/lib/grok-probe-check.py"
 FAILED=0

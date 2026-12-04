@@ -1212,6 +1212,8 @@ deny = []' > "$tmp/commented.toml"
   _profile | /usr/bin/sed '1s/.*/[profiles."busdriver-grok-review"]/' > "$tmp/quoted-only.toml"
   { _profile; printf '%s\n' 'profiles."busdriver-grok-review".restrict_network = false'; } > "$tmp/dotted.toml"
   { printf '%s\n' '# busdriver-grok-review is the review profile (#1227)'; _profile 'restrict_network' 'restrict_network = true # required by busdriver-grok-review'; } > "$tmp/comment-names.toml"
+  # A profile whose name only starts with busdriver-grok-review is another table.
+  { _profile; printf '%s\n' '[profiles.busdriver-grok-review-backup]' 'extends = "strict"' 'profiles.busdriver-grok-review2.restrict_network = false'; } > "$tmp/longer-name.toml"
   # A multiline string in ANOTHER profile, holding a header-shaped line.
   { _profile; printf '%s\n' '[profiles.other]' 'extends = """' '[profiles.x]' '"""'; } > "$tmp/multiline-elsewhere.toml"
   { _profile; printf '%s\n' '[profiles.other]' "extends = '''" "x'''"; } > "$tmp/multiline-sq-elsewhere.toml"
@@ -1229,7 +1231,7 @@ deny = []' > "$tmp/commented.toml"
       fail "header rule: $_f produced '${_pf_out:-<empty>}' instead of $_want"
     fi
   done
-  for _f in both.toml comment-names.toml triple-quote-text.toml; do
+  for _f in both.toml comment-names.toml triple-quote-text.toml longer-name.toml; do
     if _pf_out="$(_pf_darwin "$tmp/$_f")" && [[ "$_pf_out" == HOME=* ]]; then
       pass "header rule: $_f is accepted"
     else

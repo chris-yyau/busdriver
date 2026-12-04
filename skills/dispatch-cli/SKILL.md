@@ -138,7 +138,8 @@ runs an older plugin.
   1. Where the memory hook is installed, recopy it first (above).
   2. Back up the file before any change, repairs included:
      `cp -p ~/.grok/sandbox.toml ~/.grok/sandbox.toml.bak-$(date +%Y%m%d-%H%M%S)`.
-  3. `grep -c busdriver-grok-review ~/.grok/sandbox.toml` must print 0. If it does not,
+  3. `grep -v '^[[:space:]]*#' ~/.grok/sandbox.toml | grep -cE '(^|[^[:alnum:]_-])busdriver-grok-review([^[:alnum:]_-]|$)'` must print 0 (a longer name such as
+     `busdriver-grok-review-backup` is another table and does not count). If it does not,
      do not append: repair what is there against the example until the file has
      exactly one bare `[profiles.busdriver-grok-review]` header, then go to step 5.
   4. Append the example's `[profiles.busdriver-grok-review]` block, with `/Users/YOU`

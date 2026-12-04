@@ -308,6 +308,8 @@ fi
 # must be exactly one — the bare header. A second header (quoted or not), a
 # dotted-key definition or the name inside another line all refuse. grok itself
 # refuses a file that defines the table twice, every profile in it included.
+# A longer name (busdriver-grok-review-backup) is another table and does not
+# count: the name must not continue into a bare-key character.
 # Comments are removed first, quote-aware (a `#` inside a "..." or '...'
 # string is not a comment), so a note naming the profile is not a definition.
 named="$(/usr/bin/awk '{
@@ -320,7 +322,7 @@ named="$(/usr/bin/awk '{
     else if (c == "#" && !dq && !sq) break
     out = out c
   }
-  if (index(out, "busdriver-grok-review")) n++
+  if (out ~ /(^|[^A-Za-z0-9_-])busdriver-grok-review([^A-Za-z0-9_-]|$)/) n++
 } END { print n + 0 }' "$file" 2>/dev/null)"
 bare="$(/usr/bin/grep -cE '^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$' -- "$file" 2>/dev/null)"
 [[ "$named" =~ ^[0-9]+$ && "$bare" =~ ^[0-9]+$ ]] || why profile

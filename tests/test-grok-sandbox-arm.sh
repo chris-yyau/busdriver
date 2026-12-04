@@ -1103,6 +1103,34 @@ deny = []' > "$tmp/commented.toml"
     fail "the parent did not forward the fixture: $_host_bad gave rc=$_rc WHY=${_GROK_PREFLIGHT_WHY:-}, expected $_bad_why"
   fi
 
+  # A real run (no fixture) from a cwd under a temp root refuses as cwd-temp
+  # before anything else is read; from the checkout it never does.
+  # The check sits after the config-directory one, so a host with no ~/.grok
+  # (CI) refuses as configdir first. /tmp explicitly: $TMPDIR may be anywhere.
+  if [[ -n "${ACCT_HOME:-}" ]] && _cw_dir="$(/usr/bin/mktemp -d /tmp/bd-cwdtemp.XXXXXX)" && [[ -d "$_cw_dir" ]]; then
+    if [[ -d "$ACCT_HOME/.grok" && ! -L "$ACCT_HOME/.grok" ]]; then _cw_want=cwd-temp; else _cw_want=configdir; fi
+    _cw_out="$(cd "$_cw_dir" && /usr/bin/env -i /bin/bash -p "$CHILD" 2>&1)"; _cw_rc=$?
+    /bin/rmdir "$_cw_dir"
+    if [[ "$_cw_rc" == 1 && "$_cw_out" == "WHY=$_cw_want" ]]; then
+      pass "a real run from a /tmp cwd refuses as WHY=$_cw_want"
+    else
+      fail "a real run from a /tmp cwd gave rc=$_cw_rc '${_cw_out:-<empty>}', expected WHY=$_cw_want"
+    fi
+    _cw_root="$(cd -P "$REPO_ROOT" && pwd -P)"
+    case "$_cw_root/" in
+      /tmp/*|/var/tmp/*|/private/tmp/*|/private/var/*) echo "  SKIP  checkout-cwd case: this checkout is itself under a temp root" ;;
+      *)
+        _cw_out="$(cd "$REPO_ROOT" && /usr/bin/env -i /bin/bash -p "$CHILD" 2>&1)"
+        if [[ "$_cw_out" != "WHY=cwd-temp" ]]; then
+          pass "a real run from the checkout does not refuse as cwd-temp"
+        else
+          fail "a real run from the checkout ($REPO_ROOT) refused as cwd-temp"
+        fi ;;
+    esac
+  else
+    echo "  SKIP  cwd-temp cases: the account home could not be derived"
+  fi
+
   # ── #1227: temp-root denies, header rules, the sessions directory ──────
   # One fixture per missing darwin temp entry, each keeping the other five.
   for _i in "${!_TMP_DARWIN[@]}"; do
@@ -1275,6 +1303,8 @@ if declare -F grok_preflight_hint >/dev/null; then
   _h_grokreview="$(grok_preflight_hint)"
   _GROK_PREFLIGHT_WHY=plugin-mismatch
   _h_mismatch="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=cwd-temp
+  _h_cwdtemp="$(grok_preflight_hint)"
   unset _GROK_PREFLIGHT_WHY
 
   # #1227's reasons each name their own fix, and the default no longer tells an
@@ -1282,8 +1312,9 @@ if declare -F grok_preflight_hint >/dev/null; then
   if [[ "$_h_sessions" == *"~/.grok/sessions"* && "$_h_sessions" == *"700"* \
         && "$_h_migrate" == *"busdriver-grok-review"* && "$_h_migrate" == *"Keep the old block"* \
         && "$_h_grokreview" == *"repair the block in place"* \
-        && "$_h_mismatch" == *"different busdriver releases"* ]]; then
-    pass "the sessions, profile-migrate, profile-grok-review and plugin-mismatch refusals each explain themselves"
+        && "$_h_mismatch" == *"different busdriver releases"* \
+        && "$_h_cwdtemp" == *"working directory is under a temp root"* ]]; then
+    pass "the sessions, profile-migrate, profile-grok-review, plugin-mismatch and cwd-temp refusals each explain themselves"
   else
     fail "a #1227 refusal reason falls back to the generic profile message"
   fi
@@ -1713,7 +1744,9 @@ fi
 
 # ── grok memory hook + Hindsight prefetch (behaviour, not source text) ─────
 MEM_HOOK="$REPO_ROOT/skills/dispatch-cli/grok-hooks/busdriver-memory.py"
-_mh_tmp="$(/usr/bin/mktemp -d)"
+if ! _mh_tmp="$(/usr/bin/mktemp -d)" || [[ -z "$_mh_tmp" || ! -d "$_mh_tmp" ]]; then
+  echo "FAIL — could not create a temp dir for the memory-hook cases"; exit 1
+fi
 # Every run gets a private absolute TMPDIR by default, so no case writes or
 # prunes the shared /tmp. A case may override it after the default.
 _mh_dir="$_mh_tmp/m"

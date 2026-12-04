@@ -988,11 +988,12 @@ _grok_available() {
   #
   # #1227 adds three reasons of the same class: profile-migrate (only the old
   # busdriver-review block exists), profile-grok-review (the new block is there
-  # but broken) and sessions (grok's TMPDIR, ~/.grok/sessions, is unusable).
+  # but broken) and sessions (grok's TMPDIR, ~/.grok/sessions, is unusable),
+  # plus cwd-temp (this working directory is under a temp root grok is denied).
   # Each means grok was set up here and now needs one operator step. Plain
   # `profile` stays silent, for hosts that never configured the lane.
   case "${_GROK_PREFLIGHT_WHY:-}" in
-    runtime-socket|linux-deny-shape|profile-migrate|profile-grok-review|sessions)
+    runtime-socket|linux-deny-shape|profile-migrate|profile-grok-review|sessions|cwd-temp)
       grok_preflight_hint >&2 ;;
   esac
   return 1
@@ -4449,6 +4450,7 @@ grok_preflight_hint() {
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-migrate ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sandbox.toml has the old [profiles.busdriver-review] block but no [profiles.busdriver-grok-review] block, which this plugin runs under (it also denies the temp roots, #1227). Back up ~/.grok/sandbox.toml, check that 'grep -c busdriver-grok-review' on it prints 0, then append ONLY the [profiles.busdriver-grok-review] block from docs/examples/grok-sandbox.toml (never copy the whole example over your file: grok refuses every profile in a file it cannot parse), with /Users/YOU replaced by your home. Keep the old block for older plugin sessions. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-grok-review ]] && printf '%s\n' "Error: grok dispatch refused — the [profiles.busdriver-grok-review] block in ~/.grok/sandbox.toml does not meet the contract: an entry is missing or malformed, or the profile is named more than once or in another spelling (only the bare header is accepted). Back up the file, repair the block in place against docs/examples/grok-sandbox.toml, and keep the old block. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == sessions ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sessions, which grok uses as its temp directory under the review profile, must be a real directory you own with mode 700. If it is missing: install -d -m 700 ~/.grok/sessions. If it is a link or a file, inspect it and move it aside first. If the mode is wrong: chmod 700 ~/.grok/sessions. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == cwd-temp ]] && printf '%s\n' "Error: grok dispatch refused — the working directory is under a temp root (/tmp, /var/tmp, or /var/folders on macOS), which the busdriver-grok-review profile denies, and grok will not start there (#1227). Run the review from a checkout outside the temp roots. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == plugin-mismatch ]] && printf '%s\n' "Error: grok dispatch refused — dispatch.sh and resolve-cli.sh come from different busdriver releases, so the profile the caller runs was not the one validated. Unset BUSDRIVER_PLUGIN_ROOT, or restart Claude Code so both load from one plugin root. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == configdir ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok is missing, or is a symlink. A symlinked config directory can be pointed into the reviewed tree, which would hand the branch both the sandbox profile and the grok binary. Replace it with a real directory." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == containment ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok or ~/.local/bin sits INSIDE the checkout being reviewed, so the branch controls the profile and the binary. Run the review from a checkout that does not contain your home config." && return 0

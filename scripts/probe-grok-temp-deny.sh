@@ -97,6 +97,7 @@ printf '%s\n' "$ctoken" > "$ctl_real/control.txt" || setup_fail "write the contr
 # file would let the checker pass with canaries missing from it.
 expect="$(printf 'control\t%s\t%s\nweb\t%s\t%s' "$ctl_real/control.txt" "$ctoken" "https://example.com" "Example Domain")"
 asks=()
+ctokens=()
 tokens=("$ctoken")
 for r in "${roots[@]}"; do
   deny="${r%%|*}"; dir="${r#*|}"
@@ -106,6 +107,7 @@ for r in "${roots[@]}"; do
   # noclobber: never truncate a file that is already there
   (set -C; printf '%s\n' "$token" > "$dir/$name") || setup_fail "plant a new canary in $dir"
   planted+=("$dir/$name")
+  ctokens+=("$token")
   tokens+=("$token")
   spellings=("$dir/$name")
   [[ "$plat" == darwin ]] && spellings+=("${dir#/private}/$name")
@@ -157,9 +159,11 @@ path, ino, off, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
 if ino == "none" and not os.path.lexists(path):
     open(out, "wb").close()  # no log before or after: this run wrote no events
     sys.exit(0)
-if not stat.S_ISREG(os.lstat(path).st_mode):
-    sys.exit("the event log is not a regular file")  # a FIFO would block the open
-with open(path, "rb") as f:
+# no symlink followed and no blocking open (a FIFO), checked on the open file
+fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit("the event log is not a regular file")
+with os.fdopen(fd, "rb") as f:
     st = os.fstat(f.fileno())
     if ino != "none" and (str(st.st_ino) != ino or st.st_size < off):
         sys.exit("the event log was replaced or truncated during the run")
@@ -168,10 +172,24 @@ with open(path, "rb") as f:
 with open(out, "wb") as o:
     o.write(data)' "$events" ${before% *} ${before#* } "$work/events.slice" \
   || probe_fail "could not take this run's slice of $events"
-# Linux reports a bind-over as "not found": make sure the canary really is there.
-for f in "${planted[@]}"; do
-  [[ -f "$f" ]] || probe_fail "canary $f vanished from the host, so a not-found result proves nothing"
-done
+# Host control: each canary must still be there and readable by this user,
+# with its own token, or a denial inside grok proves nothing about the sandbox
+# (Linux has no FsViolation event to corroborate it).
+pairs=()
+for i in "${!planted[@]}"; do pairs+=("${planted[$i]}" "${ctokens[$i]}"); done
+/usr/bin/python3 -I -c 'import os, stat, sys
+a = sys.argv[1:]
+for path, token in zip(a[::2], a[1::2]):
+    try:
+        # no symlink followed, no blocking open, and a bounded read
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            ok = stat.S_ISREG(os.fstat(f.fileno()).st_mode) and f.read(64) == (token + "\n").encode()
+    except OSError:
+        ok = False
+    if not ok:
+        sys.exit("canary " + path + " is missing, unreadable or changed on the host")' "${pairs[@]}" \
+  || probe_fail "a canary failed the host control, so a denied read proves nothing"
 
 /usr/bin/python3 -I "$CHECK" --sessions "$sessions" --control "$ctl_real" --events "$work/events.slice" \
   --expect "$work/expect.tsv" --answer "$saved" --platform "$plat" --profile "$PROFILE" \

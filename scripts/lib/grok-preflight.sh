@@ -29,7 +29,8 @@
 # is the wrapper's own reason (resolve-cli.sh), never printed here.
 #
 # $1 overrides the profile path, $2 the runtime-socket path, $3 the platform
-# and $4 the ~/.grok/sessions path; ALL FOUR exist ONLY for tests, and
+# and $4 the ~/.grok/sessions path, and $5 = check-location applies the real
+# run's sessions-location check to $4; ALL FIVE exist ONLY for tests, and
 # production callers pass none. The profile NAME is never an argument.
 
 set -u
@@ -54,6 +55,30 @@ plat="${3:-}"
 [[ -z "$plat" ]] && plat="$(/usr/bin/uname -s 2>/dev/null)"
 linux=0
 [[ "$plat" == "Linux" || "$plat" == "linux" ]] && linux=1
+
+# Is physical path $1 under a temp root the profile denies? Linux: by the
+# physical path's prefix, since bwrap masks a root at its own path (a bind
+# mount of /tmp elsewhere stays readable, and the same inode must not count).
+# macOS: each ancestor compared with each root by identity (-ef), since pwd -P
+# keeps a /PRIVATE/TMP spelling on a case-insensitive volume, and on a
+# case-sensitive one /private/TMP is a different directory.
+under_temp() {
+  local p="$1" r roots
+  if [[ "$linux" == 1 ]]; then
+    for r in /tmp/ /var/tmp/; do
+      [[ "${p%/}/" == "$r"* ]] && return 0
+    done
+    return 1
+  fi
+  roots="/private/tmp /private/var/folders /private/var/tmp"
+  while [[ -n "$p" && "$p" != / ]]; do
+    for r in $roots; do
+      [[ "$p" -ef "$r" ]] && return 0
+    done
+    p="${p%/*}"
+  done
+  return 1
+}
 
 # Every refusal names its CAUSE. One generic "profile is missing" for all of
 # them sent operators to copy an example file that cannot fix a symlinked
@@ -121,10 +146,7 @@ if [[ -z "$file" ]]; then
   # checkout or lane cwd there is refused here, with a reason, instead of being
   # routed to grok. pwd -P, so /tmp and /var/folders resolve to /private on macOS.
   cwdreal="$(pwd -P)" || why containment
-  if [[ "$linux" == 1 ]]; then temps="/tmp/ /var/tmp/"; else temps="/private/tmp/ /private/var/folders/ /private/var/tmp/"; fi
-  for t in $temps; do
-    [[ "${cwdreal%/}/" == "$t"* ]] && why cwd-temp
-  done
+  under_temp "$cwdreal" && why cwd-temp
   file="$home/.grok/sandbox.toml"
   pinned="$home/.grok/bin:$home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -596,6 +618,14 @@ if [[ -n "$sess" ]]; then
   mode="$(/usr/bin/stat -c '%a' -- "$sess" 2>/dev/null || /usr/bin/stat -f '%OMp%03OLp' -- "$sess" 2>/dev/null)"
   [[ "$mode" =~ ^[0-7]{1,5}$ ]] || why sessions
   [[ $((8#$mode)) -eq 448 ]] || why sessions
+  # grok's TMPDIR must not sit under a root the profile denies (a home under
+  # /var/tmp, say), or grok runs blind. Real runs only: the test seam's
+  # fixtures live in the test's own temp directory.
+  # ($5 = check-location applies it to a seam path too, for the tests.)
+  if [[ "$realrun" == 1 || "${5:-}" == check-location ]]; then
+    sessreal="$(cd -P -- "$sess" 2>/dev/null && pwd -P)" || why sessions
+    under_temp "$sessreal" && why sessions
+  fi
   # An ACL can grant another account access that the mode bits do not show.
   # By the HOST's platform (not the test-pinned one), and not through ls's
   # display flags, which vary by build (BusyBox, coreutils without ACL support):

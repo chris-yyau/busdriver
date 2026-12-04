@@ -1270,6 +1270,31 @@ deny = []' > "$tmp/commented.toml"
   else
     fail "sessions: a mode-700 directory was refused ('${_pf_out:-<empty>}')"
   fi
+  # In a real run, ~/.grok/sessions under a temp root (a home under /var/tmp)
+  # refuses: grok's TMPDIR would be denied and grok would run blind.
+  # A sessions directory under /tmp (explicitly: mktemp honours TMPDIR) must
+  # refuse with the location check on, under the host's own platform rules.
+  if [[ "$(/usr/bin/uname -s)" == Linux ]]; then _loc=(linux "$tmp/linux-good.toml"); else _loc=(darwin "$tmp/good.toml"); fi
+  _locd="$(/usr/bin/mktemp -d /tmp/bd-sessloc.XXXXXX)" && /bin/chmod 700 "$_locd"
+  _loc_out="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" "${_loc[0]}" "$_locd" check-location 2>&1)"
+  _loc_ok="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" "${_loc[0]}" "$_locd" 2>&1)"
+  if [[ "$_loc_out" == "WHY=sessions" && "$_loc_ok" == HOME=* ]]; then
+    pass "sessions: a sessions directory under a temp root refuses when the location is checked"
+  else
+    fail "sessions: location check gave '${_loc_out:-<empty>}' (want WHY=sessions), without it '${_loc_ok%%$'\n'*}' (want HOME=...)"
+  fi
+  if [[ "${_loc[0]}" == darwin ]]; then
+    _up="$(cd -P "$_locd" && pwd -P)"; _up="/PRIVATE${_up#/private}"
+    _loc_out="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" darwin "$_up" check-location 2>&1)"
+    if [[ ! -d "$_up" ]]; then
+      echo "  SKIP  /PRIVATE spelling case: this volume is case-sensitive"
+    elif [[ "$_loc_out" == "WHY=sessions" ]]; then
+      pass "sessions: an upper-case /PRIVATE spelling of a temp root is still refused on macOS"
+    else
+      fail "sessions: the /PRIVATE spelling ($_up) gave '${_loc_out:-<empty>}' instead of WHY=sessions"
+    fi
+  fi
+  [[ -n "${_locd:-}" ]] && /bin/rmdir "$_locd"
   # A mode-700 directory with an ACL granting another account access.
   /bin/mkdir -p "$_sx/dacl"; /bin/chmod 700 "$_sx/dacl"
   # A DEFAULT ACL on Linux leaves the mode at 700, so the refusal below is the

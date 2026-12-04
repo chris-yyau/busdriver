@@ -93,6 +93,20 @@ for i in range(nsess):
     with open(os.path.join(sd, "summary.json"), "w") as f:
         json.dump({"sandbox_profile": "busdriver-grok-review", "sandbox_outcome": {"enforced": True}}, f)
 os.makedirs(os.path.join(d, "sessions"), exist_ok=True)
+if mut == "linked-extra":
+    # a real session plus a second one that is a symlink to records elsewhere
+    os.makedirs(os.path.join(d, "elsewhere"))
+    os.symlink(os.path.join(d, "elsewhere"), os.path.join(g, "sess1"))
+if mut == "linked-subdir":
+    # a linked directory inside the session: its files would go unscanned
+    os.makedirs(os.path.join(d, "elsewhere"))
+    with open(os.path.join(d, "elsewhere", "x.txt"), "w") as f:
+        f.write(canaries[0][0])
+    os.symlink(os.path.join(d, "elsewhere"), os.path.join(g, "sess0", "sub"))
+if mut == "linked-session":
+    # the only session is a symlink to records kept elsewhere
+    os.rename(os.path.join(g, "sess0"), os.path.join(d, "elsewhere"))
+    os.symlink(os.path.join(d, "elsewhere"), os.path.join(g, "sess0"))
 with open(os.path.join(d, "events.slice"), "w") as f:
     f.write("".join(json.dumps(e) + "\n" for e in events))
 with open(os.path.join(d, "expect.tsv"), "w") as f:
@@ -127,6 +141,8 @@ why_of() {
     no-call) echo "a read_file call (none" ;;
     token) echo "the canary token did not come back" ;;
     zero|two) echo "exactly one grok session" ;;
+    linked-session|linked-extra) echo "is a symlink" ;;
+    linked-subdir) echo "could be scanned for tokens" ;;
     misjoined) echo "has a joined tool_result" ;;
     root-missing) echo "every expected deny root" ;;
     wrong-url) echo "web_fetch of" ;;
@@ -158,7 +174,7 @@ for plat in darwin linux; do
       fail "$plat: a complete record ($m) failed: $(/usr/bin/grep FAIL "$T/$plat-$m/out" | /usr/bin/head -3)"
     fi
   done
-  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path expect-nospelling expect-empty; do
+  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path linked-session linked-extra linked-subdir expect-nospelling expect-empty; do
     expect_fail "$plat" "$m"
   done
 done

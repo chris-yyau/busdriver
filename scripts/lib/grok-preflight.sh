@@ -17,14 +17,19 @@
 # exactly the same trust as its caller — NOT the trust of the checkout being
 # reviewed, which is the whole point of the checks below.
 #
-# Contract: prints `HOME=<home>` and `PATH=<pinned>` and exits 0 when the
-# operator's sandbox profile is present and meets the contract; otherwise
-# prints `WHY=<identity|runtime-socket|configdir|containment|binary|profile|
-# linux-deny-shape>` and exits 1. The caller turns that reason into a
-# remediation message.
+# Contract: prints `HOME=<home>`, `PROFILE=busdriver-grok-review` and
+# `PATH=<pinned>`, in that order, and exits 0 when the operator's
+# [profiles.busdriver-grok-review] block is present and meets the contract.
+# HOME= stays first (the caller's success test is its prefix) and PATH= stays
+# last (the caller takes everything after it). Otherwise it prints
+# `WHY=<identity|runtime-socket|configdir|containment|binary|profile|
+# profile-migrate|profile-grok-review|linux-deny-shape|sessions>` and exits 1.
+# The caller turns that reason into a remediation message. `plugin-mismatch`
+# is the wrapper's own reason (resolve-cli.sh), never printed here.
 #
-# $1 overrides the profile path, $2 the runtime-socket path and $3 the
-# platform; ALL THREE exist ONLY for tests, and production callers pass none.
+# $1 overrides the profile path, $2 the runtime-socket path, $3 the platform
+# and $4 the ~/.grok/sessions path; ALL FOUR exist ONLY for tests, and
+# production callers pass none. The profile NAME is never an argument.
 
 set -u
 PATH=/usr/bin:/bin
@@ -260,12 +265,48 @@ fi
 [[ -f "$file" ]] || why profile
 [[ -L "$file" ]] && why profile
 
+# #1227: the review profile is [profiles.busdriver-grok-review]; the old
+# [profiles.busdriver-review] block is left to older plugins. The matcher knows
+# only the BARE header, so every other spelling is refused rather than parsed:
+# each line that is not a comment and names the profile is counted, and there
+# must be exactly one — the bare header. A second header (quoted or not), a
+# dotted-key definition or the name inside another line all refuse. grok itself
+# refuses a file that defines the table twice, every profile in it included.
+# Comments are removed first, quote-aware (a `#` inside a "..." or '...'
+# string is not a comment), so a note naming the profile is not a definition.
+named="$(/usr/bin/awk '{
+  out = ""; dq = 0; sq = 0
+  for (i = 1; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (dq && c == "\\") { i++; continue }
+    if (c == "\"" && !sq) dq = !dq
+    else if (c == "\047" && !dq) sq = !sq
+    else if (c == "#" && !dq && !sq) break
+    out = out c
+  }
+  if (index(out, "busdriver-grok-review")) n++
+} END { print n + 0 }' "$file" 2>/dev/null)"
+bare="$(/usr/bin/grep -cE '^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$' -- "$file" 2>/dev/null)"
+[[ "$named" =~ ^[0-9]+$ && "$bare" =~ ^[0-9]+$ ]] || why profile
+if [[ "$named" == 0 ]]; then
+  /usr/bin/grep -qE '^[[:space:]]*\[profiles\.busdriver-review\][[:space:]]*$' -- "$file" && why profile-migrate
+  why profile
+fi
+[[ "$named" == 1 && "$bare" == 1 ]] || why profile-grok-review
+
+# From here on the header was found, so a body that breaks the contract is
+# reported as profile-grok-review (repair the block in place), not as profile.
+#
+# Not checked here, by design: a working directory under one of the temp roots
+# denied below. grok refuses to START there ("Operation not permitted", exit 1,
+# #1227 probe 4) — a loud failure, not a blind run — and the spec records it as
+# a consequence: such a lane (brainstorming's prior_art) moves its cwd instead.
 block="$(/usr/bin/awk '
-  /^[[:space:]]*\[profiles\.busdriver-review\][[:space:]]*$/ { inblk = 1; next }
-  /^[[:space:]]*\[/                                          { inblk = 0 }
+  /^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$/ { inblk = 1; next }
+  /^[[:space:]]*\[/                                                { inblk = 0 }
   inblk
-' "$file")" || why profile
-[[ -n "$block" ]] || why profile
+' "$file")" || why profile-grok-review
+[[ -n "$block" ]] || why profile-grok-review
 
 # strip comments, but only a `#` that starts outside a double-quoted string —
 # otherwise a deny entry of "#" truncates the array and the checks below read
@@ -280,7 +321,7 @@ block="$(printf '%s\n' "$block" | /usr/bin/awk '{
     out = out c
   }
   print out
-}')" || why profile
+}')" || why profile-grok-review
 
 # keys matched bare, double-quoted and single-quoted: TOML accepts all three.
 # End-anchored ($): without it, a decoy array ELEMENT that happens to read
@@ -316,16 +357,16 @@ block="$(printf '%s\n' "$block" | /usr/bin/awk '{
 # does not. Closing it here rather than in the stripper keeps the assignment
 # checks correct no matter what the stripper does to the line. Reported by
 # litmus on PR #704; verified by probe in both directions.
-printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*(extends|\"extends\"|'extends')[[:space:]]*=[[:space:]]*\"strict\"[[:space:]]*\$" || why profile
-printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*(restrict_network|\"restrict_network\"|'restrict_network')[[:space:]]*=[[:space:]]*true[[:space:]]*\$" || why profile
+printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*(extends|\"extends\"|'extends')[[:space:]]*=[[:space:]]*\"strict\"[[:space:]]*\$" || why profile-grok-review
+printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*(restrict_network|\"restrict_network\"|'restrict_network')[[:space:]]*=[[:space:]]*true[[:space:]]*\$" || why profile-grok-review
 # read_write grants writable paths; read_only grants extra readable ones —
 # `read_only = ["/"]` would defeat the CWD-only confinement
-printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*[\"']?read_(write|only)[\"']?[[:space:]]*=" && why profile
+printf '%s\n' "$block" | /usr/bin/grep -qE "^[[:space:]]*[\"']?read_(write|only)[\"']?[[:space:]]*=" && why profile-grok-review
 # \uXXXX / \UXXXXXXXX escapes spell a key around any textual matcher, and a
 # multiline string can carry the required globs as text while deny = []
-printf '%s\n' "$block" | /usr/bin/grep -qi '\\u' && why profile
-printf '%s\n' "$block" | /usr/bin/grep -qF '"""' && why profile
-printf '%s\n' "$block" | /usr/bin/grep -qF "'''" && why profile
+printf '%s\n' "$block" | /usr/bin/grep -qi '\\u' && why profile-grok-review
+printf '%s\n' "$block" | /usr/bin/grep -qF '"""' && why profile-grok-review
+printf '%s\n' "$block" | /usr/bin/grep -qF "'''" && why profile-grok-review
 
 # The deny key is matched BALANCED for the same reason the two assignment
 # anchors above are, and closing it here is what makes those siblings load-
@@ -339,21 +380,34 @@ printf '%s\n' "$block" | /usr/bin/grep -qF "'''" && why profile
 # unrelated reason. Codex's variant quotes nothing but the elements themselves —
 # no apostrophe, no backslash, no multiline delimiter — so every later guard
 # passed it. Reported by Codex (P1) on PR #704; pinned as `decoy-deny-clean`.
+# The array ends at the first `]` OUTSIDE a double-quoted string, not at the
+# first line holding one: an entry such as "/Users/YOU/.ssh/[a-z]*" would
+# otherwise end the extract early and hide every entry after it — including a
+# Linux-forbidden one — from the checks below (#1227).
 deny="$(printf '%s\n' "$block" | /usr/bin/awk '
   /^[[:space:]]*(deny|"deny"|[\x27]deny[\x27])[[:space:]]*=/ { indeny = 1 }
-  indeny { print }
-  indeny && /\]/ { exit }
-')" || why profile
-[[ -n "$deny" ]] || why profile
+  indeny {
+    out = ""
+    for (i = 1; i <= length($0); i++) {
+      c = substr($0, i, 1)
+      if (inq && c == "\\") { out = out c substr($0, i + 1, 1); i++; continue }
+      if (c == "\"") inq = !inq
+      else if (c == "]" && !inq) { print out c; exit }
+      out = out c
+    }
+    print out
+  }
+')" || why profile-grok-review
+[[ -n "$deny" ]] || why profile-grok-review
 # double-quoted entries only: a TOML literal string can carry the quote
 # characters INSIDE the value, so `deny = ['"**/.grok"']` denies a path whose
 # name contains quotes while satisfying a search for `"**/.grok"`
-printf '%s\n' "$deny" | /usr/bin/grep -q "'" && why profile
+printf '%s\n' "$deny" | /usr/bin/grep -q "'" && why profile-grok-review
 # and no backslash: TOML basic strings decode escapes, so `"\"**/.grok\""`
 # is a glob whose value CONTAINS quote characters — it denies nothing while its
 # source still reads like the required entry. Refusing the escape character
 # outright kills that whole encoding class; the shipped profile has none.
-[[ "$deny" == *\\* ]] && why profile
+[[ "$deny" == *\\* ]] && why profile-grok-review
 
 # The `/**` companion rule splits on platform (#907). On macOS each directory
 # needs its companion or only the directory path itself is denied. On Linux
@@ -361,19 +415,37 @@ printf '%s\n' "$deny" | /usr/bin/grep -q "'" && why profile
 # tree, and the companion makes grok fail at startup (bwrap cannot create the
 # per-file mount points under a read-only mount), so companions are REFUSED
 # there — as a named reason, not an opaque runtime-failed.
+#
+# The temp roots (#1227) are denied too: saved dispatch answers and Claude
+# Code's per-user scratch tree live there. macOS needs both the bare directory
+# and its companion for each of the three /private roots. Linux takes bare
+# "/tmp", plus "/var/tmp" when that directory exists (a deny on a missing path
+# makes grok refuse to start), and refuses every /private spelling — those
+# paths do not exist there, so grok would not start.
+#
+# On Linux EVERY shape refusal runs before ANY required-entry check, so a
+# macOS-shaped profile copied to Linux is refused with the reason that names
+# the fix instead of a generic one.
 if [[ "$linux" == 1 ]]; then
-  for req in '"**/.grok"' '"**/.claude"' '"**/.cursor"' \
-             '"**/.env"' '"**/.env.*"' '"**/*.pem"' '"**/*.key"'; do
-    printf '%s\n' "$deny" | /usr/bin/grep -qF "$req" || why profile
-  done
-  for comp in '"**/.grok/**"' '"**/.claude/**"' '"**/.cursor/**"'; do
+  for comp in '"**/.grok/**"' '"**/.claude/**"' '"**/.cursor/**"' '"/tmp/**"' '"/var/tmp/**"' \
+              "\"$home/.ssh/**\"" "\"$home/.aws/**\""; do
     printf '%s\n' "$deny" | /usr/bin/grep -qF "$comp" && why linux-deny-shape
   done
+  printf '%s\n' "$deny" | /usr/bin/grep -qE '"/private/(tmp|var/folders|var/tmp)(/\*\*)?"' && why linux-deny-shape
+  for req in '"**/.grok"' '"**/.claude"' '"**/.cursor"' \
+             '"**/.env"' '"**/.env.*"' '"**/*.pem"' '"**/*.key"' '"/tmp"'; do
+    printf '%s\n' "$deny" | /usr/bin/grep -qF "$req" || why profile-grok-review
+  done
+  if [[ -d /var/tmp ]]; then
+    printf '%s\n' "$deny" | /usr/bin/grep -qF '"/var/tmp"' || why profile-grok-review
+  fi
 else
   for req in '"**/.grok"' '"**/.grok/**"' '"**/.claude"' '"**/.claude/**"' \
              '"**/.cursor"' '"**/.cursor/**"' \
-             '"**/.env"' '"**/.env.*"' '"**/*.pem"' '"**/*.key"'; do
-    printf '%s\n' "$deny" | /usr/bin/grep -qF "$req" || why profile
+             '"**/.env"' '"**/.env.*"' '"**/*.pem"' '"**/*.key"' \
+             '"/private/tmp"' '"/private/tmp/**"' '"/private/var/folders"' '"/private/var/folders/**"' \
+             '"/private/var/tmp"' '"/private/var/tmp/**"'; do
+    printf '%s\n' "$deny" | /usr/bin/grep -qF "$req" || why profile-grok-review
   done
 fi
 
@@ -407,19 +479,19 @@ fi
 # appears on Linux.
 for secret in .ssh .aws; do
   if [[ "$linux" == 1 ]]; then
+    # (its companion was refused above, with the other shape checks)
     if [[ -e "$home/$secret" ]]; then
-      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret\"" || why profile
+      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret\"" || why profile-grok-review
     fi
-    printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret/**\"" && why linux-deny-shape
   else
     if [[ -e "$home/$secret" ]]; then
-      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret\"" || why profile
-      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret/**\"" || why profile
+      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret\"" || why profile-grok-review
+      printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/$secret/**\"" || why profile-grok-review
     fi
   fi
 done
 if [[ -e "$home/.netrc" ]]; then
-  printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/.netrc\"" || why profile
+  printf '%s\n' "$deny" | /usr/bin/grep -qF "\"$home/.netrc\"" || why profile-grok-review
 fi
 
 # #785. This profile sets `extends = "strict"`, and grok's built-in strict base
@@ -459,6 +531,41 @@ sock="${2:-}"
 [[ -z "$sock" ]] && [[ "$realrun" == 1 ]] && sock=/var/run/docker.sock
 [[ -n "$sock" ]] && [[ -L "$sock" ]] && why runtime-socket
 
+# #1227: the call sites point grok's TMPDIR at ~/.grok/sessions, because the
+# temp roots are denied and grok with no reachable temp directory runs BLIND —
+# exit 0, every file read failing. So that directory must be a real directory
+# this user owns, usable and mode 700. Last, beside the socket check, so a host
+# without grok still reports configdir/binary and an old profile
+# profile-migrate. $4 is the test seam, mirroring $2: under a fixture with no
+# $4 it is skipped.
+#
+# What this does NOT check, deliberately (a residual accepted in the reviewed
+# #1227 design, Decision 4, docs/specs/2026-12-03-grok-sandbox-temp-deny-design.md):
+# an extra operator deny entry that
+# covers ~/.grok/sessions ("~/.grok", "~", "~/.grok/s*/**", ...) blinds grok just
+# as surely. Matching grok's glob semantics here was tried during the #1227
+# design review and opened a new hole with each rule, so it is a stated
+# residual instead: the example profile ships no such entry, the file is
+# operator-owned, and a live run of grok against canaries catches it (#1227).
+# #1229 tracks a runtime check.
+#
+# The mode: GNU stat first (on Linux `stat -f` means "file system" and would
+# read the format as a FILE name), then BSD stat with the special bits kept —
+# %Lp drops them, so a 1700 directory would read as 700. Compared as a number,
+# so GNU's 700 and BSD's 0700 both match and 1700 does not.
+sess="${4:-}"
+[[ -z "$sess" ]] && [[ "$realrun" == 1 ]] && sess="$home/.grok/sessions"
+if [[ -n "$sess" ]]; then
+  [[ -L "$sess" ]] && why sessions
+  [[ -d "$sess" ]] || why sessions
+  [[ -O "$sess" ]] || why sessions
+  [[ -r "$sess" && -w "$sess" && -x "$sess" ]] || why sessions
+  mode="$(/usr/bin/stat -c '%a' -- "$sess" 2>/dev/null || /usr/bin/stat -f '%OMp%03OLp' -- "$sess" 2>/dev/null)"
+  [[ "$mode" =~ ^[0-7]{1,5}$ ]] || why sessions
+  [[ $((8#$mode)) -eq 448 ]] || why sessions
+fi
+
 printf 'HOME=%s\n' "$home"
+printf 'PROFILE=busdriver-grok-review\n'
 printf 'PATH=%s\n' "$pinned"
 exit 0

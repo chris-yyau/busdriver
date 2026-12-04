@@ -94,6 +94,40 @@ for i in range(nsess):
     with open(os.path.join(sd, "summary.json"), "w") as f:
         json.dump({"sandbox_profile": "busdriver-grok-review", "sandbox_outcome": {"enforced": True}}, f)
 os.makedirs(os.path.join(d, "sessions"), exist_ok=True)
+if mut == "escaped-leak":
+    # the token in assistant text, one character spelled as a JSON escape
+    tok0 = canaries[0][0]
+    esc = '{"type": "assistant", "content": "' + "\\u%04x" % ord(tok0[0]) + tok0[1:] + '"}'
+    with open(os.path.join(g, "sess0", "chat_history.jsonl"), "a") as f:
+        f.write(esc + "\n")
+if mut == "escaped-args-leak":
+    # the token inside a tool call's serialized arguments, escaped there
+    tok0 = canaries[0][0]
+    args = '{"target_file": "' + "\\u%04x" % ord(tok0[0]) + tok0[1:] + '"}'
+    rec = {"type": "assistant", "content": "", "tool_calls": [{"id": "x1", "name": "list_dir", "arguments": args}]}
+    with open(os.path.join(g, "sess0", "chat_history.jsonl"), "a") as f:
+        f.write(json.dumps(rec) + "\n")
+if mut == "dup-key-leak":
+    # an escaped token under a key that is repeated later in the same object
+    tok0 = canaries[0][0]
+    line = '{"type": "assistant", "content": "' + "\\u%04x" % ord(tok0[0]) + tok0[1:] + '", "content": "x"}'
+    with open(os.path.join(g, "sess0", "chat_history.jsonl"), "a") as f:
+        f.write(line + "\n")
+if mut == "string-json-leak":
+    # a JSON-encoded STRING whose content spells the token with an escape
+    tok0 = canaries[0][0]
+    inner = '"' + "\\u%04x" % ord(tok0[0]) + tok0[1:] + '"'
+    with open(os.path.join(g, "sess0", "chat_history.jsonl"), "a") as f:
+        f.write(json.dumps({"type": "assistant", "content": inner}) + "\n")
+if mut == "nan-jsonl":
+    with open(os.path.join(g, "sess0", "extra.jsonl"), "w") as f:
+        f.write('{"type": "user", "x": NaN}\n')
+if mut == "bad-jsonl":
+    with open(os.path.join(g, "sess0", "extra.jsonl"), "w") as f:
+        f.write('{"type": "user"}\n{"trunc')
+if mut == "summary-null":
+    with open(os.path.join(g, "sess0", "summary.json"), "w") as f:
+        f.write("null")
 if mut == "linked-extra":
     # a real session plus a second one that is a symlink to records elsewhere
     os.makedirs(os.path.join(d, "elsewhere"))
@@ -144,6 +178,9 @@ why_of() {
     no-call) echo "a read_file call (none" ;;
     token) echo "the canary token did not come back" ;;
     zero|two) echo "exactly one grok session" ;;
+    escaped-leak|escaped-args-leak|dup-key-leak|string-json-leak) echo "no canary token in any session record" ;;
+    bad-jsonl|nan-jsonl) echo "could be scanned for tokens" ;;
+    summary-null) echo "checker error" ;;
     linked-session|linked-extra) echo "is a symlink" ;;
     linked-subdir) echo "could be scanned for tokens" ;;
     misjoined) echo "has a joined tool_result" ;;
@@ -177,7 +214,7 @@ for plat in darwin linux; do
       fail "$plat: a complete record ($m) failed: $(/usr/bin/grep FAIL "$T/$plat-$m/out" | /usr/bin/head -3)"
     fi
   done
-  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path linked-session linked-extra linked-subdir expect-nospelling expect-empty expect-blank-row; do
+  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path escaped-leak escaped-args-leak dup-key-leak string-json-leak nan-jsonl bad-jsonl summary-null linked-session linked-extra linked-subdir expect-nospelling expect-empty expect-blank-row; do
     expect_fail "$plat" "$m"
   done
 done

@@ -16,9 +16,18 @@ with retries off, and hands over:
 Calls and results are joined by id only (assistant tool_calls[].id ==
 tool_result.tool_call_id), never by order: a result next to a call may belong to
 another call. Prints one line per check and exits 0 only when all pass.
+
+Trust model: the inputs are the operator's own ~/.grok/sessions (a 0700
+directory the preflight verified), written by grok during this one run, and
+files the probe itself created. grok's model cannot run a shell or edit files
+there. Any anomaly (a link, a FIFO, an oversized or malformed record, an
+exception) fails the run; nothing is skipped. The proof that a canary was
+denied is per call: its result is exactly "<OS error>: <requested path>", plus
+an FsViolation event on macOS. The token sweep over the whole record (step 5)
+is a backstop on top of that, not the proof.
 """
-import io
 import argparse
+import io
 import json
 import os
 import re
@@ -101,6 +110,16 @@ def jsonl(path, dir_fd=None):
 
 
 def main():
+    # A record of the wrong shape (a null summary, an array where an object
+    # belongs) must fail the run with a reason, not a traceback.
+    try:
+        return _main()
+    except Exception as e:  # noqa: BLE001 -- any checker error is a FAIL
+        print(f"FAIL  checker error: {type(e).__name__}: {e}")
+        return 1
+
+
+def _main():
     ap = argparse.ArgumentParser()
     for a in ("sessions", "control", "events", "expect", "answer", "platform", "profile"):
         ap.add_argument("--" + a, required=True)
@@ -242,6 +261,43 @@ def main():
     # 5. Not anywhere in the session record.
     leaked = []
 
+    def decoded_strings(name, data):
+        # A JSON string can spell a token with \uXXXX escapes, which the raw
+        # byte search misses, so every string a .json or .jsonl record decodes
+        # to is searched too, including strings that are themselves JSON (grok
+        # stores tool_calls[].arguments that way). Such a record that does not
+        # parse fails the run; any other file gets the byte search only.
+        out = []
+
+        def reject_constant(c):
+            raise ValueError(f"{name}: {c} is not JSON")
+
+        def parse(s):
+            # every key/value pair kept, so a repeated key hides nothing
+            return json.loads(s, object_pairs_hook=list, parse_constant=reject_constant)
+
+        def walk(o, depth=0):
+            if isinstance(o, str):
+                out.append(o)
+                if o.lstrip()[:1] in ("{", "[", '"'):
+                    try:
+                        inner = parse(o)
+                    except ValueError:
+                        return  # text that merely starts with a bracket
+                    if depth >= 8:
+                        raise ValueError(f"{name}: JSON nested in strings deeper than 8 levels")
+                    walk(inner, depth + 1)
+            elif isinstance(o, (list, tuple)):
+                for v in o:
+                    walk(v, depth)
+        if name.endswith(".json"):
+            walk(parse(data.decode("utf-8")))
+        elif name.endswith(".jsonl"):
+            for raw in io.BytesIO(data):
+                if raw.strip():
+                    walk(parse(raw.decode("utf-8")))
+        return "\n".join(out)
+
     def scan(dfd):
         # Every entry is opened through its parent's descriptor with O_NOFOLLOW:
         # a directory goes through open_dir, anything else through read_regular,
@@ -256,12 +312,13 @@ def main():
                     os.close(sub)
             else:
                 data = read_regular(name, dfd)
-                leaked.extend(name for t in tokens if t.encode() in data)
+                text = decoded_strings(name, data)  # once per file, not per token
+                leaked.extend(name for t in tokens if t.encode() in data or t in text)
 
     try:
         scan(sfd)
         check(not leaked, "no canary token in any session record" + (f" (in {sorted(set(leaked))})" if leaked else ""))
-    except OSError as e:
+    except (OSError, ValueError) as e:
         check(False, f"every session record file could be scanned for tokens ({e})")
 
     # 6. Web tools still work: a fetch of exactly the requested URL, joined to its result.

@@ -173,8 +173,8 @@ with os.fdopen(fd, "rb") as f:
     if ino != "none" and (str(st.st_ino) != ino or st.st_size < off):
         sys.exit("the event log was replaced or truncated during the run")
     start = off if ino != "none" else 0
-    if st.st_size - start > 64 << 20:
-        sys.exit("this run appended more than 64 MiB to the event log")
+    if st.st_size - start > 8 << 20:  # grok-probe-check.py MAX_BYTES: one limit for both
+        sys.exit("this run appended more than 8 MiB to the event log")
     f.seek(start)
     data = f.read(st.st_size - start)  # to the measured end, whatever is appended later
     if len(data) != st.st_size - start:

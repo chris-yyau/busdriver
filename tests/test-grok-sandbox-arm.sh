@@ -1923,6 +1923,8 @@ else
   fail "memory hook: a missing TMPDIR gave rc=$_rc, output [$_out], or wrote into the cwd"
 fi
 # A drop-box TMPDIR (write and search, no read): delivered once, then deduplicated.
+# It needs a search-only open (O_SEARCH on macOS, O_PATH on Linux).
+if /usr/bin/python3 -I -c 'import os, sys; sys.exit(not (hasattr(os, "O_SEARCH") or hasattr(os, "O_PATH")))'; then
 _db="$_mh_tmp/dropbox"; /bin/mkdir -p "$_db"; /bin/chmod 300 "$_db"
 _out="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
 _out2="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
@@ -1932,6 +1934,9 @@ if [[ -n "$_out" && -z "$_out2" && $_dbm == 1 ]]; then
   pass "memory hook: a TMPDIR it can write but not list still delivers once per session"
 else
   fail "memory hook: a write-and-search-only TMPDIR gave [$_out] then [$_out2], marker=$_dbm"
+fi
+else
+  pass "memory hook: SKIP write-and-search-only TMPDIR (this Python has neither O_SEARCH nor O_PATH)"
 fi
 
 # The prefetch must leave the value empty, and never trip `set -e`, when

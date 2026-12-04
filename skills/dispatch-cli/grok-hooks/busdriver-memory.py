@@ -69,6 +69,7 @@ def main():
     # held as one descriptor so the cleanup below cannot land in a directory
     # renamed or relinked meanwhile. Search-only where the OS has it, so a
     # write-and-search-only TMPDIR still takes markers.
+    # shortcut: with neither flag (every supported macOS and Linux Python has one) such a TMPDIR gets no memory; add a pathname fallback if a runtime needs it.
     # keep-simple(UPGRADE: #1233 prune and renew): markers accumulate there, one per session.
     flags = (getattr(os, "O_SEARCH", 0) or getattr(os, "O_PATH", 0) or os.O_RDONLY) | os.O_DIRECTORY
     try:

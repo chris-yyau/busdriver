@@ -13,7 +13,7 @@
 # together.
 #
 # The invariant, measured 2026-08-19 on macOS:
-#   --sandbox busdriver-review
+#   --sandbox busdriver-grok-review   (busdriver-review before #1227)
 #                      a CUSTOM profile: built-in profiles FAIL OPEN (grok warns
 #                      and runs unconfined when the kernel policy cannot be
 #                      applied), a custom one refuses to start. It extends

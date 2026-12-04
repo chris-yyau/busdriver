@@ -958,7 +958,7 @@ _grok_available() {
   # in one step — the case that had #785's owner re-running FULL coverage
   # against a machine, not a review. `linux-deny-shape` is the same class
   # (#907): it can only fire once the binary check passed and a
-  # busdriver-review profile exists, so grok is installed and configured on
+  # busdriver-grok-review profile exists, so grok is installed and configured on
   # this Linux host and still cannot run until the `/**` companion lines are
   # deleted — again a one-step operator fix.
   #
@@ -2215,7 +2215,7 @@ _resolve_from_route_array() {
     elif [[ "$cli" == "auto" ]]; then
       # grok is INTENTIONALLY excluded from the auto-detect cascade. Since
       # 2026-08-19 its containment is enforceable from code (--sandbox
-      # busdriver-review + --deny Bash/Edit/MCPTool + the vendor-hook
+      # busdriver-grok-review + --deny Bash/Edit/MCPTool + the vendor-hook
       # switches), so the
       # exclusion rests on scope, not on an unenforceable model: grok still
       # transmits externally and keeps its web tools, so silently picking it
@@ -2417,7 +2417,7 @@ _resolve_role_cli_impl() {
 
   # Step 5: Auto-detect — grok intentionally excluded. Not because its
   # containment is unenforceable (since 2026-08-19 it is: --sandbox
-  # busdriver-review + --deny Bash/Edit/MCPTool + the vendor-hook switches),
+  # busdriver-grok-review + --deny Bash/Edit/MCPTool + the vendor-hook switches),
   # but because grok
   # still transmits externally
   # and keeps its web tools, so it must be explicitly named via
@@ -4246,7 +4246,8 @@ _agy_prompt_oversize() {
 }
 
 # -- grok sandbox preflight -------------------------------------------------
-# The grok lane runs under the CUSTOM sandbox profile `busdriver-review`, not a
+# The grok lane runs under the CUSTOM sandbox profile `busdriver-grok-review`
+# (`busdriver-review` before #1227), not a
 # built-in one, because built-in profiles FAIL OPEN (grok warns and runs
 # unconfined when the kernel policy cannot be applied) while an explicitly
 # requested custom profile refuses to start. Verified 2026-08-19: naming a
@@ -4293,7 +4294,7 @@ _agy_prompt_oversize() {
 # the #595 silent fail-open this repo has already been bitten by once.
 #
 # WHAT IT DEFENDS. The grok lane runs under the CUSTOM profile
-# `busdriver-review` because built-in profiles FAIL OPEN — grok warns and runs
+# `busdriver-grok-review` because built-in profiles FAIL OPEN — grok warns and runs
 # unconfined when the kernel policy cannot be applied — while an explicitly
 # requested custom profile refuses to start ("Refusing to start with its
 # protections missing", verified 2026-08-19). Custom profiles resolve from the
@@ -4457,7 +4458,7 @@ grok_preflight_hint() {
 
 # ── grok Hindsight prefetch ───────────────────────────────────────────────
 # grok shows the model no SessionStart or UserPromptSubmit hook context
-# (vectorize-io/hindsight#5467), and the busdriver-review sandbox can neither
+# (vectorize-io/hindsight#5467), and the busdriver-grok-review sandbox can neither
 # run node nor read the Hindsight token. So the prompt-matched pages are
 # fetched HERE, outside the sandbox, and passed on the grok `env` line as
 # BUSDRIVER_GROK_HINDSIGHT; the operator's global PostToolUse hook

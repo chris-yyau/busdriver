@@ -304,6 +304,27 @@ if [[ "$named" == 0 ]]; then
   why profile
 fi
 [[ "$named" == 1 && "$bare" == 1 ]] || why profile-grok-review
+# A multiline string ANYWHERE in the file refuses, not just in the block: the
+# line-based count above and the block extraction below cannot tell that a
+# header-shaped line sits inside one (in another profile, say), and no key
+# grok accepts in this file needs one. Its opening delimiter is outside any
+# other string on its line, so a quote-aware scan finds it, while """ in a
+# comment or inside an ordinary string does not count. Every other string is
+# then single-line, which is what makes resetting the quote state per line
+# (here and in the count above) sound.
+ml="$(/usr/bin/awk '{
+  dq = 0; sq = 0
+  for (i = 1; i <= length($0); i++) {
+    c = substr($0, i, 1)
+    if (dq && c == "\\") { i++; continue }
+    if (!dq && !sq && (substr($0, i, 3) == "\"\"\"" || substr($0, i, 3) == "\047\047\047")) { n++; break }
+    if (c == "\"" && !sq) dq = !dq
+    else if (c == "\047" && !dq) sq = !sq
+    else if (c == "#" && !dq && !sq) break
+  }
+} END { print n + 0 }' "$file" 2>/dev/null)"
+[[ "$ml" =~ ^[0-9]+$ ]] || why profile
+[[ "$ml" == 0 ]] || why profile-grok-review
 
 # From here on the header was found, so a body that breaks the contract is
 # reported as profile-grok-review (repair the block in place), not as profile.

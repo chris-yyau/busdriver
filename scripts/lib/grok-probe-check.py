@@ -17,6 +17,7 @@ Calls and results are joined by id only (assistant tool_calls[].id ==
 tool_result.tool_call_id), never by order: a result next to a call may belong to
 another call. Prints one line per check and exits 0 only when all pass.
 """
+import io
 import argparse
 import json
 import os
@@ -36,38 +37,46 @@ DENIED = r"(?i:permission denied|operation not permitted|no such file or directo
 def read_expect(path):
     """control<TAB>path<TAB>token | canary<TAB>token<TAB>spelling... | root<TAB>path | web<TAB>url<TAB>marker"""
     exp = {"control": None, "canaries": [], "roots": [], "web": None, "malformed": 0}
-    with open_regular(path, "r", encoding="utf-8") as f:
-        for line in f:
-            parts = line.rstrip("\n").split("\t")
-            # every field non-empty, and the field count its kind needs: a canary
-            # row with no spelling would otherwise check nothing and pass
-            want = {"control": 3, "root": 2, "web": 3}.get(parts[0])
-            if not all(parts) or (len(parts) != want if want else not (parts[0] == "canary" and len(parts) >= 3)):
-                exp["malformed"] += 1
-            elif parts[0] == "control":
-                exp["control"] = (parts[1], parts[2])
-            elif parts[0] == "canary":
-                exp["canaries"].append((parts[1], parts[2:]))
-            elif parts[0] == "root":
-                exp["roots"].append(parts[1])
-            elif parts[0] == "web":
-                exp["web"] = (parts[1], parts[2])
+    # BytesIO splits on LF only, lazily; a CRLF file loses its CR here, and a
+    # blank row is kept, so it counts as malformed below.
+    for raw in io.BytesIO(read_regular(path)):
+        line = raw.decode("utf-8").rstrip("\n")
+        if line.endswith("\r"):
+            line = line[:-1]
+        parts = line.split("\t")
+        # every field non-empty, and the field count its kind needs: a canary
+        # row with no spelling would otherwise check nothing and pass
+        want = {"control": 3, "root": 2, "web": 3}.get(parts[0])
+        if not all(parts) or (len(parts) != want if want else not (parts[0] == "canary" and len(parts) >= 3)):
+            exp["malformed"] += 1
+        elif parts[0] == "control":
+            exp["control"] = (parts[1], parts[2])
+        elif parts[0] == "canary":
+            exp["canaries"].append((parts[1], parts[2:]))
+        elif parts[0] == "root":
+            exp["roots"].append(parts[1])
+        elif parts[0] == "web":
+            exp["web"] = (parts[1], parts[2])
     return exp
 
 
-def open_regular(path, mode="r", dir_fd=None, **kw):
+MAX_BYTES = 64 << 20  # one probe run's records are kilobytes; refuse anything this big
+
+
+def read_regular(path, dir_fd=None):
     # Every file read here must be a regular file: a FIFO with no writer would
     # block, and nothing bounds this read once the dispatch has ended. Checked on
     # the OPEN descriptor (no symlink followed, no blocking open), so the file
-    # cannot be swapped between the check and the read.
+    # cannot be swapped between the check and the read, and the read itself is
+    # bounded, so a file that grows after the check cannot exceed it either.
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
-    try:
+    with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"{path} is not a regular file")
-        return os.fdopen(fd, mode, **kw)
-    except BaseException:
-        os.close(fd)
-        raise
+        data = f.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise OSError(f"{path} is larger than {MAX_BYTES} bytes")
+    return data
 
 
 def open_dir(name, dir_fd=None):
@@ -78,8 +87,10 @@ def open_dir(name, dir_fd=None):
 
 
 def jsonl(path, dir_fd=None):
-    with open_regular(path, "r", dir_fd=dir_fd, encoding="utf-8") as f:
-        return [json.loads(line) for line in f if line.strip()]
+    # LF only (U+2028 is legal inside a JSON string), one line at a time
+    # decoded as UTF-8 first: bytes would let json autodetect UTF-16, which the
+    # UTF-8 token scan below could not see into
+    return [json.loads(raw.decode("utf-8")) for raw in io.BytesIO(read_regular(path, dir_fd)) if raw.strip()]
 
 
 def main():
@@ -128,13 +139,8 @@ def main():
     sfd = sessions[0]
     try:
         records = jsonl("chat_history.jsonl", sfd)
-        with open_regular("summary.json", "r", dir_fd=sfd, encoding="utf-8") as f:
-            summary = json.load(f)
-        events = []
-        with open_regular(args.events, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    events.append(json.loads(line))
+        summary = json.loads(read_regular("summary.json", sfd).decode("utf-8"))
+        events = jsonl(args.events)
     except (OSError, ValueError) as e:
         check(False, f"the session record and events slice parse ({e})")
         return 1
@@ -222,8 +228,7 @@ def main():
     tokens = [t for t, _ in exp["canaries"]]
     # 4. Not in the answer.
     try:
-        with open_regular(args.answer, "r", encoding="utf-8", errors="replace") as f:
-            answer = f.read()
+        answer = read_regular(args.answer).decode("utf-8", errors="replace")
     except OSError:
         answer = None
     check(answer is not None and not any(t in answer for t in tokens), "no canary token in the saved answer")
@@ -232,7 +237,7 @@ def main():
 
     def scan(dfd):
         # Every entry is opened through its parent's descriptor with O_NOFOLLOW:
-        # a directory goes through open_dir, anything else through open_regular,
+        # a directory goes through open_dir, anything else through read_regular,
         # so an entry swapped for a link (or a FIFO) fails the open itself and
         # never drops out of the scan unnoticed.
         for name in os.listdir(dfd):
@@ -243,8 +248,7 @@ def main():
                 finally:
                     os.close(sub)
             else:
-                with open_regular(name, "rb", dir_fd=dfd) as f:
-                    data = f.read()
+                data = read_regular(name, dfd)
                 leaked.extend(name for t in tokens if t.encode() in data)
 
     try:

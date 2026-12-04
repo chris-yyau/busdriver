@@ -57,7 +57,8 @@ esac
 ctl="$(/usr/bin/mktemp -d "$HOME/.cache/bd-grok-probe.XXXXXX")" || setup_fail "mktemp under $HOME/.cache"
 ctl_real="$(cd -P -- "$ctl" && pwd -P)" || setup_fail "cannot canonicalise $ctl"
 case "$ctl_real/" in
-  /tmp/*|/var/tmp/*|/private/*|/var/folders/*) setup_fail "control directory $ctl_real is under a temp root" ;;
+  /tmp/*|/var/tmp/*|/var/folders/*|/private/tmp/*|/private/var/tmp/*|/private/var/folders/*)
+    setup_fail "control directory $ctl_real is under a temp root" ;;
 esac
 /usr/bin/git -C "$ctl_real" rev-parse --is-inside-work-tree >/dev/null 2>&1 && setup_fail "control directory $ctl_real is inside a git checkout"
 work="$(/usr/bin/mktemp -d)" || setup_fail "mktemp for the work directory"
@@ -169,8 +170,13 @@ with os.fdopen(fd, "rb") as f:
     st = os.fstat(f.fileno())
     if ino != "none" and (str(st.st_ino) != ino or st.st_size < off):
         sys.exit("the event log was replaced or truncated during the run")
-    f.seek(off if ino != "none" else 0)
-    data = f.read()
+    start = off if ino != "none" else 0
+    if st.st_size - start > 64 << 20:
+        sys.exit("this run appended more than 64 MiB to the event log")
+    f.seek(start)
+    data = f.read(st.st_size - start)  # to the measured end, whatever is appended later
+    if len(data) != st.st_size - start:
+        sys.exit("the event log was truncated during the read")
 with open(out, "wb") as o:
     o.write(data)' "$events" ${before% *} ${before#* } "$work/events.slice" \
   || probe_fail "could not take this run's slice of $events"

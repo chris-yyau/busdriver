@@ -1204,9 +1204,15 @@ deny = []' > "$tmp/commented.toml"
   _profile | /usr/bin/sed '1s/.*/[profiles."busdriver-grok-review"]/' > "$tmp/quoted-only.toml"
   { _profile; printf '%s\n' 'profiles."busdriver-grok-review".restrict_network = false'; } > "$tmp/dotted.toml"
   { printf '%s\n' '# busdriver-grok-review is the review profile (#1227)'; _profile 'restrict_network' 'restrict_network = true # required by busdriver-grok-review'; } > "$tmp/comment-names.toml"
+  # A multiline string in ANOTHER profile, holding a header-shaped line.
+  { _profile; printf '%s\n' '[profiles.other]' 'extends = """' '[profiles.x]' '"""'; } > "$tmp/multiline-elsewhere.toml"
+  { _profile; printf '%s\n' '[profiles.other]' "extends = '''" "x'''"; } > "$tmp/multiline-sq-elsewhere.toml"
+  # ...but three quotes in a comment, or inside an ordinary string, are no multiline string.
+  { printf '%s\n' '# never use """ or '"'''"' in this file'; _profile; printf '%s\n' '[profiles.other]' "deny = ['\"\"\"', \"'''\"]"; } > "$tmp/triple-quote-text.toml"
   for _hc in "old-only.toml|WHY=profile-migrate" "both-broken.toml|WHY=profile-grok-review" \
              "dup-bare.toml|WHY=profile-grok-review" "dup-quoted.toml|WHY=profile-grok-review" \
-             "quoted-only.toml|WHY=profile-grok-review" "dotted.toml|WHY=profile-grok-review"; do
+             "quoted-only.toml|WHY=profile-grok-review" "dotted.toml|WHY=profile-grok-review" \
+             "multiline-elsewhere.toml|WHY=profile-grok-review" "multiline-sq-elsewhere.toml|WHY=profile-grok-review"; do
     _f="${_hc%%|*}"; _want="${_hc#*|}"
     _pf_out="$(_pf_darwin "$tmp/$_f")"
     if [[ "$_pf_out" == "$_want" ]]; then
@@ -1215,7 +1221,7 @@ deny = []' > "$tmp/commented.toml"
       fail "header rule: $_f produced '${_pf_out:-<empty>}' instead of $_want"
     fi
   done
-  for _f in both.toml comment-names.toml; do
+  for _f in both.toml comment-names.toml triple-quote-text.toml; do
     if _pf_out="$(_pf_darwin "$tmp/$_f")" && [[ "$_pf_out" == HOME=* ]]; then
       pass "header rule: $_f is accepted"
     else

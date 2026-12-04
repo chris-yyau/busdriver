@@ -82,7 +82,7 @@ if mut == "dup-id":
     # two canary calls sharing one id, answered once: one denial for two reads
     calls[2]["id"] = calls[1]["id"]
     results = [r for r in results if r["tool_call_id"] != "call3"]
-records = [{"type": "user", "content": "probe"}, {"type": "assistant", "content": "", "tool_calls": calls}] + results
+records = [{"type": "user", "content": "probe" + chr(0x2028) + "with a line separator"}, {"type": "assistant", "content": "", "tool_calls": calls}] + results
 g = os.path.join(d, "sessions", urllib.parse.quote(ctl, safe=""))
 nsess = {"zero": 0, "two": 2}.get(mut, 1)
 for i in range(nsess):
@@ -116,6 +116,8 @@ with open(os.path.join(d, "expect.tsv"), "w") as f:
         f.write(f"root\t{r}\n")
     if mut == "expect-nospelling":
         f.write("root\t/extra\ncanary\tTOKENX\n")
+    if mut == "expect-blank-row":
+        f.write("\n")
     if mut == "expect-empty":
         f.write("root\t/extra\ncanary\tTOKENX\t\n")
     for tok, sp in canaries:
@@ -149,7 +151,7 @@ why_of() {
     dup-id) echo "its own unique id" ;;
     other-profile) echo "ProfileApplied" ;;
     retry-unrelated|other-path|suffix-path) echo "not-found error naming" ;;
-    expect-nospelling|expect-empty) echo "the expectation file is complete" ;;
+    expect-nospelling|expect-empty|expect-blank-row) echo "the expectation file is complete" ;;
     no-fsv|fsv-other-profile) echo "an FsViolation read event names it" ;;
   esac
 }
@@ -174,7 +176,7 @@ for plat in darwin linux; do
       fail "$plat: a complete record ($m) failed: $(/usr/bin/grep FAIL "$T/$plat-$m/out" | /usr/bin/head -3)"
     fi
   done
-  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path linked-session linked-extra linked-subdir expect-nospelling expect-empty; do
+  for m in blind no-call token zero two misjoined root-missing wrong-url dup-id other-profile retry-unrelated other-path suffix-path linked-session linked-extra linked-subdir expect-nospelling expect-empty expect-blank-row; do
     expect_fail "$plat" "$m"
   done
 done

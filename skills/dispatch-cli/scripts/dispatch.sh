@@ -357,7 +357,7 @@ if [[ "$CLI" == "auto" ]]; then
     if _has_cli codex; then CLI="codex"
     elif _has_cli agy; then CLI="agy"
     # grok is intentionally excluded from --cli auto. Since 2026-08-19 its
-    # containment IS enforceable from code (--sandbox busdriver-review + the
+    # containment IS enforceable from code (--sandbox busdriver-grok-review + the
     # Bash/Edit/MCPTool denies + the vendor-hook switches), so the old "documented but unenforceable" rationale no longer
     # applies — the exclusion now stands on scope alone: grok still transmits
     # externally and still has open web tools, so silently selecting it via

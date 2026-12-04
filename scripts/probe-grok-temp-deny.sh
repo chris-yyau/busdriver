@@ -2,9 +2,11 @@
 # probe-grok-temp-deny.sh — the live check that grok's review profile denies the
 # temp roots and still reads the working directory (#1227).
 #
-# Run it by hand on a host with grok set up: before merging a change to the
-# profile or the grok call sites, after ANY edit to ~/.grok/sandbox.toml, and
-# after every grok upgrade. CI has no grok, so this is not a tests/test-*.sh.
+# Run it by hand on a host with grok set up: after ANY edit to
+# ~/.grok/sandbox.toml, after every grok upgrade, and to test a change to the
+# profile or the grok call sites before it merges. CI has no grok, so this is
+# not a tests/test-*.sh. It and its checker run OUTSIDE grok's sandbox with
+# your permissions: run a branch's copy only after reading that branch's diff.
 #
 # It plants canary files with random tokens in each temp root, runs ONE grok
 # dispatch through this checkout's dispatch.sh (retries off, so one session),

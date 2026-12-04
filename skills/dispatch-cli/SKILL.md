@@ -146,8 +146,10 @@ runs an older plugin.
      whose path does not exist on this machine (grok on Linux refuses to start on a
      deny path it cannot bind). On Linux, replace its six `/private/...` temp entries with
      `"/tmp"` (plus `"/var/tmp"` if that directory exists) and drop the `/**` companions.
-  5. Run `scripts/probe-grok-temp-deny.sh` — from this checkout before a merge, from
-     the installed plugin after a release. Then confirm the old block still loads: run
+  5. Run `scripts/probe-grok-temp-deny.sh` from the installed plugin. The probe and
+     its checker run OUTSIDE grok's sandbox with your permissions, so run a branch's
+     copy (to test a change before it merges) only after reading that branch's diff.
+     Then confirm the old block still loads: run
      one `--cli grok` dispatch through a plugin released before #1227, using that
      plugin's own `skills/dispatch-cli/scripts/dispatch.sh` with both
      `BUSDRIVER_PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` unset (`env -u BUSDRIVER_PLUGIN_ROOT

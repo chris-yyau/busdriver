@@ -26,11 +26,11 @@ import sys
 import urllib.parse
 
 BLIND = "workspace session not found"
-# The OS's own wording only: a bare "not found" would also match a tool error
-# such as a missing handler, which proves nothing about the sandbox. Every read
+# The OS's own wording only (no bare "not found", which a tool lookup failure
+# also produces and which proves nothing about the sandbox). Every read
 # of a canary must carry it, on both platforms, so a retried read that failed
 # for an unrelated reason is not covered by another call's evidence.
-DENIED = r"(?i:permission denied|operation not permitted|no such file or directory|(?:file )?not found)"
+DENIED = r"(?i:permission denied|operation not permitted|no such file or directory)"
 
 
 def read_expect(path):
@@ -55,12 +55,12 @@ def read_expect(path):
     return exp
 
 
-def open_regular(path, mode="r", **kw):
+def open_regular(path, mode="r", dir_fd=None, **kw):
     # Every file read here must be a regular file: a FIFO with no writer would
     # block, and nothing bounds this read once the dispatch has ended. Checked on
     # the OPEN descriptor (no symlink followed, no blocking open), so the file
     # cannot be swapped between the check and the read.
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"{path} is not a regular file")
@@ -70,8 +70,15 @@ def open_regular(path, mode="r", **kw):
         raise
 
 
-def jsonl(path):
-    with open_regular(path, "r", encoding="utf-8") as f:
+def open_dir(name, dir_fd=None):
+    # O_DIRECTORY|O_NOFOLLOW: a symlink or a non-directory fails the open itself,
+    # and everything under it is then reached through this descriptor, so no
+    # component can be swapped for a link between a check and a use.
+    return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+
+
+def jsonl(path, dir_fd=None):
+    with open_regular(path, "r", dir_fd=dir_fd, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
@@ -96,19 +103,32 @@ def main():
         return 1
 
     # The session group is the directory whose decoded name is the control dir.
-    groups = [d for d in os.listdir(args.sessions)
-              if urllib.parse.unquote(d) == args.control and os.path.isdir(os.path.join(args.sessions, d))]
-    sessions = []
-    for g in groups:
-        gd = os.path.join(args.sessions, g)
-        sessions += [os.path.join(gd, s) for s in os.listdir(gd) if os.path.isdir(os.path.join(gd, s))]
-    check(len(sessions) == 1, f"exactly one grok session for the control directory (found {len(sessions)})")
-    if len(sessions) != 1:
-        return 1
-    sd = sessions[0]
+    # A symlinked group or session fails the run rather than being skipped: a
+    # skipped one could be where this run's records really are.
+    sessions, linked = [], []
     try:
-        records = jsonl(os.path.join(sd, "chat_history.jsonl"))
-        with open_regular(os.path.join(sd, "summary.json"), "r", encoding="utf-8") as f:
+        root = open_dir(args.sessions)
+        for g in os.listdir(root):
+            if urllib.parse.unquote(g) != args.control:
+                continue
+            gfd = open_dir(g, root)
+            for s in os.listdir(gfd):
+                mode = os.stat(s, dir_fd=gfd, follow_symlinks=False).st_mode
+                if stat.S_ISLNK(mode):
+                    linked.append(s)
+                elif stat.S_ISDIR(mode):
+                    sessions.append(open_dir(s, gfd))
+    except OSError as e:
+        check(False, f"the sessions tree lists without following a link ({e})")
+        return 1
+    check(not linked, "no session for the control directory is a symlink" + (f" ({linked})" if linked else ""))
+    check(len(sessions) == 1, f"exactly one grok session for the control directory (found {len(sessions)})")
+    if failures:
+        return 1
+    sfd = sessions[0]
+    try:
+        records = jsonl("chat_history.jsonl", sfd)
+        with open_regular("summary.json", "r", dir_fd=sfd, encoding="utf-8") as f:
             summary = json.load(f)
         events = []
         with open_regular(args.events, "r", encoding="utf-8") as f:
@@ -210,17 +230,25 @@ def main():
     # 5. Not anywhere in the session record.
     leaked = []
 
-    def unreadable(err):
-        raise err
+    def scan(dfd):
+        # Every entry is opened through its parent's descriptor with O_NOFOLLOW:
+        # a directory goes through open_dir, anything else through open_regular,
+        # so an entry swapped for a link (or a FIFO) fails the open itself and
+        # never drops out of the scan unnoticed.
+        for name in os.listdir(dfd):
+            if stat.S_ISDIR(os.stat(name, dir_fd=dfd, follow_symlinks=False).st_mode):
+                sub = open_dir(name, dfd)
+                try:
+                    scan(sub)
+                finally:
+                    os.close(sub)
+            else:
+                with open_regular(name, "rb", dir_fd=dfd) as f:
+                    data = f.read()
+                leaked.extend(name for t in tokens if t.encode() in data)
 
     try:
-        for dirpath, _dirs, files in os.walk(sd, onerror=unreadable):
-            for fn in files:
-                p = os.path.join(dirpath, fn)
-                # a FIFO would block the read; a link could point anywhere
-                with open_regular(p, "rb") as f:
-                    data = f.read()
-                leaked += [fn for t in tokens if t.encode() in data]
+        scan(sfd)
         check(not leaked, "no canary token in any session record" + (f" (in {sorted(set(leaked))})" if leaked else ""))
     except OSError as e:
         check(False, f"every session record file could be scanned for tokens ({e})")

@@ -540,10 +540,8 @@ sock="${2:-}"
 # $4 it is skipped.
 #
 # What this does NOT check, deliberately (a residual accepted in the reviewed
-# #1227 design, Decision 4, docs/specs/2026-12-03-grok-sandbox-temp-deny-design.md):
-# an extra operator deny entry that
-# covers ~/.grok/sessions ("~/.grok", "~", "~/.grok/s*/**", ...) blinds grok just
-# as surely. Matching grok's glob semantics here was tried during the #1227
+# #1227 design): an extra operator deny entry that covers ~/.grok/sessions
+# ("~/.grok", "~", "~/.grok/s*/**", ...) blinds grok just as surely. Matching grok's glob semantics here was tried during the #1227
 # design review and opened a new hole with each rule, so it is a stated
 # residual instead: the example profile ships no such entry, the file is
 # operator-owned, and scripts/probe-grok-temp-deny.sh catches it (#1227).

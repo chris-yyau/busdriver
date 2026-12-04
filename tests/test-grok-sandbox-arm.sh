@@ -1194,6 +1194,14 @@ deny = []' > "$tmp/commented.toml"
     fail "darwin: required entries after a quoted [a-z] were lost ('${_pf_out:-<empty>}')"
   fi
 
+  # A "/var/tmp" entry on a Linux host without that directory: grok cannot bind
+  # it and refuses to start, so the preflight refuses it as a shape problem.
+  if /usr/bin/grep -A2 -F 'if [[ ! -d /var/tmp ]]; then' "$CHILD" | /usr/bin/grep -qF "'\"/var/tmp\"' && why linux-deny-shape"; then
+    pass "linux: a /var/tmp entry where /var/tmp does not exist refuses as linux-deny-shape"
+  else
+    fail "linux: a /var/tmp entry on a host without /var/tmp is not refused — grok would refuse to start"
+  fi
+
   # Header combinations, and one bare header only.
   _old_block="$(_profile | /usr/bin/sed '1s/.*/[profiles.busdriver-review]/')"
   printf '%s\n' "$_old_block" > "$tmp/old-only.toml"

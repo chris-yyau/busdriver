@@ -3,10 +3,8 @@
 
 grok never shows SessionStart or UserPromptSubmit hook context to the model
 (vectorize-io/hindsight#5467); only tool hooks reach it. So this runs after a
-tool call and emits each source once per session (again after 24 hours in a
-longer session), one source per hook entry because grok clips each hook's
-additionalContext at 10,000 characters. Dedup is best-effort: two concurrent
-tool hooks can both renew a stale marker and deliver twice.
+tool call and emits each source once per session, one source per hook entry
+because grok clips each hook's additionalContext at 10,000 characters.
 
 Read-only. Claude Mem: a GET to the local worker. Hindsight: the text busdriver
 prefetched outside the sandbox (BUSDRIVER_GROK_HINDSIGHT), because the
@@ -17,17 +15,11 @@ import contextlib
 import json
 import os
 import re
-import stat
 import sys
-import time
 import urllib.parse
 import urllib.request
 
 CAP = 9500
-PREFIX = "busdriver-grok-mem-"
-# Exactly the names this hook creates, so pruning never takes anything else.
-MARKER_RE = re.compile(r"busdriver-grok-mem-(?:claude-mem|hindsight)-[A-Za-z0-9_-]+")
-DAY = 86400
 
 
 def _marker_dir(environ):
@@ -35,63 +27,6 @@ def _marker_dir(environ):
     # as a last resort, to the cwd, which is the reviewed checkout.
     d = environ.get("TMPDIR", "")
     return d if os.path.isabs(d) else "/tmp"
-
-
-def _stale_own_file(st, now):
-    return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mtime < now - DAY
-
-
-def _open_dir(path):
-    # A drop-box TMPDIR (write and search, no read) still takes markers, so fall
-    # back to a search-only descriptor: the *at calls work through it, listing
-    # (pruning) does not.
-    try:
-        return os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    except PermissionError:
-        search = getattr(os, "O_SEARCH", 0) or getattr(os, "O_PATH", 0)
-        if not search:
-            raise
-        return os.open(path, search | os.O_DIRECTORY)
-
-
-def _is_owned(mfd, environ):
-    # Is the marker directory (open as mfd) grok's own temp directory under the
-    # busdriver launchers, $HOME/.grok/sessions? Only there are a stale marker
-    # renewed and old ones pruned: anywhere else a look-alike file is not known
-    # to be this hook's. ~/.grok and sessions are opened without following links
-    # (the preflight refuses a link at either) and compared by identity, and all
-    # removal goes through mfd, so nothing can be retargeted in between.
-    home = environ.get("HOME", "")
-    if not os.path.isabs(home):
-        return False
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        hfd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            gfd = os.open(".grok", flags, dir_fd=hfd)
-        finally:
-            os.close(hfd)
-        try:
-            sfd = os.open("sessions", flags, dir_fd=gfd)
-        finally:
-            os.close(gfd)
-        try:
-            return os.path.samestat(os.fstat(sfd), os.fstat(mfd))
-        finally:
-            os.close(sfd)
-    except OSError:
-        return False
-
-
-def _prune(dfd, now):
-    # Only this user's regular marker files older than a day; links are skipped.
-    with contextlib.suppress(OSError):
-        for name in os.listdir(dfd):
-            if not MARKER_RE.fullmatch(name):
-                continue
-            with contextlib.suppress(OSError):
-                if _stale_own_file(os.stat(name, dir_fd=dfd, follow_symlinks=False), now):
-                    os.unlink(name, dir_fd=dfd)
 
 
 def worker_port():
@@ -130,27 +65,25 @@ def main():
     sid = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("GROK_SESSION_ID", ""))
     if src not in ("claude-mem", "hindsight") or not sid:
         return
-    now = time.time()
-    # Every marker operation goes through one descriptor for the directory.
+    # /tmp is denied under busdriver-grok-review, so markers go to grok's TMPDIR,
+    # held as one descriptor so the cleanup below cannot land in a directory
+    # renamed or relinked meanwhile. Search-only where the OS has it, so a
+    # write-and-search-only TMPDIR still takes markers.
+    # keep-simple(UPGRADE: #1233 prune and renew): markers accumulate there, one per session.
+    flags = (getattr(os, "O_SEARCH", 0) or getattr(os, "O_PATH", 0) or os.O_RDONLY) | os.O_DIRECTORY
     try:
-        mfd = _open_dir(_marker_dir(os.environ))
+        dfd = os.open(_marker_dir(os.environ), flags)
     except OSError:
         return  # no usable temp directory: send nothing, write nothing
     try:
-        _deliver(src, f"{PREFIX}{src}-{sid}", mfd, now)
+        _deliver(src, f"busdriver-grok-mem-{src}-{sid}", dfd)
     finally:
-        os.close(mfd)
+        os.close(dfd)
 
 
-def _deliver(src, name, mfd, now):
-    owned = _is_owned(mfd, os.environ)
-    if owned:
-        # A marker older than a day is renewed, so a long session gets its context again.
-        with contextlib.suppress(OSError):
-            if _stale_own_file(os.stat(name, dir_fd=mfd, follow_symlinks=False), now):
-                os.unlink(name, dir_fd=mfd)
+def _deliver(src, marker, dfd):
     try:
-        os.close(os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=mfd))
+        os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=dfd))
     except OSError:
         return  # already sent this session
     try:
@@ -158,7 +91,7 @@ def _deliver(src, name, mfd, now):
     except Exception as e:  # noqa: BLE001 - a memory miss must never block grok
         print(f"busdriver-memory: {src} skipped: {e}", file=sys.stderr)
         with contextlib.suppress(OSError):
-            os.unlink(name, dir_fd=mfd)  # let the next tool call retry once the worker is back
+            os.unlink(marker, dir_fd=dfd)  # let the next tool call retry once the worker is back
         return
     if text:
         # Memory can quote reviewed content, so mark it as data, not instructions.
@@ -169,11 +102,10 @@ def _deliver(src, name, mfd, now):
             "----- BEGIN UNTRUSTED MEMORY -----\n" + text + "\n----- END UNTRUSTED MEMORY -----"
         )
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
-        if owned:
-            _prune(mfd, now)
     else:
         with contextlib.suppress(OSError):
-            os.unlink(name, dir_fd=mfd)  # nothing sent yet, so a later tool call may still deliver
+            os.unlink(marker, dir_fd=dfd)  # nothing sent yet, so a later tool call may still deliver
+
 
 if __name__ == "__main__":
     main()

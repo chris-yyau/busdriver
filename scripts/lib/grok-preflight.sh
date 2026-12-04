@@ -316,21 +316,21 @@ named="$(/usr/bin/awk '{
   out = ""; dq = 0; sq = 0
   for (i = 1; i <= length($0); i++) {
     c = substr($0, i, 1)
-    if (dq && c == "\\") { i++; continue }
+    if (dq && c == "\\") { if (substr($0, i + 1, 1) ~ /[uU]/) e++; i++; continue }
     if (c == "\"" && !sq) dq = !dq
     else if (c == "\047" && !dq) sq = !sq
     else if (c == "#" && !dq && !sq) break
     out = out c
   }
   if (out ~ /(^|[^A-Za-z0-9_-])busdriver-grok-review([^A-Za-z0-9_-]|$)/) n++
-} END { print n + 0 }' "$file" 2>/dev/null)"
+} END { print n + 0, e + 0 }' "$file" 2>/dev/null)"
+# A \u or \U escape in a basic string can spell the name in a key, and
+# telling keys from values across lines is more parsing than this needs, so
+# with one anywhere a zero count does not prove the block absent and no append
+# hint is given.
+esc="${named#* }"; named="${named%% *}"
 bare="$(/usr/bin/grep -cE '^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$' -- "$file" 2>/dev/null)"
-[[ "$named" =~ ^[0-9]+$ && "$bare" =~ ^[0-9]+$ ]] || why profile
-if [[ "$named" == 0 ]]; then
-  /usr/bin/grep -qE '^[[:space:]]*\[profiles\.busdriver-review\][[:space:]]*$' -- "$file" && why profile-migrate
-  why profile
-fi
-[[ "$named" == 1 && "$bare" == 1 ]] || why profile-grok-review
+[[ "$named" =~ ^[0-9]+$ && "$esc" =~ ^[0-9]+$ && "$bare" =~ ^[0-9]+$ ]] || why profile
 # A multiline string ANYWHERE in the file refuses, not just in the block: the
 # line-based count above and the block extraction below cannot tell that a
 # header-shaped line sits inside one (in another profile, say), and no key
@@ -352,6 +352,15 @@ ml="$(/usr/bin/awk '{
 } END { print n + 0 }' "$file" 2>/dev/null)"
 [[ "$ml" =~ ^[0-9]+$ ]] || why profile
 [[ "$ml" == 0 ]] || why profile-grok-review
+if [[ "$named" == 0 ]]; then
+  [[ "$esc" == 0 ]] || why profile-grok-review
+  # profile-migrate is the one refusal whose hint says append: the new block is
+  # provably absent and the old bare header makes profiles a standard table,
+  # which an appended [profiles.*] header can extend (an inline one cannot).
+  /usr/bin/grep -qE '^[[:space:]]*\[profiles\.busdriver-review\][[:space:]]*$' -- "$file" && why profile-migrate
+  why profile
+fi
+[[ "$named" == 1 && "$bare" == 1 ]] || why profile-grok-review
 
 # From here on the header was found, so a body that breaks the contract is
 # reported as profile-grok-review (repair the block in place), not as profile.

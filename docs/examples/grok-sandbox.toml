@@ -7,8 +7,8 @@
 #
 # ADDING THE NEW BLOCK TO AN EXISTING ~/.grok/sandbox.toml: grok refuses EVERY
 # profile in a file it cannot parse (an unknown key, or a table defined twice),
-# so back up the file, check that it has no [profiles.busdriver-grok-review]
-# table yet (dispatch-cli SKILL.md gives the command), and append only the new block. Never copy this whole file over an
+# so back up the file and append only the new block, and only after a grok
+# dispatch refused with profile-migrate (see dispatch-cli SKILL.md). Never copy this whole file over an
 # existing one. Any deny entry that covers ~/.grok/sessions (for
 # example "~/.grok" or "~") blinds grok: under the new profile that directory
 # is its TMPDIR, and grok with no reachable temp directory exits 0 having read

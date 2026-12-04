@@ -79,7 +79,7 @@ seeding, retain or self-update) and passes them as `BUSDRIVER_GROK_HINDSIGHT`.
 
 **grok memory hook (optional, operator-installed).** grok shows the model context
 only from tool hooks, so `grok-hooks/busdriver-memory.py` runs on `PostToolUse` and,
-once per session (again after 24 hours in a longer one), hands grok its Claude Mem timeline (a GET to the local worker,
+once per session, hands grok its Claude Mem timeline (a GET to the local worker,
 without the work-state block) and the prefetched Hindsight pages, each under grok's
 10,000-character per-hook limit. It writes to neither. Install it as global hooks,
 copied rather than symlinked:
@@ -138,10 +138,13 @@ runs an older plugin.
   1. Where the memory hook is installed, recopy it first (above).
   2. Back up the file before any change, repairs included:
      `cp -p ~/.grok/sandbox.toml ~/.grok/sandbox.toml.bak-$(date +%Y%m%d-%H%M%S)`.
-  3. `grep -v '^[[:space:]]*#' ~/.grok/sandbox.toml | grep -cE '(^|[^[:alnum:]_-])busdriver-grok-review([^[:alnum:]_-]|$)'` must print 0 (a longer name such as
-     `busdriver-grok-review-backup` is another table and does not count). If it does not,
-     do not append: repair what is there against the example until the file has
-     exactly one bare `[profiles.busdriver-grok-review]` header, then go to step 5.
+  3. Append (step 4) only when a `--cli grok` dispatch through this plugin refuses with
+     the message "~/.grok/sandbox.toml has the old [profiles.busdriver-review] block but no
+     [profiles.busdriver-grok-review] block" (reason `profile-migrate`): the preflight gives that only when the old block is there and the
+     new one provably absent. A file without the old block is outside this migration:
+     back it up and rebuild it from the example. On any other `profile-*` refusal do not append: repair what is
+     there against the example until the file has exactly one bare
+     `[profiles.busdriver-grok-review]` header, then go to step 5.
   4. Append the example's `[profiles.busdriver-grok-review]` block, with `/Users/YOU`
      replaced by your home and any of its `.ssh`, `.aws` or `.netrc` entries deleted
      whose path does not exist on this machine (grok on Linux refuses to start on a

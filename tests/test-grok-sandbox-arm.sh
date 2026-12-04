@@ -1213,6 +1213,12 @@ deny = []' > "$tmp/commented.toml"
   { _profile; printf '%s\n' 'profiles."busdriver-grok-review".restrict_network = false'; } > "$tmp/dotted.toml"
   { printf '%s\n' '# busdriver-grok-review is the review profile (#1227)'; _profile 'restrict_network' 'restrict_network = true # required by busdriver-grok-review'; } > "$tmp/comment-names.toml"
   # A profile whose name only starts with busdriver-grok-review is another table.
+  # The name spelled with a unicode escape beside the old block: not provably absent.
+  { printf '%s\n' "$_old_block"; printf '%s\n' '[profiles."busdriver-grok-r\u0065view"]' 'extends = "strict"'; } > "$tmp/escaped-name.toml"
+  # The old header only inside a multiline string: not the old block, no append.
+  printf '%s\n' '[profiles.other]' 'deny = """' '[profiles.busdriver-review]' '"""' > "$tmp/old-in-multiline.toml"
+  # An escape even in a value: absence is not provable, so no append hint.
+  { printf '%s\n' "$_old_block" '[profiles.other]' 'note = "a\u0022b"'; } > "$tmp/escaped-value.toml"
   { _profile; printf '%s\n' '[profiles.busdriver-grok-review-backup]' 'extends = "strict"' 'profiles.busdriver-grok-review2.restrict_network = false'; } > "$tmp/longer-name.toml"
   # A multiline string in ANOTHER profile, holding a header-shaped line.
   { _profile; printf '%s\n' '[profiles.other]' 'extends = """' '[profiles.x]' '"""'; } > "$tmp/multiline-elsewhere.toml"
@@ -1222,7 +1228,9 @@ deny = []' > "$tmp/commented.toml"
   for _hc in "old-only.toml|WHY=profile-migrate" "both-broken.toml|WHY=profile-grok-review" \
              "dup-bare.toml|WHY=profile-grok-review" "dup-quoted.toml|WHY=profile-grok-review" \
              "quoted-only.toml|WHY=profile-grok-review" "dotted.toml|WHY=profile-grok-review" \
-             "multiline-elsewhere.toml|WHY=profile-grok-review" "multiline-sq-elsewhere.toml|WHY=profile-grok-review"; do
+             "multiline-elsewhere.toml|WHY=profile-grok-review" "multiline-sq-elsewhere.toml|WHY=profile-grok-review" \
+             "escaped-name.toml|WHY=profile-grok-review" "escaped-value.toml|WHY=profile-grok-review" \
+             "old-in-multiline.toml|WHY=profile-grok-review"; do
     _f="${_hc%%|*}"; _want="${_hc#*|}"
     _pf_out="$(_pf_darwin "$tmp/$_f")"
     if [[ "$_pf_out" == "$_want" ]]; then
@@ -1914,89 +1922,16 @@ if [[ $_rc -eq 0 && -z "$_out" && -z "$_ls" ]]; then
 else
   fail "memory hook: a missing TMPDIR gave rc=$_rc, output [$_out], or wrote into the cwd"
 fi
-
-# Pruning and the 24-hour window. Ages are set with os.utime, a link's own time
-# with follow_symlinks=False.
-_age() { /usr/bin/python3 -I -c 'import os, sys, time; t = time.time() - 90000; [os.utime(p, (t, t), follow_symlinks=False) for p in sys.argv[1:]]' "$@"; }
-# Pruning happens only in grok's own temp directory, $HOME/.grok/sessions.
-_mh_home="$_mh_tmp/home"
-_pd="$_mh_home/.grok/sessions"
-/bin/mkdir -p "$_pd/busdriver-grok-mem-dir"
-: > "$_pd/busdriver-grok-mem-hindsight-old"
-: > "$_pd/busdriver-grok-mem-hindsight-fresh"
-: > "$_pd/other-file"
-: > "$_pd/busdriver-grok-mem-debug.log"
-: > "$_mh_tmp/sentinel"
-/bin/ln -s "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
-_age "$_pd/busdriver-grok-mem-hindsight-old" "$_pd/other-file" "$_pd/busdriver-grok-mem-debug.log" "$_pd/busdriver-grok-mem-dir" "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
-# An empty source and a failing source create nothing lasting, so they prune nothing.
-_mh "t$$-h" hindsight TMPDIR="$_pd" HOME="$_mh_home" >/dev/null
-_mh "t$$-i" claude-mem TMPDIR="$_pd" HOME="$_mh_home" CLAUDE_MEM_WORKER_PORT=1 >/dev/null 2>&1
-if [[ -e "$_pd/busdriver-grok-mem-hindsight-old" ]]; then
-  pass "memory hook: an empty or failing source prunes nothing"
-else
-  fail "memory hook: an empty or failing source pruned another session's marker"
-fi
-# A ~/.grok/sessions that is a link to another directory: no pruning through it.
-_lh="$_mh_tmp/lhome"; /bin/mkdir -p "$_lh/.grok" "$_mh_tmp/shared"; /bin/ln -s "$_mh_tmp/shared" "$_lh/.grok/sessions"
-: > "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old"; _age "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old"
-_out="$(_mh "t$$-l" hindsight TMPDIR="$_lh/.grok/sessions" HOME="$_lh" BUSDRIVER_GROK_HINDSIGHT=x)"
-if [[ -n "$_out" && -e "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old" ]]; then
-  pass "memory hook: a ~/.grok/sessions that is a link prunes nothing"
-else
-  fail "memory hook: pruned through a linked ~/.grok/sessions, or sent nothing"
-fi
-# A ~/.grok that is a link, whose target holds a real sessions directory: same.
-_lg="$_mh_tmp/lghome"; /bin/mkdir -p "$_lg" "$_mh_tmp/sharedgrok/sessions"; /bin/ln -s "$_mh_tmp/sharedgrok" "$_lg/.grok"
-: > "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old"; _age "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old"
-_out="$(_mh "t$$-m" hindsight TMPDIR="$_lg/.grok/sessions" HOME="$_lg" BUSDRIVER_GROK_HINDSIGHT=x)"
-if [[ -n "$_out" && -e "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old" ]]; then
-  pass "memory hook: a ~/.grok that is a link prunes nothing"
-else
-  fail "memory hook: pruned through a linked ~/.grok, or sent nothing"
-fi
-# Outside ~/.grok/sessions, even a stale file named exactly like this session's
-# marker is left alone (no renewal there).
-_ps="$_mh_tmp/samename"; /bin/mkdir -p "$_ps"; printf 'keep' > "$_ps/busdriver-grok-mem-hindsight-t$$-n"; _age "$_ps/busdriver-grok-mem-hindsight-t$$-n"
-_mh "t$$-n" hindsight TMPDIR="$_ps" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x >/dev/null
-if [[ "$(/bin/cat "$_ps/busdriver-grok-mem-hindsight-t$$-n" 2>/dev/null)" == keep ]]; then
-  pass "memory hook: outside ~/.grok/sessions a stale same-name file is neither removed nor replaced"
-else
-  fail "memory hook: outside ~/.grok/sessions the renewal path removed or replaced a same-name file"
-fi
 # A drop-box TMPDIR (write and search, no read): delivered once, then deduplicated.
 _db="$_mh_tmp/dropbox"; /bin/mkdir -p "$_db"; /bin/chmod 300 "$_db"
-_out="$(_mh "t$$-o" hindsight TMPDIR="$_db" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
-_out2="$(_mh "t$$-o" hindsight TMPDIR="$_db" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
+_out="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
+_out2="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
 _dbm=0; [[ -f "$_db/busdriver-grok-mem-hindsight-t$$-o" ]] && _dbm=1
 /bin/chmod 700 "$_db"
 if [[ -n "$_out" && -z "$_out2" && $_dbm == 1 ]]; then
   pass "memory hook: a TMPDIR it can write but not list still delivers once per session"
 else
   fail "memory hook: a write-and-search-only TMPDIR gave [$_out] then [$_out2], marker=$_dbm"
-fi
-# Any other TMPDIR: a delivery there prunes nothing, a stale look-alike included.
-_po="$_mh_tmp/other"; /bin/mkdir -p "$_po"; : > "$_po/busdriver-grok-mem-hindsight-old"; _age "$_po/busdriver-grok-mem-hindsight-old"
-_out="$(_mh "t$$-k" hindsight TMPDIR="$_po" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
-if [[ -n "$_out" && -e "$_po/busdriver-grok-mem-hindsight-old" ]]; then
-  pass "memory hook: a delivery under any TMPDIR but ~/.grok/sessions prunes nothing"
-else
-  fail "memory hook: a delivery outside ~/.grok/sessions pruned a look-alike file, or sent nothing"
-fi
-_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
-if [[ -n "$_out" && ! -e "$_pd/busdriver-grok-mem-hindsight-old" && -e "$_pd/busdriver-grok-mem-hindsight-fresh" \
-      && -e "$_pd/other-file" && -e "$_pd/busdriver-grok-mem-debug.log" && -d "$_pd/busdriver-grok-mem-dir" && -L "$_pd/busdriver-grok-mem-link" && -e "$_mh_tmp/sentinel" ]]; then
-  pass "memory hook: a delivery prunes only stale regular marker files"
-else
-  fail "memory hook: pruning kept a stale marker, or removed a fresh marker, a non-marker (including a look-alike name), a directory or a link"
-fi
-# The current session's own marker, once a day old, is renewed and delivered again.
-_age "$_pd/busdriver-grok-mem-hindsight-t$$-j"
-_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
-if [[ -n "$_out" ]]; then
-  pass "memory hook: a session's marker older than 24 hours is renewed and the context sent again"
-else
-  fail "memory hook: a day-old marker still suppressed delivery"
 fi
 
 # The prefetch must leave the value empty, and never trip `set -e`, when

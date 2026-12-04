@@ -1916,7 +1916,9 @@ fi
 # Pruning and the 24-hour window. Ages are set with os.utime, a link's own time
 # with follow_symlinks=False.
 _age() { /usr/bin/python3 -I -c 'import os, sys, time; t = time.time() - 90000; [os.utime(p, (t, t), follow_symlinks=False) for p in sys.argv[1:]]' "$@"; }
-_pd="$_mh_tmp/p"
+# Pruning happens only in grok's own temp directory, $HOME/.grok/sessions.
+_mh_home="$_mh_tmp/home"
+_pd="$_mh_home/.grok/sessions"
 /bin/mkdir -p "$_pd/busdriver-grok-mem-dir"
 : > "$_pd/busdriver-grok-mem-hindsight-old"
 : > "$_pd/busdriver-grok-mem-hindsight-fresh"
@@ -1926,14 +1928,40 @@ _pd="$_mh_tmp/p"
 /bin/ln -s "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
 _age "$_pd/busdriver-grok-mem-hindsight-old" "$_pd/other-file" "$_pd/busdriver-grok-mem-debug.log" "$_pd/busdriver-grok-mem-dir" "$_mh_tmp/sentinel" "$_pd/busdriver-grok-mem-link"
 # An empty source and a failing source create nothing lasting, so they prune nothing.
-_mh "t$$-h" hindsight TMPDIR="$_pd" >/dev/null
-_mh "t$$-i" claude-mem TMPDIR="$_pd" CLAUDE_MEM_WORKER_PORT=1 >/dev/null 2>&1
+_mh "t$$-h" hindsight TMPDIR="$_pd" HOME="$_mh_home" >/dev/null
+_mh "t$$-i" claude-mem TMPDIR="$_pd" HOME="$_mh_home" CLAUDE_MEM_WORKER_PORT=1 >/dev/null 2>&1
 if [[ -e "$_pd/busdriver-grok-mem-hindsight-old" ]]; then
   pass "memory hook: an empty or failing source prunes nothing"
 else
   fail "memory hook: an empty or failing source pruned another session's marker"
 fi
-_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" BUSDRIVER_GROK_HINDSIGHT=x)"
+# A ~/.grok/sessions that is a link to another directory: no pruning through it.
+_lh="$_mh_tmp/lhome"; /bin/mkdir -p "$_lh/.grok" "$_mh_tmp/shared"; /bin/ln -s "$_mh_tmp/shared" "$_lh/.grok/sessions"
+: > "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old"; _age "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old"
+_out="$(_mh "t$$-l" hindsight TMPDIR="$_lh/.grok/sessions" HOME="$_lh" BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -n "$_out" && -e "$_mh_tmp/shared/busdriver-grok-mem-hindsight-old" ]]; then
+  pass "memory hook: a ~/.grok/sessions that is a link prunes nothing"
+else
+  fail "memory hook: pruned through a linked ~/.grok/sessions, or sent nothing"
+fi
+# A ~/.grok that is a link, whose target holds a real sessions directory: same.
+_lg="$_mh_tmp/lghome"; /bin/mkdir -p "$_lg" "$_mh_tmp/sharedgrok/sessions"; /bin/ln -s "$_mh_tmp/sharedgrok" "$_lg/.grok"
+: > "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old"; _age "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old"
+_out="$(_mh "t$$-m" hindsight TMPDIR="$_lg/.grok/sessions" HOME="$_lg" BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -n "$_out" && -e "$_mh_tmp/sharedgrok/sessions/busdriver-grok-mem-hindsight-old" ]]; then
+  pass "memory hook: a ~/.grok that is a link prunes nothing"
+else
+  fail "memory hook: pruned through a linked ~/.grok, or sent nothing"
+fi
+# Any other TMPDIR: a delivery there prunes nothing, a stale look-alike included.
+_po="$_mh_tmp/other"; /bin/mkdir -p "$_po"; : > "$_po/busdriver-grok-mem-hindsight-old"; _age "$_po/busdriver-grok-mem-hindsight-old"
+_out="$(_mh "t$$-k" hindsight TMPDIR="$_po" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -n "$_out" && -e "$_po/busdriver-grok-mem-hindsight-old" ]]; then
+  pass "memory hook: a delivery under any TMPDIR but ~/.grok/sessions prunes nothing"
+else
+  fail "memory hook: a delivery outside ~/.grok/sessions pruned a look-alike file, or sent nothing"
+fi
+_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
 if [[ -n "$_out" && ! -e "$_pd/busdriver-grok-mem-hindsight-old" && -e "$_pd/busdriver-grok-mem-hindsight-fresh" \
       && -e "$_pd/other-file" && -e "$_pd/busdriver-grok-mem-debug.log" && -d "$_pd/busdriver-grok-mem-dir" && -L "$_pd/busdriver-grok-mem-link" && -e "$_mh_tmp/sentinel" ]]; then
   pass "memory hook: a delivery prunes only stale regular marker files"
@@ -1942,7 +1970,7 @@ else
 fi
 # The current session's own marker, once a day old, is renewed and delivered again.
 _age "$_pd/busdriver-grok-mem-hindsight-t$$-j"
-_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" BUSDRIVER_GROK_HINDSIGHT=x)"
+_out="$(_mh "t$$-j" hindsight TMPDIR="$_pd" HOME="$_mh_home" BUSDRIVER_GROK_HINDSIGHT=x)"
 if [[ -n "$_out" ]]; then
   pass "memory hook: a session's marker older than 24 hours is renewed and the context sent again"
 else
@@ -2036,7 +2064,7 @@ if [[ -n "$_node" ]]; then
   # A node that resolves into the reviewed checkout must never run unsandboxed,
   # even when the review starts from a subdirectory of that checkout.
   /bin/mkdir -p "$_mh_tmp/co/.git" "$_mh_tmp/co/bin" "$_mh_tmp/co/sub"
-  /usr/bin/printf '#!/bin/sh\n/usr/bin/touch "%s/ran"\n' "$_mh_tmp" > "$_mh_tmp/co/bin/node"
+  printf '#!/bin/bash\n/usr/bin/touch %q/ran\n' "$_mh_tmp" > "$_mh_tmp/co/bin/node"  # builtin %q
   /bin/chmod +x "$_mh_tmp/co/bin/node"
   # shellcheck source=/dev/null
   _pf_out="$( cd "$_mh_tmp/co/sub" && set -e; source "$RESOLVE"; _GROK_TRUSTED_HOME="$_mh_tmp" _GROK_PINNED_PATH="$_mh_tmp/co/bin:/usr/bin:/bin"
@@ -2085,7 +2113,8 @@ if ! _wx="$(/usr/bin/mktemp -d)" || [[ -z "$_wx" || ! -d "$_wx" ]]; then
   fail "could not create a temp dir for the wrapper fixtures"; _wx=""
 fi
 if [[ -n "$_wx" ]]; then
-_w_child() { printf '#!/bin/bash\n: > "%s/child-ran"\nprintf "%s"\nexit %s\n' "$_wx" "$1" "${2:-0}" > "$_wx/grok-preflight.sh"; /bin/rm -f "$_wx/child-ran"; }
+# builtin printf %q: the temp path is quoted for the generated script, whatever TMPDIR holds
+_w_child() { printf '#!/bin/bash\n: > %q/child-ran\nprintf "%s"\nexit %s\n' "$_wx" "$1" "${2:-0}" > "$_wx/grok-preflight.sh"; /bin/rm -f "$_wx/child-ran"; }
 _w_call() { ( _bd_self_dir="$_wx"; grok_sandbox_preflight "" "$@"; /usr/bin/printf 'rc=%s why=%s profile=%s home=%s path=%s' "$?" "$_GROK_PREFLIGHT_WHY" "$_GROK_PREFLIGHT_PROFILE" "$_GROK_TRUSTED_HOME" "$_GROK_PINNED_PATH" ); }
 _w_child 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n'
 for _args in "" "busdriver-review"; do
@@ -2138,7 +2167,7 @@ if ! _rp="$(/usr/bin/mktemp -d)" || [[ -z "$_rp" || ! -d "$_rp" ]]; then
 fi
 if [[ -n "$_rp" ]]; then
 /bin/mkdir -p "$_rp/bin" "$_rp/home/.grok/sessions"
-/usr/bin/printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/grok-argv"\necho STUB-REVIEW\n' "$_rp" > "$_rp/bin/grok"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > %q/grok-argv\necho STUB-REVIEW\n' "$_rp" > "$_rp/bin/grok"  # builtin %q
 /bin/chmod +x "$_rp/bin/grok"
 _rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile
   /bin/mkdir -p "$_rp/$1/scripts/lib" "$_rp/cwd-$1" "$_rp/tmp-$1"

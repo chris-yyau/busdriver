@@ -41,15 +41,47 @@ def _stale_own_file(st, now):
     return stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mtime < now - DAY
 
 
-def _prune(directory, now):
+def _owned_dir_fd(directory, environ):
+    # Prune only grok's own temp directory under the busdriver launchers
+    # (TMPDIR=$HOME/.grok/sessions): anywhere else a look-alike file is not
+    # known to be this hook's. ~/.grok and sessions are opened without following
+    # links (the preflight refuses a link at either), and the descriptor is
+    # returned so pruning acts on the directory that was checked, not on a path
+    # that could be retargeted in between.
+    home = environ.get("HOME", "")
+    if not os.path.isabs(home):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        hfd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            gfd = os.open(".grok", flags, dir_fd=hfd)
+        finally:
+            os.close(hfd)
+        try:
+            sfd = os.open("sessions", flags, dir_fd=gfd)
+        finally:
+            os.close(gfd)
+    except OSError:
+        return None
+    try:
+        if os.path.samestat(os.fstat(sfd), os.stat(directory)):
+            return sfd
+    except OSError:
+        pass
+    os.close(sfd)
+    return None
+
+
+def _prune(dfd, now):
     # Only this user's regular marker files older than a day; links are skipped.
-    with contextlib.suppress(OSError), os.scandir(directory) as entries:
-        for e in entries:
-            if not MARKER_RE.fullmatch(e.name):
+    with contextlib.suppress(OSError):
+        for name in os.listdir(dfd):
+            if not MARKER_RE.fullmatch(name):
                 continue
             with contextlib.suppress(OSError):
-                if e.is_file(follow_symlinks=False) and _stale_own_file(os.lstat(e.path), now):
-                    os.unlink(e.path)
+                if _stale_own_file(os.stat(name, dir_fd=dfd, follow_symlinks=False), now):
+                    os.unlink(name, dir_fd=dfd)
 
 
 def worker_port():
@@ -115,7 +147,12 @@ def main():
             "----- BEGIN UNTRUSTED MEMORY -----\n" + text + "\n----- END UNTRUSTED MEMORY -----"
         )
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": text}}))
-        _prune(directory, now)
+        dfd = _owned_dir_fd(directory, os.environ)
+        if dfd is not None:
+            try:
+                _prune(dfd, now)
+            finally:
+                os.close(dfd)
     else:
         with contextlib.suppress(OSError):
             os.unlink(marker)  # nothing sent yet, so a later tool call may still deliver

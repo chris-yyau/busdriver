@@ -546,7 +546,7 @@ sock="${2:-}"
 # as surely. Matching grok's glob semantics here was tried during the #1227
 # design review and opened a new hole with each rule, so it is a stated
 # residual instead: the example profile ships no such entry, the file is
-# operator-owned, and a live run of grok against canaries catches it (#1227).
+# operator-owned, and scripts/probe-grok-temp-deny.sh catches it (#1227).
 # #1229 tracks a runtime check.
 #
 # The mode: GNU stat first (on Linux `stat -f` means "file system" and would

@@ -1270,6 +1270,22 @@ deny = []' > "$tmp/commented.toml"
   else
     fail "sessions: a mode-700 directory was refused ('${_pf_out:-<empty>}')"
   fi
+  # A mode-700 directory with an ACL granting another account access.
+  /bin/mkdir -p "$_sx/dacl"; /bin/chmod 700 "$_sx/dacl"
+  # A DEFAULT ACL on Linux leaves the mode at 700, so the refusal below is the
+  # ACL check's, not the mode check's (asserted, not assumed).
+  if /bin/chmod +a "everyone allow list,search" "$_sx/dacl" 2>/dev/null \
+      || /usr/bin/setfacl -d -m u:nobody:rx "$_sx/dacl" 2>/dev/null; then
+    _acl_mode="$(/usr/bin/stat -c '%a' "$_sx/dacl" 2>/dev/null || /usr/bin/stat -f '%Lp' "$_sx/dacl")"
+    _pf_out="$(_pf_sess "$_sx/dacl")"
+    if [[ "$_acl_mode" == 700 && "$_pf_out" == "WHY=sessions" ]]; then
+      pass "sessions: a 700 directory with an ACL is refused"
+    else
+      fail "sessions: a directory with an ACL (mode $_acl_mode, want 700) produced '${_pf_out:-<empty>}' instead of WHY=sessions"
+    fi
+  else
+    echo "  SKIP  sessions ACL case: no ACL tool on this host"
+  fi
   /bin/chmod 700 "$_sx/d300" "$_sx/d500" 2>/dev/null
 
   unset -f _profile _slug _pf_sess

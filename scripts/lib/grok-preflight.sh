@@ -596,6 +596,19 @@ if [[ -n "$sess" ]]; then
   mode="$(/usr/bin/stat -c '%a' -- "$sess" 2>/dev/null || /usr/bin/stat -f '%OMp%03OLp' -- "$sess" 2>/dev/null)"
   [[ "$mode" =~ ^[0-7]{1,5}$ ]] || why sessions
   [[ $((8#$mode)) -eq 448 ]] || why sessions
+  # An ACL can grant another account access that the mode bits do not show.
+  # By the HOST's platform (not the test-pinned one), and not through ls's
+  # display flags, which vary by build (BusyBox, coreutils without ACL support):
+  # Linux reads the ACL xattrs from the kernel; macOS's own /bin/ls -e lists
+  # ACL entries on lines after the first.
+  if [[ "$(/usr/bin/uname -s 2>/dev/null)" == Linux ]]; then
+    /usr/bin/python3 -I -c 'import os, sys
+names = os.listxattr(sys.argv[1], follow_symlinks=False)
+sys.exit(1 if any(n.startswith("system.posix_acl") or n in ("system.nfs4_acl", "system.richacl") for n in names) else 0)' "$sess" 2>/dev/null || why sessions
+  else
+    acl="$(/bin/ls -lde -- "$sess" 2>/dev/null)" || why sessions
+    [[ "$acl" != *$'\n'* ]] || why sessions
+  fi
 fi
 
 printf 'HOME=%s\n' "$home"

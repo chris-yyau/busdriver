@@ -48,9 +48,9 @@ def _bn(t):
     HEAD already makes for the lowercase spelling (`env grep -F rm <marker>`, `env grep
     python3 <helper>`, `cat <helper> | grep -ebash`). It does not reach further: an
     argument of an unwrapped command is matched as written (`grep -F RM <marker>` reads),
-    and an ALLOW (the canonical writer path, a trusted module) needs the exact spelling,
-    so `BASH <canonical writer>` blocks. tests/test-marker-exec-casefold-1196.sh pins
-    each of these."""
+    and an allow is never widened by folding: a trusted module needs its exact name, and
+    the marker writer's allowlist is HEAD's regex, unchanged (see the writer check).
+    tests/test-marker-exec-casefold-1196.sh pins each of these."""
     b = t.rsplit("/", 1)[-1]
     if any(c in b for c in "*?["):
         return b

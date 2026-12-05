@@ -23,7 +23,11 @@ PASS = FAIL = 0
 
 def verdict(cmd):
     p = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
-    r = subprocess.run([sys.executable, "-I", CLASSIFIER], input=p, capture_output=True, text=True)
+    try:
+        r = subprocess.run([sys.executable, "-I", CLASSIFIER], input=p, capture_output=True,
+                           text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT"
     return r.stdout.strip() if r.returncode == 0 else "ERROR"
 
 

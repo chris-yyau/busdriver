@@ -296,7 +296,7 @@ Do not change any external interfaces. Gate behavior must remain identical.
 
 ### Step 2: Invoke the Script
 
-**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines):
+**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines). Claude Code sets `CLAUDE_PLUGIN_ROOT`; in a plain shell, set `BUSDRIVER_PLUGIN_ROOT` to the plugin's install directory first:
 ```bash
 # Single CLI, read-only (default and safest)
 "${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}/skills/dispatch-cli/scripts/dispatch.sh" \

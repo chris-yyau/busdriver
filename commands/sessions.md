@@ -14,7 +14,7 @@ Manage Claude Code session history - list, load, alias, and edit sessions stored
 
 ### List Sessions
 
-Display all sessions with metadata, filtering, and pagination.
+Display the 20 most recent sessions with metadata.
 
 Use `/sessions info` when you need operator-surface context for a swarm: branch, worktree path, and session recency.
 

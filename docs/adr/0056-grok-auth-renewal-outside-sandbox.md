@@ -4,6 +4,10 @@
 
 **Accepted (2026-10-14).** Issue #882. Operator approved the approach in-session.
 
+**Note (2026-12-04, #1227):** the grok lane now dispatches under
+`busdriver-grok-review`, which keeps the `**/.grok` deny below and adds the temp
+roots. Everything in this record applies to it unchanged.
+
 ## Context
 
 The `busdriver-review` sandbox profile denies `**/.grok`, so grok running inside it cannot

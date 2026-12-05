@@ -2,7 +2,7 @@
 # test-grok-auth-ready.sh — #882: grok's login must outlive the dispatch, or the
 # dispatch refuses up front instead of stalling on 401s until its timeout.
 #
-# The busdriver-review sandbox denies ~/.grok, so grok cannot renew an expired
+# The busdriver-grok-review sandbox denies ~/.grok, so grok cannot renew an expired
 # token inside it. grok-auth-ready.sh checks expires_at outside the sandbox and,
 # when it has already expired, lets an unsandboxed `grok models` renew it. Driven
 # here against a fixture home and a fake grok, so no real login is touched.

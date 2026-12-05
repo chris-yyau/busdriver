@@ -6,7 +6,8 @@
 # <budget-seconds>`. <home> and <pinned-path> are the values that preflight
 # derived and verified; nothing else is inherited.
 #
-# WHY. The busdriver-review profile denies **/.grok, so grok inside the sandbox
+# WHY. The grok review profile (busdriver-grok-review; busdriver-review before
+# #1227) denies **/.grok, so grok inside the sandbox
 # cannot take ~/.grok/auth.json.lock and cannot renew its access token. grok
 # renews only once the token has EXPIRED (6h lifetime), so a review that starts
 # with an expired token, or outlives it, gets 401s until the dispatch timeout

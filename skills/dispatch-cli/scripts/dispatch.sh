@@ -357,7 +357,7 @@ if [[ "$CLI" == "auto" ]]; then
     if _has_cli codex; then CLI="codex"
     elif _has_cli agy; then CLI="agy"
     # grok is intentionally excluded from --cli auto. Since 2026-08-19 its
-    # containment IS enforceable from code (--sandbox busdriver-review + the
+    # containment IS enforceable from code (--sandbox busdriver-grok-review + the
     # Bash/Edit/MCPTool denies + the vendor-hook switches), so the old "documented but unenforceable" rationale no longer
     # applies — the exclusion now stands on scope alone: grok still transmits
     # externally and still has open web tools, so silently selecting it via
@@ -1829,7 +1829,7 @@ dispatch_one() {
             # sandbox profile, not the permission mode. Do not reintroduce a
             # user-config clause here; it never held.
             #
-            #   * --sandbox busdriver-review: a CUSTOM profile, and that word
+            #   * --sandbox busdriver-grok-review: a CUSTOM profile, and that word
             #     is the load-bearing part. Built-in profiles FAIL OPEN — grok
             #     warns and runs unconfined if the kernel policy cannot be
             #     applied — while an explicitly requested custom profile
@@ -1937,7 +1937,7 @@ dispatch_one() {
             # and not into the council report. Suppress with
             # export BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1.
             if [[ "${BUSDRIVER_GROK_QUIET_SANDBOX_WARN:-0}" != "1" ]]; then
-                echo "Warning: grok containment = --sandbox busdriver-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
+                echo "Warning: grok containment = --sandbox busdriver-grok-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, ~/.grok and system paths, with the temp roots, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
             fi
             # `/usr/bin/env` by absolute path, and it re-sets PATH for the
             # child it execs. PATH is inherited, and this repo already treats a
@@ -2001,12 +2001,20 @@ dispatch_one() {
             # exported BASH_FUNC_exit%% turns the bail into a fall-through and
             # grok runs with no verified profile. There is nothing to fall
             # through into here.
+            # #1227: blank what the preflight publishes, so an inherited value
+            # cannot pass for this call's result. The name check below binds the
+            # literal --sandbox flag to the preflight that validated it: an
+            # OLDER resolve-cli.sh (reachable through a repo-settable plugin
+            # root) validates a different block and never sets
+            # _GROK_PREFLIGHT_PROFILE, so this dispatch then refuses.
+            _GROK_PREFLIGHT_PROFILE=''
+            _GROK_TRUSTED_HOME=''
             if [[ "${_grok_refused:-0}" == "1" || "${_grok_model_rejected:-0}" == "1" ]]; then
                 # Already refused above (--model). The reason is in "$outfile"
                 # already; running the preflight now would only overwrite it
                 # with a profile hint that is not why this voice was skipped.
                 :
-            elif grok_sandbox_preflight "" && grok_auth_ready "$_budget"; then   # "" = no fixture override
+            elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget"; then   # "" = no fixture override
             # 64 KB, not 2 KB: a blueprint prompt's rubric alone can fill 2 KB and
             # hide the "Document to review:" line; the prefetch caps the query itself.
             grok_hindsight_prefetch "$(/usr/bin/head -c 65536 "$PROMPT_FILE")"
@@ -2030,10 +2038,11 @@ dispatch_one() {
                 GROK_CURSOR_HOOKS_ENABLED=0 \
                 HINDSIGHT_DISABLED=1 \
                 BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
+                TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions" \
                 grok \
                 --prompt-file /dev/stdin \
                 --max-turns 150 \
-                --sandbox busdriver-review \
+                --sandbox busdriver-grok-review \
                 --deny 'Bash(*)' \
                 --deny 'Edit' \
                 --deny 'MCPTool(*)' \
@@ -2055,13 +2064,28 @@ dispatch_one() {
                 # with a reason" while the reason itself was lost — the batch
                 # banner would print "(no output)" and the refusal cause would
                 # never reach the operator. Reported by CodeRabbit on PR #704.
-                grok_preflight_hint >&2
-                # shellcheck disable=SC2310  # deliberate: the hint's failure IS
-                # the branch condition here, so `set -e` must not preempt it.
-                if grok_preflight_hint > "$outfile" 2>/dev/null; then
-                    _grok_refused=1
+                #
+                # A preflight that SUCCEEDED (it set _GROK_TRUSTED_HOME, blanked
+                # above) without confirming busdriver-grok-review is an older
+                # resolve-cli.sh. Its hint knows nothing of that, so this case
+                # gets its own line, through the same refusal channel.
+                if [[ -n "${_GROK_TRUSTED_HOME:-}" && "${_GROK_PREFLIGHT_PROFILE:-}" != busdriver-grok-review ]]; then
+                    _grok_pairing_msg="Error: grok dispatch refused — the resolve-cli.sh under $_PLUGIN_ROOT did not confirm busdriver-grok-review (an older plugin release); grok skipped. Unset BUSDRIVER_PLUGIN_ROOT, or restart Claude Code so dispatch.sh and resolve-cli.sh load from one plugin root."
+                    printf '%s\n' "$_grok_pairing_msg" >&2
+                    if printf '%s\n' "$_grok_pairing_msg" > "$outfile" 2>/dev/null; then
+                        _grok_refused=1
+                    else
+                        echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    fi
                 else
-                    echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    grok_preflight_hint >&2
+                    # shellcheck disable=SC2310  # deliberate: the hint's failure IS
+                    # the branch condition here, so `set -e` must not preempt it.
+                    if grok_preflight_hint > "$outfile" 2>/dev/null; then
+                        _grok_refused=1
+                    else
+                        echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    fi
                 fi
                 exit_code=1
             fi ;;

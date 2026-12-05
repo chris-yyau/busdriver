@@ -2414,6 +2414,13 @@ _resolve_role_cli_impl() {
     # external evidence). No fallback CLI since ADR 0053.
     council.researcher)         is_trusted_review_cli_available grok  && /usr/bin/printf '%s\n' "grok"  && return
                                 /usr/bin/printf '%s\n' "none" && return ;;
+    # Brainstorming Step 2.6 roles: no fallback CLI, like council — a missing default drops the role.
+    brainstorming.prior_art)    is_trusted_review_cli_available grok  && /usr/bin/printf '%s\n' "grok"  && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
+    brainstorming.in_repo)      is_trusted_review_cli_available codex && /usr/bin/printf '%s\n' "codex" && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
+    brainstorming.divergent)    is_trusted_review_cli_available agy   && /usr/bin/printf '%s\n' "agy"   && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
   esac
 
   # Step 5: Auto-detect — grok intentionally excluded. Not because its

@@ -101,9 +101,9 @@ Set `BUSDRIVER_REVIEW_CLI` to choose your review backend:
 
 | CLI | Used by | Install |
 |-----|---------|---------|
-| **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council | `npm install -g @openai/codex` |
-| **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose` | See the linked docs |
-| **Grok (xAI Grok Build)** | Council Researcher (default) | See xAI Grok Build docs |
+| **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council, brainstorming in-repo reuse (default) | `npm install -g @openai/codex` |
+| **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose`, brainstorming divergent options (default) | See the linked docs |
+| **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs |
 
 ### Per-role routing (optional)
 
@@ -118,7 +118,10 @@ By default every feature shares one CLI. For per-role control, create `.claude/b
     "blueprint-review.reviewer_2": ["codex"],
     "council.pragmatist": ["agy"],
     "council.critic": ["codex"],
-    "council.researcher": ["grok"]
+    "council.researcher": ["grok"],
+    "brainstorming.prior_art": ["grok"],
+    "brainstorming.in_repo": ["codex"],
+    "brainstorming.divergent": ["agy"]
   }
 }
 ```
@@ -135,10 +138,13 @@ Each route is an ordered fallback chain — first element primary, later element
 | Council | Pragmatist | `council.pragmatist` | agy |
 | Council | Critic | `council.critic` | codex |
 | Council | Researcher | `council.researcher` | grok |
+| Brainstorming | Prior art (Step 2.6) | `brainstorming.prior_art` | grok |
+| Brainstorming | In-repo reuse (Step 2.6) | `brainstorming.in_repo` | codex |
+| Brainstorming | Divergent options (Step 2.6) | `brainstorming.divergent` | agy |
 
 Council architect, skeptic, and the design-review arbiter are not configurable — they use Claude's Agent tool.
 
-A missing route CLI does not by itself drop the voice: resolution moves on to the route's next entry, then `defaults`, then the role's default CLI from the table above. A council voice drops — recorded as (unavailable) — only when resolution ends at `none`, which is what a council role resolves to when its default CLI is missing too. Append `"none"` as the terminal entry — `["agy", "none"]` — to stop there, keep the lens pure, and let the voice drop. Architect always runs in-context and Skeptic usually runs, so the council normally convenes with two or more voices even with no external CLIs installed — the second voice is guaranteed only when the Skeptic dispatch succeeds. The core commit pipeline always works.
+A missing route CLI does not by itself drop the voice: resolution moves on to the route's next entry, then `defaults`, then the role's default CLI from the table above. A council voice drops — recorded as (unavailable) — only when resolution ends at `none`, which is what a council role resolves to when its default CLI is missing too. Brainstorming's Step 2.6 roles work the same way: a role that ends at `none` is reported as `not dispatched` and brainstorming continues without it. Append `"none"` as the terminal entry — `["agy", "none"]` — to stop there, keep the lens pure, and let the voice drop. Architect always runs in-context and Skeptic usually runs, so the council normally convenes with two or more voices even with no external CLIs installed — the second voice is guaranteed only when the Skeptic dispatch succeeds. The core commit pipeline always works.
 
 > **Migration note:** `roundtable.pragmatist` / `roundtable.critic` were renamed to `council.*`. Old keys are silently ignored.
 

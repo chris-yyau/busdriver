@@ -86,7 +86,7 @@ for cmd, words in BLOCKED:
         for s in spellings(w):
             v = cmd.replace(w, s, 1)
             got = verdict(v)
-            check(got.startswith("BLOCK"), v, got)
+            check(got == base, v, "%s (lowercase: %s)" % (got, base))
 
 print("-- A2. spellings around the names that keep their case --")
 for cmd, why in (
@@ -143,6 +143,8 @@ for cmd in ("bash /p/skills/litmus/scripts/write-review-marker.sh",
     check(got == "OK|", "the canonical call stays allowed: " + cmd, got)
 # The trigger is a substring, so a search for the name is refused in any case, as the
 # exact-case search always has been. Pinned so the price is a decision.
+got = verdict("rg -F 'write-\"review\"-marker' docs")
+check(got == "OK|", "a quote that stays literal does not join the name", got)
 for cmd in ("rg write-review-marker docs", "rg WRITE-REVIEW-MARKER docs"):
     got = verdict(cmd)
     check(got == "BLOCK_MARKER_SCRIPT|write-review-marker.sh", "a search for the name blocks: " + cmd, got)

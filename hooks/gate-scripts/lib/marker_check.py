@@ -42,12 +42,15 @@ def _bn(t):
     (_CASE_ONLY_WORDS: `EXEC` is not `exec`). Python module names are not filenames
     either; they go through _bn_exact.
 
-    The contract: a re-cased name gets the verdict its lowercase spelling gets. That
-    includes the over-blocks of the heuristic scans that check EVERY word of a wrapped or
-    piped command, which HEAD already makes for the lowercase spelling (`env grep -F rm
-    <marker>`, `env grep python3 <helper>`, `cat <helper> | grep -ebash`): narrowing
-    them for one spelling would be a positional judgment those scans deliberately avoid.
-    tests/test-marker-exec-casefold-1196.sh pins each such pair."""
+    The contract: a re-cased PROGRAM, interpreter or helper name gets the verdict its
+    lowercase spelling gets -- wherever this file compares it as one. That includes the
+    over-blocks of the scans that check EVERY word of a wrapped or piped command, which
+    HEAD already makes for the lowercase spelling (`env grep -F rm <marker>`, `env grep
+    python3 <helper>`, `cat <helper> | grep -ebash`). It does not reach further: an
+    argument of an unwrapped command is matched as written (`grep -F RM <marker>` reads),
+    and an ALLOW (the canonical writer path, a trusted module) needs the exact spelling,
+    so `BASH <canonical writer>` blocks. tests/test-marker-exec-casefold-1196.sh pins
+    each of these."""
     b = t.rsplit("/", 1)[-1]
     if any(c in b for c in "*?["):
         return b
@@ -7418,6 +7421,8 @@ try:
         # #1196: named in any case it is still the writer (APFS runs it), so the trigger reads
         # the command folded; the allowlist is HEAD's, on the exact spelling. One call
         # vouching for another in the same line is HEAD behaviour in any case (#1219).
+        # A name split by quotes (`write-'review'-marker.sh`) is not seen, in any case, as
+        # at HEAD: that needs the scan's tokenizer, not a text pass (#1219).
         if "write-review-marker" in _fold(cmd):
             if not re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
                 print("BLOCK_MARKER_SCRIPT|write-review-marker.sh")

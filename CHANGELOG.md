@@ -1,3 +1,10 @@
+## [6.4.2](https://github.com/chris-yyau/busdriver/compare/v6.4.1...v6.4.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **gate:** fold executable and script names as APFS looks them up ([#1196](https://github.com/chris-yyau/busdriver/issues/1196)) ([#1246](https://github.com/chris-yyau/busdriver/issues/1246)) ([7d37738](https://github.com/chris-yyau/busdriver/commit/7d3773809b86249419fc7a1939bd3b0aa62df072)), closes [#1219](https://github.com/chris-yyau/busdriver/issues/1219) [#1239](https://github.com/chris-yyau/busdriver/issues/1239) [#1219](https://github.com/chris-yyau/busdriver/issues/1219)
+
 ## [6.4.1](https://github.com/chris-yyau/busdriver/compare/v6.4.0...v6.4.1) (2026-12-05)
 
 

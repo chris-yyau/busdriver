@@ -4,8 +4,9 @@
 # same files as touch, env, python3 and lease_slot.py. So a differently cased spelling of a
 # write verb, a wrapper, an interpreter or a helper got past the forge guard (#1185 folded
 # only the marker NAMES). Names are now folded where the classifier compares a program,
-# interpreter or helper name (_bn); module names, globs, case-only builtins and every
-# allow decision keep the exact spelling. A re-cased name gets its lowercase verdict.
+# interpreter or helper name (_bn); module names, globs and case-only builtins keep the
+# exact spelling. A re-cased name gets its lowercase verdict; allows are never widened
+# by folding, and the marker writer's allowlist is HEAD's regex unchanged (section B).
 set -u
 # shellcheck source=/dev/null
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1

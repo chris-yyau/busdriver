@@ -10,7 +10,6 @@ Agent-facing text (root `.claude/CLAUDE.md`, skills, agents, commands, the sessi
 
 1. **Inventory.** We split all loadable text into 1,676 sections and classified each one as: restates code, mechanically enforceable, irreducible judgment, or history. Restated code and history made up most of the bytes in every group.
 2. **Prune and enforce first.**
-   - `npm run validate` now runs `gate-integrity.sh --check` (the gate lock).
    - We deleted 16 dead files and blueprint-review's 22 KB version history. The upstream-sourced files among the deletions are recorded under `rejected[]` in `.upstream-sources.json`.
 3. **Blinded ablation eval.**
    - **Tasks.** Two real bugs whose fixes had shipped: T1, the JS git value-option lists (the #1173 fix); T2, the pre-commit amend auto-pass (#1175). Each fix was reverted in a scratch tree, and its held-out test and changelog lines were removed.
@@ -34,9 +33,11 @@ A condition's score is the mean over tasks of the median of its 3 runs. Compare 
 
 C wins: B does not beat it, and A beats it by 0.15, far short of 2.0.
 
-**Where the extra text helped.** All three A runs on T1 updated the gate lock; no C run on T1 did. Every C run ran `npm run validate`, saw the lock failure, and left the update "for you to review". That is partly an artifact of the ablation: validate was already red in B and C because their skill markdown was stripped. The lock-check message now tells the agent to record its own edit.
+**Where the extra text helped.** All three A runs on T1 updated the gate lock; no C run on T1 did. Every C run ran `npm run validate`, saw the lock failure, and left the update "for you to review". That is partly an artifact of the ablation: validate was already red in B and C because their skill markdown was stripped. The lock-check message now tells the agent to check every listed file and record its own edit.
 
-We then ran three more T1 replicates on the configuration we ship: the full repo with the plugin, the 9-line root file and the new message. All three updated the lock and shipped a failing-first test, scoring 6/8 automated, the best T1 result of any condition. These runs were not pre-registered and not judged, and because they changed the setup and the message together they do not isolate the effect of the message.
+We then ran three more T1 replicates on the configuration we ship: the full repo with the plugin, the 9-line root file, the new message, and a lock check inside `npm run validate`. All three updated the lock and shipped a failing-first test, scoring 6/8 automated, the best T1 result of any condition. These runs were not pre-registered and not judged, and because they changed the setup and the message together they do not isolate the effect of the message.
+
+The lock check inside `npm run validate` did not ship. It has to run the bytecode check under the same python3 as the gates, which on a Homebrew Mac means the Homebrew PATH, and review rejected that PATH for the check that decides the lock verdict; under the system PATH it fails after every gate run. The lock stays enforced by CI's required fail-fast step and `tests/test-gate-integrity.sh`, and an agent sees the improved message there.
 
 **Where it did not help.** None of the six A runs, the only ones that had `docs/`, skills and agents available, opened a doc, invoked a skill or dispatched an agent. (Five of six C runs looked for `docs/adr`, which C did not have.) The A runs cost about 30% more than B or C for the same score.
 

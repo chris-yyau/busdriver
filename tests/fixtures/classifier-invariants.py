@@ -14,6 +14,10 @@ The detectors, each one a gate's trigger:
   create    gitcmd_detect.gh_pr(c,"create")[0] litmus pre-PR gate
   merge     gitcmd_detect.gh_pr(c,"merge")[0]  pr-grind pre-merge gate
 
+A second arm sends every single-transform respelling of the git/gh seeds through the real
+hook, because a hook can drop a command before its classifier runs (#1255): whatever the
+classifier detects, the hook must block.
+
 The spellings are generated, not hand-written: every seed x every word transform x every
 context wrapper, plus pairs of word transforms. The oracle is bash, not a second copy of the
 classifier's beliefs: bash expands each respelled word list, and only lists bash reads as the
@@ -29,14 +33,16 @@ outside KNOWN that flips fails.
 Prints one FAIL line per respelling that slips through, then a summary. Exit 0 iff no new flips.
 """
 import hashlib
+import json
 import os
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
-LIB = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+LIB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "gate-scripts", "lib")
 sys.path.insert(0, LIB)
 import cmdword  # noqa: E402
@@ -104,6 +110,7 @@ CTX = {
     "group": "{ %s; }",
     "if": "if true; then %s; fi",
     "comment": "%s # note",
+    "comment_apos": "%s # it" + SQ + "s",
     "command": "command %s",
     "env": "env %s",
     "time": "time %s",
@@ -134,26 +141,31 @@ STRING_CTX = {
 # new miss, a swap, or a partial fix (re-pin it, or delete the entry once it reaches 0).
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
-    ("#1251", "commit", ["ansic"], "5002:4a68ff853d72"), ("#1251", "commit", ["bt"], "4998:9caf5210658f"),
-    ("#1251", "commit", ["param"], "5190:231e52587970"), ("#1251", "commit", ["posparam"], "5190:62e6513ffd4c"),
-    ("#1251", "commit", ["subst"], "5190:c85f0ce488f3"),
-    ("#1251", "create", ["ansic"], "3098:5638512288c2"), ("#1251", "create", ["bt"], "3028:3238ac0ddf6c"),
-    ("#1251", "create", ["param"], "3145:13f26aa6a43e"), ("#1251", "create", ["posparam"], "3145:01d9f58b51e5"),
-    ("#1251", "create", ["subst"], "3145:f6092179ab66"),
-    ("#1251", "merge", ["ansic"], "3098:05a20393b788"), ("#1251", "merge", ["bt"], "3028:6a2a606836bc"),
-    ("#1251", "merge", ["param"], "3145:86583f3d30d4"), ("#1251", "merge", ["posparam"], "3145:4d399fc40839"),
-    ("#1251", "merge", ["subst"], "3145:26ee3f057125"),
-    # #1252: the #1043 misreading, in gitcmd_detect.
+    ("#1251", "commit", ["ansic"], "5240:8f6d0cfba393"), ("#1251", "commit", ["bt"], "5244:8ef191aed346"),
+    ("#1251", "commit", ["param"], "5436:098845a08d9d"), ("#1251", "commit", ["posparam"], "5436:15068fea0072"),
+    ("#1251", "commit", ["subst"], "5436:72e89cc9fcbd"),
+    ("#1251", "create", ["ansic"], "3242:86c103cfa7ef"), ("#1251", "create", ["bt"], "3174:3b6b78ca8c00"),
+    ("#1251", "create", ["param"], "3291:cc213671a9ae"), ("#1251", "create", ["posparam"], "3291:4bec4742519a"),
+    ("#1251", "create", ["subst"], "3291:e6c8dce973f0"),
+    ("#1251", "merge", ["ansic"], "3242:ad2cc3844563"), ("#1251", "merge", ["bt"], "3174:9961f8838258"),
+    ("#1251", "merge", ["param"], "3291:2c30285b555b"), ("#1251", "merge", ["posparam"], "3291:b5166b34d4a4"),
+    ("#1251", "merge", ["subst"], "3291:f3096361b0f3"),
+    # #1252: an apostrophe in a trailing comment hides a respelled git/gh word.
+    ("#1252", "commit", ["comment_apos"], "1364:003e518300a5"), ("#1252", "create", ["comment_apos"], "826:295ea8326c09"),
+    ("#1252", "merge", ["comment_apos"], "826:333954b77b32"),
     ("#1252", "commit", ["ansic_comment_1043"], "1364:ee3ca456afd5"), ("#1252", "create", ["ansic_comment_1043"], "826:1eefcf473e9d"),
     ("#1252", "merge", ["ansic_comment_1043"], "826:f94b3294a725"),
     # #1253: cmdword, an ANSI-C + continuation command word after an escaped quote in $'...'.
     ("#1253", "file_mod", ["ansic", "contin", "ansic_quote_1043"], "6:bb1a04054c04"),
     ("#1253", "file_mod", ["ansic", "contin", "ansic_comment_1043"], "6:793ac6ab0315"),
     # #1254: cmdword, an expansion inside sed's -i option.
-    ("#1254", "file_mod", ["bt"], "756:17088c63c5a7"), ("#1254", "file_mod", ["param"], "788:01ff8307b755"),
-    ("#1254", "file_mod", ["posparam"], "788:3e0d36c4a7b9"), ("#1254", "file_mod", ["subst"], "788:16327398471f"),
+    ("#1254", "file_mod", ["bt@1"], "630:7181f302ac81", "sed -i s/a/b/ src/f"),
+    ("#1254", "file_mod", ["param@1"], "658:6e51145a2be4", "sed -i s/a/b/ src/f"),
+    ("#1254", "file_mod", ["posparam@1"], "658:336500e81247", "sed -i s/a/b/ src/f"),
+    ("#1254", "file_mod", ["subst@1"], "658:28f0761ffcb8", "sed -i s/a/b/ src/f"),
 ]
-KNOWN = {(d, frozenset(n)): (issue, cases) for issue, d, n, cases in KNOWN_SPEC}
+KNOWN = {(d, frozenset(n)): (issue, pin, seed) for issue, d, n, pin, *only in KNOWN_SPEC
+         for seed in [only[0] if only else ""]}
 
 
 def _transformable(w):
@@ -268,6 +280,94 @@ def really_runs(words, spelling):
         shutil.rmtree(d, ignore_errors=True)
 
 
+# The hooks themselves, for the detectors that gate a git/gh command. A hook can drop a
+# command before its classifier runs (a raw-text pre-filter, say), which no in-process check
+# sees. Each respelling, in the plain context, goes through the real hook once.
+HOOK = {"commit": "pre-commit-gate.sh", "create": "pre-pr-gate.sh", "merge": "pre-merge-gate.sh"}
+GATES = os.path.join(LIB, "..")
+
+# (hook, issue, pin): respellings the classifier detects but the hook allows.
+KNOWN_HOOK = {
+    "pre-commit-gate.sh": ("#1255", "24:3dfb8b3a29b5"),
+    "pre-pr-gate.sh": ("#1255", "18:8c312c7b77ca"),
+    "pre-merge-gate.sh": ("#1255", "18:d23b75541baa"),
+}
+
+
+# No GIT_DIR, GIT_WORK_TREE or the like from the caller: they would point git, in the setup
+# and in the hooks, at the caller's checkout instead of the scratch repo.
+HOOK_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+# Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
+HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+
+def hook_blocks(repo, gate, cmd):
+    payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
+    r = subprocess.run(["bash", os.path.join(GATES, gate)], input=payload, cwd=repo, text=True,
+                       capture_output=True, timeout=60, env=HOOK_ENV)
+    out = r.stdout.strip()
+    if r.returncode != 0:
+        return "error: exit %d" % r.returncode
+    if not out:
+        return "allow"
+    try:
+        decision = json.loads(out).get("decision")
+    except (ValueError, AttributeError):
+        return "error: not one JSON decision: %r" % out[:200]
+    return "block" if decision == "block" else "error: decision %r" % decision
+
+
+def hook_arm():
+    """FAIL lines for respellings a hook lets through although its classifier detects them."""
+    repo = tempfile.mkdtemp()
+    try:
+        for argv in (["git", "init", "-q"], ["git", "commit", "-q", "--allow-empty", "-m", "i"]):
+            subprocess.run(argv, cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
+        # A staged change, so every seed (an --amend included) has something to review.
+        with open(os.path.join(repo, "f"), "w") as f:
+            f.write("x\n")
+        subprocess.run(["git", "add", "f"], cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
+        os.makedirs(os.path.join(repo, ".claude"))
+        todo, unblocked, gated = [], [], set()
+        for det, seed, words, respelled in spellings():
+            if det not in HOOK:
+                continue
+            v = hook_blocks(repo, HOOK[det], seed)
+            if v != "block":
+                unblocked.append((HOOK[det], seed, v))
+                continue
+            gated.add(HOOK[det])
+            singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
+            ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
+                  if argv == words and DETECT[det](s)]
+            todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
+        with ThreadPoolExecutor(8) as ex:
+            verdicts = list(ex.map(lambda t: hook_blocks(repo, t[0], t[2]), todo))
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+    out, missed = [], {}
+    for gate, seed, v in unblocked:
+        out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
+    for (gate, label, s), v in zip(todo, verdicts):
+        if v == "allow":
+            missed.setdefault(gate, []).append(label)
+        elif v != "block":
+            out.append("FAIL  hook %s %s: %s" % (gate, v, label))
+    for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
+        labels = sorted(missed.pop(gate, []))
+        got = "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])
+        if got != want:
+            out.append("FAIL  KNOWN %s hook %s: got %s, pinned %s (the set of misses changed)" % (issue, gate, got, want))
+        else:
+            print("KNOWN %s  hook %s: %s" % (issue, gate, got))
+    for gate, labels in sorted(missed.items()):
+        out += ["FAIL  bypass hook %s: %s" % (gate, label) for label in labels]
+    for gate in sorted(set(HOOK.values()) - gated):
+        out.append("FAIL  hook arm: no seed is blocked by %s, so it checked nothing" % gate)
+    return out, len(todo)
+
+
 def main():
     os.environ.pop("EMPTY", None)
     stats = {"dropped": 0, "broken": []}
@@ -282,8 +382,10 @@ def main():
         if DETECT[det](s):
             continue
         head, _, ctx = label.rpartition(" | ")
-        names = {t.split("@")[0] for t in head.rpartition(" | ")[2].split("+")} | {ctx}
-        known_as = [k for k in KNOWN if k[0] == det and k[1] <= names]
+        seed, _, wl = head.partition(" | ")
+        used = wl.split("+")
+        names = {t.split("@")[0] for t in used} | set(used) | {ctx}
+        known_as = [k for k in KNOWN if k[0] == det and k[1] <= names and KNOWN[k][2] in ("", seed)]
         if known_as:
             for k in known_as:
                 seen.setdefault(k, []).append(label)
@@ -301,7 +403,7 @@ def main():
             continue
         print("FAIL  bypass %s: %s  [%d contexts: %s] e.g. %r"
               % (det, head, len(ctxs), " ".join(ctxs), example))
-    for key, (issue, want) in sorted(KNOWN.items(), key=lambda kv: (kv[1][0], kv[0][0], sorted(kv[0][1]))):
+    for key, (issue, want, _) in sorted(KNOWN.items(), key=lambda kv: (kv[1][0], kv[0][0], sorted(kv[0][1]))):
         labels = sorted(seen.get(key, []))
         got = "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])
         name = "%s %s" % (key[0], "+".join(sorted(key[1])))
@@ -311,7 +413,11 @@ def main():
                   "a fix -- re-pin, or delete the entry once it reaches 0)" % (issue, name, got, want))
         else:
             print("KNOWN %s  %s: %s" % (issue, name, got))
-    print("checked=%d dropped=%d known=%d failed=%d" % (checked, stats["dropped"], len(seen), fail))
+    hook_fails, hooked = hook_arm()
+    for line in hook_fails:
+        fail += 1
+        print(line)
+    print("checked=%d hooked=%d dropped=%d known=%d failed=%d" % (checked, hooked, stats["dropped"], len(seen), fail))
     return 1 if fail else 0
 
 

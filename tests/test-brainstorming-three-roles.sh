@@ -20,7 +20,9 @@ skip() { printf '  skip  %s\n' "$1"; }
 ZSH="$(command -v zsh || true)"
 _tmp="$(mktemp -d)" || exit 1
 WORK="$(cd "$_tmp" && pwd -P)" || exit 1
-trap 'pkill -f "$WORK/" 2>/dev/null; rm -rf "$WORK"' EXIT
+ere() { printf '%s' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g'; }
+kill_under() { local p; p="$(ere "$1")" && [[ -n "$p" ]] && pkill -f "$p" 2>/dev/null; }
+trap 'kill_under "$WORK/"; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/cwd" || exit 1
 have_zsh() {
     if [[ -n "$ZSH" ]]; then return 0; fi
@@ -106,6 +108,7 @@ for _n in 'The same stop applies whenever any role is `interrupted` or `killed`,
     grep -qF -- "$_n" "$SKILL_MD" || { _stop=0; no "static: stop-before-git" "missing: $_n"; }
 done
 [[ $_stop -eq 1 ]] && ok "static: SKILL.md states the stop before git — triggers incl. the saved-file clause, any outcome label, whole-tree and .git inspection, After-the-Design commit, council/Step 5.6 hold-back"
+if grep -qF 'STAMP="$(date +%s)-$$"' "$ROOT/skills/dispatch-cli/scripts/dispatch.sh"; then ok "static: dispatch.sh names each saved answer by time and PID, so same-CLI dispatches get distinct files"; else no "static: dispatch.sh saved-file name" "STAMP no longer carries the PID"; fi
 
 if ! grep -q 'marker_check' "$SKILL_MD"; then ok "static: SKILL.md never names the classifier script"; else no "static: classifier named"; fi
 
@@ -265,7 +268,7 @@ run_suite() { # <shell> <label>
         && _e="$(sed -n 's/.*(empty working dir: \(.*\))$/\1/p' "$d/err")" && [[ "$_e" == "$d/home/.cache/brainstorm-cwd."* && -d "$_e" ]]; then
         ok "$L run: SIGTERM after all stubs started exits non-zero at once, prints no headers, keeps both dirs and names them"
     else no "$L run: SIGTERM" "rc=$rc t=$((SECONDS - t0)) out=$(cat "$d/out") err=$(cat "$d/err")"; fi
-    pkill -f "$d/plugin" 2>/dev/null || :
+    kill_under "$d/plugin" || :
 }
 run_suite bash bash
 if have_zsh "zsh run suite"; then run_suite "$ZSH" zsh; fi

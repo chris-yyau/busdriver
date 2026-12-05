@@ -2227,6 +2227,9 @@ _out_path_is_private() {  # $1 = canonical absolute directory
             while [[ -n "$rest" ]]; do
                 line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}"
                 [[ "$line" =~ ^\ *[0-9]+:\  && "$line" == *' allow '* ]] || continue
+                # No exemption for grants to the dispatching user: ls -le names
+                # principals ambiguously ("user:me inherited"), so one that
+                # looks like ours may be someone else's.
                 plist="${line##*' allow '},"
                 while [[ -n "$plist" ]]; do
                     perm="${plist%%,*}"; plist="${plist#*,}"
@@ -2245,9 +2248,15 @@ _out_parent="${_out_parent%$'\n'x}"
 # The kernel's name, not $OSTYPE: bash keeps an OSTYPE inherited from the
 # environment, so a caller could switch the ACL check off.
 _out_os="$(/usr/bin/uname -s 2>/dev/null)" || _out_os=""
-# An unknown kernel name could hide macOS and skip its ACL check, so it refuses.
+# Only kernels whose ACLs this check understands: on Linux an ACL's mask shows
+# in the mode bits, on macOS the walk reads the ACL. Anything else (FreeBSD's
+# NFSv4 ACLs, an unknown name) refuses.
+case "$_out_os" in
+    Darwin|Linux) ;;
+    *) echo "Error: dispatch.sh keeps answers private only on macOS and Linux; this kernel ('${_out_os:-unknown}') is not supported." >&2; exit 1 ;;
+esac
 # shellcheck disable=SC2310  # the function's status is the check; set -e is not wanted inside it
-if [[ -z "$_out_os" || -z "$_out_parent" || "$_out_parent" != /* ]] || ! _out_path_is_private "$_out_parent"; then
+if [[ -z "$_out_parent" || "$_out_parent" != /* ]] || ! _out_path_is_private "$_out_parent"; then
     echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') and every directory above it must be owned by you or root, and either closed to other writers or sticky (like /tmp). Otherwise another user can swap the directory dispatch answers are written to. Point \$TMPDIR at a private directory (e.g. mkdir -m 700 ~/.dispatch-tmp)." >&2; exit 1
 fi
 OUT_DIR="$(/usr/bin/mktemp -d "$_out_parent/dispatch-XXXXXX")" || OUT_DIR=""

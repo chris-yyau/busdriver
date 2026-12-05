@@ -121,12 +121,12 @@ if [[ "$OSTYPE" == darwin* ]]; then
             BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
     [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "an inheritable allow ACL is refused (macOS)" \
       || bad "inheritable-ACL \$TMPDIR was accepted (rc=$rc): $out"
-    # One write-type right anywhere in an otherwise read-only list refuses it.
-    acl_set "group:everyone allow list,search,readattr,add_file"; rm -f "$TMP/invoked"
+    # One write-type right in an otherwise read-only list refuses it.
+    acl_set "group:everyone allow list,search,add_file"; rm -f "$TMP/invoked"
     out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
             BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "a write-type right at the end of an allow list is refused (macOS)" \
-      || bad "add_file at the end of an allow list was accepted (rc=$rc): $out"
+    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "an allow list with one write-type right is refused (macOS)" \
+      || bad "an allow list with add_file was accepted (rc=$rc): $out"
     chmod -N "$ACLD"
   else
     echo "  (skipped: chmod +a failed)"

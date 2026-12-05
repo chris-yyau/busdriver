@@ -1026,8 +1026,9 @@ printf 'gate-integrity: FAIL — the hook execution surface does not match %s\n'
 printf '%s\n' "$diff_out" >&2
 # shellcheck disable=SC2016 # Intentional: a literal $CLAUDE_PLUGIN_ROOT / backtick, not an expansion
 printf '\n  A `-` line is a locked file that changed or was deleted; a `+` line is its\n' >&2
-printf '  current content or a new unlocked file. If this edit is yours (part of the\n' >&2
-printf '  change you are making), record it now, in the same change; do not leave it\n' >&2
-printf '  for a reviewer. The lock diff is how reviewers see the gate edit:\n' >&2
+printf '  current content or a new unlocked file. Check every line above. If all of\n' >&2
+printf '  them come from the change you are making, record them now, in the same\n' >&2
+printf '  change; do not leave that to a reviewer. If any is not yours, stop: --update\n' >&2
+printf '  records every listed file. The lock diff is how reviewers see the gate edit:\n' >&2
 printf '    ./scripts/gate-integrity.sh --update   # then commit the lock alongside it\n' >&2
 exit 1

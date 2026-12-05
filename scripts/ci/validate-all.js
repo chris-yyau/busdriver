@@ -51,8 +51,12 @@ try {
     // Same env as the CI fail-fast step (tests.yml: env -i PATH=/usr/bin:/bin).
     env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME || '/' },
   });
-} catch {
-  console.error('FAIL: gate-integrity. If you edited a gate file, run ./scripts/gate-integrity.sh --update yourself in the same change and commit the lock; reviewers see its diff.');
+} catch (e) {
+  // The script prints its own cause above (a lock diff with the --update fix, bytecode,
+  // no repo, a tempdir error); a status other than 1 means it did not run to a verdict.
+  console.error(e.status === 1
+    ? 'FAIL: gate-integrity (see its output above)'
+    : `FAIL: gate-integrity could not run: ${e.message}`);
   failed++;
 }
 

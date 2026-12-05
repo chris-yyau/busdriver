@@ -36,7 +36,7 @@ C wins: B does not beat it, and A beats it by 0.15, far short of 2.0.
 
 **Where the extra text helped.** All three A runs on T1 updated the gate lock; no C run on T1 did. Every C run ran `npm run validate`, saw the lock failure, and left the update "for you to review". That is partly an artifact of the ablation: validate was already red in B and C because their skill markdown was stripped. The lock-check message now tells the agent to record its own edit.
 
-We then ran three more T1 replicates on the configuration we ship: the full repo with the plugin, the 9-line root file and the new message. All three updated the lock and shipped a failing-first test, scoring 6/8 automated, the best T1 result of any condition. These runs were not pre-registered and not judged.
+We then ran three more T1 replicates on the configuration we ship: the full repo with the plugin, the 9-line root file and the new message. All three updated the lock and shipped a failing-first test, scoring 6/8 automated, the best T1 result of any condition. These runs were not pre-registered and not judged, and because they changed the setup and the message together they do not isolate the effect of the message.
 
 **Where it did not help.** None of the six A runs, the only ones that had `docs/`, skills and agents available, opened a doc, invoked a skill or dispatched an agent. (Five of six C runs looked for `docs/adr`, which C did not have.) The A runs cost about 30% more than B or C for the same score.
 

@@ -43,7 +43,8 @@ if ! awk -v dir="$T" '
     }
     open = 1; ind = match($0, /[^ ]/) - 1
     if (info == "bash" || info == "sh") { n = sprintf("%s/f/%05d", dir, NR + 1); count++; printf "" > n }
-    else if (info != "text") { print "untagged or unknown fence at line " NR > "/dev/stderr"; bad = 1 }
+    else if (info == "text") texts++
+    else { print "untagged or unknown fence at line " NR > "/dev/stderr"; bad = 1 }
     next
   }
   open {
@@ -70,6 +71,7 @@ if ! awk -v dir="$T" '
   END {
     if (open) { print "unclosed fence" > "/dev/stderr"; bad = 1 }
     print count + 0 > (dir "/count")
+    print texts + 0 > (dir "/texts")
     exit bad
   }
 ' "$DOC"; then
@@ -88,6 +90,14 @@ done
 want=$(cat "$T/count" 2>/dev/null) || want=missing
 if [[ $fences -eq 0 || "$fences" != "$want" ]]; then
   echo "FAIL: checked $fences fences, the extraction counted $want"
+  fail=$((fail + 1))
+fi
+# The tallies are pinned: the counts above come from one awk run, so a bash
+# fence retagged text would drop out of both and still agree. Update these
+# when completion.md gains or loses a fence.
+texts=$(cat "$T/texts" 2>/dev/null) || texts=missing
+if [[ "$want" != 15 || "$texts" != 6 ]]; then
+  echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 6"
   fail=$((fail + 1))
 fi
 # Bytes the line split above does not see or reads differently: any control

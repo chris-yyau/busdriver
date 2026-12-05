@@ -10,7 +10,7 @@
 # The answer can quote repository code, so it must be owner-only (0600) on every
 # path, not just agy-prose, even under the common 022 umask. The ANSI clean-up
 # rewrites the file through a .clean copy, so the stub prints an escape to make
-# that rewrite run too. Each run writes into its own mode-0700 directory.
+# that rewrite run too.
 
 set -uo pipefail
 # shellcheck disable=SC1091  # sourced at runtime
@@ -80,63 +80,6 @@ d="$(dirname "$f")"
 dperm="$(ls -ld "$d" | cut -c1-10)"
 [[ "$d" == "$OUT"/dispatch-* && "$dperm" == "drwx------" ]] && ok "answer sits in a private run directory ($dperm)" \
   || bad "answer directory is $d ($dperm), want $OUT/dispatch-* at drwx------"
-
-# 4. A $TMPDIR other users can write, with no sticky bit, is refused: they could
-#    swap the run directory itself. The validator decides from modes and owners,
-#    so these cases hold under root too.
-SHARED="$TMP/shared"; mkdir -p "$SHARED"; chmod 777 "$SHARED"; rm -f "$TMP/invoked"
-out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$SHARED" \
-        BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-if [[ $rc -ne 0 && ! -e "$TMP/invoked" && "$out" == *"must be owned by you or root"* ]]; then
-  ok "a world-writable, non-sticky \$TMPDIR is refused before codex runs"
-else
-  bad "world-writable \$TMPDIR: rc=$rc invoked=$([[ -e "$TMP/invoked" ]] && echo yes || echo no): $out"
-fi
-# A private $TMPDIR under that shared parent is refused too: the parent's other
-# writers can rename the whole subtree.
-mkdir -p "$SHARED/private"; chmod 700 "$SHARED/private"; rm -f "$TMP/invoked"
-out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$SHARED/private" \
-        BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-[[ $rc -ne 0 && ! -e "$TMP/invoked" && "$out" == *"every directory above it"* ]] \
-  && ok "a private \$TMPDIR under a world-writable, non-sticky parent is refused" \
-  || bad "private \$TMPDIR under a shared parent: rc=$rc invoked=$([[ -e "$TMP/invoked" ]] && echo yes || echo no): $out"
-# On macOS an ACL can grant delete_child with the mode bits still 0700.
-if [[ "$OSTYPE" == darwin* ]]; then
-  ACLD="$TMP/acl"; mkdir -p "$ACLD"; chmod 700 "$ACLD"; rm -f "$TMP/invoked"
-  if chmod +a "group:everyone allow delete_child" "$ACLD" 2>/dev/null; then
-    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
-            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "a mode-700 \$TMPDIR whose ACL allows delete_child is refused (macOS)" \
-      || bad "delete_child-ACL \$TMPDIR was accepted (rc=$rc): $out"
-    # A read-only, non-inheriting grant cannot swap anything or reach the run directory.
-    acl_set() { chmod -N "$ACLD" && chmod +a "$1" "$ACLD" || { bad "could not set ACL '$1' on the fixture"; return 1; }; }
-    acl_set "group:everyone allow list,search"; rm -f "$TMP/invoked"
-    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
-            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -eq 0 && -e "$TMP/invoked" ]] && ok "a read-only, non-inheriting allow ACL is accepted (macOS)" \
-      || bad "read-only ACL \$TMPDIR was refused (rc=$rc): $out"
-    # The same read grant made inheritable would reach into the run directory.
-    acl_set "group:everyone allow list,search,file_inherit,directory_inherit"; rm -f "$TMP/invoked"
-    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
-            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "an inheritable allow ACL is refused (macOS)" \
-      || bad "inheritable-ACL \$TMPDIR was accepted (rc=$rc): $out"
-    # One write-type right in an otherwise read-only list refuses it.
-    acl_set "group:everyone allow list,search,add_file"; rm -f "$TMP/invoked"
-    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
-            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "an allow list with one write-type right is refused (macOS)" \
-      || bad "an allow list with add_file was accepted (rc=$rc): $out"
-    chmod -N "$ACLD"
-  else
-    echo "  (skipped: chmod +a failed)"
-  fi
-fi
-chmod 1777 "$SHARED"; rm -f "$TMP/invoked"
-out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$SHARED" \
-        BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-[[ $rc -eq 0 && -e "$TMP/invoked" ]] && ok "the same directory with the sticky bit (like /tmp) is accepted" \
-  || bad "sticky \$TMPDIR was refused (rc=$rc): $out"
 
 echo ""
 echo "  $PASS passed, $FAIL failed"

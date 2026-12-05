@@ -2195,74 +2195,16 @@ read_meta() {
 # ── Execute ────────────────────────────────────
 STAMP="$(date +%s)-$$"
 # Answers can quote repository code and the brief, so each run writes into its
-# own mode-0700 directory: no other user can read, pre-create or swap anything
-# in it (#1223). Absolute mktemp, as for PROMPT_FILE: PATH is repo-injectable.
-# A directory's mode guards its contents, not its entry in the parent, so every
-# directory from / down to $TMPDIR must be ours or root's, and either closed to
-# other writers or sticky (like /tmp): otherwise someone can rename the subtree
-# and substitute their own.
-# GNU -c first: BSD stat rejects -c with no output, but GNU stat -f prints
-# file-system data to stdout before failing on the format. BSD needs %Mp for
-# the sticky bit: %Lp alone reads /tmp as 777.
-_out_path_is_private() {  # $1 = canonical absolute directory
-    local p="$1" s m u line perm rest plist
-    while :; do
-        s="$(/usr/bin/stat -c '%a %u' "$p" 2>/dev/null \
-            || /usr/bin/stat -f '%Mp%Lp %u' "$p" 2>/dev/null)" || return 1
-        m="${s% *}"; u="${s##* }"
-        [[ "$m" =~ ^[0-7]{3,4}$ && "$u" =~ ^[0-9]+$ ]] || return 1
-        [[ "$u" == "$EUID" || "$u" == 0 ]] || return 1
-        if (( 8#$m & 8#022 )) && ! (( 8#$m & 8#1000 )); then return 1; fi
-        # macOS ACLs grant rights the mode bits do not show: delete_child or
-        # add_* let someone swap a path component, and an inheritable entry
-        # reaches into the run directory. An allow entry may grant only
-        # read-type rights with no inheritance; deny entries, like a home
-        # folder's "everyone deny delete", only narrow access. On Linux an
-        # ACL's mask shows in the group bits.
-        if [[ "$_out_os" == Darwin ]]; then
-            s="$(/bin/ls -led "$p" 2>/dev/null)" || return 1
-            # Parameter expansion only: a here-string needs a temp file, and
-            # bash skips the loop silently when it cannot make one.
-            rest="$s"$'\n'
-            while [[ -n "$rest" ]]; do
-                line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}"
-                [[ "$line" =~ ^\ *[0-9]+:\  && "$line" == *' allow '* ]] || continue
-                # No exemption for grants to the dispatching user: ls -le names
-                # principals ambiguously ("user:me inherited"), so one that
-                # looks like ours may be someone else's.
-                plist="${line##*' allow '},"
-                while [[ -n "$plist" ]]; do
-                    perm="${plist%%,*}"; plist="${plist#*,}"
-                    case "$perm" in list|search|readattr|readextattr|readsecurity|read|execute) ;; *) return 1 ;; esac
-                done
-            done
-        fi
-        [[ "$p" == / ]] && return 0
-        p="${p%/*}"; [[ -n "$p" ]] || p=/
-    done
-}
-# The trailing x keeps a newline that ends the name: $(...) would strip it and
-# hand back a sibling directory's path.
-_out_parent="$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P && echo x)" || _out_parent=""
-_out_parent="${_out_parent%$'\n'x}"
-# The kernel's name, not $OSTYPE: bash keeps an OSTYPE inherited from the
-# environment, so a caller could switch the ACL check off.
-_out_os="$(/usr/bin/uname -s 2>/dev/null)" || _out_os=""
-# Only kernels whose ACLs this check understands: on Linux an ACL's mask shows
-# in the mode bits, on macOS the walk reads the ACL. Anything else (FreeBSD's
-# NFSv4 ACLs, an unknown name) refuses.
-case "$_out_os" in
-    Darwin|Linux) ;;
-    *) echo "Error: dispatch.sh keeps answers private only on macOS and Linux; this kernel ('${_out_os:-unknown}') is not supported." >&2; exit 1 ;;
-esac
-# shellcheck disable=SC2310  # the function's status is the check; set -e is not wanted inside it
-if [[ -z "$_out_parent" || "$_out_parent" != /* ]] || ! _out_path_is_private "$_out_parent"; then
-    echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') and every directory above it must be owned by you or root, and either closed to other writers or sticky (like /tmp). Otherwise another user can swap the directory dispatch answers are written to. Point \$TMPDIR at a private directory (e.g. mkdir -m 700 ~/.dispatch-tmp)." >&2; exit 1
-fi
-OUT_DIR="$(/usr/bin/mktemp -d "$_out_parent/dispatch-XXXXXX")" || OUT_DIR=""
-# chmod resets a Linux default ACL's mask, which umask and mktemp's mode do not.
+# own fresh mode-0700 directory: other users cannot read it, or pre-create a
+# file at an answer's name (#1223). chmod resets a Linux default ACL's mask,
+# which mktemp's mode does not. Absolute paths, as for PROMPT_FILE: PATH is
+# repo-injectable.
+# keep-simple(UPGRADE: #1250 if a shared, non-sticky $TMPDIR matters): the
+# directory's entry in $TMPDIR is not checked, so where others can rename
+# entries there they could swap the directory.
+OUT_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/dispatch-XXXXXX")" || OUT_DIR=""
 if [[ -z "$OUT_DIR" || ! -d "$OUT_DIR" ]] || ! /bin/chmod 700 "$OUT_DIR"; then
-    echo "Error: could not create a private output directory under '$_out_parent'." >&2; exit 1
+    echo "Error: could not create a private output directory under '${TMPDIR:-/tmp}'." >&2; exit 1
 fi
 
 if [[ "$CLI" == "both" ]]; then

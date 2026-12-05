@@ -94,8 +94,18 @@ done
 [[ $_q -eq 1 ]] && ok "static: all three templates carry the query sentence verbatim and a <BRIEF> slot"
 
 SPEC_MD="$ROOT/docs/specs/2026-12-02-brainstorming-three-role-dispatch-design.md"
-SPEC_DISP="$(awk '/^```bash$/ {c++; if (c==2) {f=1; next}} f && /^```$/ {exit} f' "$SPEC_MD")"
-if [[ -n "$SPEC_DISP" && "$SPEC_DISP" == "$DISP" ]]; then ok "static: the design doc's dispatch fence matches SKILL.md"; else no "static: spec drift" "design doc and SKILL.md dispatch fences differ"; fi
+if [[ -f "$SPEC_MD" ]] && ! grep -q '^```bash' "$SPEC_MD"; then ok "static: the design doc holds no bash fence, so SKILL.md is the only copy"; else no "static: spec fence" "design doc missing or holds a bash fence"; fi
+
+_stop=1
+for _n in 'The same stop applies whenever any role is `interrupted` or `killed`, or an agy-routed role'"'"'s `.err` has no `saved:` line or its saved file cannot be Read in full' \
+    'The outcome label never waives one of these triggers' \
+    'have the user inspect the working tree, `.git` config and hooks included' \
+    'The user inspects the whole tree, not only the listed paths' \
+    'including the Step 8b commit and the After-the-Design commit' \
+    'no council escalation in Step 4, whose resolver runs `git rev-parse`, and no Step 5.6 fence'; do
+    grep -qF -- "$_n" "$SKILL_MD" || { _stop=0; no "static: stop-before-git" "missing: $_n"; }
+done
+[[ $_stop -eq 1 ]] && ok "static: SKILL.md states the stop before git — triggers incl. the saved-file clause, any outcome label, whole-tree and .git inspection, After-the-Design commit, council/Step 5.6 hold-back"
 
 if ! grep -q 'marker_check' "$SKILL_MD"; then ok "static: SKILL.md never names the classifier script"; else no "static: classifier named"; fi
 
@@ -107,8 +117,8 @@ mkplugin() { # <casedir>
 resolve_role_cli() {
   case "$1" in
     brainstorming.prior_art) printf '%s\n' "${STUB_CLI_prior_art:-grok}" ;;
-    brainstorming.in_repo)   printf '%s\n' "${STUB_CLI_in_repo:-codex}" ;;
-    brainstorming.divergent) printf '%s\n' "${STUB_CLI_divergent:-agy}" ;;
+    brainstorming.in_repo)   [ -z "${STUB_SLOW_RESOLVE:-}" ] || sleep 0.5; printf '%s\n' "${STUB_CLI_in_repo:-codex}" ;;
+    brainstorming.divergent) [ -z "${STUB_SLOW_RESOLVE:-}" ] || sleep 0.5; printf '%s\n' "${STUB_CLI_divergent:-agy}" ;;
   esac
 }
 EOF
@@ -119,11 +129,15 @@ role="$(head -n 1)"
 role="${role#ROLE=}"
 printf 'HD=%s\n' "${HINDSIGHT_DISABLED-unset}" > "$STUB_LOG.$role"
 printf '%s\n' "$(pwd -P)" > "$STUB_LOG.cwd.$role"
+ls -A > "$STUB_LOG.cwdls.$role"
+n=0; for f in "$HOME"/.claude/brainstorm.*/prior_art.cli "$HOME"/.claude/brainstorm.*/in_repo.cli "$HOME"/.claude/brainstorm.*/divergent.cli; do [ -s "$f" ] && n=$((n + 1)); done
+printf '%s\n' "$n" > "$STUB_LOG.resolved.$role"
+sv="$STUB_LOG.saved.$role"
 mv="STUB_MODE_$role"
 case "${!mv:-ok}" in
-  ok) echo "Dispatching to $cli" >&2; echo "ANSWER-$role-$cli"; echo "$cli -> ok (1s) | saved: /tmp/saved-$role" >&2; exit 0 ;;
-  fail124) echo "ANSWER-partial-$role"; echo "$cli -> timeout (300s) | saved: /tmp/saved-$role" >&2; exit 124 ;;
-  empty) echo "$cli -> ok (1s) | saved: /tmp/saved-$role" >&2; exit 0 ;;
+  ok) echo "Dispatching to $cli" >&2; echo "ANSWER-$role-$cli" | tee "$sv"; echo "$cli -> ok (1s) | saved: $sv" >&2; exit 0 ;;
+  fail124) echo "ANSWER-partial-$role" | tee "$sv"; echo "$cli -> timeout (300s) | saved: $sv" >&2; exit 124 ;;
+  empty) : > "$sv"; echo "$cli -> ok (1s) | saved: $sv" >&2; exit 0 ;;
   sleep) sleep 6; exit 0 ;;
 esac
 EOF
@@ -151,20 +165,25 @@ gone() { [[ ! -e "$1/home/.claude/brainstorm.$SUFFIX" ]]; }
 
 run_suite() { # <shell> <label>
     local sh=$1 L=$2 d rc
-    d=$(newcase "$L-ok"); run_case "$sh" "$d"; rc=$?
+    d=$(newcase "$L-ok"); [[ ! -e "$d/home/.cache" ]] || no "$L run: setup" "test HOME already has .cache"
+    run_case "$sh" "$d" STUB_SLOW_RESOLVE=1; rc=$?
     if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" && grep -qxF '=== in_repo (codex, exit=0) ===' "$d/out" \
-        && grep -qxF '=== divergent (agy, exit=0) ===' "$d/out" && grep -qF 'saved: /tmp/saved-in_repo' "$d/out" \
+        && grep -qxF '=== divergent (agy, exit=0) ===' "$d/out" && grep -qF "saved: $d/log.saved.in_repo" "$d/out" \
         && ! grep -q 'ANSWER-' "$d/out" && gone "$d"; then
         ok "$L run: all ok — three headers, saved lines, no inline answers, dir removed"
     else no "$L run: all ok" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+    if [[ "$(cat "$d/log.resolved.prior_art" "$d/log.resolved.in_repo" "$d/log.resolved.divergent" 2>/dev/null | tr -d '\n')" == 333 ]]; then
+        ok "$L run: all three roles are resolved before the first dispatch starts"
+    else no "$L run: resolve order" "$(cat "$d"/log.resolved.* 2>/dev/null | tr '\n' ' ')"; fi
     if [[ "$(cat "$d/log.prior_art" 2>/dev/null)" == 'HD=1' && "$(cat "$d/log.in_repo" 2>/dev/null)" == 'HD=0' && "$(cat "$d/log.divergent" 2>/dev/null)" == 'HD=0' ]]; then
         ok "$L run: HINDSIGHT_DISABLED=1 reaches prior_art only; others keep the caller's value"
     else no "$L run: hindsight" "pa=$(cat "$d/log.prior_art" 2>/dev/null) ir=$(cat "$d/log.in_repo" 2>/dev/null)"; fi
     local pcwd; pcwd="$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
-    if [[ "$pcwd" == "$(cd "$d/tmp" && pwd -P)/brainstorm-cwd."* && "$(cat "$d/log.cwd.in_repo" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] \
-        && [[ -z "$(ls -A "$d/tmp")" ]]; then
-        ok "$L run: prior_art on grok runs in an empty TMPDIR directory (removed after); in_repo keeps the caller's cwd"
-    else no "$L run: prior_art cwd" "pa=$pcwd ir=$(cat "$d/log.cwd.in_repo" 2>/dev/null) tmp=$(ls -A "$d/tmp")"; fi
+    if [[ "$pcwd" == "$(cd "$d/home/.cache" && pwd -P)/brainstorm-cwd."* && -e "$d/log.cwdls.prior_art" && ! -s "$d/log.cwdls.prior_art" && ! -e "$pcwd" ]] \
+        && [[ "$(cat "$d/log.cwd.in_repo" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" && "$(cat "$d/log.cwd.divergent" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] \
+        && [[ -z "$(ls -A "$d/home/.cache")" && -z "$(ls -A "$d/tmp")" ]]; then
+        ok "$L run: prior_art on grok runs in an empty brainstorm-cwd.* dir under \$HOME/.cache (made, then removed); the others keep the caller's cwd"
+    else no "$L run: prior_art cwd" "pa=$pcwd ls=$(cat "$d/log.cwdls.prior_art" 2>/dev/null) ir=$(cat "$d/log.cwd.in_repo" 2>/dev/null) cache=$(ls -A "$d/home/.cache" 2>&1)"; fi
 
     d=$(newcase "$L-124"); run_case "$sh" "$d" STUB_MODE_in_repo=fail124; rc=$?
     if [[ $rc -eq 0 ]] && grep -qxF '=== in_repo (codex, exit=124) ===' "$d/out" && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" \
@@ -184,7 +203,8 @@ run_suite() { # <shell> <label>
 
     d=$(newcase "$L-same"); run_case "$sh" "$d" STUB_CLI_prior_art=codex STUB_CLI_divergent=codex; rc=$?
     if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (codex, exit=0) ===' "$d/out" && grep -qxF '=== divergent (codex, exit=0) ===' "$d/out" \
-        && grep -qF 'saved: /tmp/saved-prior_art' "$d/out" && grep -qF 'saved: /tmp/saved-divergent' "$d/out"; then
+        && grep -qF "saved: $d/log.saved.prior_art" "$d/out" && grep -qF "saved: $d/log.saved.divergent" "$d/out" \
+        && [[ "$(cat "$d/log.saved.prior_art")" == ANSWER-prior_art-codex && "$(cat "$d/log.saved.divergent")" == ANSWER-divergent-codex ]]; then
         ok "$L run: roles routed to one CLI stay keyed by role"
         [[ "$(cat "$d/log.cwd.prior_art" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] && ok "$L run: prior_art on codex keeps the caller's cwd" || no "$L run: prior_art on codex cwd" "$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
     else no "$L run: same cli" "rc=$rc out=$(cat "$d/out")"; fi
@@ -194,6 +214,30 @@ run_suite() { # <shell> <label>
         && [[ ! -e "$d/log.prior_art" && ! -e "$d/log.divergent" ]] && gone "$d"; then
         ok "$L run: a missing prompt file stops the fence before any role launches"
     else no "$L run: missing prompt" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-noresolver"); rm -f "$d/plugin/scripts/lib/resolve-cli.sh"; run_case "$sh" "$d"; rc=$?
+    if [[ $rc -ne 0 ]] && grep -qF 'brainstorming: cannot load the resolver' "$d/err" && ! grep -q '^===' "$d/out" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
+        ok "$L run: a missing resolver is a pre-launch error and nothing launches"
+    else no "$L run: missing resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+    d=$(newcase "$L-emptyresolver"); : > "$d/plugin/scripts/lib/resolve-cli.sh"; run_case "$sh" "$d"; rc=$?
+    if [[ $rc -ne 0 ]] && grep -qF 'defines no resolve_role_cli' "$d/err" && ! grep -q '^===' "$d/out" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
+        ok "$L run: a resolver without resolve_role_cli is a pre-launch error and nothing launches"
+    else no "$L run: empty resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-pathresolver"); : > "$d/plugin/scripts/lib/resolve-cli.sh"; mkdir -p "$d/bin"; printf '#!/bin/sh\necho codex\n' > "$d/bin/resolve_role_cli"; chmod +x "$d/bin/resolve_role_cli"
+    run_case "$sh" "$d" "PATH=$d/bin:\$PATH"; rc=$?
+    if [[ $rc -ne 0 ]] && grep -qF 'defines no resolve_role_cli' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
+        ok "$L run: an executable named resolve_role_cli on PATH does not stand in for the resolver"
+    else no "$L run: PATH resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-roresolver"); : > "$d/plugin/scripts/lib/resolve-cli.sh"
+    if [[ "$sh" == bash ]]; then
+        mkcmd "$sh" "$d"; { printf 'resolve_role_cli() { echo codex; }\nreadonly -f resolve_role_cli\n'; cat "$d/cmd"; } > "$d/cmd2"
+        (cd "$WORK/cwd" && HOME="$d/home" perl -e 'alarm shift; exec @ARGV' 30 bash "$d/cmd2" > "$d/out" 2> "$d/err"); rc=$?
+        if [[ $rc -ne 0 ]] && grep -qF 'cannot clear an inherited resolve_role_cli' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
+            ok "$L run: a readonly inherited resolve_role_cli is a pre-launch error"
+        else no "$L run: readonly resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+    fi
 
     d=$(newcase "$L-relroot"); RUN_CWD="$d" run_case "$sh" "$d" BUSDRIVER_PLUGIN_ROOT=plugin; rc=$?; unset RUN_CWD
     if [[ $rc -ne 0 ]] && grep -qF 'plugin root must be an absolute path' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
@@ -212,8 +256,9 @@ run_suite() { # <shell> <label>
     wait "$p"
     rc=$(sed -n 's/^rc=//p' "$d/rcfile")
     if [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -n "$rc" && "$rc" != 0 ]] && (( SECONDS - t0 < 4 )) && ! grep -q '^===' "$d/out" \
-        && ! gone "$d" && grep -qF "logs are kept in $d/home/.claude/brainstorm.$SUFFIX" "$d/err"; then
-        ok "$L run: SIGTERM after all stubs started exits non-zero at once, prints no headers, keeps the logs and names the dir"
+        && ! gone "$d" && grep -qF "logs are kept in $d/home/.claude/brainstorm.$SUFFIX (empty working dir: $d/home/.cache/brainstorm-cwd." "$d/err" \
+        && _e="$(sed -n 's/.*(empty working dir: \(.*\))$/\1/p' "$d/err")" && [[ "$_e" == "$d/home/.cache/brainstorm-cwd."* && -d "$_e" ]]; then
+        ok "$L run: SIGTERM after all stubs started exits non-zero at once, prints no headers, keeps both dirs and names them"
     else no "$L run: SIGTERM" "rc=$rc t=$((SECONDS - t0)) out=$(cat "$d/out") err=$(cat "$d/err")"; fi
     pkill -f "$d/plugin" 2>/dev/null || :
 }

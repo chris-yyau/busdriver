@@ -48,7 +48,9 @@ process.stdout.write('\n── gate-integrity.sh --check ──\n');
 try {
   execFileSync('/bin/bash', [path.join(__dirname, '..', 'gate-integrity.sh'), '--check'], {
     stdio: 'inherit',
-    // Same env as the CI fail-fast step (tests.yml: env -i PATH=/usr/bin:/bin).
+    // Same env as the CI fail-fast step (tests.yml: env -i PATH=/usr/bin:/bin): system
+    // binaries decide the verdict. If gates ran under another python3, the check names
+    // its foreign __pycache__ files and says to delete them (they regenerate).
     env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME || '/' },
   });
 } catch (e) {

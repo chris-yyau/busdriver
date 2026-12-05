@@ -144,6 +144,7 @@ case "${!mv:-ok}" in
   empty) : > "$sv"; echo "$cli -> ok (1s) | saved: $sv" >&2; exit 0 ;;
   sleep) sleep 6; exit 0 ;;
   sig) kill -TERM $$ ;;
+  rmcli) rm -f "$HOME"/.claude/brainstorm.*/"$role".cli; echo "$cli -> ok (1s) | saved: $sv" >&2; echo x > "$sv"; exit 0 ;;
 esac
 EOF
     chmod +x "$p/skills/dispatch-cli/scripts/dispatch.sh"
@@ -259,6 +260,11 @@ run_suite() { # <shell> <label>
         && grep -qF "(a role was killed: logs are kept in $d/home/.claude/brainstorm.$SUFFIX, empty working dir: $d/home/.cache/brainstorm-cwd." "$d/out" && ! gone "$d" && [[ -e "$d/home/.claude/brainstorm.$SUFFIX/in_repo.err" ]]; then
         ok "$L run: a dispatcher killed by a signal shows exit=killed and the fence keeps its logs"
     else no "$L run: signal" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-rmcli"); run_case "$sh" "$d" STUB_MODE_divergent=rmcli; rc=$?
+    if [[ $rc -eq 0 ]] && grep -qxF '=== divergent (unknown, exit=killed) ===' "$d/out" && grep -qF "(a role was killed: logs are kept in $d/home/.claude/brainstorm.$SUFFIX" "$d/out" && ! gone "$d"; then
+        ok "$L run: a launched role whose CLI cannot be read back is reported killed, so the stop before git applies"
+    else no "$L run: unreadable .cli" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
 
     d=$(newcase "$L-relroot"); RUN_CWD="$d" run_case "$sh" "$d" BUSDRIVER_PLUGIN_ROOT=plugin; rc=$?; unset RUN_CWD
     if [[ $rc -ne 0 ]] && grep -qF 'plugin root must be an absolute path' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then

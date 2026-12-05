@@ -8,7 +8,6 @@
 # exact spelling. A re-cased name gets its lowercase verdict; allows are never widened
 # by folding, and the marker writer's allowlist is HEAD's regex unchanged (section B).
 set -u
-# shellcheck source=/dev/null
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

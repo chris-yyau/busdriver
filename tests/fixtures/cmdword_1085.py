@@ -204,6 +204,26 @@ def repro():
     rows.append('bash -c "' + BS + '$"' + "'\"rm\"'" + '" -rf src"')
     rows.append('echo ${v%<<E #}; "r' + BS + NL + 'm" -rf src')
     rows.append("bash -c $'echo " + BS + "x23 x" + BS + "n" + BS + "x72m -rf src'")   # verb spelled with escapes
+    # #1101 item 1: `${`, `$(` and a backtick open fresh quoting inside "…", so their inner `"`
+    # closes nothing and the ` #` after it is no comment.
+    for w in (W_RM, W_RE):
+        rows += [
+            'echo "${v:-" #"}"; ' + w,
+            'echo "$(echo " #")"; ' + w,
+            'echo "`echo " #"`"; ' + w,
+            # #1101 item 2: an arithmetic command holds no heredoc, in a program and at top level.
+            "bash -c $'(( 1 << 2 ))" + BS + "necho # " + BS + SQ + BS + "n" + w + BS + "necho # " + BS + SQ + "'",
+        ]
+        if w == W_RE:
+            continue              # apostrophes around a REDIRECT also pair in the raw redirect check: item 3
+        rows += [
+            'echo "${v:-" # ' + SQ + '"}"; ' + w + '; echo "' + SQ + '"',
+            'echo "$(echo " # ' + SQ + '")"; ' + w + '; echo "' + SQ + '"',
+            'echo "`echo " # ' + SQ + '"`"; ' + w + '; echo "' + SQ + '"',
+            "(( 1 << 2 ))" + NL + "echo # " + SQ + NL + w + NL + "echo # " + SQ,
+            # a quoted operand: read as before, and the delete still blocks (the write: 1093 O21)
+            "(( 1 << 2 + $(printf " + SQ + "%d" + SQ + " 0) ))" + NL + "echo # " + SQ + NL + w + NL + "echo # " + SQ,
+        ]
     return rows
 
 
@@ -238,8 +258,33 @@ CONTROLS = [
     'printf "%s" "a' + BS + '$"' + " a" * 2100,      # ...nor one that ends its word
     'printf "%s" "a' + BS + '$' + BS + 'q"' + " a" * 2100,   # ...nor one before a literal backslash
     'printf "%s" "a' + BS + '$""b"' + " a" * 2100,           # ...nor one a text fragment follows
+    # #1101: read-only twins. The nested-quote reading finds no write where there is none.
+    'echo "$(echo ' + SQ + 'a > b' + SQ + ')"',
+    'echo "${v:-" #"}"; ls',
+    'echo "$${" ' + SQ + "a > b" + SQ,                    # `$$` is the PID: its `{` opens nothing
+    'echo "$(( 1 + $(printf 2 ' + SQ + ')))' + SQ + ') ))"; ls',   # quoted parens end no arithmetic
+    'echo "$(printf "%s" x' + BS + NL + 'y)"',              # a continuation in a copied span
+    'echo "$(( 1 + $(printf 2 # )))' + NL + ') ))"; ls',   # ...nor parens in a comment
+    "((16#ff)); printf %s " + SQ + "a > b" + SQ,          # a base literal`s `#` is no comment
+    "(( 1 + $(printf " + SQ + "%d" + SQ + " 0) )); printf %s " + SQ + "a > b" + SQ,   # unsure: read as before
+    'echo "$(printf "%s" x' + BS + NL + 'y)"; printf %s ' + SQ + "a > b" + SQ,
+    'echo "$(case x i' + BS + NL + 'n x) echo hi;; esac)"; printf %s ' + SQ + "a > b" + SQ,   # continued `in`
+    'echo "$(case x in x) echo hi;; es' + BS + NL + 'ac)"; printf %s ' + SQ + "a > b" + SQ,   # continued `esac`
+    ': "$((1 + ${v:-2}))"; printf %s ' + SQ + "a > b" + SQ,   # `))` closes the `$(` it opened
+    ': "$(cat <' + BS + NL + '<<' + SQ + 'x' + SQ + ')"; printf %s ' + SQ + "a > b" + SQ,   # continued `<<<`
+    ': "$(case x i' + BS + NL + 'n esac)" "$(case x i' + BS + NL + 'n esac)"; printf %s ' + SQ + "a > b" + SQ,   # ...twice
+    ': "${v:-$(case x i' + BS + NL + 'n esac)}"; printf %s ' + SQ + "a > b" + SQ,
+    ': "$(case x i' + BS + NL + 'n x) printf %s ' + SQ + '<<' + SQ + ';; esac)"; printf %s ' + SQ + "a > b" + SQ,
+    ': "$(case x i' + BS + NL + 'n esac)" "$(cat <<EOF' + NL + 'ok' + NL + 'EOF' + NL
+    + ')" "$(case x i' + BS + NL + 'n esac)"; printf %s ' + SQ + "a > b" + SQ,
+    "bash -c $'(( 1 << 2 ))" + BS + "necho # " + BS + SQ + BS + "nls" + BS + "necho # " + BS + SQ + "'",
 ]
-STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)"]   # spec Residuals: _lex_bodies over-block
+STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)",   # spec Residuals: _lex_bodies over-block
+                     # #1101: a "$(…)" whose end a line continuation hides from _dq_nested_end
+                     # falls back to the raw redirect scan (cmdword._defuse_comments). Read-only.
+                     ': "$(case x in z) :;' + BS + NL + '; case) :;; esac)"; printf %s ' + SQ + "a > b" + SQ,
+                     ': "$(cat <<E' + NL + ')' + NL + 'E' + BS + NL + NL + ')"; printf %s ' + SQ + "a > b" + SQ,
+                     ': "$((1 + $(case x in x) :;; esac)' + BS + NL + '))"; printf %s ' + SQ + "a > b" + SQ]
 
 
 LEX = [  # shell_lex._subst_bodies directly: shapes the hook rows cannot isolate
@@ -335,6 +380,12 @@ def rows(repo):
                       ("bash -c " + SQ + "echo # x" + chr(0) + "ls" + SQ, False)):
         label = "raw NUL in a program: " + repr(cmd)
         ok(label) if cmdword.is_file_mod(cmd) == want else no(label, "is_file_mod said " + repr(not want))
+    # `<\<nl><` is `<<` to bash, so the `'` is heredoc data. In-process: main's hook blocks
+    # both through another layer, and this reading must not add a block of its own.
+    for op in ("<", "<-"):
+        cmd = ': "$(cat <' + BS + NL + op + 'E' + NL + SQ + NL + 'E' + NL + ')"; printf %s ' + SQ + "a > b" + SQ
+        label = "continued heredoc operator: " + repr(cmd)
+        ok(label) if not cmdword.is_file_mod(cmd) else no(label, "is_file_mod said True")
     for cmd, want in LEX:
         shell_lex._cmdword_on[0] = True     # as is_file_mod runs it: `<(` reads only then
         try:

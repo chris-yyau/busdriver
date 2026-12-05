@@ -2484,6 +2484,7 @@ def _defuse_comments(s):
     the real separator that followed.
     """
     out, in_s, in_d, esc = [], False, False, False
+    dq_failed = False                     # an unclosed opener in "…": stop rescanning (#1101)
     word = True                           # a `#` HERE would open a comment
     group = []                            # one bit per open paren: subshell or substitution
     pending = []                          # third reading: heredocs whose bodies start at the next newline
@@ -2517,6 +2518,33 @@ def _defuse_comments(s):
             i += 2
             word = False
             continue
+        elif in_d and _lex_reading[0] and s.startswith("$$", i):
+            out.append("$$")              # the PID: its second `$` opens nothing (`"$${"`)
+            i += 2
+            word = False
+            continue
+        elif in_d and _lex_reading[0] and not dq_failed and (ch == chr(96) or ch == "$" and (
+                _brace_after(s, i + 1) >= 0 or s.startswith("(", i + 1))):
+            # `${`, `$(` and a backtick open FRESH quoting inside "…", so a `"` in them closes
+            # nothing outside: `"${v:-" #"}"` and `"$(echo " #")"` hold no comment, and reading
+            # their inner `"` as the close made the ` #` one and hid the write after it (#1101).
+            # Copied whole and unread, as outside quotes; a `$( )` body is read at the next depth.
+            j = _dq_nested_end(s, i)
+            if j is not None:
+                # Newlines as the `elif in_d` arm emits them: a placeholder, except one a
+                # backslash escapes, which its `esc` arm keeps for _join_continuations.
+                out.append(re.sub(r"\\(.)|\n", lambda m: m.group(0) if m.group(1) is not None else chr(0),
+                                  s[i:j], flags=re.S))
+                i = j
+                word = False
+                continue
+            # No end found: the raw whole-command scan. Stated over-block (#1101): a line
+            # continuation splitting a token the scan reads (`;\<nl>;`, a heredoc terminator,
+            # `)\<nl>)`) lands here too, so a quoted `>` elsewhere then blocks a read-only command.
+            _paren_hash_ambiguous[0] = True
+            dq_failed = True                  # each failed scan runs to the end: once is enough
+            out.append(ch)
+            word = False
         elif in_d:
             out.append(chr(0) if _lex_reading[0] and ch == chr(10) else ch)
             if ch == chr(92):
@@ -2595,6 +2623,14 @@ def _defuse_comments(s):
             out.append(s[i:e])
             i, word = e, False
             continue
+        elif _lex_reading[0] and word and s.startswith("((", i) and _plain_arith_end(s, i):
+            # An arithmetic COMMAND holds no heredoc either: `(( 1 << 2 ))` read `<< 2` as one,
+            # and its pending body swallowed the rest of the program (#1101). It is a whole
+            # command, so a `#` right after it opens a comment (`((1))# x`).
+            e = _plain_arith_end(s, i)
+            out.append(s[i:e])
+            i, word = e, True
+            continue
         elif ch == "#" and out and out[-1] == ")":
             # AMBIGUOUS, and deliberately not guessed at. Whether this `)` delimited a
             # command -- making the `#` a comment -- depends on what its `(` opened, and
@@ -2652,6 +2688,27 @@ _lex_reading = [False]
 # or `$` block instead: see is_file_mod. A 38,492-command local corpus peaked at 18,755.
 # KEEP IN STEP WITH marker_check._HELPER_SCAN_MAX (#1109).
 _LEX_READING_MAX = 32768
+
+
+def _dq_nested_end(s, i):
+    """Index past the `${…}`, `$(…)`, `$((…))` or backtick at s[i] inside double quotes, or
+    None when its end is not found. KEEP IN STEP WITH shell_lex._subst_body_end's in_d arm."""
+    if s[i] == chr(96):
+        return shell_lex._backtick_span(s, i)
+    if s.startswith("$((", i) and _plain_arith_end(s, i + 1):
+        return _plain_arith_end(s, i + 1)
+    if s.startswith("$(", i):
+        e = shell_lex._subst_body_end(s, i + 1, continued_words=True)
+        return None if e < 0 else e + 1
+    return shell_lex._param_span(s, _brace_after(s, i + 1) - 1, True, continued_words=True)
+
+
+def _plain_arith_end(s, i):
+    """Index past the `((…))` at s[i], or None when it is not arithmetic or shell_lex._arith_reliable
+    finds a construct its quote-blind match does not model inside: such a span is read as
+    before (#1101 reads only what it is sure of), and a `$((` in "…" is left to the quote-aware
+    substitution reading."""
+    return shell_lex._arith_end(s, i) if shell_lex._arith_reliable(s, i) else None
 
 
 def _brace_after(s, k):

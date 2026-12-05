@@ -248,6 +248,8 @@ KNOWN_ALLOW = [
     # #1093 members left to later parts.
     ("O18 an apostrophe body in $( ), then a write", ": $(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
     ("O19 an apostrophe body in a backtick, then a write", ": " + BT + "cat <<EOF\nit's\nEOF\n" + BT + "\necho x > src/f\necho 'y'"),
+    # #1101: arithmetic holding a quoted operand is read as before, so `<< 2` still queues a heredoc.
+    ("O21 a quoted operand in (( )), then a write (#1101)", "(( 1 << 2 + $(printf '%d' 0) ))\necho # '\necho x > src/f\necho # '"),
     ("O20 an apostrophe body in <( ), then a write", "cat <(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
     ("O24 a braced escape spelling a redirect, no heredoc", "bash -c $'echo x \\x{3e} src/f'"),
     # Review (detectors plan, round 2): a body bash ends EARLY, at a line the joined read takes
@@ -342,7 +344,8 @@ GRID_WRAPS = (lambda b: b, lambda b: ": $(" + b + "\n)", lambda b: ': "$(' + b +
               lambda b: "cat <(" + b + "\n)", lambda b: ": >(" + b + "\n)",
               lambda b: ": ${v:-$(" + b + "\n)}", lambda b: ": $(: $(" + b + "\n))",
               lambda b: "cat <<OUT\n$(" + b + "\n)\nOUT")
-GRID_OPEN = {(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 7), (0, 8), (1, 2), (3, 2),
+# (1, 2) and (3, 2) closed in #1101: a `#` after a nested quote in "…" is no comment.
+GRID_OPEN = {(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 7), (0, 8),
              (4, 1), (4, 2), (4, 3), (4, 4), (4, 5), (4, 7), (4, 8)}   # main allows too: O18-O20's class
 
 

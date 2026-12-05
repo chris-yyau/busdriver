@@ -195,9 +195,10 @@ def _heredoc_delim(s, i):
     character is required. Two `<<`s are not heredocs and the caller consumes both:
     `<<<` is a herestring, and inside `$(( ))` a `<<` is an arithmetic shift.
     """
-    if not s.startswith('<<', i) or s.startswith('<<<', i):
+    k = _past_cont(s, i + 1)           # `<\<nl><E` is `<<E` too while cmdword classifies
+    if not s.startswith('<', i) or not s.startswith('<', k) or s.startswith('<', _past_cont(s, k + 1)):
         return None
-    j = _past_cont(s, i + 2)
+    j = _past_cont(s, k + 1)
     strip = j < len(s) and s[j] == '-'
     if strip:
         j = _past_cont(s, j + 1)
@@ -405,11 +406,20 @@ def _heredoc_substs_scan(b, out):
 
 # A reserved word at command position. Only `case`/`esac` change the paren reading; the
 # rest keep the position a command one (`then case …`, `! case …`).
-_RESERVED_AT_CMD_RE = re.compile(
-    r"(case|esac|then|do|else|elif|if|while|until|time|!|\{)(?=[\s;&|()<>]|$)")
-
-
+_CMD_WORDS = ("case", "esac", "then", "do", "else", "elif", "if", "while", "until", "time", "!", "{")
 _RESERVED_END_RE = re.compile(r"(?=[\s;&|()<>]|$)")
+
+
+def _keyword_re(words, join=""):
+    tokens = (join.join(map(re.escape, word)) for word in words)
+    return re.compile("(" + "|".join(tokens) + ")" + join + _RESERVED_END_RE.pattern)
+
+
+_RESERVED_AT_CMD_RE = _keyword_re(_CMD_WORDS)
+_TOKENS = _CMD_WORDS + ("in", "[[", "]]")
+_TOKEN_RE = _keyword_re(_TOKENS)
+# Only the raw double-quoted span reader needs joins, and only at keyword positions.
+_CONTINUED_TOKEN_RE = _keyword_re(_TOKENS, r"(?:\\\n)*")
 
 
 _PARAM_PATTERN_OP_RE = re.compile(
@@ -422,7 +432,7 @@ _PARAM_PATTERN_OP_RE = re.compile(
 _SPAN_MAX_DEPTH = 200
 
 
-def _param_span(s, i, dq=False, _depth=0):
+def _param_span(s, i, dq=False, _depth=0, continued_words=False):
     """Index past the `${...}` at `s[i]`, or None. Its parens are DATA -- `${X:-(}`
     prints `(` -- so a body scan counting them lost the body's `)`; quotes, escapes and
     substitutions inside are still syntax, so a quoted `}` closes nothing. Inside double
@@ -440,17 +450,17 @@ def _param_span(s, i, dq=False, _depth=0):
             continue
         q = in_d or (dq and not pat_op)   # a local `"` quotes `'` even in a pattern
         if c == "$" and s.startswith("{", j + 1):
-            e = _param_span(s, j, dq or in_d, _depth + 1)
+            e = _param_span(s, j, dq or in_d, _depth + 1, continued_words)
         elif s.startswith("$((", j) and _arith_closes(s, j):
             e = _paren_matches[1][j + 1] + 1
         elif c == "$" and s.startswith("(", j + 1):
-            e = _subst_body_end(s, j + 1, _depth + 1)
+            e = _subst_body_end(s, j + 1, _depth + 1, continued_words)
             e = None if e < 0 else e + 1
         elif c in "<>" and _cmdword_on[0] and not (in_d or dq) and s.startswith("(", j + 1):
             # `${v:-<(# })}`: a process substitution runs inside `${…}` and its `}` is its own
             # (#1085). Inside double quotes `<(` is plain text, as in _subst_bodies. cmdword
             # only: for marker_check this arm turned a give-up block into OK (Deviation 7).
-            e = _subst_body_end(s, j + 1, _depth + 1)
+            e = _subst_body_end(s, j + 1, _depth + 1, continued_words)
             e = None if e < 0 else e + 1
         elif c == chr(96):
             e = _backtick_span(s, j)
@@ -472,7 +482,7 @@ def _param_span(s, i, dq=False, _depth=0):
     return None
 
 
-def _subst_body_end(s, start, _depth=0):
+def _subst_body_end(s, start, _depth=0, continued_words=False):
     # Index of the `)` closing the `$(` whose `(` is at s[start], or -1. KEEP IN STEP WITH
     # cmdword._subst_end for the quote rules -- plus three it lacks, because this body is
     # scanned as a COMMAND and a `)` the shell does not read as the closer ended it early,
@@ -505,7 +515,7 @@ def _subst_body_end(s, start, _depth=0):
             elif ch == chr(34):
                 in_d = False
             elif ch == "$" and s.startswith("{", i + 1):
-                j = _param_span(s, i, True, _depth + 1)   # `"${X:-"}"}"`: its inner `"` is no close
+                j = _param_span(s, i, True, _depth + 1, continued_words)   # `"${X:-"}"}"`: its inner `"` is no close
                 if j is None:
                     return -1
                 i = j - 1
@@ -518,7 +528,7 @@ def _subst_body_end(s, start, _depth=0):
                     s.startswith("$((", i) and _arith_closes(s, i)):
                 # A nested `$(` opens fresh quoting: `"$(echo '"')"` has no closing `"` at
                 # its `'"'`, and running on to it lost this body's end.
-                j = _subst_body_end(s, i + 1, _depth + 1)
+                j = _subst_body_end(s, i + 1, _depth + 1, continued_words)
                 if j < 0:
                     return -1
                 i = j
@@ -548,12 +558,16 @@ def _subst_body_end(s, start, _depth=0):
         if arith and s.startswith("))", i):
             arith -= 1
             depth -= 2
+            if depth == 0 and continued_words:
+                return i + 1             # `$((1 + ${v:-2}))`: this `))` closes the `$(` too
             i += 2
             ws = cmd = False
             continue
-        if not arith and s.startswith("<<", i):
-            if s.startswith("<<<", i):
-                i += 3
+        if not arith and (s.startswith("<<", i) or continued_words and s.startswith("<", i)
+                          and s.startswith("<", _past_cont(s, i + 1))):
+            k = _past_cont(s, _past_cont(s, i + 1) + 1)
+            if s.startswith("<", k):     # `<<<`, or `<\<nl><<` when continued
+                i = k + 1
                 ws, cmd = True, False
                 continue
             hd = _heredoc_delim(s, i)
@@ -563,45 +577,48 @@ def _subst_body_end(s, start, _depth=0):
                 ws, cmd = True, False
                 continue
         top = cases[-1] if cases and depth == cases[-1][0] else None
+        token, end = "", i
+        if ws and (cond or not arith and (cmd or top)):
+            match = (_CONTINUED_TOKEN_RE if continued_words else _TOKEN_RE).match(s, i)
+            if match:
+                token, end = match.group().replace(chr(92) + chr(10), ""), match.end()
         if top and top[1] != "cmd" and ws and not arith and ch not in " \t\n":
             if top[1] == "subj":
                 top[1] = "in"            # scanned on as an ordinary word
             elif top[1] == "in":
-                if not s.startswith("in", i) or not _RESERVED_END_RE.match(s, i + 2):
+                if token != "in":
                     return -1
                 top[1] = "start"
-                i += 2
+                i = end
                 ws = False
                 continue
             elif top[1] == "start":
-                m = _RESERVED_AT_CMD_RE.match(s, i)
-                if m and m.group(1) == "esac":
+                if token == "esac":
                     cases.pop()
-                    i, ws, cmd = m.end(), False, False
+                    i, ws, cmd = end, False, False
                     continue
                 top[1] = "word"          # `x|case)`: an alternative, no command
                 if ch == "(":
                     i += 1               # a pattern's optional leading paren
                     continue
-        elif cond and ws and s.startswith("]]", i) and _RESERVED_END_RE.match(s, i + 2):
+        elif cond and token == "]]":
             cond = False
-            i, ws, cmd = i + 2, False, False
+            i, ws, cmd = end, False, False
             continue
         elif ws and cmd and not arith:
-            if s.startswith("[[", i) and _RESERVED_END_RE.match(s, i + 2):
+            if token == "[[":
                 cond = True
-                i, ws, cmd = i + 2, False, False
+                i, ws, cmd = end, False, False
                 continue
-            m = _RESERVED_AT_CMD_RE.match(s, i)
-            if m:
-                if m.group(1) == "case":
+            if token and token not in ("in", "]]"):
+                if token == "case":
                     cases.append([depth, "subj"])
                     cmd = False
-                elif m.group(1) == "esac":
+                elif token == "esac":
                     if cases:
                         cases.pop()
                     cmd = False
-                i = m.end()
+                i = end
                 ws = False
                 continue
         if top and top[1] == "cmd" and s.startswith((";;", ";&"), i):
@@ -610,7 +627,7 @@ def _subst_body_end(s, start, _depth=0):
             ws, cmd = True, False
             continue
         if ch == "$" and s.startswith("{", i + 1):
-            e = _param_span(s, i, False, _depth + 1)   # `${X:-)}`: its parens are data
+            e = _param_span(s, i, False, _depth + 1, continued_words)   # `${X:-)}`: its parens are data
             if e is None:
                 return -1
             i, ws, cmd = e, False, False

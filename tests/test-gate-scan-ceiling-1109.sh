@@ -162,6 +162,17 @@ for name, unit in SHAPES:
             ok("32,768-char %s shape: full gate decides (%s) with %s in %.2fs" % (name, d, label, dt))
         else:
             no("32,768-char %s shape: full gate decides with %s" % (name, label), "decision=%s %.2fs %s" % (d, dt, why[:120]))
+# #1196: an upper-case command word is folded wherever marker_check compares a name. The full
+# gate must still decide inside the deadline.
+UP = shaped("\n", 32768).replace("\necho ", "\nECHO ", 1)
+for label, repo in (("nothing pending", CLEAN), ("a design pending", ARMED)):
+    d, why, dt = gate(UP, repo)
+    decided = d == "allow" if repo == CLEAN else (
+        d == "allow" or (d == "block" and has(why, DESIGN_REASON)))
+    if "ECHO" in UP and decided and dt < 4.0:
+        ok("32,768-char upper-case shape: full gate decides (%s) with %s in %.2fs" % (d, label, dt))
+    else:
+        no("32,768-char upper-case shape: full gate decides with %s" % label, "decision=%s %.2fs %s" % (d, dt, why[:120]))
 # A heredoc at the ceiling: cmdword reads it in full alongside marker_check's two walks,
 # so it is the joint worst case and must still decide inside the deadline.
 HD = ': "$(# x\\\n$\'\ncat <<E\n'

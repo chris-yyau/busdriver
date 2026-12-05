@@ -983,18 +983,6 @@
       "upstream_path": "skills/agent-self-evaluation/SKILL.md"
     },
     {
-      "path": "skills/agent-self-evaluation/examples/high-score-example.md",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "skills/agent-self-evaluation/examples/high-score-example.md"
-    },
-    {
-      "path": "skills/agent-self-evaluation/examples/low-score-example.md",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "skills/agent-self-evaluation/examples/low-score-example.md"
-    },
-    {
       "path": "skills/agent-self-evaluation/references/evaluation-criteria.md",
       "source": "ecc",
       "status": "sync",
@@ -1226,7 +1214,7 @@
     {
       "path": "skills/executing-plans/SKILL.md",
       "source": "superpowers",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "skills/executing-plans/SKILL.md"
     },
     {
@@ -1258,37 +1246,7 @@
       "status": "local"
     },
     {
-      "path": "skills/litmus/references/advanced-features.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/litmus/references/advanced-usage.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/litmus/references/examples.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/litmus/references/legacy-approach.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/litmus/references/script-reference.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
       "path": "skills/litmus/references/troubleshooting.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/litmus/references/workflow-details.md",
       "source": "local",
       "status": "local"
     },
@@ -1334,16 +1292,6 @@
     },
     {
       "path": "skills/litmus/scripts/suggest-split.sh",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/orchestrator/INSTALL.md",
-      "source": "local",
-      "status": "local"
-    },
-    {
-      "path": "skills/orchestrator/README.md",
       "source": "local",
       "status": "local"
     },
@@ -1644,15 +1592,9 @@
       "status": "local"
     },
     {
-      "path": "skills/systematic-debugging/CREATION-LOG.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/CREATION-LOG.md"
-    },
-    {
       "path": "skills/systematic-debugging/SKILL.md",
       "source": "superpowers",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "skills/systematic-debugging/SKILL.md"
     },
     {
@@ -1684,30 +1626,6 @@
       "source": "superpowers",
       "status": "sync",
       "upstream_path": "skills/systematic-debugging/root-cause-tracing.md"
-    },
-    {
-      "path": "skills/systematic-debugging/test-academic.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/test-academic.md"
-    },
-    {
-      "path": "skills/systematic-debugging/test-pressure-1.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/test-pressure-1.md"
-    },
-    {
-      "path": "skills/systematic-debugging/test-pressure-2.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/test-pressure-2.md"
-    },
-    {
-      "path": "skills/systematic-debugging/test-pressure-3.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/test-pressure-3.md"
     },
     {
       "path": "skills/tdd-workflow/SKILL.md",
@@ -1774,14 +1692,8 @@
     {
       "path": "skills/writing-skills/SKILL.md",
       "source": "superpowers",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "skills/writing-skills/SKILL.md"
-    },
-    {
-      "path": "skills/writing-skills/anthropic-best-practices.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/writing-skills/anthropic-best-practices.md"
     },
     {
       "path": "skills/writing-skills/examples/CLAUDE_MD_TESTING.md",
@@ -1810,7 +1722,7 @@
     {
       "path": "skills/writing-skills/testing-skills-with-subagents.md",
       "source": "superpowers",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "skills/writing-skills/testing-skills-with-subagents.md"
     },
     {
@@ -2556,6 +2468,54 @@
       "upstream_path": "scripts/skills-health.js",
       "reason": "unused; deleted by ADR 0062 (#1088)",
       "date": "2026-11-10"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/writing-skills/anthropic-best-practices.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging/CREATION-LOG.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging/test-academic.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging/test-pressure-1.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging/test-pressure-2.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/systematic-debugging/test-pressure-3.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "skills/agent-self-evaluation/examples/high-score-example.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "skills/agent-self-evaluation/examples/low-score-example.md",
+      "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
+      "date": "2026-12-05"
     }
   ]
 }

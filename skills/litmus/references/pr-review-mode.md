@@ -158,7 +158,7 @@ PR mode is **fail-closed**. A degraded path never silently downgrades to a weake
 > benchmark, not a description of current behavior: `run-review-loop.sh` does not yet
 > dispatch `LITMUS_PR_BENCHMARK`, so setting it currently has no effect. It is
 > deliberately deferred (ADR 0006): its only purpose is to gather data on whether a
-> third model family earns a gating seat — a question CLAUDE.md marks SETTLED for this
+> third model family earns a gating seat — a question already settled for this
 > solo repo — so building it now would be speculative. Implement it only when a real
 > measurement need appears; the contract below is what to build to.
 

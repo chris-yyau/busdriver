@@ -664,21 +664,7 @@ History is cleared on PASS or on `init-review-loop.sh` (fresh start).
 
 ## Additional Resources
 
-Load these references as needed:
-
-- **`references/workflow-details.md`** - Detailed iteration examples, automation patterns
-- **`references/advanced-features.md`** - Changelog system, completion promises, Ralph Loop details
-- **`references/script-reference.md`** - Complete script documentation and integration patterns
-- **`references/legacy-approach.md`** - Legacy counter method (deprecated — use state-based approach)
-- **`references/troubleshooting.md`** - Common issues and solutions
-- **`references/examples.md`** - Violation examples and best practices
-- **`references/advanced-usage.md`** - CI/CD integration, custom prompts, multi-repo workflows
-
-**When to load:**
-- **workflow-details.md:** Need to understand iteration flow
-- **advanced-features.md:** Using changelog or completion promises
-- **script-reference.md:** Custom integrations or automation
-- **troubleshooting.md:** Encountering errors or unexpected behavior
+- **`references/troubleshooting.md`** - Read when you hit an error or unexpected behavior
 
 ---
 

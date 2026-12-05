@@ -42,7 +42,7 @@ if ! awk -v dir="$T" '
       open = 0; n = ""; next
     }
     open = 1; ind = match($0, /[^ ]/) - 1
-    if (info == "bash" || info == "sh") { n = sprintf("%s/f/%05d", dir, NR + 1); count++ }
+    if (info == "bash" || info == "sh") { n = sprintf("%s/f/%05d", dir, NR + 1); count++; printf "" > n }
     else if (info != "text") { print "untagged or unknown fence at line " NR > "/dev/stderr"; bad = 1 }
     next
   }

@@ -6,4 +6,4 @@ Claude Code plugin: gate hooks (`hooks/`, `scripts/`), skills, agents, commands.
 - Never hand-write, edit or delete a `.local` marker or skip file to get past a gate. The block message or the owning skill names the sanctioned route: a script, or an operator action.
 - Before re-adding or reversing anything, search `docs/adr/`: withdrawn tools, lanes and skills are recorded there with the reason.
 - A fix ships with a test that fails without it: `tests/test-*.sh` (shell), `__tests__/` (JS), beside the skill (Python).
-- Before finishing: `npm run validate`, plus the tests for what you touched.
+- Before finishing: `npm run validate`, plus the tests for what you touched; after editing `hooks/gate-scripts/` or `scripts/hooks/`, also `./scripts/gate-integrity.sh --check`.

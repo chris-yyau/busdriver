@@ -135,6 +135,13 @@ for cmd in ("bash /p/skills/litmus/scripts/write-review-marker.sh",
             "r=`bash skills/litmus/scripts/write-review-marker.sh`",
             "bash skills/litmus/scripts/write-review-marker.sh\\\n  --builtin",
             "bash skills/litmus/scripts/write-review-marker.'sh'",
+            'bash skills/litmus/scripts/write-review-marker."sh"',
+            'bash "skills/litmus/scripts/write-review-marker".sh',
+            "bash skills/litmus/scripts/write-review-marker\\.sh",
+            "bash skills/litmus/scripts/write-review-marker.\\\nsh",
+            "bash skills/litmus/scripts/write-review-marker.$'sh'",
+            # HEAD's allowlist: these name only the canonical file itself (see marker_check).
+            "Bash /p/skills/litmus/scripts/write-review-marker.sh",
             "bash /p/skills/litmus/scripts/write-review-marker.SH",
             "bash /work/write-review-marker-fix/skills/litmus/scripts/write-review-marker.sh",
             "bash /work/write-review-marker.v2/skills/litmus/scripts/write-review-marker.sh",
@@ -190,7 +197,7 @@ print("-- D. folding happens at the name, so it lengthens nothing the scan reads
 SS = chr(0xDF)   # sharp s: one character, folds to two
 cmd = "TOUCH %s # %s" % (M, SS * 16384)
 got = verdict(cmd)
-check(len(cmd) <= 32768 and got.startswith("BLOCK"),
+check(len(cmd) <= 32768 and got == "BLOCK_MARKER|skip-litmus.local",
       "sharp-s padding does not hide a re-cased write (%d chars)" % len(cmd), got)
 # Names are folded where a FILE is looked up, never in the text: a helper path through a
 # variable is the helper, a module name through one is still a module name.

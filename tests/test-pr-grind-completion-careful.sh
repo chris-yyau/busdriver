@@ -27,7 +27,7 @@ mkdir "$T/f" || exit 1
 # extraction, so a new kind of block cannot go unchecked.
 if ! awk -v dir="$T" '
   /^[[:space:]]*```/ {
-    info = $0; sub(/^[[:space:]]*```/, "", info); gsub(/[[:space:]]/, "", info)
+    info = $0; sub(/^[[:space:]]*```[[:space:]]*/, "", info); sub(/[[:space:]]+$/, "", info)
     if (open) {
       if (info != "") { print "fence opened inside a fence at line " NR > "/dev/stderr"; bad = 1 }
       if (n != "") close(n)
@@ -76,8 +76,10 @@ if [[ $fences -eq 0 || "$fences" != "$want" ]]; then
   echo "FAIL: checked $fences fences, the extraction counted $want"
   fail=$((fail + 1))
 fi
-# Every triple backtick in the file, wherever it sits (a blockquote, an indent),
-# must be a delimiter the extraction saw.
+# Counted anywhere in the file, not only at line starts: a fence can also open
+# after a blockquote or list marker, which the extraction does not read. A
+# literal run of three backticks or tildes elsewhere fails this too, which is
+# the safe direction; spell it differently.
 total=$(cat "$T/total" 2>/dev/null) || total=missing
 ticks=$(grep -o '```' "$DOC" | wc -l | tr -d ' ')
 if [[ "$total" == missing || $ticks -ne $((2 * total)) ]]; then
@@ -85,7 +87,7 @@ if [[ "$total" == missing || $ticks -ne $((2 * total)) ]]; then
   fail=$((fail + 1))
 fi
 if grep -q '~~~' "$DOC"; then
-  echo "FAIL: $DOC has a tilde fence, which the extraction does not read"
+  echo "FAIL: $DOC has a tilde run, which could open a fence the extraction does not read"
   fail=$((fail + 1))
 fi
 

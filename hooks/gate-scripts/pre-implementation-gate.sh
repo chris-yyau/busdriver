@@ -1120,6 +1120,12 @@ try:
     from cmdword import heredoc_frees
 except Exception:
     heredoc_frees = None
+# #1101: the redirect check reads each text again through cmdword.redirect_view. Missing, it
+# is None, and the check then blocks every command holding an apostrophe or a hash.
+try:
+    from cmdword import redirect_view
+except Exception:
+    redirect_view = None
 try:
     d = json.load(sys.stdin)
     tool = d.get("tool_name", d.get("toolName", ""))
@@ -1230,6 +1236,25 @@ try:
             if heredoc_frees is None and ("<<" in cmd or (chr(10) in cmd and cmd.count("<") >= 2)):
                 is_mod = has_explicit_mod = True
             texts.extend(hfs)
+            # #1101: each text again as bash quotes it. The strip below cannot tell a quote from
+            # an apostrophe in double quotes or in a comment, and it deletes a quoted target:
+            # echo x > (a single-quoted src/f) showed no redirect. Additive: a failed view blocks.
+            # A redirect the view of the RAW text shows is NOT explicit: the review-script
+            # exemption below already allows any redirect the raw text shows beside such a
+            # script, and that view only reads it more exactly. A view of a cut text is as
+            # explicit as the cut text; with cut texts there is no view of the raw one.
+            nraw = len(texts)
+            if redirect_view is None:
+                if chr(39) in cmd or "#" in cmd:
+                    is_mod = has_explicit_mod = True
+            else:
+                try:
+                    # A command with a heredoc is viewed only cut: a body is data, and its
+                    # quotes would turn the view of the raw text inside out.
+                    # Only a text with a `>` and an apostrophe: without one, the strip below misreads nothing.
+                    texts.extend([redirect_view(t) for t in (hfs or texts) if ">" in t and chr(39) in t])
+                except Exception:
+                    is_mod = has_explicit_mod = True
             for n, text in enumerate(texts):
                 no_single = re.sub(r"'\''[^'\'']*'\''", "", text)
                 safe = re.sub(r"[12]>\s*/dev/null", "", no_single)
@@ -1240,7 +1265,7 @@ try:
                 if re.search(r">{1,2}\s*\S", safe):
                     # Any redirect a cut text shows: the raw text cannot say which of its
                     # own are real, so one there could hide it (PR #1115 review).
-                    has_explicit_mod = has_explicit_mod or n > 0
+                    has_explicit_mod = has_explicit_mod or n > 0 and (n != nraw or bool(hfs))
                     is_mod = True
         # Allow review infrastructure scripts when flagged only by redirects
         # (not explicit file-mod patterns like rm/cp/mv). This prevents

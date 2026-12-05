@@ -5182,6 +5182,263 @@ def _heredoc_frees(cmd):
     return out
 
 
+def redirect_view(cmd):
+    """The command as the gate's raw redirect check should read its quotes (#1101).
+
+    The check strips `'…'` with a regex before it looks for `>`. A regex cannot tell a quote
+    from an apostrophe inside double quotes, an escaped one or one in a comment, and it
+    deletes a quoted TARGET with its quotes. So `echo x > 'src/f'` left a `>` with nothing
+    after it, and `echo "a'b"; echo x > src/f; echo "c'd"` or `# it's`, newline,
+    `echo x > src/f`, newline, `echo 'y'` paired two apostrophes across the redirect.
+
+    This view turns what bash reads as single-quoted (`'…'`, `$'…'`) into `_`, so a quoted
+    `>` is gone while a quoted target is still a target; turns every apostrophe bash reads as
+    data (escaped, or in double quotes) into `_` too, so the regex has nothing left to pair;
+    and blanks comments. A WORD whose unquoted value is `/dev/null` or empty loses its quotes
+    instead, so `> '/dev/null'` keeps its exemption and `> ''` stays the no-target error bash
+    gives it; a part-by-part rule let `> '&1'` or `> ' /dev/null'` read as exempt. Inside
+    double quotes a `$(…)` ends where the gate's lexer says (_dq_nested_end), not at the
+    first unmatched `)`, which a `case` pattern supplies. Everything else stays in place.
+    The gate checks this IN ADDITION to the raw text, so it can only add a block; where it is
+    unsure (an unclosed quote or substitution) it leaves the rest as written.
+    """
+    out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
+    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX]
+    wstart = 0                            # where the current word began, quotes read as bash does
+    kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
+    while i < n:
+        if ends and i == ends[-1]:        # the lexer's end of a `$(` in double quotes
+            while stack.pop() != ["sub", i, "end"]:
+                pass
+            ends.pop()
+            i, word = i + 1, False
+            continue
+        ch, top = cmd[i], stack[-1]
+        kind = top[0]
+        if kind == "arith" and top[1] is not None and i >= top[1]:
+            stack.pop()                   # past the end the lexer found
+            continue
+        if kind == "arith" and top[1] is None and ch in "()[]":
+            # No lexer end (a quoted operand): count, quote-aware, to its `))` or `]`.
+            if ch in "([":
+                top[2] += 1
+            elif top[2]:
+                top[2] -= 1
+            elif cmd.startswith(top[3], i):
+                stack.pop()
+                i, word = i + len(top[3]), False
+                continue
+            i, word = i + 1, False
+            continue
+        if ch == chr(92):
+            if cmd[i + 1:i + 2] in (_SQ, "<", ">"):
+                out[i + 1] = "_"          # escaped: data, not a quote or a redirect (`"'\>x'"`)
+            # bash drops a line continuation, keeping the boundary before it: `ok \<nl># x`
+            i, word = i + 2, word and cmd[i + 1:i + 2] == chr(10)
+            continue
+        if kind == "dq":
+            if ch == chr(34):
+                stack.pop()
+            elif ch == _SQ:
+                out[i] = "_"              # literal inside double quotes: the regex must not pair it
+            elif ch in "<>":
+                out[i] = "_"              # data inside double quotes, never a redirect
+            else:
+                j = _redirect_view_open(cmd, i, stack, ends, budget)
+                if j is None:
+                    break                 # no end found: the rest stays as written
+                if j:
+                    i, word = j, stack[-1][0] in ("sub", "bt")   # a command starts there
+                    cmdpos, kw0 = word or cmdpos, j
+                    continue
+            i, word = i + 1, False
+            continue
+        if ch == "}" and kind == "param":
+            stack.pop()
+            i, word = i + 1, False
+            continue
+        if ch in "<>" and kind in ("param", "cond", "arith"):
+            out[i] = "_"                  # `${v#'>'}`, `[[ a > b ]]`, `(( 4 > 3 ))`: never a redirect
+            i, word = i + 1, False
+            continue
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("((", i) \
+                and shell_lex._arith_closes(cmd, i - 1):   # `(( 1 );` is no arithmetic: never masked
+            stack.append(["arith", _plain_arith_end(cmd, i), 0, "))"])   # an arithmetic command
+            i += 2
+            continue
+        if kind == "cond" and ch == ";":
+            stack.pop()                   # no `;` inside [[ ]]: never mask past one
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("[[", i) \
+                and cmd[i + 2:i + 3] in (" ", "\t", chr(10), "("):
+            stack.append(["cond"])        # a `[[ … ]]` command: its `<` and `>` compare strings
+            i += 2
+            continue
+        if (word or cmd[i - 1] == ")") and kind == "cond" and cmd.startswith("]]", i) and cmd[i + 2:i + 3] in ("", " ", "\t", chr(10), ";", "&", "|", ")", "<", ">"):
+            stack.pop()
+            i, word = i + 2, False
+            continue
+        # A `'` inside `${…}` within double quotes is literal (shell_lex._param_span), as zsh
+        # reads it; bash quotes with it, and the dq arm's `>` mask covers what that exposes.
+        literal_sq = kind == "param" and top[1]
+        if ch == "$" and cmd.startswith("$" + _SQ, i) and not literal_sq:
+            j = shell_lex._ansi_c_span(cmd, i)
+        elif ch == _SQ and not literal_sq:
+            j = cmd.find(_SQ, i + 1)
+            j = None if j < 0 else j + 1
+        else:
+            j = -1
+        if literal_sq and ch == _SQ:
+            out[i] = "_"
+        if j is None:
+            break                         # an unclosed quote: the rest stays as written
+        if j >= 0:
+            if i > plain_to:
+                w0, w1, value = _quoted_word(cmd, i, min(wstart, i))
+                dup = w0 >= 2 and cmd[w0 - 1] == "&" and cmd[w0 - 2] in "<>"   # `2>&1''`
+                if value in ("", "/dev/null") or dup and value is not None and re.fullmatch(r"[0-9]*-?", value):
+                    for k in range(w0, w1):
+                        if cmd[k] in (_SQ, chr(34), "$") or cmd[k - 1:k + 1] == chr(92) + chr(10) \
+                                or cmd[k:k + 2] == chr(92) + chr(10):
+                            out[k] = ""   # bash removes the quotes and continuations; the path is left
+                    i, word = max(w1, j), False
+                    continue
+                plain_to = w1             # one look per word, however many quoted parts
+                out[w0:i] = "_" * (i - w0)   # `/dev/null'.log'`: no exempt prefix may remain
+            out[i:j] = "_" * (j - i)
+            i, word, wstart = j, False, max(wstart, j)   # masked up to j: never rescanned (linear)
+            continue
+        if ch == "#" and word and kind != "param":
+            e = cmd.find(chr(10), i)
+            e = n if e < 0 else e
+            out[i:e] = " " * (e - i)
+            i = e
+            continue
+        if ch == chr(96) and kind == "bt":
+            stack.pop()
+        elif ch == ")" and kind == "sub" and len(top) == 2:
+            if top[1] == 0:
+                stack.pop()
+            else:
+                top[1] -= 1
+        elif ch == "(" and kind == "sub" and len(top) == 2:
+            top[1] += 1
+        elif ch == chr(34) or (ch == "$" and cmd.startswith("$" + chr(34), i)):
+            stack.append(["dq", 0])
+            i += 1 if ch == chr(34) else 2
+            word = False
+            continue
+        else:
+            j = _redirect_view_open(cmd, i, stack, ends, budget)
+            if j is None:
+                break
+            if j:
+                i, word = j, stack[-1][0] in ("sub", "bt")
+                cmdpos, kw0 = word or cmdpos, j
+                continue
+        word = ch in " \t\n;&|(" and kind != "param"
+        if ch in _WORD_BREAK:            # in `${…}` too: the scan below must start in this word
+            if ch in ";&|(\n" or ch == ")" and kind == "cmd":
+                cmdpos = True             # `)` at the top ends a case pattern: a command follows
+            elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
+                cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
+            kw0 = wstart = i + 1
+        i += 1
+    return "".join(out)
+
+
+_VIEW_LEX_MAX = 256   # lexer calls per view; each may scan to the end, so more raises (blocks)
+_WORD_BREAK = " \t\n;&|()<>"
+_KEEP_CMDPOS = {"if", "elif", "while", "until", "then", "do", "else", "!", "time", "{", "for"}   # a command follows
+
+
+def _quoted_word(cmd, i, w0):
+    """The word holding the quote at cmd[i] and starting at w0 (redirect_view tracks it, since
+    a backward scan cannot tell a quoted space from a break): its start, its end, and its value
+    with the quotes removed, or None when it holds anything but plain characters, `'…'`,
+    `$'…'` without escapes and plain `"…"` (a `$` expansion, a backslash): only a plain path
+    can be exempt."""
+    k, value = w0, []
+    while k < len(cmd) and cmd[k] not in _WORD_BREAK:
+        c = cmd[k]
+        if c == _SQ or cmd.startswith("$" + _SQ, k):
+            # `$'it\'s'`: an escaped apostrophe closes nothing (shell_lex._ansi_c_span)
+            e = shell_lex._ansi_c_span(cmd, k) if c == "$" else cmd.find(_SQ, k + 1) + 1 or None
+            if e is None:
+                return w0, len(cmd), None
+            part = cmd[k + 1 + (c == "$"):e - 1]
+            if c == "$" and chr(92) in part:
+                value = None
+            elif value is not None:
+                value.append(part)
+            k = e
+            continue
+        if c == chr(34):                  # `"it's"`: its apostrophe opens nothing
+            e = _dq_close(cmd, k + 1)
+            part = cmd[k + 1:e - 1].replace(chr(92) + chr(10), "")   # `"\<nl>"` is empty
+            if any(x in part for x in ("$", chr(92), chr(96))) or not cmd.startswith(chr(34), e - 1):
+                value = None
+            elif value is not None:
+                value.append(part)        # `/dev/null""` is /dev/null
+            k = e
+            continue
+        if c == chr(92):
+            if cmd[k + 1:k + 2] != chr(10):   # a continuation is removed; it changes no value
+                value = None              # `it\'s`: the escaped apostrophe is data
+            k += 2
+            continue
+        if c in ("$", chr(96)):
+            value = None
+        elif value is not None:
+            value.append(c)
+        k += 1
+    return w0, k, None if value is None else "".join(value)
+
+
+def _dq_close(cmd, k):
+    """Index past the `"` closing the double quotes whose body starts at cmd[k], or len(cmd)."""
+    while k < len(cmd) and cmd[k] != chr(34):
+        k += 2 if cmd[k] == chr(92) else 1
+    return min(k + 1, len(cmd))
+
+
+def _redirect_view_open(cmd, i, stack, ends, budget):
+    """Push the context a `$(`, `${` or backtick at cmd[i] opens; the index after its opener,
+    0 when there is none, or None when a `$(` in double quotes has no end. A `sub` frame in
+    double quotes holds the index of its `)` (also on `ends`); any other counts its open
+    parens, where reading a `)` wrong changes nothing, since it reads text as the command
+    around it does. A `param` frame records whether it sits in double quotes, where its `'`
+    is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
+    if cmd.startswith("$$", i):
+        return i + 2                     # the PID: its second `$` opens nothing (`"$${"`)
+    if cmd.startswith("$((", i) and _plain_arith_end(cmd, i + 1):
+        stack.append(["arith", _plain_arith_end(cmd, i + 1), 0, "))"])   # `$(( 4 > 3 ))`
+        return i + 3
+    if cmd.startswith("$[", i):
+        stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
+        return i + 2
+    if cmd.startswith("$(", i):
+        if stack[-1][0] != "dq":
+            stack.append(["sub", 0])
+            return i + 2
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise ValueError("redirect_view: too many substitutions in double quotes")
+        e = _dq_nested_end(cmd, i)
+        if e is None:
+            return None
+        stack.append(["sub", e - 1, "end"])
+        ends.append(e - 1)
+        return i + 2
+    if cmd.startswith("${", i):
+        top = stack[-1]
+        stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
+        return i + 2
+    if cmd[i] == chr(96):
+        stack.append(["bt", 0])
+        return i + 1
+    return 0
+
+
 def heredoc_frees(cmd):
     # _heredoc_frees as cmdword reads it, for the gate's raw redirect check (#1093).
     prev, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True

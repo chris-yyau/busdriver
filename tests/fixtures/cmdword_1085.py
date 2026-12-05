@@ -93,8 +93,8 @@ def gate_redirect_check():
         print("  FAIL  the gate's redirect check changed shape -- update gate_redirect_check")
         sys.exit(2)
     sys.path.insert(0, LIB)
-    from cmdword import heredoc_frees
-    ns = {"re": re, "heredoc_frees": heredoc_frees}
+    from cmdword import heredoc_frees, redirect_view
+    ns = {"re": re, "heredoc_frees": heredoc_frees, "redirect_view": redirect_view}
     code = compile("def check(cmd):\n    is_mod = has_explicit_mod = False\n" + textwrap.indent(block, "    ") + "\n    return is_mod\n",
                    "gate-redirect", "exec")
     # The source is this repo's own gate script, the code under test, never outside input.
@@ -213,17 +213,27 @@ def repro():
             'echo "`echo " #"`"; ' + w,
             # #1101 item 2: an arithmetic command holds no heredoc, in a program and at top level.
             "bash -c $'(( 1 << 2 ))" + BS + "necho # " + BS + SQ + BS + "n" + w + BS + "necho # " + BS + SQ + "'",
-        ]
-        if w == W_RE:
-            continue              # apostrophes around a REDIRECT also pair in the raw redirect check: item 3
-        rows += [
             'echo "${v:-" # ' + SQ + '"}"; ' + w + '; echo "' + SQ + '"',
             'echo "$(echo " # ' + SQ + '")"; ' + w + '; echo "' + SQ + '"',
             'echo "`echo " # ' + SQ + '"`"; ' + w + '; echo "' + SQ + '"',
             "(( 1 << 2 ))" + NL + "echo # " + SQ + NL + w + NL + "echo # " + SQ,
-            # a quoted operand: read as before, and the delete still blocks (the write: 1093 O21)
+            # a quoted operand: read as before; the redirect view still sees the write (1093 R121)
             "(( 1 << 2 + $(printf " + SQ + "%d" + SQ + " 0) ))" + NL + "echo # " + SQ + NL + w + NL + "echo # " + SQ,
         ]
+    # #1101 item 3 and its general form: the redirect check strips `'…'` by regex, so it deleted a
+    # quoted target and paired apostrophes in double quotes, comments and escapes across a redirect.
+    rows += [
+        "echo x > " + SQ + "src/f" + SQ,
+        "echo x >" + SQ + "src/f" + SQ,
+        'echo "a' + SQ + 'b"; ' + W_RE + '; echo "c' + SQ + 'd"',
+        "echo # " + SQ + NL + W_RE + NL + "echo # " + SQ,
+        "echo it" + BS + SQ + "s; " + W_RE + '; echo "' + SQ + '"',
+        "echo $" + SQ + "a" + BS + SQ + "b" + SQ + "; " + W_RE + "; echo $" + SQ + "c" + BS + SQ + "d" + SQ,
+        "cat <<EOF" + NL + "it" + SQ + "s" + NL + "EOF" + NL + "echo x > " + SQ + "src/f" + SQ,
+        # no heredoc to cut, so the raw text is viewed
+        'echo "<<E"' + NL + "# it" + SQ + "s" + NL + W_RE + NL + "echo " + SQ + "y" + SQ,
+        "cat <<< " + SQ + "x" + SQ + NL + "# it" + SQ + "s" + NL + W_RE + NL + "echo " + SQ + "y" + SQ,
+    ]
     return rows
 
 
@@ -258,9 +268,15 @@ CONTROLS = [
     'printf "%s" "a' + BS + '$"' + " a" * 2100,      # ...nor one that ends its word
     'printf "%s" "a' + BS + '$' + BS + 'q"' + " a" * 2100,   # ...nor one before a literal backslash
     'printf "%s" "a' + BS + '$""b"' + " a" * 2100,           # ...nor one a text fragment follows
-    # #1101: read-only twins. The nested-quote reading finds no write where there is none.
+    # #1101: read-only twins. Single-quoted `>` and literal apostrophes stay invisible to the
+    # redirect check, and the nested-quote reading finds no write where there is none.
+    "jq " + SQ + ".x > 0" + SQ + " /dev/null",
+    "git log --format=" + SQ + "%h > %s" + SQ + " -1",
+    'echo "it' + SQ + 's fine" 2>/dev/null',
     'echo "$(echo ' + SQ + 'a > b' + SQ + ')"',
+    "printf " + SQ + "%s" + BS + "n" + SQ + ' "don' + SQ + 't" >/dev/null',
     'echo "${v:-" #"}"; ls',
+    'echo "$(true)" ' + SQ + "a > b" + SQ,              # a `$(` in double quotes opens one frame
     'echo "$${" ' + SQ + "a > b" + SQ,                    # `$$` is the PID: its `{` opens nothing
     'echo "$(( 1 + $(printf 2 ' + SQ + ')))' + SQ + ') ))"; ls',   # quoted parens end no arithmetic
     'echo "$(printf "%s" x' + BS + NL + 'y)"',              # a continuation in a copied span
@@ -278,6 +294,39 @@ CONTROLS = [
     ': "$(case x i' + BS + NL + 'n esac)" "$(cat <<EOF' + NL + 'ok' + NL + 'EOF' + NL
     + ')" "$(case x i' + BS + NL + 'n esac)"; printf %s ' + SQ + "a > b" + SQ,
     "bash -c $'(( 1 << 2 ))" + BS + "necho # " + BS + SQ + BS + "nls" + BS + "necho # " + BS + SQ + "'",
+    "echo ok > " + SQ + "/dev/null" + SQ,               # a quoted /dev/null is still /dev/null
+    "bash x/litmus/scripts/run.sh " + SQ + "topic" + SQ + " > log",   # the review-script exemption holds
+    'echo "$(case x in x) printf ' + SQ + "%s" + SQ + " " + SQ + "a > b" + SQ + ';; esac)"',   # a pattern `)`
+    'echo "$(printf case)" ' + SQ + "a > b" + SQ,          # `case` as an argument opens nothing
+    'echo "$(printf ' + SQ + "%s" + SQ + ' if case)" ' + SQ + "a > b" + SQ,   # ...nor after an argument `if`
+    "cat <<EOF" + NL + '"' + NL + "EOF" + NL + "printf " + SQ + "%s" + SQ + " " + SQ + "a > b" + SQ,   # body quotes are data
+    'echo "$(case x in x) :;; case) :;; esac)" ' + SQ + "a > b" + SQ,   # a pattern named `case`
+    "echo ok > /dev/" + SQ + SQ + "null",                  # the WORD is /dev/null
+    "printf $" + SQ + "it" + BS + SQ + "s" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # `$'…\'…'` is one quote
+    "printf %s" + ' "$(true)"' * 257,                     # no `>`: no redirect view to run out of budget
+    'printf "it' + SQ + 's"' + SQ + "ok" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # a `'` in "…" opens nothing
+    "printf " + SQ + "%s" + SQ + ' "${v#' + SQ + ">" + SQ + '}"',   # a `>` in ${…} is an operand
+    "printf ok 2>&1" + SQ + SQ,                            # `>&` duplicates: `1''` is fd 1
+    "printf ok " + BS + NL + '# "it' + SQ + "s > don" + SQ + 't"',   # a continuation keeps the boundary
+    "printf it" + BS + SQ + "s" + SQ + "ok" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # an escaped `'` opens nothing
+    'printf ok >/dev/null""' + SQ + SQ,                    # the WORD is /dev/null
+    'printf "a b"' + SQ + "c" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # a quoted space breaks no word
+    "printf ok >/dev/null" + SQ + SQ + BS + NL + "  ; true",   # a continuation is removed
+    "printf ok > /dev/null" + SQ + SQ + '"' + BS + NL + '"',   # ...in double quotes too
+    "echo ${v:-a" + (" " + SQ + "x" + SQ) * 2000 + "} >/dev/null",   # quoted parts in ${…}: linear, and it ends
+    "printf " + SQ + "%s" + SQ + ' "${v#' + SQ + "}>" + SQ + '}"',   # a quoted `}` in a pattern operand
+    'grep -c "' + SQ + '>' + SQ + '" README.md',             # a `>` in double quotes is data, as on main
+    '[[ "it' + SQ + 's" > "don' + SQ + 't" ]]',              # `>` compares strings in [[ ]]
+    'if [[ "it' + SQ + 's" > "don' + SQ + 't" ]]; then :; fi',   # ...after a keyword too
+    'echo "it' + SQ + 's"; (( 4 > 3 )); echo "don' + SQ + 't"',   # `>` compares in (( ))
+    'case x in x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]];; esac',   # a command after a case pattern
+    '[[ ]]"it' + SQ + 's" > "don' + SQ + 't" ]]',              # `]]it's` is an operand
+    'echo "it' + SQ + 's"; for ((i=2; i > 0; i--)); do :; done; echo "don' + SQ + 't"',   # a for header
+    'printf "it' + SQ + 's"; [[( a > b )]]; echo "don' + SQ + 't"',   # `[[(`
+    'printf "it' + SQ + 's"; printf %s $[4 > 3]; echo "don' + SQ + 't"',   # `$[…]`
+    '[[ -n x &&' + NL + ' "it' + SQ + 's" > "don' + SQ + 't" ]]',   # a newline inside [[ ]]
+    'printf "it' + SQ + 's"; (( 4 > "3" )); echo "don' + SQ + 't"',   # a quoted operand in (( ))
+    'grep "' + SQ + BS + '>foo' + SQ + '" README.md',        # an escaped `>` is data
 ]
 STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)",   # spec Residuals: _lex_bodies over-block
                      # #1101: a "$(…)" whose end a line continuation hides from _dq_nested_end
@@ -409,6 +458,16 @@ def rows(repo):
             continue
         got, _ = hook(repo, cmd)
         ok(label) if got == "allow" else no(label, "hook said " + got)
+    # Quoted targets writes() does not watch: files named " " and "&1", one under a directory " ",
+    # and /dev/null.x (a prefix of the exempt word is not the exempt word).
+    for cmd in ("printf x > " + SQ + " " + SQ, "echo x > " + SQ + " /dev/null" + SQ, "echo x > " + SQ + "&1" + SQ,
+                "echo x > " + SQ + "/dev/null.x" + SQ, "echo ok > /dev/null" + SQ + ".log" + SQ,
+                'echo "${v:-it' + SQ + 's}" > ' + SQ + "src/f" + SQ,   # bash: bad substitution; zsh writes
+                "echo [[ x > " + SQ + "src/f" + SQ, "x" + SQ + "if" + SQ + " [[ x > " + SQ + "src/f" + SQ,   # an argument `[[`
+                "[[ a ]]x; echo x > " + SQ + "src/f" + SQ, "(( 1 ); echo x > " + SQ + "src/f" + SQ,   # unclosed frames end
+                "[[ a ]]>" + SQ + "src/f" + SQ):   # a compound command's own redirect
+        got, _ = hook(repo, cmd)
+        ok("block: " + repr(cmd)) if got == "block" else no("block: " + repr(cmd), "hook said " + got)
     for cmd in STATED_OVER_BLOCK:
         got, _ = hook(repo, cmd)
         label = "stated over-block still blocks: " + repr(cmd)

@@ -199,6 +199,11 @@ BLOCK = [
     ("R118 two inert < redirects, then O9", "bash -c ': </dev/null </dev/null\necho x > src/f\necho \"'"),
     # PR #1124 review: env -S stops at \c, so the apostrophe is never read; K38 is its twin.
     ("R119 an env -S program ending in \\c and an apostrophe", "env -S \"sh -c 'echo x > src/f' \\c it's\""),
+    # #1101 item 3: the redirect check now also reads cmdword.redirect_view (was KNOWN_ALLOW O1).
+    ("R120 comment apostrophe hides a redirect (#1101 item 3, was O1)", "# it's\necho x > src/f\necho 'y'"),
+    # #1101: arithmetic holding a quoted operand still queues a heredoc in cmdword, but the redirect
+    # view pairs no apostrophe across the write (was KNOWN_ALLOW O21).
+    ("R121 a quoted operand in (( )), then a write (#1101, was O21)", "(( 1 << 2 + $(printf '%d' 0) ))\necho # '\necho x > src/f\necho # '"),
 ]
 ALLOW = [
     ("C1 quoted-delimiter body, no write", "cat <<'E'\nit's\nE\necho 'y'"),
@@ -244,12 +249,9 @@ ALLOW = [
 ]
 # Known allows: they write, and main allows them too. Fixing one fails its row: flip it to BLOCK.
 KNOWN_ALLOW = [
-    ("O1 comment apostrophe hides a redirect (#1101 item 3)", "# it's\necho x > src/f\necho 'y'"),
     # #1093 members left to later parts.
     ("O18 an apostrophe body in $( ), then a write", ": $(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
     ("O19 an apostrophe body in a backtick, then a write", ": " + BT + "cat <<EOF\nit's\nEOF\n" + BT + "\necho x > src/f\necho 'y'"),
-    # #1101: arithmetic holding a quoted operand is read as before, so `<< 2` still queues a heredoc.
-    ("O21 a quoted operand in (( )), then a write (#1101)", "(( 1 << 2 + $(printf '%d' 0) ))\necho # '\necho x > src/f\necho # '"),
     ("O20 an apostrophe body in <( ), then a write", "cat <(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
     ("O24 a braced escape spelling a redirect, no heredoc", "bash -c $'echo x \\x{3e} src/f'"),
     # Review (detectors plan, round 2): a body bash ends EARLY, at a line the joined read takes
@@ -344,7 +346,8 @@ GRID_WRAPS = (lambda b: b, lambda b: ": $(" + b + "\n)", lambda b: ': "$(' + b +
               lambda b: "cat <(" + b + "\n)", lambda b: ": >(" + b + "\n)",
               lambda b: ": ${v:-$(" + b + "\n)}", lambda b: ": $(: $(" + b + "\n))",
               lambda b: "cat <<OUT\n$(" + b + "\n)\nOUT")
-# (1, 2) and (3, 2) closed in #1101: a `#` after a nested quote in "…" is no comment.
+# (1, 2) and (3, 2) closed in #1101: a `#` after a nested quote in "…" is no comment, and the
+# redirect check also reads cmdword.redirect_view.
 GRID_OPEN = {(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 7), (0, 8),
              (4, 1), (4, 2), (4, 3), (4, 4), (4, 5), (4, 7), (4, 8)}   # main allows too: O18-O20's class
 

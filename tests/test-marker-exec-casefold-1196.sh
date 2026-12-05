@@ -65,6 +65,7 @@ BLOCKED = [
     ("command touch " + M, ["command", "touch"]),
     ("echo x | sudo tee " + M, ["sudo", "tee"]),
     ("nice -n 5 touch " + M, ["nice", "touch"]),
+    ("/tmp/exec touch " + M, ["exec", "touch"]),   # a path is a file lookup, even for exec
 ]
 LONG_S, KELVIN = chr(0x17F), chr(0x212A)   # APFS folds these to s and k
 
@@ -187,6 +188,7 @@ for cmd, why in (
     ("EXEC touch " + M, "EXEC is not the exec builtin, and nothing on disk is exec"),
     ('"EXEC" touch ' + M, "nor when quoted"),
     ("$'EXEC' touch " + M, "nor when ANSI-C quoted"),
+    ("/opt/tools/IF touch " + M, "a path spelling a keyword runs a program, as at HEAD"),
     ('git commit -m "Fix *LEASE* handling"', "a glob matches case-sensitively"),
     ('T=abc; find . -name "*$T*"; ls "$C/"', "variable names are not file names"),
     ("cat .claude/SKIP-LITMUS.local", "a read of a re-cased marker"),

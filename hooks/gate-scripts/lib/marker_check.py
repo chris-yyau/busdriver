@@ -55,7 +55,9 @@ def _bn(t):
     if any(c in b for c in "*?["):
         return b
     f = _fold(b)
-    return b if f in _CASE_ONLY_WORDS else f
+    # A path is looked up on disk even when it spells a builtin (/tmp/EXEC is /tmp/exec), but
+    # a path spelling a keyword stays exact: bash never reads /opt/tools/IF as `if`.
+    return b if f in _CASE_ONLY_WORDS and ("/" not in t or f in _SHELL_KEYWORDS) else f
 
 
 def _bn_exact(t):
@@ -72,6 +74,9 @@ _CASE_ONLY_WORDS = frozenset((
     "do", "done", "in", "function", "coproc", "exec", "eval", "builtin", "source", "export",
     "declare", "typeset", "local", "readonly", "set", "shift", "trap", "unset", "let",
     "enable", "shopt", "return", "exit", "break", "continue"))
+_SHELL_KEYWORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
+    "do", "done", "in", "function", "coproc"))
 
 
 def _fold(text):

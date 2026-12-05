@@ -143,6 +143,7 @@ case "${!mv:-ok}" in
   fail124) echo "ANSWER-partial-$role" | tee "$sv"; echo "$cli -> timeout (300s) | saved: $sv" >&2; exit 124 ;;
   empty) : > "$sv"; echo "$cli -> ok (1s) | saved: $sv" >&2; exit 0 ;;
   sleep) sleep 6; exit 0 ;;
+  sig) kill -TERM $$ ;;
 esac
 EOF
     chmod +x "$p/skills/dispatch-cli/scripts/dispatch.sh"
@@ -247,6 +248,17 @@ run_suite() { # <shell> <label>
         else no "$L run: readonly resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
     fi
 
+    d=$(newcase "$L-nocache"); : > "$d/home/.cache"; run_case "$sh" "$d"; rc=$?
+    if [[ $rc -eq 0 ]] && grep -A2 -xF '=== prior_art (grok, exit=1) ===' "$d/out" | grep -qF "cannot create an empty working directory under $d/home/.cache" \
+        && [[ ! -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" ]] && ! grep -q 'brainstorming:' "$d/out" "$d/err" && gone "$d"; then
+        ok "$L run: no ~/.cache dir for prior_art fails that role alone; grok never starts, the others run"
+    else no "$L run: no ~/.cache" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
+    d=$(newcase "$L-sig"); run_case "$sh" "$d" STUB_MODE_in_repo=sig; rc=$?
+    if [[ $rc -eq 0 ]] && grep -A1 -xF '=== in_repo (codex, exit=killed) ===' "$d/out" | grep -qxF '(dispatcher exit 143)' && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" && gone "$d"; then
+        ok "$L run: a dispatcher killed by a signal shows exit=killed"
+    else no "$L run: signal" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
+
     d=$(newcase "$L-relroot"); RUN_CWD="$d" run_case "$sh" "$d" BUSDRIVER_PLUGIN_ROOT=plugin; rc=$?; unset RUN_CWD
     if [[ $rc -ne 0 ]] && grep -qF 'plugin root must be an absolute path' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
         ok "$L run: a relative plugin root is refused before anything launches"
@@ -255,7 +267,7 @@ run_suite() { # <shell> <label>
     d=$(newcase "$L-term"); mkcmd "$sh" "$d" STUB_MODE_prior_art=sleep STUB_MODE_in_repo=sleep STUB_MODE_divergent=sleep
     local t0 p i
     # Capture through a pipe, as the harness does: a stub holding the fence's stdout would keep it open.
-    (cd "$WORK/cwd" && HOME="$d/home" "$sh" "$d/cmd" 2> "$d/err"; echo "rc=$?" >&2) 2> "$d/rcfile" | cat > "$d/out" &
+    (cd "$WORK/cwd" && HOME="$d/home" perl -e 'alarm shift; exec @ARGV' 30 "$sh" "$d/cmd" 2> "$d/err"; echo "rc=$?" >&2) 2> "$d/rcfile" | cat > "$d/out" &
     p=$!
     i=0
     until [[ -e "$d/log.prior_art" && -e "$d/log.in_repo" && -e "$d/log.divergent" && -s "$d/pid" ]] || (( i++ >= 50 )); do sleep 0.1; done

@@ -42,5 +42,20 @@ for (const validator of VALIDATORS) {
   }
 }
 
-console.log(`\n${VALIDATORS.length - failed}/${VALIDATORS.length} validators passed`);
+// The gate content lock: an edit under hooks/gate-scripts/ or scripts/hooks/
+// without `gate-integrity.sh --update` fails here, not first in CI.
+process.stdout.write('\n── gate-integrity.sh --check ──\n');
+try {
+  execFileSync('/bin/bash', [path.join(__dirname, '..', 'gate-integrity.sh'), '--check'], {
+    stdio: 'inherit',
+    // Same env as the CI fail-fast step (tests.yml: env -i PATH=/usr/bin:/bin).
+    env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME || '/' },
+  });
+} catch {
+  console.error('FAIL: gate-integrity. If you edited a gate file, run ./scripts/gate-integrity.sh --update yourself in the same change and commit the lock; reviewers see its diff.');
+  failed++;
+}
+
+const total = VALIDATORS.length + 1;
+console.log(`\n${total - failed}/${total} validators passed`);
 process.exit(failed > 0 ? 1 : 0);

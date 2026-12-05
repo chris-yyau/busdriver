@@ -19,7 +19,7 @@ Display the 20 most recent sessions with metadata.
 Use `/sessions info` when you need operator-surface context for a swarm: branch, worktree path, and session recency.
 
 ```bash
-/sessions                              # List all sessions (default)
+/sessions                              # List the 20 most recent sessions (default)
 /sessions list                         # Same as above (shows the 20 most recent)
 ```
 
@@ -306,7 +306,7 @@ $ARGUMENTS:
 ## Examples
 
 ```bash
-# List all sessions
+# List the 20 most recent sessions
 /sessions list
 
 # Create an alias for today's session

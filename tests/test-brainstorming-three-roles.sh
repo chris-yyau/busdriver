@@ -153,7 +153,7 @@ mkcmd() { # <shell> <casedir> [preamble...]
         if [[ "$shell" == *zsh ]]; then printf 'setopt errexit pipefail\n'; else printf 'set -euo pipefail\n'; fi
         printf 'printf "%%s\\n" "$$" > %q\n' "$d/pid"
         printf 'unset CLAUDE_PLUGIN_ROOT\nexport BUSDRIVER_PLUGIN_ROOT=%q STUB_LOG=%q HINDSIGHT_DISABLED=0 TMPDIR=%q\n' "$d/plugin" "$d/log" "$d/tmp"
-        local e; for e in "$@"; do printf 'export %s\n' "$e"; done
+        local e; for e in "$@"; do printf 'export %s=%q\n' "${e%%=*}" "${e#*=}"; done
         printf '%s\n' "$DISP_S"
     } > "$d/cmd"
 }
@@ -203,12 +203,13 @@ run_suite() { # <shell> <label>
     else no "$L run: empty" "rc=$rc out=$(cat "$d/out")"; fi
 
     d=$(newcase "$L-same"); run_case "$sh" "$d" STUB_CLI_prior_art=codex STUB_CLI_divergent=codex STUB_SAVE_BY_CLI=1; rc=$?
-    local psv dsv
+    local psv isv dsv
     psv="$(awk '/^=== /{r=$2} r=="prior_art" && /saved: /{sub(/.*saved: /,""); print}' "$d/out")"
+    isv="$(awk '/^=== /{r=$2} r=="in_repo" && /saved: /{sub(/.*saved: /,""); print}' "$d/out")"
     dsv="$(awk '/^=== /{r=$2} r=="divergent" && /saved: /{sub(/.*saved: /,""); print}' "$d/out")"
     if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (codex, exit=0) ===' "$d/out" && grep -qxF '=== divergent (codex, exit=0) ===' "$d/out" \
-        && [[ -n "$psv" && -n "$dsv" && "$psv" != "$dsv" ]] \
-        && [[ "$(cat "$psv")" == ANSWER-prior_art-codex && "$(cat "$dsv")" == ANSWER-divergent-codex ]]; then
+        && [[ -n "$psv" && -n "$isv" && -n "$dsv" && "$psv" != "$isv" && "$psv" != "$dsv" && "$isv" != "$dsv" ]] \
+        && [[ "$(cat "$psv")" == ANSWER-prior_art-codex && "$(cat "$isv")" == ANSWER-in_repo-codex && "$(cat "$dsv")" == ANSWER-divergent-codex ]]; then
         ok "$L run: roles routed to one CLI stay keyed by role"
         [[ "$(cat "$d/log.cwd.prior_art" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" && ! -e "$d/home/.cache" ]] && ok "$L run: prior_art on codex keeps the caller's cwd and makes no ~/.cache dir" || no "$L run: prior_art on codex cwd" "$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
     else no "$L run: same cli" "rc=$rc out=$(cat "$d/out")"; fi
@@ -229,7 +230,7 @@ run_suite() { # <shell> <label>
     else no "$L run: empty resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
 
     d=$(newcase "$L-pathresolver"); : > "$d/plugin/scripts/lib/resolve-cli.sh"; mkdir -p "$d/bin"; printf '#!/bin/sh\necho codex\n' > "$d/bin/resolve_role_cli"; chmod +x "$d/bin/resolve_role_cli"
-    run_case "$sh" "$d" "PATH=$d/bin:\$PATH"; rc=$?
+    run_case "$sh" "$d" "PATH=$d/bin:$PATH"; rc=$?
     if [[ $rc -ne 0 ]] && grep -qF 'defines no resolve_role_cli' "$d/err" && [[ ! -e "$d/log.prior_art" ]] && gone "$d"; then
         ok "$L run: an executable named resolve_role_cli on PATH does not stand in for the resolver"
     else no "$L run: PATH resolver" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi

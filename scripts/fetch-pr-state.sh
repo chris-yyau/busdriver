@@ -21,6 +21,7 @@
 #   THREADS_FETCHED_AT   (GitHub server time read just before the ALL_THREADS
 #                         query; empty when it cannot be read — Tier K then
 #                         reads kody-ai as stale, ADR 0058)
+#   FETCHED_REPO         (owner/name the fetches targeted, from gh's default repo)
 #   HEAD_SHA             (8-char prefix of HEAD)
 #   HEAD_COMMITTED_DATE  (ISO-8601 committer date of HEAD)
 #   HEAD_PUSH_DATE       (ISO-8601 push-event timestamp of HEAD; best-effort,
@@ -34,7 +35,8 @@
 #                         GitHub-server-stamped fallback anchor populated ONLY when
 #                         HEAD_PUSH_DATE is empty; ack-ledger prefers HEAD_PUSH_DATE)
 #
-# Shapes (mirrored from agents/pr-grinder.md Step 6.5 fetch block):
+# Shapes (as scripts/ack-ledger.sh reads them; agents/pr-grinder.md Step 6.5 and
+# scripts/dispatcher-commit-block.sh both source this file):
 #   ALL_REVIEWS    : output of `gh api --paginate repos/{owner}/{repo}/pulls/{n}/reviews`
 #                    (array of {user:{login}, commit_id, ...})
 #   ALL_COMMENTS   : output of `gh pr view {n} --json comments`
@@ -81,6 +83,9 @@ _fetch_pr_state() {
     nwo=$(gh repo view --json nameWithOwner -q '.nameWithOwner' 2>/dev/null) || { FETCH_OK=0; export FETCH_OK; return 0; }
     owner="${nwo%/*}"
     name="${nwo#*/}"
+    # The repository every fetch below targets, so a caller can check it is the
+    # one it meant (agents/pr-grinder.md Step 6.5) without a second lookup.
+    FETCHED_REPO="$nwo"
 
     # Use temporary locals so a gh failure does not clobber the parent-shell
     # exported vars with empty strings (documented contract: "remaining vars
@@ -214,7 +219,7 @@ _fetch_pr_state() {
     # HEAD-scoped, so a bot's check-run on the PRE-amend SHA is invisible. Widen
     # ALL_CHECK_RUNS with any content-identical predecessor's check-runs (additive,
     # best-effort, git-proven; no-op under ACK_CONTENT_IDENTITY=0). Keep in sync with
-    # agents/pr-grinder.md Step 6.5 and the two scripts/completion-ack-requery.sh mirrors.
+    # the two scripts/completion-ack-requery.sh mirrors.
     # PR_NUMBER lets augment consult the force-push timeline (best-effort).
     # Guard: only source augment when fetch succeeded (FETCH_OK=1); sourcing on a
     # failed fetch could mutate ALL_CHECK_RUNS with stale data from prior
@@ -231,7 +236,7 @@ _fetch_pr_state() {
     # can read these without the caller needing a separate export step.
     export FETCH_OK ALL_THREADS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES \
         ALL_REACTIONS HEAD_COMMITTED_DATE HEAD_PUSH_DATE HEAD_CHECKS_DATE HEAD_PUSH_CHECKS_FALLBACK_OK \
-        HEAD_PUSH_CREATE_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT
+        HEAD_PUSH_CREATE_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT FETCHED_REPO
 
     return 0
 }

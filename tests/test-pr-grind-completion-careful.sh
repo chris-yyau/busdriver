@@ -19,30 +19,39 @@ pass=0 fail=0
 T=$(mktemp -d -t completion-careful.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/f" || exit 1
-# One file per bash fence, indented ones included, named by the line it starts
-# on. The document's placeholders are filled with values of the shape the
-# dispatcher supplies; an upper-case one this list does not know fails the
-# extraction. So does a fence tagged anything but bash, sh or text, opened with
-# tildes, or opened after a blockquote or list marker on its line, so a new kind
-# of block cannot go unchecked.
+# One file per bash fence, named by the line it starts on, its body unindented
+# as Markdown unindents it. The document's placeholders are filled with values
+# of the shape the dispatcher supplies; an upper-case one this list does not
+# know fails the extraction.
+# The document is held to a few fence shapes rather than parsed as Markdown: a
+# line with three backticks must be a whole fence line indented at most three
+# spaces, tagged bash, sh or text (or bare, to close), and an indented fence's
+# body may not be indented less than its fence; tildes, control characters and
+# byte-order marks may not appear.
+# Anything else fails the test, so no block can be skipped unread.
 if ! awk -v dir="$T" '
-  /^[[:space:]]*((>|[-*+]|[0-9]+[.)])[[:space:]]*)+(```|~~~)/ {
-    print "fence inside a blockquote or list item at line " NR > "/dev/stderr"; bad = 1; next
-  }
-  /^[[:space:]]*~~~/ { print "tilde fence at line " NR > "/dev/stderr"; bad = 1; next }
-  /^[[:space:]]*```/ {
-    info = $0; sub(/^[[:space:]]*```[[:space:]]*/, "", info); sub(/[[:space:]]+$/, "", info)
+  /~~~/ { print "tildes at line " NR > "/dev/stderr"; bad = 1 }
+  /```/ {
+    if ($0 !~ /^[ ]?[ ]?[ ]?```[a-z]*[ ]*$/) {
+      print "triple backticks outside a whole fence line at line " NR > "/dev/stderr"; bad = 1; next
+    }
+    info = $0; sub(/^ *```/, "", info); sub(/ +$/, "", info)
     if (open) {
       if (info != "") { print "fence opened inside a fence at line " NR > "/dev/stderr"; bad = 1 }
       if (n != "") close(n)
       open = 0; n = ""; next
     }
-    open = 1; total++
+    open = 1; ind = match($0, /[^ ]/) - 1
     if (info == "bash" || info == "sh") { n = sprintf("%s/f/%05d", dir, NR + 1); count++ }
     else if (info != "text") { print "untagged or unknown fence at line " NR > "/dev/stderr"; bad = 1 }
     next
   }
-  n != "" {
+  open {
+    if (ind > 0 && $0 ~ /[^ ]/ && match($0, /[^ ]/) - 1 < ind) {  # it ends a list item, and the fence with it
+      print "line less indented than its fence at line " NR > "/dev/stderr"; bad = 1
+    }
+    if (n == "") next
+    for (k = 0; k < ind && substr($0, 1, 1) == " "; k++) $0 = substr($0, 2)  # as Markdown does
     gsub(/<0[|]1[^<>]*>/, "0")
     gsub(/<(PR_NUMBER|PR)>/, "187")
     gsub(/<owner>/, "o")
@@ -56,11 +65,11 @@ if ! awk -v dir="$T" '
       bad = 1
     }
     print > n
+    next
   }
   END {
     if (open) { print "unclosed fence" > "/dev/stderr"; bad = 1 }
     print count + 0 > (dir "/count")
-    print total + 0 > (dir "/total")
     exit bad
   }
 ' "$DOC"; then
@@ -80,34 +89,19 @@ if [[ $fences -eq 0 || "$fences" != "$want" ]]; then
   echo "FAIL: checked $fences fences, the extraction counted $want"
   fail=$((fail + 1))
 fi
-# The same check over the raw bytes, so no Markdown reading the extraction lacks
-# (a byte-order mark, a lone carriage return, a container marker) can hide a
-# block: every run of three backticks must be a delimiter the extraction saw,
-# and no tilde run, byte-order mark or carriage return may appear at all. A run
-# inside prose or a command fails too, the safe direction for a coverage test;
-# spell it differently.
-count() { # <bytes> -> how often they occur in DOC, or "error"
-  local out rc
-  out=$(LC_ALL=C grep -o -- "$1" "$DOC"); rc=$?
-  case $rc in
-    0) printf '%s\n' "$out" | wc -l | tr -d ' ' ;;
-    1) echo 0 ;;
-    *) echo error ;;
-  esac
-}
-total=$(cat "$T/total" 2>/dev/null) || total=missing
-ticks=$(count '```')
-if [[ "$ticks" == error || "$total" == missing || "$ticks" != "$((2 * total))" ]]; then
-  echo "FAIL: $DOC has $ticks triple backticks, the extraction saw $total fences"
+# Bytes the line split above does not see or reads differently: any control
+# character but the newline (a NUL ends a line for some awks, a carriage return
+# ends a Markdown line, a tab shifts indentation) and a byte-order mark.
+ctl=$(LC_ALL=C tr -d '\n\040-\176\200-\377' <"$DOC" | wc -c | tr -d ' ') || ctl=error
+if [[ "$ctl" != 0 ]]; then
+  echo "FAIL: $DOC holds $ctl control bytes, which the extraction does not read"
   fail=$((fail + 1))
 fi
-for bytes in '~~~' $'\r' $'\xef\xbb\xbf'; do
-  n=$(count "$bytes")
-  if [[ "$n" != 0 ]]; then
-    echo "FAIL: $DOC holds $(printf '%q' "$bytes") ($n), which the extraction does not read"
-    fail=$((fail + 1))
-  fi
-done
+bom=$(LC_ALL=C grep -c -- $'\xef\xbb\xbf' "$DOC"); rc=$?
+if [[ $rc -ne 1 ]]; then
+  echo "FAIL: $DOC holds a byte-order mark (grep rc=$rc, $bom lines)"
+  fail=$((fail + 1))
+fi
 
 echo
 echo "passed=$pass failed=$fail"

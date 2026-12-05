@@ -1181,8 +1181,9 @@
     {
       "path": "skills/cost-aware-llm-pipeline/SKILL.md",
       "source": "ecc",
-      "status": "sync",
-      "upstream_path": "skills/cost-aware-llm-pipeline/SKILL.md"
+      "status": "custom",
+      "upstream_path": "skills/cost-aware-llm-pipeline/SKILL.md",
+      "custom_reason": "dropped the stale model price table (#1240)"
     },
     {
       "path": "skills/council/SKILL.md",

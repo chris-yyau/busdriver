@@ -5,7 +5,7 @@ description: >-
   image generation, speech/TTS, transcription, video, embeddings, rerank, or a
   model from another vendor — using one key across many providers. Use when the
   user says zenmux, or asks for a modality the local tools cannot produce. NOT
-  the default lane for text or code: opencode-go owns that routing.
+  a lane for text or code.
 compatibility: >-
   Requires a billing credential in $ZENMUX_API_KEY. The model catalogs below are
   public and need no key — only the generation calls do. See "Where the key
@@ -15,8 +15,8 @@ compatibility: >-
 # ZenMux
 
 One gateway over many vendors' models, three protocols, one key. Its value here
-is **coverage of modalities the local subscription tools don't have** — not text,
-which already routes through opencode-go.
+is **coverage of modalities the local subscription tools don't have** — not text
+or code.
 
 ## Never hardcode a model id — and never trust one catalog
 
@@ -222,8 +222,8 @@ models and the conclusion "ZenMux has no TTS" was wrong.
 
 ## Boundaries
 
-- **Not for text or code routing.** opencode-go is the configured lane; sending
-  text here is a cost and consistency regression, not a fallback.
+- **Not for text or code routing.** Sending text here is a cost and consistency
+  regression, not a fallback.
 - **Prefer subscription tools for images.** `imagegen` dispatches to Codex, agy,
   and Grok at zero marginal cost. ZenMux bills per call — reach for it when those
   cannot produce what is needed, not by default.

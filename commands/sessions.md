@@ -20,10 +20,7 @@ Use `/sessions info` when you need operator-surface context for a swarm: branch,
 
 ```bash
 /sessions                              # List all sessions (default)
-/sessions list                         # Same as above
-/sessions list --limit 10              # Show 10 sessions
-/sessions list --date 2026-02-01       # Filter by date
-/sessions list --search abc            # Search by session ID
+/sessions list                         # Same as above (shows the 20 most recent)
 ```
 
 **Script:**
@@ -297,10 +294,7 @@ if (aliases.length === 0) {
 ## Arguments
 
 $ARGUMENTS:
-- `list [options]` - List sessions
-  - `--limit <n>` - Max sessions to show (default: 50)
-  - `--date <YYYY-MM-DD>` - Filter by date
-  - `--search <pattern>` - Search in session ID
+- `list` - List the 20 most recent sessions
 - `load <id|alias>` - Load session content
 - `alias <id> <name>` - Create alias for session
 - `alias --remove <name>` - Remove alias

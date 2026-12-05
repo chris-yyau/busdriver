@@ -89,7 +89,7 @@ npm run test:coverage
 
 For detailed mocking patterns and framework-specific examples, see `skill: tdd-workflow`.
 
-## v1.8 Eval-Driven TDD Addendum
+## Eval-Driven TDD Addendum
 
 Integrate eval-driven development into TDD flow:
 

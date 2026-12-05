@@ -1,3 +1,10 @@
+# [6.4.0](https://github.com/chris-yyau/busdriver/compare/v6.3.1...v6.4.0) (2026-12-05)
+
+
+### Features
+
+* **brainstorming:** dispatch grok, codex and agy in three roles on every run ([#1238](https://github.com/chris-yyau/busdriver/issues/1238)) ([006a595](https://github.com/chris-yyau/busdriver/commit/006a5958bfdb92a88fadaf0cb4da5ec0f39eceec)), closes [#1221](https://github.com/chris-yyau/busdriver/issues/1221) [#1222](https://github.com/chris-yyau/busdriver/issues/1222) [#854](https://github.com/chris-yyau/busdriver/issues/854) [#1221](https://github.com/chris-yyau/busdriver/issues/1221) [#1227](https://github.com/chris-yyau/busdriver/issues/1227)
+
 ## [6.3.1](https://github.com/chris-yyau/busdriver/compare/v6.3.0...v6.3.1) (2026-12-05)
 
 

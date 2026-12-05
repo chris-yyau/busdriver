@@ -2162,7 +2162,9 @@ _rp_run() {
 }
 _rp_root older 0
 _rp_out="$(_rp_run older)"
-_rp_saved="$(/bin/cat "$_rp"/tmp-older/dispatch-grok-*.txt 2>/dev/null)"
+_rp_saved=""
+for _rp_f in "$_rp"/tmp-older/dispatch-*/dispatch-grok-*.txt; do [[ -f "$_rp_f" ]] && _rp_saved="$(<"$_rp_f")"; done
+# shellcheck disable=SC2312  # a missing calls file reads as empty, which the comparison rejects
 if [[ ! -e "$_rp/grok-argv" && "$(/bin/cat "$_rp/older/calls" 2>/dev/null)" == "x" \
       && "$_rp_saved" == *"did not confirm busdriver-grok-review"* && "$_rp_out" == *"grok → skipped"* ]]; then
   pass "release pairing: an older resolve-cli.sh is refused once, as skipped, even with _GROK_PREFLIGHT_PROFILE exported"

@@ -1487,6 +1487,15 @@ dispatch_one() {
     local start exit_code=0
     start=$(date +%s)
 
+    # Owner-only as well as inside the private OUT_DIR, so a copy that leaves it
+    # (the failure archive, an operator's cp -p) starts out 0600; the chmod also
+    # clears a Linux default ACL's mask. The arms' `>` and `>>` keep the mode
+    # (#1223). No meta file means read_meta reports an error.
+    if ! ( umask 077; : > "$outfile" && /bin/chmod 600 "$outfile" ) 2>/dev/null; then
+        echo "busdriver: could not create a private \$outfile at $outfile — not dispatching ${name}" >&2
+        return 0
+    fi
+
     # ── Primary-CLI retry (council voices flake intermittently) ──────
     # Retry the primary CLI on a transient failure or empty output — a single
     # rate-limit/network hiccup shouldn't drop a council voice.
@@ -2149,7 +2158,8 @@ dispatch_one() {
     # Clean ANSI
     if [[ -f "$outfile" ]]; then
         # A failed copy never replaces the draft.
-        if ! { strip_ansi < "$outfile" > "${outfile}.clean"; } 2>/dev/null \
+        # shellcheck disable=SC2310  # strip_ansi's own status is checked here, set -e is not wanted
+        if ! ( umask 077; strip_ansi < "$outfile" > "${outfile}.clean" && /bin/chmod 600 "${outfile}.clean" ) 2>/dev/null \
            || ! mv "${outfile}.clean" "$outfile" 2>/dev/null; then
             rm -f -- "${outfile}.clean" 2>/dev/null || true
         fi
@@ -2184,7 +2194,54 @@ read_meta() {
 
 # ── Execute ────────────────────────────────────
 STAMP="$(date +%s)-$$"
-OUT_DIR="${TMPDIR:-/tmp}"
+# Answers can quote repository code and the brief, so each run writes into its
+# own mode-0700 directory: no other user can read, pre-create or swap anything
+# in it (#1223). Absolute mktemp, as for PROMPT_FILE: PATH is repo-injectable.
+# A directory's mode guards its contents, not its entry in the parent, so every
+# directory from / down to $TMPDIR must be ours or root's, and either closed to
+# other writers or sticky (like /tmp): otherwise someone can rename the subtree
+# and substitute their own.
+# GNU -c first: BSD stat rejects -c with no output, but GNU stat -f prints
+# file-system data to stdout before failing on the format. BSD needs %Mp for
+# the sticky bit: %Lp alone reads /tmp as 777.
+_out_path_is_private() {  # $1 = canonical absolute directory
+    local p="$1" s m u
+    while :; do
+        s="$(/usr/bin/stat -c '%a %u' "$p" 2>/dev/null \
+            || /usr/bin/stat -f '%Mp%Lp %u' "$p" 2>/dev/null)" || return 1
+        m="${s% *}"; u="${s##* }"
+        [[ "$m" =~ ^[0-7]{3,4}$ && "$u" =~ ^[0-9]+$ ]] || return 1
+        [[ "$u" == "$EUID" || "$u" == 0 ]] || return 1
+        if (( 8#$m & 8#022 )) && ! (( 8#$m & 8#1000 )); then return 1; fi
+        # macOS ACLs grant rights the mode bits do not show (delete_child, and
+        # inheritable access into the run directory). Deny-only entries, like a
+        # home folder's "everyone deny delete", only narrow access, so refuse
+        # any allow entry. On Linux an ACL's mask shows in the group bits.
+        if [[ "$_out_os" == Darwin ]]; then
+            s="$(/bin/ls -led "$p" 2>/dev/null)" || return 1
+            if [[ "$s" == *$'\n'*' allow '* ]]; then return 1; fi
+        fi
+        [[ "$p" == / ]] && return 0
+        p="${p%/*}"; [[ -n "$p" ]] || p=/
+    done
+}
+# The trailing x keeps a newline that ends the name: $(...) would strip it and
+# hand back a sibling directory's path.
+_out_parent="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P && echo x)" || _out_parent=""
+_out_parent="${_out_parent%$'\n'x}"
+# The kernel's name, not $OSTYPE: bash keeps an OSTYPE inherited from the
+# environment, so a caller could switch the ACL check off.
+_out_os="$(/usr/bin/uname -s 2>/dev/null)" || _out_os=""
+# An unknown kernel name could hide macOS and skip its ACL check, so it refuses.
+# shellcheck disable=SC2310  # the function's status is the check; set -e is not wanted inside it
+if [[ -z "$_out_os" || -z "$_out_parent" || "$_out_parent" != /* ]] || ! _out_path_is_private "$_out_parent"; then
+    echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') and every directory above it must be owned by you or root, and either closed to other writers or sticky (like /tmp). Otherwise another user can swap the directory dispatch answers are written to. Point \$TMPDIR at a private directory (e.g. mkdir -m 700 ~/.dispatch-tmp)." >&2; exit 1
+fi
+OUT_DIR="$(/usr/bin/mktemp -d "$_out_parent/dispatch-XXXXXX")" || OUT_DIR=""
+# chmod resets a Linux default ACL's mask, which umask and mktemp's mode do not.
+if [[ -z "$OUT_DIR" || ! -d "$OUT_DIR" ]] || ! /bin/chmod 700 "$OUT_DIR"; then
+    echo "Error: could not create a private output directory under '$_out_parent'." >&2; exit 1
+fi
 
 if [[ "$CLI" == "both" ]]; then
     CODEX_OUT="${OUT_DIR}/dispatch-codex-${STAMP}.txt"

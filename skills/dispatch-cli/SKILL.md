@@ -405,7 +405,7 @@ everything except the failure cause.
 
 No CLI here is a read lane (`agy-read` withdrawn in ADR 0052, `pi-read` in ADR 0060).
 To keep large reads out of context, use `codegraph_explore` first and an Explore
-subagent for a broad sweep — see the reading rule in `.claude/CLAUDE.md`.
+subagent for a broad sweep.
 Everything any lane here reads is sent to that lane's provider, so the
 provenance and confidentiality questions still apply to every dispatch: does
 everything the prompt can reach trace back to an author you trust, and are you

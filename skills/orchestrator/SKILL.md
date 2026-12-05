@@ -154,7 +154,7 @@ Gates (pre-commit, pre-PR, pre-implementation, pre-merge, freeze) + formatting +
 
 | Interface | Syntax | Example |
 |-----------|--------|---------|
-| **Skill** | `busdriver:name` via Skill tool | `busdriver:litmus` |
+| **Skill** | `busdriver:<name>` via Skill tool | `busdriver:litmus` |
 | **Command** | `/name` via Skill tool | `/tdd`, `/verify`, `/santa-loop` |
 | **Agent** | DISPATCH via Agent tool with `subagent_type` | `code-reviewer`, `security-reviewer` |
 

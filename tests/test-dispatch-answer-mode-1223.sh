@@ -5,7 +5,8 @@
 # shellcheck disable=SC2016  # the codex stub's $TMPDIR must expand when the stub runs, not here
 # tests/test-dispatch-answer-mode-1223.sh
 #
-# #1223: dispatch.sh saves each answer to $TMPDIR/dispatch-<cli>-<stamp>.txt.
+# #1223: dispatch.sh saves each answer to
+# $TMPDIR/dispatch-XXXXXX/dispatch-<cli>-<stamp>.txt, one mode-0700 directory per run.
 # The answer can quote repository code, so it must be owner-only (0600) on every
 # path, not just agy-prose, even under the common 022 umask. The ANSI clean-up
 # rewrites the file through a .clean copy, so the stub prints an escape to make
@@ -105,8 +106,27 @@ if [[ "$OSTYPE" == darwin* ]]; then
   if chmod +a "group:everyone allow delete_child" "$ACLD" 2>/dev/null; then
     out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
             BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
-    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "a mode-700 \$TMPDIR with an allow ACL is refused (macOS)" \
-      || bad "allow-ACL \$TMPDIR was accepted (rc=$rc): $out"
+    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "a mode-700 \$TMPDIR whose ACL allows delete_child is refused (macOS)" \
+      || bad "delete_child-ACL \$TMPDIR was accepted (rc=$rc): $out"
+    # A read-only, non-inheriting grant cannot swap anything or reach the run directory.
+    acl_set() { chmod -N "$ACLD" && chmod +a "$1" "$ACLD" || { bad "could not set ACL '$1' on the fixture"; return 1; }; }
+    acl_set "group:everyone allow list,search"; rm -f "$TMP/invoked"
+    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
+            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
+    [[ $rc -eq 0 && -e "$TMP/invoked" ]] && ok "a read-only, non-inheriting allow ACL is accepted (macOS)" \
+      || bad "read-only ACL \$TMPDIR was refused (rc=$rc): $out"
+    # The same read grant made inheritable would reach into the run directory.
+    acl_set "group:everyone allow list,search,file_inherit,directory_inherit"; rm -f "$TMP/invoked"
+    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
+            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
+    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "an inheritable allow ACL is refused (macOS)" \
+      || bad "inheritable-ACL \$TMPDIR was accepted (rc=$rc): $out"
+    # One write-type right anywhere in an otherwise read-only list refuses it.
+    acl_set "group:everyone allow list,search,readattr,add_file"; rm -f "$TMP/invoked"
+    out="$( umask 022; PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$ACLD" \
+            BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
+    [[ $rc -ne 0 && ! -e "$TMP/invoked" ]] && ok "a write-type right at the end of an allow list is refused (macOS)" \
+      || bad "add_file at the end of an allow list was accepted (rc=$rc): $out"
     chmod -N "$ACLD"
   else
     echo "  (skipped: chmod +a failed)"

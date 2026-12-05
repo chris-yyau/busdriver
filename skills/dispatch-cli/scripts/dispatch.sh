@@ -2205,7 +2205,7 @@ STAMP="$(date +%s)-$$"
 # file-system data to stdout before failing on the format. BSD needs %Mp for
 # the sticky bit: %Lp alone reads /tmp as 777.
 _out_path_is_private() {  # $1 = canonical absolute directory
-    local p="$1" s m u
+    local p="$1" s m u line perm rest plist
     while :; do
         s="$(/usr/bin/stat -c '%a %u' "$p" 2>/dev/null \
             || /usr/bin/stat -f '%Mp%Lp %u' "$p" 2>/dev/null)" || return 1
@@ -2213,13 +2213,26 @@ _out_path_is_private() {  # $1 = canonical absolute directory
         [[ "$m" =~ ^[0-7]{3,4}$ && "$u" =~ ^[0-9]+$ ]] || return 1
         [[ "$u" == "$EUID" || "$u" == 0 ]] || return 1
         if (( 8#$m & 8#022 )) && ! (( 8#$m & 8#1000 )); then return 1; fi
-        # macOS ACLs grant rights the mode bits do not show (delete_child, and
-        # inheritable access into the run directory). Deny-only entries, like a
-        # home folder's "everyone deny delete", only narrow access, so refuse
-        # any allow entry. On Linux an ACL's mask shows in the group bits.
+        # macOS ACLs grant rights the mode bits do not show: delete_child or
+        # add_* let someone swap a path component, and an inheritable entry
+        # reaches into the run directory. An allow entry may grant only
+        # read-type rights with no inheritance; deny entries, like a home
+        # folder's "everyone deny delete", only narrow access. On Linux an
+        # ACL's mask shows in the group bits.
         if [[ "$_out_os" == Darwin ]]; then
             s="$(/bin/ls -led "$p" 2>/dev/null)" || return 1
-            if [[ "$s" == *$'\n'*' allow '* ]]; then return 1; fi
+            # Parameter expansion only: a here-string needs a temp file, and
+            # bash skips the loop silently when it cannot make one.
+            rest="$s"$'\n'
+            while [[ -n "$rest" ]]; do
+                line="${rest%%$'\n'*}"; rest="${rest#*$'\n'}"
+                [[ "$line" =~ ^\ *[0-9]+:\  && "$line" == *' allow '* ]] || continue
+                plist="${line##*' allow '},"
+                while [[ -n "$plist" ]]; do
+                    perm="${plist%%,*}"; plist="${plist#*,}"
+                    case "$perm" in list|search|readattr|readextattr|readsecurity|read|execute) ;; *) return 1 ;; esac
+                done
+            done
         fi
         [[ "$p" == / ]] && return 0
         p="${p%/*}"; [[ -n "$p" ]] || p=/
@@ -2227,7 +2240,7 @@ _out_path_is_private() {  # $1 = canonical absolute directory
 }
 # The trailing x keeps a newline that ends the name: $(...) would strip it and
 # hand back a sibling directory's path.
-_out_parent="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P && echo x)" || _out_parent=""
+_out_parent="$(cd -P "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P && echo x)" || _out_parent=""
 _out_parent="${_out_parent%$'\n'x}"
 # The kernel's name, not $OSTYPE: bash keeps an OSTYPE inherited from the
 # environment, so a caller could switch the ACL check off.

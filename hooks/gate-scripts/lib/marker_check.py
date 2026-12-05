@@ -5530,8 +5530,9 @@ def _names_helper(text):
             return _bn(hit)
     except ValueError:
         pass
+    folded_variants = [_fold(v) for v in _shell_variants(text)]   # folded once each
     hit = next((h for h in _MUTATING_HELPERS
-                for v in _shell_variants(text) if h in _fold(v)), None)
+                for v in folded_variants if h in v), None)
     if hit:
         return hit
     # SQUEEZED backstop: the shell joins a name across ANSI-C quoting

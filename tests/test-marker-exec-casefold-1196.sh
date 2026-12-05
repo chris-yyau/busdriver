@@ -67,6 +67,9 @@ LONG_S, KELVIN = chr(0x17F), chr(0x212A)   # APFS folds these to s and k
 def spellings(word):
     alt = "".join(c.upper() if i % 2 else c for i, c in enumerate(word))
     out = {word.upper(), word.capitalize(), alt}
+    if len(word) <= 5:   # a short name: every case combination
+        out |= {"".join(c.upper() if b >> i & 1 else c for i, c in enumerate(word))
+                for b in range(1 << len(word))}
     if "s" in word:
         out.add(word.replace("s", LONG_S, 1))
     if "k" in word:

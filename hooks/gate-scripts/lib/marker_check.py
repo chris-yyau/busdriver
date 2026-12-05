@@ -7424,11 +7424,11 @@ try:
         # A name split by quotes (`write-'review'-marker.sh`) is not seen, in any case, as
         # at HEAD: that needs the scan's tokenizer, not a text pass (#1219).
         if "write-review-marker" in _fold(cmd):
-            # HEAD's allowlist, unchanged. The extra spellings it lets through (`Bash` via its
-            # `sh`, a `.SH` suffix) can only name the canonical writer itself, the same file
-            # on APFS, so they allow nothing new; an exact-suffix rule was tried and every
-            # quoting of the path (`marker".sh"`, `marker\.sh`, `$'sh'`) over-blocked in turn.
-            # Tightening the allowlist is #1219.
+            # HEAD's allowlist, unchanged: a path substring, anchored neither at the end of the
+            # script operand nor to one file, so it allows exactly what it allowed before (a
+            # re-cased `Bash` or `.SH` on the canonical path among them). An exact-suffix rule
+            # was tried here and every quoting of the path (`marker".sh"`, `marker\.sh`,
+            # `$'sh'`) over-blocked in turn. Tightening the allowlist is #1219.
             if not re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
                 print("BLOCK_MARKER_SCRIPT|write-review-marker.sh")
                 sys.exit(0)

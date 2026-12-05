@@ -140,7 +140,7 @@ for cmd in ("bash /p/skills/litmus/scripts/write-review-marker.sh",
             "bash skills/litmus/scripts/write-review-marker\\.sh",
             "bash skills/litmus/scripts/write-review-marker.\\\nsh",
             "bash skills/litmus/scripts/write-review-marker.$'sh'",
-            # HEAD's allowlist: these name only the canonical file itself (see marker_check).
+            # HEAD's allowlist, unchanged (see marker_check): a re-cased Bash or .SH passes.
             "Bash /p/skills/litmus/scripts/write-review-marker.sh",
             "bash /p/skills/litmus/scripts/write-review-marker.SH",
             "bash /work/write-review-marker-fix/skills/litmus/scripts/write-review-marker.sh",

@@ -1,3 +1,10 @@
+## [6.3.1](https://github.com/chris-yyau/busdriver/compare/v6.3.0...v6.3.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **grok:** deny the temp roots to the review sandbox ([#1235](https://github.com/chris-yyau/busdriver/issues/1235)) ([ba214ac](https://github.com/chris-yyau/busdriver/commit/ba214ac84dd3242c3e12d5ce8e95b09687ea49bb)), closes [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1229](https://github.com/chris-yyau/busdriver/issues/1229) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1233](https://github.com/chris-yyau/busdriver/issues/1233) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227)
+
 # [6.3.0](https://github.com/chris-yyau/busdriver/compare/v6.2.0...v6.3.0) (2026-12-03)
 
 

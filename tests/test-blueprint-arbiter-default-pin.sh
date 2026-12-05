@@ -13,11 +13,8 @@
 # auto-track or the ultimate-arbiter opt-in, or resurrect the retired `model_pin_status`
 # fallback tokens.
 #
-# The retired tokens (gateway_fable_fallback / opus_fallback / inherited_fallback) legitimately
-# survive in the APPEND-ONLY Version History. The negative checks therefore scan the BODY ONLY —
-# everything BEFORE the `## Version History` heading — cut with a heading-level-ROBUST regex
-# (`/^#+ Version History/`), never a fixed line number, so appending a v3.7 entry or renumbering
-# the doc can't break the exclusion (issue #265, low finding). NOTE (ADR 0015): `model: fable` is
+# The retired tokens (gateway_fable_fallback / opus_fallback / inherited_fallback) must appear nowhere
+# in the skill. NOTE (ADR 0015): `model: fable` is
 # now a LIVE-BODY pin — the ultimate-arbiter escalation dispatches a fable subagent first — so the
 # default is guarded POSITIVELY (opus is the *subscription* default) rather than by asserting
 # `model: fable` absent. Same static-string approach as
@@ -29,23 +26,13 @@ SKILL="$DIR/skills/blueprint-review/SKILL.md"
 FAIL=0
 [[ -f "$SKILL" ]] || { echo "FAIL SKILL.md not found: $SKILL"; exit 1; }
 
-# Heading-robust cut: everything before the first `#+ Version History` heading.
-BODY="$(awk '/^#+[[:space:]]+Version History/{exit} {print}' "$SKILL")"
+BODY="$(cat "$SKILL")"
 
 present() { if grep -qF -- "$2" <<<"$BODY"; then echo "  PASS  $1"
   else echo "  FAIL  $1"; echo "        missing from body: $2"; FAIL=1; fi; }
 absent()  { if grep -qF -- "$2" <<<"$BODY"; then echo "  FAIL  $1"
-  echo "        present in body (should be Version-History-only): $2"; FAIL=1
+  echo "        retired token still present: $2"; FAIL=1
   else echo "  PASS  $1"; fi; }
-
-# Guard against a VACUOUS test: if the Version History heading is ever removed/renamed the
-# cut would keep the whole file and absent() could trivially pass (or the append-only
-# history would leak into the body scan). Anchor the exclusion explicitly.
-if ! grep -qE '^#+[[:space:]]+Version History' "$SKILL"; then
-  echo "  FAIL  Version History heading not found — heading-robust cut anchor is gone"; FAIL=1
-fi
-[[ "$(wc -l <<<"$BODY")" -lt "$(wc -l <"$SKILL")" ]] \
-  || { echo "  FAIL  body cut removed nothing (heading match failed?)"; FAIL=1; }
 
 echo "── opus is the default pin ──"
 present "default arbiter pin is model: opus" 'model: opus'

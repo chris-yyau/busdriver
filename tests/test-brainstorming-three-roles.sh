@@ -133,6 +133,7 @@ ls -A > "$STUB_LOG.cwdls.$role"
 n=0; for f in "$HOME"/.claude/brainstorm.*/prior_art.cli "$HOME"/.claude/brainstorm.*/in_repo.cli "$HOME"/.claude/brainstorm.*/divergent.cli; do [ -s "$f" ] && n=$((n + 1)); done
 printf '%s\n' "$n" > "$STUB_LOG.resolved.$role"
 sv="$STUB_LOG.saved.$role"
+[ -z "${STUB_SAVE_BY_CLI:-}" ] || sv="$STUB_LOG.saved.$cli.$$"
 mv="STUB_MODE_$role"
 case "${!mv:-ok}" in
   ok) echo "Dispatching to $cli" >&2; echo "ANSWER-$role-$cli" | tee "$sv"; echo "$cli -> ok (1s) | saved: $sv" >&2; exit 0 ;;
@@ -201,12 +202,15 @@ run_suite() { # <shell> <label>
         ok "$L run: empty answer prints (no output)"
     else no "$L run: empty" "rc=$rc out=$(cat "$d/out")"; fi
 
-    d=$(newcase "$L-same"); run_case "$sh" "$d" STUB_CLI_prior_art=codex STUB_CLI_divergent=codex; rc=$?
+    d=$(newcase "$L-same"); run_case "$sh" "$d" STUB_CLI_prior_art=codex STUB_CLI_divergent=codex STUB_SAVE_BY_CLI=1; rc=$?
+    local psv dsv
+    psv="$(awk '/^=== /{r=$2} r=="prior_art" && /saved: /{sub(/.*saved: /,""); print}' "$d/out")"
+    dsv="$(awk '/^=== /{r=$2} r=="divergent" && /saved: /{sub(/.*saved: /,""); print}' "$d/out")"
     if [[ $rc -eq 0 ]] && grep -qxF '=== prior_art (codex, exit=0) ===' "$d/out" && grep -qxF '=== divergent (codex, exit=0) ===' "$d/out" \
-        && grep -qF "saved: $d/log.saved.prior_art" "$d/out" && grep -qF "saved: $d/log.saved.divergent" "$d/out" \
-        && [[ "$(cat "$d/log.saved.prior_art")" == ANSWER-prior_art-codex && "$(cat "$d/log.saved.divergent")" == ANSWER-divergent-codex ]]; then
+        && [[ -n "$psv" && -n "$dsv" && "$psv" != "$dsv" ]] \
+        && [[ "$(cat "$psv")" == ANSWER-prior_art-codex && "$(cat "$dsv")" == ANSWER-divergent-codex ]]; then
         ok "$L run: roles routed to one CLI stay keyed by role"
-        [[ "$(cat "$d/log.cwd.prior_art" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" ]] && ok "$L run: prior_art on codex keeps the caller's cwd" || no "$L run: prior_art on codex cwd" "$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
+        [[ "$(cat "$d/log.cwd.prior_art" 2>/dev/null)" == "$(cd "$WORK/cwd" && pwd -P)" && ! -e "$d/home/.cache" ]] && ok "$L run: prior_art on codex keeps the caller's cwd and makes no ~/.cache dir" || no "$L run: prior_art on codex cwd" "$(cat "$d/log.cwd.prior_art" 2>/dev/null)"
     else no "$L run: same cli" "rc=$rc out=$(cat "$d/out")"; fi
 
     d=$(newcase "$L-noprompt"); rm -f "$d/home/.claude/brainstorm.$SUFFIX/in_repo.txt"; run_case "$sh" "$d"; rc=$?

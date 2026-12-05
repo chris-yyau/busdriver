@@ -255,8 +255,9 @@ run_suite() { # <shell> <label>
     else no "$L run: no ~/.cache" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
 
     d=$(newcase "$L-sig"); run_case "$sh" "$d" STUB_MODE_in_repo=sig; rc=$?
-    if [[ $rc -eq 0 ]] && grep -A1 -xF '=== in_repo (codex, exit=killed) ===' "$d/out" | grep -qxF '(dispatcher exit 143)' && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" && gone "$d"; then
-        ok "$L run: a dispatcher killed by a signal shows exit=killed"
+    if [[ $rc -eq 0 ]] && grep -A1 -xF '=== in_repo (codex, exit=killed) ===' "$d/out" | grep -qxF '(dispatcher exit 143)' && grep -qxF '=== prior_art (grok, exit=0) ===' "$d/out" \
+        && grep -qF "(a role was killed: logs are kept in $d/home/.claude/brainstorm.$SUFFIX, empty working dir: $d/home/.cache/brainstorm-cwd." "$d/out" && ! gone "$d" && [[ -e "$d/home/.claude/brainstorm.$SUFFIX/in_repo.err" ]]; then
+        ok "$L run: a dispatcher killed by a signal shows exit=killed and the fence keeps its logs"
     else no "$L run: signal" "rc=$rc out=$(cat "$d/out") err=$(cat "$d/err")"; fi
 
     d=$(newcase "$L-relroot"); RUN_CWD="$d" run_case "$sh" "$d" BUSDRIVER_PLUGIN_ROOT=plugin; rc=$?; unset RUN_CWD

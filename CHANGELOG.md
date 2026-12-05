@@ -1,3 +1,10 @@
+## [6.4.1](https://github.com/chris-yyau/busdriver/compare/v6.4.0...v6.4.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **pr-grind:** keep completion fences clear of the careful-guard truncate prompt ([#1236](https://github.com/chris-yyau/busdriver/issues/1236)) ([#1244](https://github.com/chris-yyau/busdriver/issues/1244)) ([2dfb2c0](https://github.com/chris-yyau/busdriver/commit/2dfb2c0d82f9ce270d2b65374707100f956309bc))
+
 # [6.4.0](https://github.com/chris-yyau/busdriver/compare/v6.3.1...v6.4.0) (2026-12-05)
 
 

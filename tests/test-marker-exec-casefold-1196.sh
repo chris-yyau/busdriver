@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
 # Regression tests for #1196 -- marker_check.py matched executable and script names
 # case-sensitively, but macOS APFS resolves TOUCH, ENV, Python3 and LEASE_SLOT.PY to the
 # same files as touch, env, python3 and lease_slot.py. So a differently cased spelling of a

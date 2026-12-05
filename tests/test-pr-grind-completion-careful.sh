@@ -81,7 +81,8 @@ fences=0
 for f in "$T"/f/*; do
   [[ -f "$f" ]] || continue
   fences=$((fences + 1))
-  cmd=$(cat "$f") || { echo "FAIL: cannot read $f"; fail=$((fail + 1)); continue; }
+  cmd=$(cat "$f" && printf x) || { echo "FAIL: cannot read $f"; fail=$((fail + 1)); continue; }
+  cmd=${cmd%x}  # keeps the trailing newline a line continuation needs
   check "fence at line $((10#${f##*/}))" allow "$cmd"
 done
 want=$(cat "$T/count" 2>/dev/null) || want=missing

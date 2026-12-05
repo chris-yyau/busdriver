@@ -30,8 +30,8 @@
 #
 # $1 overrides the profile path, $2 the runtime-socket path, $3 the platform
 # and $4 the ~/.grok/sessions path, and $5 = check-location applies the real
-# run's sessions-location check to $4; ALL FIVE exist ONLY for tests, and
-# production callers pass none. The profile NAME is never an argument.
+# run's sessions-location check to $4, = check-vartmp its linked-/var/tmp check;
+# ALL FIVE exist ONLY for tests, and production callers pass none. The profile NAME is never an argument.
 
 set -u
 PATH=/usr/bin:/bin
@@ -498,6 +498,12 @@ if [[ "$linux" == 1 ]]; then
     printf '%s\n' "$deny" | /usr/bin/grep -qF "$comp" && why linux-deny-shape
   done
   printf '%s\n' "$deny" | /usr/bin/grep -qE '"/private/(tmp|var/folders|var/tmp)(/\*\*)?"' && why linux-deny-shape
+  # grok cannot bind a deny on a linked /var/tmp and refuses to start, and without
+  # that deny the target stays readable, so a linked /var/tmp is refused outright.
+  # Real runs only, so the fixtures do not depend on the host's /var/tmp.
+  if [[ -L /var/tmp && ( "$realrun" == 1 || "${5:-}" == check-vartmp ) ]]; then
+    why linux-deny-shape
+  fi
   # a deny path grok cannot bind makes it refuse to start: "/var/tmp" only
   # where that directory exists
   if [[ ! -d /var/tmp ]]; then

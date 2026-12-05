@@ -62,7 +62,8 @@
 # exists — the /private paths do not exist on Linux, so grok would not start,
 # and the preflight refuses them (and "/tmp/**", "/var/tmp/**") there. A
 # "/var/tmp" entry on a host without that directory also makes grok refuse to
-# start, which fails loudly.
+# start, which fails loudly. A /var/tmp that is a symlink cannot be denied, so
+# the preflight refuses that host.
 #
 # Do NOT delete the remaining relative `**/...` entries: they are
 # workspace-anchored, need not exist anywhere, and the preflight requires

@@ -1197,13 +1197,23 @@ deny = []' > "$tmp/commented.toml"
     fail "darwin: required entries after a quoted [a-z] were lost ('${_pf_out:-<empty>}')"
   fi
 
-  # A "/var/tmp" entry on a Linux host without that directory: grok cannot bind
-  # it and refuses to start, so the preflight refuses it as a shape problem.
-  if /usr/bin/grep -A2 -F 'if [[ ! -d /var/tmp ]]; then' "$CHILD" | /usr/bin/grep -qF "'\"/var/tmp\"' && why linux-deny-shape"; then
-    pass "linux: a /var/tmp entry where /var/tmp does not exist refuses as linux-deny-shape"
-  else
-    fail "linux: a /var/tmp entry on a host without /var/tmp is not refused — grok would refuse to start"
-  fi
+  # grok on Linux cannot bind a "/var/tmp" entry where that path is missing or a
+  # link, and refuses to start. A test cannot change the host's /var/tmp, so a copy
+  # of the preflight runs in $tmp with that path replaced by the relative "vartmp".
+  /usr/bin/sed 's|/var/tmp|vartmp|g' "$CHILD" > "$tmp/preflight-vartmp.sh"
+  _vt_case() {  # $1 = extra deny entries, $2 = expected output (pattern), $3 = label
+    local out CHILD="$tmp/preflight-vartmp.sh"
+    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}, \"/tmp\"$1]" > "$tmp/linux-vartmp.toml"
+    out="$(cd "$tmp" && _pf_child "$tmp/linux-vartmp.toml" "" linux "" check-vartmp)"
+    # shellcheck disable=SC2053  # $2 is a pattern
+    if [[ "$out" == $2 ]]; then pass "linux: $3"; else fail "linux: $3 — got '${out:-<empty>}' instead of $2"; fi
+  }
+  _vt_case ', "vartmp"' WHY=linux-deny-shape "a /var/tmp entry where /var/tmp does not exist is refused"
+  _vt_case "" 'HOME=*' "no /var/tmp entry is needed where /var/tmp does not exist"
+  /bin/ln -s /usr/share "$tmp/vartmp"
+  _vt_case "" WHY=linux-deny-shape "a linked /var/tmp is refused without a /var/tmp entry"
+  _vt_case ', "vartmp"' WHY=linux-deny-shape "a linked /var/tmp is refused with a /var/tmp entry"
+  /bin/rm -f "$tmp/vartmp"
 
   # Header combinations, and one bare header only.
   _old_block="$(_profile | /usr/bin/sed '1s/.*/[profiles.busdriver-review]/')"

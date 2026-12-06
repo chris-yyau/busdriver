@@ -34,6 +34,7 @@ Exit 1 on any FAIL line: a new bypass, any change to a pinned set (a partial fix
 it is re-pinned), a broken seed or transform, or a hook arm that cannot run. Exit 0 iff nothing failed (see below).
 """
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -140,9 +141,10 @@ STRING_CTX = {
 # entry when every name is a word transform it used or the context it ran in. The pin is
 # "<cases>:<digest of their labels>", so any change to the set of misses in a class fails: a
 # new miss, a swap, or a partial fix (re-pin it, or delete the entry once it reaches 0).
-# Pairs bash reads as some other command, so no context tries them. Pinned: a transform change
-# that drops more pairs loses coverage, and that must not pass quietly.
-DROPPED = "280:e048198b4c46"
+# For every respelling, whether the plain contexts and the backtick context try it (bash
+# must read it as the seed there). Pinned: a transform change that loses coverage must not
+# pass quietly.
+COVERAGE = "6874:e44b4e3d66d4"
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
@@ -238,10 +240,12 @@ def cases(stats):
         for k, argv in zip(redo, argv_of([_bt_inner(texts[k]) for k in redo])):
             inner[k] = argv
         for (wl, s), argv, bt_argv in zip(respelled, plain, inner):
+            # Every respelling's coverage, kept or not, goes into the pinned digest: a change
+            # to which contexts try it is a change in what this suite checks.
+            stats["coverage"].append("%s | %s | plain=%d backtick=%d"
+                                     % (seed, wl, argv == words, bt_argv == words and BT not in s))
             if bt_argv == words and BT not in s:
                 yield det, "%s | %s | backtick" % (seed, wl), ": " + BT + s + BT
-            elif argv == words and BT not in s:
-                stats["dropped"].append("%s | %s | backtick" % (seed, wl))
             if argv != words:
                 # A pair can legitimately miss (a quote nested in a quote is literal). A
                 # single transform cannot: it is a documented rule, so a miss is a fixture bug.
@@ -336,7 +340,8 @@ KNOWN_HOOK = {
 # No GIT_DIR, GIT_WORK_TREE or the like from the caller: they would point git, in the setup
 # and in the hooks, at the caller's checkout instead of the scratch repo.
 # Only what a hook needs to run: no BASH_ENV or other startup hooks from the caller either.
-# HOME is set to a scratch dir by hook_arm, so no per-user git ignore or attributes applies.
+# HOME is a fresh scratch dir per call (hook_in_scratch), so no per-user git ignore or
+# attributes file applies.
 HOOK_ENV = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
 # Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
 HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
@@ -344,17 +349,17 @@ HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME=
                 GIT_ATTR_NOSYSTEM="1")
 
 
-def setup(argv, repo):
-    r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=HOOK_ENV)
+def setup(argv, repo, env):
+    r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=env)
     if r.returncode:
         sys.exit("FAIL  hook arm setup: %s exited %d: %s" % (" ".join(argv), r.returncode, r.stderr.strip()))
 
 
-def hook_blocks(repo, gate, cmd):
+def hook_blocks(repo, gate, cmd, env):
     payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
     try:
         r = subprocess.run(["bash", os.path.join(GATES, gate)], input=payload, cwd=repo, text=True,
-                           capture_output=True, timeout=60, env=HOOK_ENV)
+                           capture_output=True, timeout=60, env=env)
     except subprocess.TimeoutExpired:
         return "error: timed out on %r" % cmd
     out = r.stdout.strip()
@@ -375,50 +380,60 @@ def hook_blocks(repo, gate, cmd):
     return "block: " + first if first else "error: a block with no reason"
 
 
-def scratch_repo():
+_REPO_IDS = itertools.count()
+
+
+def scratch_repo(env):
     """A repo with one commit and a staged change, so every seed (an --amend too) has
     something to review. One per hook call: hooks keep state under .claude, and parallel
     calls sharing a repo would race on it."""
-    repo = tempfile.mkdtemp(dir=HOOK_ENV["HOME"])
+    # The hooks' raw-text pre-filter (#1255) reads the payload's cwd too, so a random temp
+    # name holding "gh" or "git" changes the verdict. Digits only, under /tmp.
+    repo = "/tmp/inv%d_%d" % (os.getpid(), next(_REPO_IDS))
+    os.mkdir(repo, 0o700)
     # No template dir (it can carry hooks) and no hooks for the setup commit.
-    setup(["git", "init", "-q", "--template="], repo)
-    setup(["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"], repo)
+    setup(["git", "init", "-q", "--template="], repo, env)
+    setup(["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"], repo, env)
     with open(os.path.join(repo, "f"), "w") as f:
         f.write("x\n")
-    setup(["git", "add", "-f", "f"], repo)
+    setup(["git", "add", "-f", "f"], repo, env)
     os.makedirs(os.path.join(repo, ".claude"))
     return repo
 
 
 def hook_in_scratch(gate, cmd):
-    repo = scratch_repo()
+    # Its own HOME and TMPDIR as well as its own repo: hooks also keep state there, and
+    # parallel calls sharing them raced (a flaky pre-merge verdict).
+    home = tempfile.mkdtemp()
     try:
-        return hook_blocks(repo, gate, cmd)
+        os.mkdir(os.path.join(home, "tmp"))
+        env = dict(HOOK_ENV, HOME=home, TMPDIR=os.path.join(home, "tmp"))
+        repo = scratch_repo(env)
+        try:
+            return hook_blocks(repo, gate, cmd, env)
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
     finally:
-        shutil.rmtree(repo, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def hook_arm():
     """FAIL lines for respellings a hook lets through although its classifier detects them."""
-    HOOK_ENV["HOME"] = tempfile.mkdtemp()
-    try:
-        todo, unblocked, gated = [], [], set()
-        for det, seed, words, respelled in spellings():
-            if det not in HOOK:
-                continue
-            v = hook_in_scratch(HOOK[det], seed)
-            if not v.startswith("block: " + REASON[HOOK[det]]):
-                unblocked.append((HOOK[det], seed, v))
-                continue
-            gated.add(HOOK[det])
-            singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
-            ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
-                  if argv == words and DETECT[det](s)]
-            todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
-        with ThreadPoolExecutor(8) as ex:
-            verdicts = list(ex.map(lambda t: hook_in_scratch(t[0], t[2]), todo))
-    finally:
-        shutil.rmtree(HOOK_ENV["HOME"], ignore_errors=True)
+    todo, unblocked, gated = [], [], set()
+    for det, seed, words, respelled in spellings():
+        if det not in HOOK:
+            continue
+        v = hook_in_scratch(HOOK[det], seed)
+        if not v.startswith("block: " + REASON[HOOK[det]]):
+            unblocked.append((HOOK[det], seed, v))
+            continue
+        gated.add(HOOK[det])
+        singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
+        ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
+              if argv == words and DETECT[det](s)]
+        todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
+    with ThreadPoolExecutor(8) as ex:
+        verdicts = list(ex.map(lambda t: hook_in_scratch(t[0], t[2]), todo))
     out, missed = [], {}
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
@@ -444,7 +459,7 @@ def hook_arm():
 
 def main():
     os.environ.pop("EMPTY", None)
-    stats = {"dropped": [], "broken": []}
+    stats = {"dropped": [], "broken": [], "coverage": []}
     fail = checked = 0
     for det, seed in SEEDS:
         if not DETECT[det](seed):
@@ -466,27 +481,27 @@ def main():
             continue
         # One line per respelling: the contexts it slips through, and one example.
         bypass.setdefault((det, head), [s, []])[1].append(ctx)
-    dropped = pin(stats["dropped"])
-    if dropped != DROPPED:
+    coverage = pin(stats["coverage"])
+    if coverage != COVERAGE:
         fail += 1
-        print("FAIL  pairs dropped by the bash oracle: got %s, pinned %s: coverage changed, check "
-              "the transforms before re-pinning DROPPED" % (dropped, DROPPED))
-        show(stats["dropped"])
+        print("FAIL  which contexts try which respellings: got %s, pinned %s: coverage changed, "
+              "check the transforms before re-pinning COVERAGE" % (coverage, COVERAGE))
+        show(stats["coverage"])
     for b in stats["broken"]:
         fail += 1
         print("FAIL  a single transform is not what bash reads: " + b)
     for n, ((det, head), (example, ctxs)) in enumerate(sorted(bypass.items())):
         fail += 1
         # Executing is slow (~0.25s); a regression that floods this list is a failure anyway.
+        # One example per group is re-run under bash; the verdict below is that example's.
         runs = really_runs(head.split(" | ")[0].split(" "), example) if n < 40 else None
-        if runs is False:
-            print("FAIL  fixture bug, bash does not run the seed here: %s %s :: %r" % (det, head, example))
+        if runs is not True:
+            print("FAIL  unverified (%s), possible bypass %s: %s  [%d contexts: %s] e.g. %r"
+                  % ("bash did not run the seed for the example" if runs is False
+                     else "not re-run under bash, or it timed out",
+                     det, head, len(ctxs), " ".join(ctxs), example))
             continue
-        if runs is None:
-            print("FAIL  unverified (not re-run under bash, or it timed out), possible bypass %s: %s :: %r"
-                  % (det, head, example))
-            continue
-        print("FAIL  bypass %s: %s  [%d contexts: %s] e.g. %r"
+        print("FAIL  bypass %s: %s  [%d contexts: %s] bash-verified on %r"
               % (det, head, len(ctxs), " ".join(ctxs), example))
     for key, (issue, want, _) in sorted(KNOWN.items(), key=lambda kv: (kv[1][0], kv[0][0], sorted(kv[0][1]))):
         labels = seen.get(key, [])

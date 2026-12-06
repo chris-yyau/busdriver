@@ -414,7 +414,9 @@ _bd_refuse_tmpdir_in_checkout() {
     _bd_tc_walk="$_bd_tc_cwd_real"
     # / is walked too: a checkout rooted at / holds every directory.
     while [[ -n "$_bd_tc_walk" ]]; do
-        [[ -e "$_bd_tc_walk/.git" ]] && _bd_tc_root="$_bd_tc_walk"
+        # Any entry named .git counts, a dangling link included: reading it could fail
+        # open (an unreadable file), so a stray .git above a checkout over-refuses.
+        [[ -e "$_bd_tc_walk/.git" || -L "$_bd_tc_walk/.git" ]] && _bd_tc_root="$_bd_tc_walk"
         [[ "$_bd_tc_walk" != "/" ]] || break
         _bd_tc_walk="${_bd_tc_walk%/*}"
         [[ -n "$_bd_tc_walk" ]] || _bd_tc_walk="/"

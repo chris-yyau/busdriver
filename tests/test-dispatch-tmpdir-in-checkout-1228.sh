@@ -22,9 +22,11 @@ bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
 # Under /tmp, not the inherited $TMPDIR: a $TMPDIR inside the busdriver checkout
 # would put the "outside" fixtures inside a checkout too.
 TMP="$(/usr/bin/mktemp -d /tmp/dispatch-1228.XXXXXX)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-TMP="$(cd "$TMP" && pwd -P)"
+TMP="$(cd "$TMP" && pwd -P)" && [[ -n "$TMP" ]] || { echo "FATAL: cannot resolve the fixture directory" >&2; exit 1; }
 # The stubs stay under the inherited $TMPDIR: /tmp may be mounted noexec.
 STUB="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+# Absolute: run() changes directory before it puts the stubs on PATH.
+STUB="$(CDPATH='' cd -P -- "$STUB" && pwd -P)" && [[ -n "$STUB" ]] || { echo "FATAL: cannot resolve the stub directory" >&2; exit 1; }
 REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
 mkdir -p "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
 git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }

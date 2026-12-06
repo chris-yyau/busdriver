@@ -6,7 +6,7 @@
 #
 # #1228: dispatch.sh saves every answer under $TMPDIR, and $TMPDIR is
 # repo-injectable. Only the agy-prose lane used to refuse a $TMPDIR inside the
-# checkout, so a grok or codex answer could be saved in the repository, where
+# checkout, so a grok, codex or agy answer could be saved in the repository, where
 # the next review dispatched there reads it. Every lane now refuses, before the
 # CLI runs and before anything is saved.
 
@@ -19,27 +19,31 @@ PASS=0; FAIL=0
 ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
 bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
 
-TMP="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+# Under /tmp, not the inherited $TMPDIR: a $TMPDIR inside the busdriver checkout
+# would put the "outside" fixtures inside a checkout too.
+TMP="$(/usr/bin/mktemp -d /tmp/dispatch-1228.XXXXXX)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 TMP="$(cd "$TMP" && pwd -P)"
-STUB="$TMP/stub"; REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
-mkdir -p "$STUB" "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
+# The stubs stay under the inherited $TMPDIR: /tmp may be mounted noexec.
+STUB="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
+mkdir -p "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
 git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
 # A unique state dir keeps the dispatch log out of the operator's ~/.claude.
 TEST_STATE="dispatchtest-1228-$$-${RANDOM}"
 cleanup() {
-  rm -rf "$TMP"
+  rm -rf "$TMP" "$STUB"
   case "$TEST_STATE" in dispatchtest-1228-*) rm -rf "${HOME:?}/$TEST_STATE" ;; esac
 }
 trap cleanup EXIT
 
-for c in codex grok agy; do
+for c in codex agy; do
   printf '#!/usr/bin/env bash\necho invoked >> %q\necho ANSWER_OK\n' "$TMP/invoked-$c" > "$STUB/$c"
   chmod +x "$STUB/$c"
 done
 
 # run <cwd> <tmpdir> <cli>
 run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
-          CDPATH="${CDP:-}" BUSDRIVER_STATE_DIR="$TEST_STATE" BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 \
+          CDPATH="${CDP:-}" BUSDRIVER_STATE_DIR="$TEST_STATE" \
           /bin/bash "$DISPATCH" --cli "$3" --prompt p 2>&1 ); }
 
 refused() { # <label> <cwd> <tmpdir> <cli>
@@ -60,9 +64,12 @@ echo "── dispatch.sh refuses a \$TMPDIR inside the checkout, on every lane (
 refused "codex: \$TMPDIR inside the repository is refused" "$REPO" "$REPO/.tmp" codex
 refused "codex: refused from a subdirectory too" "$REPO/sub" "$REPO/.tmp" codex
 refused "codex: \$TMPDIR at the repository root is refused" "$REPO/sub" "$REPO" codex
-# grok resolves from a pinned path, so its stub cannot show it never ran: the
-# verdict and the empty $TMPDIR are what this case checks.
-refused "grok: \$TMPDIR inside the repository is refused and nothing is saved" "$REPO/sub" "$REPO/.tmp" grok
+# grok resolves from a pinned path, not PATH, so no stub can stand in for it.
+# It cannot launch here even if this check regresses: the fixture is under
+# /tmp, and grok's own preflight refuses a working directory under a temp root
+# (#1227). That refusal has its own message, so "inside the repository" still
+# proves this check is what refused.
+refused "grok: \$TMPDIR inside the repository is refused by this check" "$REPO/sub" "$REPO/.tmp" grok
 refused "both: refused before either CLI runs" "$REPO" "$REPO/.tmp" both
 refused "outside a repository, \$TMPDIR at the working directory is refused" "$LOOSE" "$LOOSE" codex
 

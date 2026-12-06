@@ -1,0 +1,143 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * Dead references in agent-facing Markdown: skills/, agents/, commands/, rules/
+ * and .claude/CLAUDE.md. Two forms only, by design (#1241):
+ *   - a code span that is exactly a repo-relative file path under a known
+ *     top-level directory, with a source, config or doc extension (PATH_REF lists
+ *     them) and no .. segment, e.g. `scripts/foo.sh`; it must exist at the repo root,
+ *     beside the skill (skills/<name>/...), or beside the Markdown file;
+ *   - a busdriver:<name> reference in visible text, a code span or a code block;
+ *     <name> must be a skill, agent or command.
+ * Markdown is parsed with markdown-it (CommonMark), so code spans, escapes, link
+ * destinations and reference definitions follow the spec rather than a regex.
+ * Raw HTML is plain text, as an agent reads it, so names in comments and tags are
+ * checked too. Out of scope: link destinations, paths in code blocks, plugin-root
+ * variables, globs, and runtime state such as .lock or .pid files, which do not
+ * exist in a checkout. A path
+ * containing path/to/ is a placeholder. An error names the line range of the
+ * block holding the reference (in a code block, the exact line).
+ * Reads the filesystem, not git, so it also runs on a copy without .git.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const MarkdownIt = require('markdown-it');
+
+// The optional argument is the repo to check; the test points it at a fixture repo.
+// nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '../..'));
+// nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+const abs = rel => path.join(ROOT, rel);
+const DIRS = ['skills', 'agents', 'commands', 'rules'];
+const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\w.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/;
+// The whole token after the prefix is the name, so a typo is not read as a valid prefix.
+const NAME_REF = /(?<![\w-])busdriver:([\w-]+)/g;
+
+const REAL_ROOT = fs.realpathSync(ROOT);
+// Every segment must be spelled as it is on disk, so a case-insensitive checkout
+// agrees with a case-sensitive one.
+const dirEntries = new Map();
+const spelled = rel => rel.split('/').every((seg, i, segs) => {
+  const dir = segs.slice(0, i).join('/') || '.';
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+  if (!dirEntries.has(dir)) dirEntries.set(dir, new Set(fs.readdirSync(abs(dir))));
+  return dirEntries.get(dir).has(seg);
+});
+// A file counts only when it is a regular file reached without any symlink, so a
+// directory or a link (to a file or through a parent dir) never satisfies a reference
+// or registers a name, and nothing outside the checkout is read.
+const isFile = rel => {
+  rel = path.posix.normalize(rel);
+  if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) return false; // outside the checkout
+  try {
+    // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+    return fs.lstatSync(abs(rel)).isFile() && fs.realpathSync(abs(rel)) === path.join(REAL_ROOT, rel) && spelled(rel);
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR' || e.code === 'ELOOP') return false;
+    throw e;
+  }
+};
+// The walk never follows a symlinked directory (a Dirent of a link is neither a
+// directory nor a file), so no tree outside the checkout is enumerated. tests/ and
+// fixtures/ directories hold no agent-facing text and are not entered.
+const walk = dir => fs.readdirSync(abs(dir), { withFileTypes: true }).flatMap(e => {
+  const rel = `${dir}/${e.name}`;
+  if (e.isDirectory()) return e.name === 'tests' || e.name === 'fixtures' ? [] : walk(rel);
+  return e.isFile() ? [rel] : [];
+});
+const isDir = rel => fs.existsSync(abs(rel)) && fs.lstatSync(abs(rel)).isDirectory();
+const list = dir => (isDir(dir) ? walk(dir) : []).filter(isFile);
+
+// Each tree is walked once.
+const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
+const names = new Set([
+  ...files.skills.map(f => /^skills\/([^/]+)\/SKILL\.md$/.exec(f)?.[1]),
+  ...files.agents.concat(files.commands).map(f => /^(?:agents|commands)\/([^/]+)\.md$/.exec(f)?.[1]),
+].filter(Boolean));
+
+const text = DIRS.flatMap(d => files[d]).filter(f => f.endsWith('.md'));
+if (isFile('.claude/CLAUDE.md')) text.push('.claude/CLAUDE.md');
+
+// Strict CommonMark with raw HTML as plain text: agents read these files as
+// source, so a comment or a tag is read like any other text.
+// No nesting limit: the preset's limit drops deeper text silently, and these
+// files are the repository's own.
+const md = new MarkdownIt('commonmark', { html: false, maxNesting: Infinity });
+const errors = [];
+for (const f of text) {
+  const skillDir = /^skills\/[^/]+/.exec(f)?.[0];
+  const dir = path.posix.dirname(f);
+  // A reference is reported with the line range of the block that holds it.
+  let where = '';
+  const checkPath = p => {
+    if (!PATH_REF.test(p)) return;
+    if (/(^|\/)path\/to\//.test(p)) return;
+    // A .. segment is never accepted: it would only resolve after normalizing
+    // away a directory that may not exist.
+    if (p.split('/').includes('..')) { errors.push(`${f}:${where} ${p}`); return; }
+    if (![p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].some(x => x && isFile(x))) {
+      errors.push(`${f}:${where} ${p}`);
+    }
+  };
+  const checkNames = s => {
+    for (const [ref, name] of s.matchAll(NAME_REF)) {
+      if (!names.has(name)) errors.push(`${f}:${where} ${ref}`);
+    }
+  };
+  // Names are matched in each run of text between line breaks and code spans, so
+  // emphasis inside a name (busdriver:**x**) does not split it; a code span is
+  // checked on its own. Link destinations live in attributes and reference
+  // definitions leave no token, so neither reaches the checks.
+  let seen = '';
+  const flush = () => { checkNames(seen); seen = ''; };
+  const inline = tokens => {
+    for (const t of tokens) {
+      if (t.type === 'softbreak' || t.type === 'hardbreak') flush();
+      else if (t.type === 'code_inline') {
+        flush();
+        checkPath(t.content);
+        checkNames(t.content);
+      } else if (t.type === 'text') seen += t.content;
+      // An image's description is its own run of text.
+      if (t.children) { flush(); inline(t.children); flush(); }
+    }
+    flush();
+  };
+  for (const t of md.parse(fs.readFileSync(abs(f), 'utf8'), {})) {
+    if (t.map) where = t.map[1] - t.map[0] > 1 ? `${t.map[0] + 1}-${t.map[1]}` : `${t.map[0] + 1}`;
+    if (t.type === 'inline') inline(t.children);
+    else if (t.type === 'fence' || t.type === 'code_block') {
+      // A fence's content starts on the line after its opening fence.
+      const first = t.map[0] + 1 + (t.type === 'fence' ? 1 : 0);
+      t.content.split('\n').forEach((s, i) => { where = `${first + i}`; checkNames(s); });
+    }
+  }
+}
+
+if (errors.length) {
+  errors.forEach(e => console.error(`ERROR: dead reference ${e}`));
+  process.exit(1);
+}
+console.log(`Validated references in ${text.length} agent-facing files`);

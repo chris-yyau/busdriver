@@ -5182,7 +5182,7 @@ def _heredoc_frees(cmd):
     return out
 
 
-def redirect_view(cmd):
+def _redirect_view(cmd):
     """The command as the gate's raw redirect check should read its quotes (#1101).
 
     The check strips `'…'` with a regex before it looks for `>`. A regex cannot tell a quote
@@ -5457,6 +5457,15 @@ def _redirect_view_open(cmd, i, stack, ends, budget):
         stack.append(["bt", 0])
         return i + 1
     return 0
+
+
+def redirect_view(cmd):
+    # _redirect_view as cmdword reads it: _dq_nested_end joins continuations only then (#1101).
+    prev, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True
+    try:
+        return _redirect_view(cmd)
+    finally:
+        shell_lex._cmdword_on[0] = prev
 
 
 def heredoc_frees(cmd):

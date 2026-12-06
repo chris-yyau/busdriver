@@ -480,7 +480,9 @@ def rows(repo):
         ok("block: " + repr(cmd)) if got == "block" else no("block: " + repr(cmd), "hook said " + got)
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
-                "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ):
+                "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,
+                # a "$(…)" whose heredoc operator a continuation splits: its body's `)` closes nothing
+                'echo "it' + SQ + 's"; echo "$(cat <' + BS + NL + '<E' + NL + ')' + NL + 'E' + NL + '> ' + SQ + 'src/f' + SQ + ')"'):
         ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")   # mid-word: no `[[`
     for cmd in STATED_OVER_BLOCK:
         got, _ = hook(repo, cmd)

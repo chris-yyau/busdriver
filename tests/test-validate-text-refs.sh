@@ -174,7 +174,8 @@ out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF 'ERROR: dead reference .claude/CLAUDE.md:1 scripts/gone.sh'; then ok ".claude/CLAUDE.md is checked"; else bad ".claude/CLAUDE.md is checked ($out)"; fi
 
 expect "a non-ASCII path is checked"              1 'See `commands/café.md`.' 'commands/café.md'
-for root in "$TMP/nope" "$TMP/r/scripts/tool.sh" "$TMP/r/agents"; do
+mkdir -p "$TMP/empty/skills"
+for root in "$TMP/nope" "$TMP/r/scripts/tool.sh" "$TMP/r/agents" "$TMP/empty"; do
   mk; out="$(node "$LINT" "$root" 2>&1)"; rc=$?
   if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -q '^ERROR: '; then ok "a root that is not a repository fails ($root)"; else bad "a root that is not a repository fails ($root: rc=$rc $out)"; fi
 done
@@ -184,6 +185,14 @@ if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: '; then ok "a
 mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/agents/x##[warning]y.md"
 out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && ! printf '%s' "$out" | grep -qF '##['; then ok "a ##[ in a file name is escaped"; else bad "a ##[ in a file name is escaped ($out)"; fi
+mk; f="$TMP/r/agents/a"$'\n'"::warning::b.md"; printf '# a\n' > "$f"
+if ! chmod 000 "$f"; then bad "an unreadable input's name is escaped (chmod failed)"
+elif [[ -r "$f" ]]; then echo "  SKIP  an unreadable input's name is escaped (permissions not enforced for this user)"
+else
+  out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+  if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: ' && printf '%s' "$out" | grep -qF 'a\x0a::warning::b.md'; then ok "an unreadable input's name is escaped"; else bad "an unreadable input's name is escaped ($out)"; fi
+fi
+chmod 644 "$f"
 out="$(node "$LINT" "$TMP/no"$'\n'"::warning::x" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: '; then ok "a newline in the root stays on one line"; else bad "a newline in the root stays on one line ($out)"; fi
 

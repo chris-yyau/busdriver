@@ -22,6 +22,15 @@
  */
 
 const fs = require('fs');
+// A file or root name may hold control characters or #, which a CI runner reads
+// as the start of a log line or a workflow command (::, ##[), so both are printed
+// escaped. Every failure, a thrown one included, is printed this way, and the exit
+// code is set rather than forced, so stderr is flushed in full.
+const safe = s => String(s).replace(/[\x00-\x1f\x7f#]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+process.on('uncaughtException', e => {
+  console.error(`ERROR: ${safe(e && e.message ? e.message : e)}`);
+  process.exitCode = 1;
+});
 const path = require('path');
 const MarkdownIt = require('markdown-it');
 
@@ -98,17 +107,13 @@ const isDir = rel => {
 // Only Markdown is ever read or registered.
 const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => f.endsWith('.md') && isFile(f));
 
-// A file or root name may hold control characters or #, which a CI runner reads
-// as the start of a log line or a workflow command (::, ##[), so both are printed
-// escaped.
-const safe = s => s.replace(/[\x00-\x1f\x7f#]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
-// A missing or mistyped root must not read as a repository with nothing to check.
-if (!isDir('skills')) {
-  console.error(`ERROR: ${safe(ROOT)} has no skills/ directory; is it the repository root?`);
-  process.exit(1);
+// A missing or mistyped root must not read as a repository with nothing to
+// check, and is caught before any other tree is walked. Each tree is walked once.
+const files = { skills: list('skills') };
+if (!files.skills.some(f => /^skills\/[^/]+\/SKILL\.md$/.test(f))) {
+  throw new Error(`${ROOT} has no skills/<name>/SKILL.md; is it the repository root?`);
 }
-// Each tree is walked once.
-const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
+for (const d of DIRS) files[d] ||= list(d);
 const names = new Set([
   ...files.skills.map(f => /^skills\/([^/]+)\/SKILL\.md$/.exec(f)?.[1]),
   ...files.agents.concat(files.commands).map(f => /^(?:agents|commands)\/([^/]+)\.md$/.exec(f)?.[1]),
@@ -185,6 +190,7 @@ for (const f of text) {
 
 if (errors.length) {
   errors.forEach(e => console.error(`ERROR: ${safe(e)}`));
-  process.exit(1);
+  process.exitCode = 1;
+} else {
+  console.log(`Validated references in ${text.length} agent-facing files`);
 }
-console.log(`Validated references in ${text.length} agent-facing files`);

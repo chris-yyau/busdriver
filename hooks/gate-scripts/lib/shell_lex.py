@@ -1130,6 +1130,13 @@ def _fold_ascii(text):
     return "".join(out)
 
 
+def _folds(text):
+    # The folded readings of text that differ from it; ASCII text has one, both folds agree.
+    folds = {text.lower()} if text.isascii() else {_fold_ascii(text), _fold(text)}
+    folds.discard(text)
+    return folds
+
+
 def _fold(text):
     # #1185: macOS APFS looks names up case-insensitively, so .claude/SKIP-LITMUS.local IS
     # skip-litmus.local there. Beyond ASCII case it folds 11 more characters to ASCII,

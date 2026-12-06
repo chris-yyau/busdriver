@@ -3609,8 +3609,8 @@ def _procsub_producers(pairs, whole, subs):
     # Folded as well as raw: `B"A"SH` is bash on APFS, and the raw text keeps a boundary
     # a fold can erase (U+0345 folds to a word character) (#1247).
     _sq = _squeezed_variants(whole)
-    if any(_STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
-           for v in _sq + [f(v) for f in (shell_lex._fold_ascii, shell_lex._fold) for v in _sq]):
+    _interp = lambda v: _STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
+    if any(_interp(v) for v in _sq) or any(_interp(f) for v in _sq for f in shell_lex._folds(v)):
         return [whole]
     # ...and the command-position walk over EVERY variant, squeezed and not. The name half
     # of it wants the squeezed text for the same reason the scan above does; the EXPANSION
@@ -5601,11 +5601,7 @@ def _regex_fallback(cmd):
     if any(re.search(p, v) for v in variants for p in FILE_MOD_PATTERNS):
         return True
     names = [p for p in FILE_MOD_PATTERNS if not p.startswith("-")]
-    for v in variants:
-        folds = {v.lower()} if v.isascii() else {shell_lex._fold_ascii(v), shell_lex._fold(v)}
-        if any(re.search(p, f) for f in folds - {v} for p in names):
-            return True
-    return False
+    return any(re.search(p, f) for v in variants for f in shell_lex._folds(v) for p in names)
 
 
 _ESC_RE = re.compile(

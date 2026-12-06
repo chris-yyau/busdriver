@@ -43,7 +43,8 @@ if base_sha="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null)" && [[ -n
         || { git -C "$ROOT" diff --quiet HEAD -- hooks/gate-scripts/lib; lib_rc=$?
              [[ "$lib_rc" -eq 1 ]] \
              || { [[ "$lib_rc" -eq 0 ]] && base_sha="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^1^{commit}')"; }; }; } \
-   && mkdir "$BASE" && git -C "$ROOT" archive "$base_sha" hooks/gate-scripts/lib | tar -x -C "$BASE" \
+   && mkdir "$BASE" && git -C "$ROOT" archive -o "$BASE.tar" "$base_sha" hooks/gate-scripts/lib \
+   && tar -x -f "$BASE.tar" -C "$BASE" \
    && [[ -f "$BASE/hooks/gate-scripts/lib/cmdword.py" ]]; then
     BASE_LIB="$BASE/hooks/gate-scripts/lib"
 fi

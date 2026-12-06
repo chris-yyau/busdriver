@@ -1204,17 +1204,21 @@ try:
                 out.append(sq)
             return out
         try:
-            has_explicit_mod = (is_file_mod(cmd) if is_file_mod is not None
-                                # Raw, and names folded too (`RM` runs rm on APFS),
-                                # as in cmdword._regex_fallback (#1247).
-                                else any(re.search(p, raw) or (not p.startswith("-")
-                                                               and any(re.search(p, f)
-                                                                       for f in low))
-                                         for raw, low in ((v, ("".join(
-                                             c.casefold() if c.casefold().isascii() else c
-                                             for c in v), v.casefold()))
-                                                          for v in _variants(cmd))
-                                         for p in FILE_MOD_PATTERNS))
+            if is_file_mod is not None:
+                has_explicit_mod = is_file_mod(cmd)
+            else:
+                # Raw first, then names folded (`RM` runs rm on APFS), as in
+                # cmdword._regex_fallback and shell_lex._folds (#1247).
+                _vs = _variants(cmd)
+                has_explicit_mod = any(re.search(p, v) for v in _vs for p in FILE_MOD_PATTERNS)
+                for v in _vs:
+                    if has_explicit_mod:
+                        break
+                    _fs = ({v.lower()} if v.isascii() else
+                           {"".join(f if f.isascii() else c
+                                    for c, f in ((c, c.casefold()) for c in v)), v.casefold()})
+                    has_explicit_mod = any(re.search(p, f) for f in _fs - {v}
+                                           for p in FILE_MOD_PATTERNS if not p.startswith("-"))
         except Exception:
             # #1085: an exception inside the classifier is a write, not an allow. The outer
             # handler below still prints SAFE for payload-parsing failures, and a process

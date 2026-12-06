@@ -165,8 +165,8 @@ fi
 # Tier D carry-forward across message-only force-pushes: widen the HEAD-scoped
 # check-runs with any content-identical predecessor's check-runs before the ledger
 # runs (additive, best-effort, git-proven; no-op under ACK_CONTENT_IDENTITY=0; Tier E
-# statuses are NOT widened). Keep in sync with scripts/fetch-pr-state.sh,
-# agents/pr-grinder.md, and the worker mirror above.
+# statuses are NOT widened). Keep in sync with scripts/fetch-pr-state.sh (which
+# agents/pr-grinder.md sources) and the worker mirror above.
 # shellcheck disable=SC2034  # PR_NUMBER is read by the sourced augment-equiv-acks.sh
 PR_NUMBER="$PR"; AUGMENT_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/augment-equiv-acks.sh"
 # shellcheck source=scripts/augment-equiv-acks.sh disable=SC1091

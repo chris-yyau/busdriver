@@ -187,11 +187,12 @@ unset HEAD_CHECKS_DATE HEAD_PUSH_CREATE_DATE
 # Drift guard: the floor is worthless if any consumer forgets to call it.
 missing=""
 for f in "$REPO_ROOT/scripts/fetch-pr-state.sh" \
-         "$REPO_ROOT/agents/pr-grinder.md" \
          "$REPO_ROOT/scripts/completion-ack-requery.sh"; do
   grep -q 'apply_head_checks_floor' "$f" || missing="$missing $(basename "$f")"
 done
-check "all three consumers call apply_head_checks_floor" "" "$missing"
+# The worker has no copy of its own: it sources fetch-pr-state.sh (#1242).
+grep -qF 'scripts/fetch-pr-state.sh" <PR_NUMBER>' "$REPO_ROOT/agents/pr-grinder.md" || missing="$missing pr-grinder.md"
+check "every consumer calls apply_head_checks_floor" "" "$missing"
 
 # --- Bounded gh fetch: no --paginate on events API ---
 export PATH="$GH_MOCK:$PATH"
@@ -247,11 +248,11 @@ check "floor retry → empty floor yields empty (caller keeps fail-closed)" "" "
 # Drift guard: every consumer must perform the floor retry, not just blank the scalar.
 missing=""
 for f in "$REPO_ROOT/scripts/fetch-pr-state.sh" \
-         "$REPO_ROOT/agents/pr-grinder.md" \
          "$REPO_ROOT/scripts/completion-ack-requery.sh"; do
   grep -q 'head_checks_date_after_floor_from_suites_json' "$f" || missing="$missing $(basename "$f")"
 done
-check "all three consumers perform the floor retry" "" "$missing"
+grep -qF 'scripts/fetch-pr-state.sh" <PR_NUMBER>' "$REPO_ROOT/agents/pr-grinder.md" || missing="$missing pr-grinder.md"
+check "every consumer performs the floor retry" "" "$missing"
 
 # --- Fork exemption must not depend on the base-repo events request succeeding ---
 # The base feed is irrelevant to a fork PR, so a failed/rate-limited fetch of it must

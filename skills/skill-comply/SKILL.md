@@ -18,7 +18,7 @@ Measures whether coding agents actually follow skills, rules, or agent definitio
 
 ## Supported Targets
 
-- **Skills** (`skills/*/SKILL.md`): Workflow skills like search-first, TDD guides
+- **Skills** (`skills/*/SKILL.md`): Workflow skills like TDD guides
 - **Rules** (`rules/common/*.md`): Hand-written canon like policy.md, investigate-before-acting.md, validate-before-building.md
 - **Agent definitions** (`agents/*.md`): Whether an agent gets invoked when expected (internal workflow verification not yet supported)
 

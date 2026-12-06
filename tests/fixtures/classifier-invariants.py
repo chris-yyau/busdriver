@@ -43,7 +43,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 
 LIB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "gate-scripts", "lib")
@@ -373,7 +372,7 @@ def hook_blocks(repo, gate, cmd, env):
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo, text=True,
                          env=env, start_new_session=True)
     try:
-        stdout, stderr = p.communicate(payload, timeout=60)
+        stdout, stderr = p.communicate(payload, timeout=HOOK_TIMEOUT)
     except BaseException as e:   # a timeout, or Ctrl-C: either way the hook must not outlive us
         try:
             os.killpg(p.pid, signal.SIGKILL)
@@ -405,6 +404,8 @@ def hook_blocks(repo, gate, cmd, env):
     return "block: " + first if first else "error: a block with no reason"
 
 
+# The hooks.json budget for these gates is 10-20s; a call past it is broken, not slow.
+HOOK_TIMEOUT = 20
 GATED_WORDS = ("git", "commit", "gh", "pr", "create", "merge", "Bash")
 
 
@@ -438,8 +439,8 @@ def _fill_repo(repo, env):
 
 
 def hook_in_scratch(gate, cmd):
-    # Its own HOME and TMPDIR as well as its own repo: hooks also keep state there, and
-    # parallel calls sharing them raced (a flaky pre-merge verdict).
+    # Its own HOME and TMPDIR as well as its own repo: hooks keep state there, and one call
+    # must not see another's.
     home = tempfile.mkdtemp()
     try:
         os.mkdir(os.path.join(home, "tmp"))
@@ -468,13 +469,20 @@ def hook_arm():
         ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
               if argv == words and DETECT[det](s)]
         todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
-    with ThreadPoolExecutor(8) as ex:
-        verdicts = list(ex.map(lambda t: hook_in_scratch(t[0], t[2]), todo))
+    # One at a time: a Ctrl-C then reaches the one hook running, which kills its group. Stop
+    # after a few timeouts rather than wait out every case.
+    verdicts = []
+    for gate, _, s in todo:
+        if sum(v.startswith("error: timed out") for v in verdicts) >= 3:
+            sys.exit("FAIL  hook arm stopped after 3 hook timeouts (%ds each)" % HOOK_TIMEOUT)
+        verdicts.append(hook_in_scratch(gate, s))
     out, missed = [], {}
-    sent = pin("%s | %s | %r" % (gate, label, s) for gate, label, s in todo)
+    sent_rows = ["%s | %s | %r" % (gate, label, s) for gate, label, s in todo]
+    sent = pin(sent_rows)
     if sent != HOOK_COVERAGE:
         out.append("FAIL  the respellings the hook arm sends: got %s, pinned %s (re-pin HOOK_COVERAGE "
                    "only if the change is intended)" % (sent, HOOK_COVERAGE))
+        show(sent_rows)
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
     for (gate, label, _), v in zip(todo, verdicts):

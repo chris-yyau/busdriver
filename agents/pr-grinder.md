@@ -633,13 +633,19 @@ Now (and ONLY now, after any commit/push has settled) compute the ledger. Comput
 # scripts/ack-ledger.sh then reads every bot as `stale` (fail-closed).
 # <PR_NUMBER>, <OWNER> and <REPO> are the literals from your context block.
 # shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
-. "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER>
+# Clear the outputs first, so a helper that fails to load cannot leave an earlier
+# snapshot standing.
+unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
+. "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER> || FETCH_OK=0
 # The helper takes the PR head from GitHub and the repository from gh's default for
 # this checkout. Acks count only for the commit you reviewed, in the repository you
 # triaged: if either differs (a push landed meanwhile, or gh points elsewhere), fail
-# closed to `stale` and let the next round re-read.
-if [ "${HEAD_FULL_SHA:-}" != "$(git rev-parse HEAD)" ] \
-   || [ "${FETCHED_REPO:-}" != "<OWNER>/<REPO>" ]; then
+# closed to `stale` and let the next round re-read. GitHub names are case-insensitive.
+_got=$(printf '%s' "${FETCHED_REPO:-}" | tr '[:upper:]' '[:lower:]') || _got=""
+_want=$(printf '%s' "<OWNER>/<REPO>" | tr '[:upper:]' '[:lower:]') || _want=""
+if [ "${FETCH_OK:-0}" != "1" ] \
+   || [ "${HEAD_FULL_SHA:-}" != "$(git rev-parse HEAD)" ] \
+   || [ -z "$_got" ] || [ "$_got" != "$_want" ]; then
   FETCH_OK=0; export FETCH_OK
 fi
 

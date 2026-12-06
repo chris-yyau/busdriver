@@ -12,7 +12,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
-cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 DISPATCH="$PWD/skills/dispatch-cli/scripts/dispatch.sh"
 
 PASS=0; FAIL=0
@@ -58,7 +58,7 @@ refused() { # <label> <cwd> <tmpdir> <cli>
   rm -f "$TMP"/invoked-*
   out="$(run "$2" "$3" "$4")"; rc=$?
   loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
-  saved="$(find "$loc" -name 'dispatch-*' 2>/dev/null | head -1)"
+  saved="$(find "$loc" \( -name 'dispatch-*' -o -name 'busdriver-prose-*' \) 2>/dev/null | head -1)"
   invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
   if [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]]; then
     ok "$1"
@@ -78,6 +78,7 @@ refused "codex: \$TMPDIR at the repository root is refused" "$REPO/sub" "$REPO" 
 # (#1227). That refusal has its own message, so "inside the repository" still
 # proves this check is what refused.
 refused "grok: \$TMPDIR inside the repository is refused by this check" "$REPO/sub" "$REPO/.tmp" grok
+refused "agy-prose: refused, and no draft directory is left in the checkout" "$REPO/sub" "$REPO/.tmp" agy-prose
 refused "both: refused before either CLI runs" "$REPO" "$REPO/.tmp" both
 refused "outside a repository, \$TMPDIR at the working directory is refused" "$LOOSE" "$LOOSE" codex
 

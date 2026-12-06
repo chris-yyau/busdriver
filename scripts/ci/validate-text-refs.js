@@ -155,15 +155,17 @@ for (const f of text) {
       if (!names.has(name)) dead(ref);
     }
   };
-  // Names are matched in each run of text between line breaks and code spans, so
-  // emphasis inside a name (busdriver:**x**) does not split it; a code span is
-  // checked on its own. Link destinations live in attributes and reference
-  // definitions leave no token, so neither reaches the checks.
+  // Names are matched in each run of text between line breaks, code spans and
+  // link edges, so emphasis inside a name (busdriver:**x**) does not split it; a
+  // code span and a link label are each checked on their own. Link destinations
+  // live in attributes and reference definitions leave no token, so neither
+  // reaches the checks.
   let seen = '';
   const flush = () => { checkNames(seen); seen = ''; };
+  const SPLIT = ['softbreak', 'hardbreak', 'link_open', 'link_close'];
   const inline = tokens => {
     for (const t of tokens) {
-      if (t.type === 'softbreak' || t.type === 'hardbreak') flush();
+      if (SPLIT.includes(t.type)) flush();
       else if (t.type === 'code_inline') {
         flush();
         checkPath(t.content);

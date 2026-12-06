@@ -84,6 +84,8 @@ for n in go-2 a_b x.y.z café cafe$'\xcc\x81' 漢字 n٣ v1.2; do
   out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
   if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF "busdriver:$n"; then ok "unregistered name $n is reported whole"; else bad "unregistered name $n is reported whole ($out)"; fi
 done
+expect "a link label is its own run of text"      0 '**busdriver:go**[docs](https://example.org/)'
+expect "a link label does not hide the next name" 1 '[docs](https://example.org/)busdriver:missing' 'busdriver:missing'
 expect "a non-ASCII name is read whole"            1 'Run busdriver:goé now.' 'busdriver:goé'
 expect "a placeholder never excuses a .. segment" 1 'See `docs/path/to/../missing.md`.' 'docs/path/to/../missing.md'
 expect "prose does not hide a name in a code span" 1 'Use`busdriver:missing`' 'busdriver:missing'

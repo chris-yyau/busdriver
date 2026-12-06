@@ -912,7 +912,14 @@ else
 fi
 # (k1e) #1242: the worker fetches the ack sources through scripts/fetch-pr-state.sh
 # (the dispatcher's post-push fetch), never an inline copy that could drift from it.
-if grep -qF '. "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER>' "$GRINDER" \
+# It runs under bash (a quoted heredoc), never the Bash tool's shell, which can be
+# zsh, where the helper would resolve its own directory to the checkout under review.
+# The source line must start the line (a commented-out copy does not count).
+# shellcheck disable=SC2016  # ${CLAUDE_PLUGIN_ROOT} is the literal text searched for
+if awk '/^bash -s <<\047STEP_6_5\047$/ { inb = 1; seen = 0; next }
+           inb && /^STEP_6_5$/ { inb = 0; if (seen) found = 1; next }
+           inb && index($0, ". \"${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh\" <PR_NUMBER>") == 1 { seen = 1 }
+           END { exit !found }' "$GRINDER" \
    && ! grep -qE '^[[:space:]]*(ALL_THREADS|ALL_REVIEWS|ALL_COMMENTS|ALL_CHECK_RUNS|ALL_STATUSES|ALL_REACTIONS)=\$\(gh ' "$GRINDER"; then
   ok "pr-grinder Step 6.5 sources fetch-pr-state.sh and keeps no inline ack fetch"
 else

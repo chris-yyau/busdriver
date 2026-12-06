@@ -624,12 +624,18 @@ non-clean values are advisory and may differ from the dispatcher's final value.
 Now (and ONLY now, after any commit/push has settled) compute the ledger. Computing this BEFORE Step 6 would emit acks against pre-push HEAD — defeating the whole point.
 
 ```bash
+# Run the whole step under bash, never in the Bash tool's own shell: that can be zsh,
+# where a sourced file cannot locate its own directory (BASH_SOURCE is empty) and
+# would look for its helpers in the checkout under review. The quoted heredoc keeps
+# the outer shell from expanding anything; substitute the <...> literals first.
+bash -s <<'STEP_6_5'
+PR_NUMBER=<PR_NUMBER>
 # One fetch of every ack source, shared with the dispatcher's post-push synthesis
 # (scripts/dispatcher-commit-block.sh) so the two cannot drift. Source it, do not
 # execute it: it sets FETCH_OK, ALL_THREADS, ALL_REVIEWS, ALL_COMMENTS,
 # ALL_CHECK_RUNS, ALL_STATUSES, ALL_REACTIONS, THREADS_FETCHED_AT, HEAD_SHA,
 # HEAD_FULL_SHA and the HEAD_PUSH_DATE / HEAD_CHECKS_DATE freshness anchors in this
-# shell and exports them. A failed fetch of any ack source leaves FETCH_OK=0, and
+# bash shell and exports them. A failed fetch of any ack source leaves FETCH_OK=0, and
 # scripts/ack-ledger.sh then reads every bot as `stale` (fail-closed).
 # <PR_NUMBER>, <OWNER> and <REPO> are the literals from your context block.
 # shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
@@ -725,9 +731,10 @@ if git diff --cached --quiet 2>/dev/null \
    && [ "$CODEX_ACK" = "stale" ] && ! printf '%s' "$ACKS" | grep -q '=stale'; then
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-retrigger.sh" "$PR_NUMBER" "${HEAD_FULL_SHA:-$HEAD_SHA}" || true
 fi
+STEP_6_5
 ```
 
-Emit `$ACKS` verbatim as `RESULT_REVIEWER_ACKS`, `$ACK_TIERS` verbatim as `RESULT_ACK_TIERS`, and `$CODEX_ACK` verbatim as `RESULT_CODEX_ACK`. The dispatcher feeds `$ACKS` back as next round's `PRIOR_REVIEWER_ACKS` and uses it to gate `clean`; it reads `$ACK_TIERS` only at invariant-check time (Invariant 3's bodyless-ack exemption) and does not echo it back to the next round. `RESULT_CODEX_ACK` is gated identically to a registered bot (a `stale` value blocks `clean`) but is transported separately because Codex is not part of the three-bot SHA-keyed `RESULT_REVIEWER_ACKS` contract — see Step 2.5.
+The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as `RESULT_REVIEWER_ACKS`, the `Ack tiers:` value (`$ACK_TIERS`) verbatim as `RESULT_ACK_TIERS`, and the `Codex ack:` value (`$CODEX_ACK`) verbatim as `RESULT_CODEX_ACK`. The dispatcher feeds `$ACKS` back as next round's `PRIOR_REVIEWER_ACKS` and uses it to gate `clean`; it reads `$ACK_TIERS` only at invariant-check time (Invariant 3's bodyless-ack exemption) and does not echo it back to the next round. `RESULT_CODEX_ACK` is gated identically to a registered bot (a `stale` value blocks `clean`) but is transported separately because Codex is not part of the three-bot SHA-keyed `RESULT_REVIEWER_ACKS` contract — see Step 2.5.
 
 You do NOT do the post-round checkpoint or summary. You do NOT write the clean marker. You do NOT merge. You do NOT clean up the worktree. Those belong to the dispatcher.
 

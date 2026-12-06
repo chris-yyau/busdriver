@@ -62,6 +62,14 @@
 # Fail-CLOSED: any subcommand failure → FETCH_OK=0; remaining vars stay at
 # their pre-call values (empty if first invocation).
 
+# Only bash derives BASH_SOURCE from the sourced file. Sourced from zsh (where a
+# caller can set BASH_SOURCE, or leave it empty so dirname resolves to the CWD,
+# the checkout under review) or any non-bash shell, refuse rather than load
+# helpers from an untrusted directory.
+if [[ -n "${ZSH_VERSION:-}" || -z "${BASH_VERSION:-}" || -z "${BASH_SOURCE[0]:-}" ]]; then
+    FETCH_OK=0; export FETCH_OK
+    return 0
+fi
 _fetch_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/head-push-date.sh disable=SC1091
 . "$_fetch_lib_dir/lib/head-push-date.sh"

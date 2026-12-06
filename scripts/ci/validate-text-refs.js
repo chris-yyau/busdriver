@@ -31,7 +31,7 @@ const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '../..'));
 // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
 const abs = rel => path.join(ROOT, rel);
 const DIRS = ['skills', 'agents', 'commands', 'rules'];
-const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\w.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/;
+const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\p{L}\p{M}\p{N}_.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/u;
 // A name is the whole run of letters, digits, _, - and inner dots after the
 // prefix, so a typo is not read as a valid prefix and busdriver:build.docs is one
 // name; trailing dots end a sentence. Only a file name in this alphabet registers.
@@ -98,6 +98,15 @@ const isDir = rel => {
 // Only Markdown is ever read or registered.
 const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => f.endsWith('.md') && isFile(f));
 
+// A file or root name may hold control characters or #, which a CI runner reads
+// as the start of a log line or a workflow command (::, ##[), so both are printed
+// escaped.
+const safe = s => s.replace(/[\x00-\x1f\x7f#]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+// A missing or mistyped root must not read as a repository with nothing to check.
+if (!isDir('skills')) {
+  console.error(`ERROR: ${safe(ROOT)} has no skills/ directory; is it the repository root?`);
+  process.exit(1);
+}
 // Each tree is walked once.
 const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
 const names = new Set([
@@ -175,7 +184,7 @@ for (const f of text) {
 }
 
 if (errors.length) {
-  errors.forEach(e => console.error(`ERROR: ${e}`));
+  errors.forEach(e => console.error(`ERROR: ${safe(e)}`));
   process.exit(1);
 }
 console.log(`Validated references in ${text.length} agent-facing files`);

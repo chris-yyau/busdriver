@@ -173,6 +173,20 @@ mk; mkdir -p "$TMP/r/.claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/.clau
 out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF 'ERROR: dead reference .claude/CLAUDE.md:1 scripts/gone.sh'; then ok ".claude/CLAUDE.md is checked"; else bad ".claude/CLAUDE.md is checked ($out)"; fi
 
+expect "a non-ASCII path is checked"              1 'See `commands/café.md`.' 'commands/café.md'
+for root in "$TMP/nope" "$TMP/r/scripts/tool.sh" "$TMP/r/agents"; do
+  mk; out="$(node "$LINT" "$root" 2>&1)"; rc=$?
+  if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -q '^ERROR: '; then ok "a root that is not a repository fails ($root)"; else bad "a root that is not a repository fails ($root: rc=$rc $out)"; fi
+done
+mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/agents/a"$'\n'"::warning::b.md"
+out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: '; then ok "a newline in a file name stays on one line"; else bad "a newline in a file name stays on one line ($out)"; fi
+mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/agents/x##[warning]y.md"
+out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+if [[ "$rc" -eq 1 ]] && ! printf '%s' "$out" | grep -qF '##['; then ok "a ##[ in a file name is escaped"; else bad "a ##[ in a file name is escaped ($out)"; fi
+out="$(node "$LINT" "$TMP/no"$'\n'"::warning::x" 2>&1)"; rc=$?
+if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: '; then ok "a newline in the root stays on one line"; else bad "a newline in the root stays on one line ($out)"; fi
+
 if node "$LINT" >/dev/null 2>&1; then ok "this repository has no dead references"; else bad "this repository has no dead references"; fi
 
 echo "Results: $PASS passed, $FAIL failed"

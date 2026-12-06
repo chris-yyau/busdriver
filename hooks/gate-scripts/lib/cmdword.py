@@ -2498,6 +2498,9 @@ def _defuse_comments(s):
             out.append(s[i:i + 2])
             i += 2
             continue
+        # One delimiter decode per unquoted `<`, for the heredoc branch below.
+        hd = (shell_lex._heredoc_delim(s, i)
+              if _lex_reading[0] and ch == "<" and not (esc or in_s or in_d) else None)
         if esc:
             out.append(ch)
             esc = False
@@ -2614,8 +2617,7 @@ def _defuse_comments(s):
             i = k
             word = True
             continue
-        elif _lex_reading[0] and ch == "<" and (hd := shell_lex._heredoc_delim(s, i)):   # `<<E`, or `<\<nl><E`
-            # continuations joined: see shell_lex._past_cont
+        elif hd:   # `<<E`, or `<\<nl><E`: continuations joined, see shell_lex._past_cont
             pending.append(hd[0])
             out.append(s[i:hd[1]])
             i = hd[1]

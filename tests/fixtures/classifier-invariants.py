@@ -40,6 +40,7 @@ import itertools
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -148,6 +149,11 @@ STRING_CTX = {
 # pass quietly.
 COVERAGE = "163746:5e13ab0455b0"
 
+# The cases and the bash oracle share one budget; the bypass re-runs get 45s more. Together they
+# stay inside the 180s CI cap per test (scripts/ci/run-shell-tests.sh), so a slow run fails
+# here with a reason instead of being killed as a bare timeout.
+DEADLINE = time.monotonic() + 120
+
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
     ("#1251", "commit", ["ansic"], "5240:8f6d0cfba393"), ("#1251", "commit", ["bt"], "5244:8ef191aed346"),
@@ -182,8 +188,9 @@ def _transformable(w):
     return len(w) > 1 and (w[0].isalpha() or w[0] == "-") and all(c.isalnum() or c in "/._=-" for c in w)
 
 
-def _pair(words, i, j, a, b):
+def _pair(words, first, second):
     """The words with a on word i and b on word j, or None when that pair is not tried."""
+    (i, a), (j, b) = first, second
     ws = list(words)
     if i != j:
         ws[i], ws[j] = a(ws[i]), b(ws[j])
@@ -201,7 +208,7 @@ def _pairs(words, idx):
     b-outside-a differ."""
     out = []
     for i, j, (an, a), (bn, b) in itertools.product(idx, idx, WORD.items(), WORD.items()):
-        ws = _pair(words, i, j, a, b) if i <= j else None
+        ws = _pair(words, (i, a), (j, b)) if i <= j else None
         if ws is not None:
             out.append(("%s@%d+%s@%d" % (an, i, bn, j), " ".join(ws)))
     return out
@@ -234,10 +241,11 @@ def _backtick_argvs(texts, plain):
     return inner
 
 
-def _misread(stats, seed, wl, s, argv):
+def _misread(stats, seed, respelled, argv):
     """Record a respelling bash does not read as the seed. A pair can legitimately miss (a quote
     nested in a quote is literal). A single transform cannot: it is a documented rule, so a
     miss is a fixture bug."""
+    wl, s = respelled
     if "+" in wl:
         stats["dropped"].append("%s | %s" % (seed, wl))
     else:
@@ -267,7 +275,7 @@ def cases(stats):
             if in_bt:
                 yield det, "%s | %s | backtick" % (seed, wl), CTX["backtick"] % s
             if argv != words:
-                _misread(stats, seed, wl, s, argv)
+                _misread(stats, seed, (wl, s), argv)
                 continue
             yield from _contexts(det, seed, wl, s)
 
@@ -278,8 +286,8 @@ def argv_of(spellings):
     script = "".join("printf '%%s\\0' %s; printf '\\1'\n" % s for s in spellings)
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}   # no EMPTY, no positional args
     try:
-        # Well inside the 180s CI budget per test (scripts/ci/run-shell-tests.sh).
-        r = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env, timeout=60)
+        r = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env,
+                           timeout=max(1, DEADLINE - time.monotonic() - 5))   # fires before main()'s alarm
     except subprocess.TimeoutExpired:
         sys.exit("FAIL  the bash oracle timed out on a batch of %d spellings" % len(spellings))
     rows = r.stdout.split("\x01")[:-1]
@@ -341,8 +349,9 @@ def _check_seeds():
     return len(missed)
 
 
-def _record_miss(det, label, s, seen, bypass):
+def _record_miss(case, seen, bypass):
     """File a case its detector missed: under each KNOWN class it falls in, else as a bypass."""
+    det, label, s = case
     head, _, ctx = label.rpartition(" | ")
     seed, _, wl = head.partition(" | ")
     used = wl.split("+")
@@ -367,7 +376,7 @@ def _run_cases(stats):
         if keep_rows:
             rows.append(row)
         if not DETECT[det](s):
-            _record_miss(det, label, s, seen, bypass)
+            _record_miss((det, label, s), seen, bypass)
     # Every case that reached a detector, in generation order, plus each respelling's
     # eligibility: a wrapper that degenerates into another changes this too.
     coverage = "%d:%s" % (checked, hashlib.sha256((every.hexdigest() + pin(stats["coverage"])).encode()).hexdigest()[:12])
@@ -416,8 +425,13 @@ def _report_known(seen):
 def main():
     os.environ.pop("EMPTY", None)
     stats = {"dropped": [], "broken": [], "coverage": []}
+    # An alarm, not a check between cases: it also stops a detector that hangs on one input,
+    # seeds included. The bypass re-runs after it have their own budget.
+    signal.signal(signal.SIGALRM, lambda *_: sys.exit("FAIL  the seed checks and cases ran past their time budget"))
+    signal.alarm(max(1, int(DEADLINE - time.monotonic())))
     fail = _check_seeds()
     coverage, rows, seen, bypass = _run_cases(stats)
+    signal.alarm(0)
     checked = int(coverage.split(":")[0])
     if coverage != COVERAGE:
         fail += 1

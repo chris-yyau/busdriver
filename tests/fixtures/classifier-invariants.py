@@ -30,7 +30,8 @@ pinned with a digest of the cases. They are reported, not failed, while the pin 
 change to that set fails, so the list cannot go stale or absorb a regression. Anything
 outside KNOWN that flips fails.
 
-Prints one FAIL line per respelling that slips through, then a summary. Exit 0 iff no new flips.
+Exit 1 on any FAIL line: a new bypass, any change to a pinned set (a partial fix too, until
+it is re-pinned), a broken seed or transform, or a hook arm that cannot run. Exit 0 iff nothing failed (see below).
 """
 import hashlib
 import json
@@ -239,6 +240,8 @@ def cases(stats):
         for (wl, s), argv, bt_argv in zip(respelled, plain, inner):
             if bt_argv == words and BT not in s:
                 yield det, "%s | %s | backtick" % (seed, wl), ": " + BT + s + BT
+            elif argv == words and BT not in s:
+                stats["dropped"].append("%s | %s | backtick" % (seed, wl))
             if argv != words:
                 # A pair can legitimately miss (a quote nested in a quote is literal). A
                 # single transform cannot: it is a documented rule, so a miss is a fixture bug.
@@ -372,25 +375,38 @@ def hook_blocks(repo, gate, cmd):
     return "block: " + first if first else "error: a block with no reason"
 
 
+def scratch_repo():
+    """A repo with one commit and a staged change, so every seed (an --amend too) has
+    something to review. One per hook call: hooks keep state under .claude, and parallel
+    calls sharing a repo would race on it."""
+    repo = tempfile.mkdtemp(dir=HOOK_ENV["HOME"])
+    # No template dir (it can carry hooks) and no hooks for the setup commit.
+    setup(["git", "init", "-q", "--template="], repo)
+    setup(["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"], repo)
+    with open(os.path.join(repo, "f"), "w") as f:
+        f.write("x\n")
+    setup(["git", "add", "-f", "f"], repo)
+    os.makedirs(os.path.join(repo, ".claude"))
+    return repo
+
+
+def hook_in_scratch(gate, cmd):
+    repo = scratch_repo()
+    try:
+        return hook_blocks(repo, gate, cmd)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
 def hook_arm():
     """FAIL lines for respellings a hook lets through although its classifier detects them."""
-    repo = tempfile.mkdtemp()
     HOOK_ENV["HOME"] = tempfile.mkdtemp()
     try:
-        # No template dir (it can carry hooks) and no hooks for the setup commit.
-        for argv in (["git", "init", "-q", "--template="],
-                     ["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"]):
-            setup(argv, repo)
-        # A staged change, so every seed (an --amend included) has something to review.
-        with open(os.path.join(repo, "f"), "w") as f:
-            f.write("x\n")
-        setup(["git", "add", "-f", "f"], repo)
-        os.makedirs(os.path.join(repo, ".claude"))
         todo, unblocked, gated = [], [], set()
         for det, seed, words, respelled in spellings():
             if det not in HOOK:
                 continue
-            v = hook_blocks(repo, HOOK[det], seed)
+            v = hook_in_scratch(HOOK[det], seed)
             if not v.startswith("block: " + REASON[HOOK[det]]):
                 unblocked.append((HOOK[det], seed, v))
                 continue
@@ -398,20 +414,19 @@ def hook_arm():
             singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
             ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
                   if argv == words and DETECT[det](s)]
-            todo += [(HOOK[det], "%s | %s" % (seed, wl), s, v) for wl, s in ok]
+            todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
         with ThreadPoolExecutor(8) as ex:
-            verdicts = list(ex.map(lambda t: hook_blocks(repo, t[0], t[2]), todo))
+            verdicts = list(ex.map(lambda t: hook_in_scratch(t[0], t[2]), todo))
     finally:
-        shutil.rmtree(repo, ignore_errors=True)
         shutil.rmtree(HOOK_ENV["HOME"], ignore_errors=True)
     out, missed = [], {}
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
-    for (gate, label, _, seed_v), v in zip(todo, verdicts):
+    for (gate, label, _), v in zip(todo, verdicts):
         if v == "allow":
             missed.setdefault(gate, []).append(label)
-        elif v != seed_v:
-            out.append("FAIL  hook %s, not the seed's %s: %s %s" % (v, seed_v, gate, label))
+        elif not v.startswith("block: " + REASON[gate]):
+            out.append("FAIL  hook %s, not the review block the seed got: %s %s" % (v[:200], gate, label))
     for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
         labels = missed.pop(gate, [])
         got = pin(labels)
@@ -463,12 +478,12 @@ def main():
     for n, ((det, head), (example, ctxs)) in enumerate(sorted(bypass.items())):
         fail += 1
         # Executing is slow (~0.25s); a regression that floods this list is a failure anyway.
-        runs = really_runs(head.split(" | ")[0].split(" "), example) if n < 40 else True
+        runs = really_runs(head.split(" | ")[0].split(" "), example) if n < 40 else None
         if runs is False:
             print("FAIL  fixture bug, bash does not run the seed here: %s %s :: %r" % (det, head, example))
             continue
         if runs is None:
-            print("FAIL  unverified (bash timed out running it), possible bypass %s: %s :: %r"
+            print("FAIL  unverified (not re-run under bash, or it timed out), possible bypass %s: %s :: %r"
                   % (det, head, example))
             continue
         print("FAIL  bypass %s: %s  [%d contexts: %s] e.g. %r"

@@ -492,6 +492,11 @@ def rows(repo):
                 "< if [[ echo x > " + SQ + "src/f" + SQ, "echo function f [[ x > " + SQ + "src/f" + SQ, ">" + BS + NL + "| " + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ):   # ...nor does a keyword-named operand keep the position
         got, _ = hook(repo, cmd)
         ok("block: " + repr(cmd)) if got == "block" else no("block: " + repr(cmd), "hook said " + got)
+    # Rows above and below that rest on bash accepting a spelling: a row bash does not write pins an over-block.
+    for cmd in ("echo function f [[ x > " + SQ + "src/f" + SQ,
+                "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",
+                "case function in (function ) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac"):
+        ok("bash writes: " + repr(cmd)) if writes(cmd) else no("bash writes: " + repr(cmd), "not a reproducer")
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
                 "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,

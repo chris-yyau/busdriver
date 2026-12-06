@@ -2614,8 +2614,8 @@ def _defuse_comments(s):
             i = k
             word = True
             continue
-        elif _lex_reading[0] and ch == "<" and shell_lex._heredoc_delim(s, i):   # `<<E`, or `<\<nl><E`
-            hd = shell_lex._heredoc_delim(s, i)  # continuations joined: see shell_lex._past_cont
+        elif _lex_reading[0] and ch == "<" and (hd := shell_lex._heredoc_delim(s, i)):   # `<<E`, or `<\<nl><E`
+            # continuations joined: see shell_lex._past_cont
             pending.append(hd[0])
             out.append(s[i:hd[1]])
             i = hd[1]

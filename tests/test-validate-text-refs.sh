@@ -65,6 +65,14 @@ expect "a path must match the on-disk case"      1 'See `skills/demo/skill.md`.'
 expect "deep nesting is still read"                1 "$(printf '>%.0s' {1..40}) busdriver:missing" 'busdriver:missing'
 DEEP="$(printf '%200000s' '' | tr ' ' '>')"
 expect "a file past the stack is reported"        1 "$DEEP busdriver:missing" 'nested too deeply to check'
+expect "a dotted name is read whole"               1 'Run busdriver:go.docs now.' 'busdriver:go.docs'
+expect "a trailing dot ends a name"                0 'Run busdriver:go.'
+expect "trailing dots all end a name"              0 'Run busdriver:go...'
+expect "a doubled dot is part of the name"         1 'Run busdriver:go..docs now.' 'busdriver:go..docs'
+expect "an ellipsis does not hide a name"          1 'Next...busdriver:missing' 'busdriver:missing'
+mk; printf '# c\n' > "$TMP/r/commands/build.docs.md"; printf 'Run busdriver:build.docs.\n' >> "$TMP/r/skills/demo/SKILL.md"
+if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a registered dotted name resolves"; else bad "a registered dotted name resolves"; fi
+expect "a placeholder never excuses a .. segment" 1 'See `docs/path/to/../missing.md`.' 'docs/path/to/../missing.md'
 expect "prose does not hide a name in a code span" 1 'Use`busdriver:missing`' 'busdriver:missing'
 expect "a wrapped HTML comment hides nothing after" 1 $'Text <!-- one\ntwo --> busdriver:missing' 'SKILL.md:2-3 busdriver:missing'
 

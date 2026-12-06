@@ -33,7 +33,9 @@ const abs = rel => path.join(ROOT, rel);
 const DIRS = ['skills', 'agents', 'commands', 'rules'];
 const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\w.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/;
 // The whole token after the prefix is the name, so a typo is not read as a valid prefix.
-const NAME_REF = /(?<![\w-])busdriver:([\w-]+)/g;
+// The name is the whole run of word characters, dots and hyphens, minus trailing
+// dots, which end a sentence: busdriver:build.docs is one name.
+const NAME_REF = /(?<![\w-])busdriver:([\w.-]*[\w-])/g;
 
 const REAL_ROOT = fs.realpathSync(ROOT);
 // Every segment must be spelled as it is on disk, so a case-insensitive checkout
@@ -100,10 +102,10 @@ for (const f of text) {
   const dead = ref => errors.push(`dead reference ${f}:${where} ${ref}`);
   const checkPath = p => {
     if (!PATH_REF.test(p)) return;
-    if (/(^|\/)path\/to\//.test(p)) return;
     // A .. segment is never accepted: it would only resolve after normalizing
     // away a directory that may not exist.
     if (p.split('/').includes('..')) { dead(p); return; }
+    if (/(^|\/)path\/to\//.test(p)) return;
     if (![p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].some(x => x && isFile(x, true))) {
       dead(p);
     }

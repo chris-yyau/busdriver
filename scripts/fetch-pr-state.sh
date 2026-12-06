@@ -83,6 +83,8 @@ _fetch_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 _fetch_pr_state() {
     local pr_number="${1:-}"
+    # Cleared up front so every early return below leaves it empty (see FETCHED_REPO above).
+    FETCHED_REPO=""; export FETCHED_REPO
     if [[ -z "$pr_number" ]]; then
         FETCH_OK=0
         # Export immediately so child processes always see FETCH_OK even on

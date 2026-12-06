@@ -652,6 +652,8 @@ unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
 # closed to `stale` and let the next round re-read. GitHub names are case-insensitive.
 _got=$(printf '%s' "${FETCHED_REPO:-}" | tr '[:upper:]' '[:lower:]') || _got=""
 _want=$(printf '%s' "<OWNER>/<REPO>" | tr '[:upper:]' '[:lower:]') || _want=""
+# A placeholder left unsubstituted would read as a plain mismatch; say so instead.
+case "$_want" in *'<'*|*'>'*) echo "❌ Step 6.5: <OWNER>/<REPO> was not substituted" >&2; _want="" ;; esac
 if [ "${FETCH_OK:-0}" != "1" ] \
    || [ -z "$_reviewed_head" ] || [ "${HEAD_FULL_SHA:-}" != "$_reviewed_head" ] \
    || [ "$(git rev-parse HEAD)" != "$_reviewed_head" ] \

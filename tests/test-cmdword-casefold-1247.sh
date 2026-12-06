@@ -150,10 +150,12 @@ import shlex as _sx
 with _tf.TemporaryDirectory() as CLEAN:
     subprocess.run(["git", "-C", CLEAN, "init", "-q"], check=True)
     _A, _AS = _sx.quote(ARMED), _sx.quote(ARMED + "/src")
+    _C = _sx.quote(CLEAN)   # same shapes into the clean repo allow: the destination decides
     for c, want in (("echo x | tee %s/f" % _AS, "block"), ("echo x | TEE %s/f" % _AS, "block"),
-                    ("GIT -C %s clean -fd" % _A, "block"), ("ls %s" % _AS, "allow")):
+                    ("GIT -C %s clean -fd" % _A, "block"), ("ls %s" % _AS, "allow"),
+                    ("echo x | TEE %s/f" % _C, "allow"), ("GIT -C %s clean -fd" % _C, "allow")):
         v = hook(c, CLEAN)
-        check(v == want, "from a clean repo: %s  %s" % (want, c.replace(_AS, "<armed>/src").replace(_A, "<armed>")), v)
+        check(v == want, "from a clean repo: %s  %s" % (want, c.replace(_AS, "<armed>/src").replace(_A, "<armed>").replace(_C, "<clean>")), v)
 
 sys.path.insert(0, LIB)
 import cmdword, shell_lex
@@ -177,8 +179,11 @@ for low, vs in rows:
     check(not bad, "parity  " + low, "%s differ from %d" % (bad, got[low]))
 check(cmdword.is_file_mod("git LOG -1") and cmdword.is_file_mod("git FROB -1"),
       "a git subcommand is matched as written: an unknown one is a write", "git LOG read as git log")
-many = "sudo " + " ".join(["git status"] * (cmdword._MAX_DISPATCHER_HITS + 1))
-check(cmdword.is_file_mod(many), "past the hit cap a wrapped command is called a write")
+_cap = cmdword._MAX_DISPATCHER_HITS
+check(not cmdword.is_file_mod("sudo " + " ".join(["git status"] * _cap)),
+      "at the hit cap every hit is judged", "blocked")
+check(cmdword.is_file_mod("sudo " + " ".join(["git status"] * (_cap + 1))),
+      "past the hit cap a wrapped command is called a write")
 
 print("=== C. folding never widens an allow ===")
 corpus = set()

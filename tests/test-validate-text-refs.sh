@@ -21,11 +21,13 @@ mk() {
   printf '# agent\n' > "$TMP/r/agents/helper.md"
   printf '# cmd\n' > "$TMP/r/commands/go.md"
 }
+# A failure must be the lint's own report, never a crash.
+diagnosed() { [[ "$rc" -eq 0 ]] || printf '%s' "$out" | grep -q '^ERROR: '; }
 # expect <name> <exit> <line to append to skills/demo/SKILL.md> [stderr substring]
 expect() {
   mk; printf '%s\n' "$3" >> "$TMP/r/skills/demo/SKILL.md"
   out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
-  if [[ "$rc" -eq "$2" ]] && { [[ -z "${4:-}" ]] || printf '%s' "$out" | grep -qF "$4"; }; then ok "$1"; else bad "$1 (rc=$rc: $out)"; fi
+  if [[ "$rc" -eq "$2" ]] && diagnosed && { [[ -z "${4:-}" ]] || printf '%s' "$out" | grep -qF "$4"; }; then ok "$1"; else bad "$1 (rc=$rc: $out)"; fi
 }
 
 expect "repo-root path exists"            0 'Run `scripts/tool.sh` first.'
@@ -61,6 +63,8 @@ expect "a name in an image description is checked" 1 'Use![busdriver:missing](di
 expect "path/to/ is a placeholder only as segments" 1 'See `docs/fastpath/to/missing.md`.' 'docs/fastpath/to/missing.md'
 expect "a path must match the on-disk case"      1 'See `skills/demo/skill.md`.' 'skills/demo/skill.md'
 expect "deep nesting is still read"                1 "$(printf '>%.0s' {1..40}) busdriver:missing" 'busdriver:missing'
+DEEP="$(printf '%200000s' '' | tr ' ' '>')"
+expect "a file past the stack is reported"        1 "$DEEP busdriver:missing" 'nested too deeply to check'
 expect "prose does not hide a name in a code span" 1 'Use`busdriver:missing`' 'busdriver:missing'
 expect "a wrapped HTML comment hides nothing after" 1 $'Text <!-- one\ntwo --> busdriver:missing' 'SKILL.md:2-3 busdriver:missing'
 
@@ -71,6 +75,17 @@ mk; mkdir -p "$TMP/r/skills/demo/tests/locked" && chmod 000 "$TMP/r/skills/demo/
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "tests/ dirs are not entered"; else bad "tests/ dirs are not entered"; fi
 chmod 755 "$TMP/r/skills/demo/tests/locked"
 
+mk; printf 'Run `scripts/local.sh`.\n' >> "$TMP/r/skills/demo/SKILL.md"
+if ! chmod 000 "$TMP/r/scripts"; then bad "an unreadable spot falls through (chmod failed)"
+elif [[ -x "$TMP/r/scripts" ]]; then echo "  SKIP  an unreadable spot falls through (permissions not enforced for this user)"
+elif node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "an unreadable spot falls through to the next"; else bad "an unreadable spot falls through to the next"; fi
+chmod 755 "$TMP/r/scripts"
+mk; mkdir -p "$TMP/r/.claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/.claude/CLAUDE.md"
+if ! chmod 000 "$TMP/r/.claude"; then bad "an unreadable input is an error (chmod failed)"
+elif [[ -x "$TMP/r/.claude" ]]; then echo "  SKIP  an unreadable input is an error (permissions not enforced for this user)"
+elif ! node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "an unreadable input is an error"; else bad "an unreadable input is an error"; fi
+chmod 755 "$TMP/r/.claude"
+
 mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/outside.md"; ln -s "$TMP/outside.md" "$TMP/r/agents/linked.md"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "symlinked Markdown is not read"; else bad "symlinked Markdown is not read"; fi
 
@@ -78,8 +93,8 @@ if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "symlinked Markdown is not rea
 expect_tree() {
   mk; printf 'Run `scripts/x.sh`.\n' > "$TMP/r/skills/demo/SKILL.md"
   if ! ( cd "$TMP/r" && eval "$3" ); then bad "$1 (fixture setup failed)"; return; fi
-  node "$LINT" "$TMP/r" >/dev/null 2>&1; rc=$?
-  if [[ "$rc" -eq "$2" ]]; then ok "$1"; else bad "$1 (rc=$rc)"; fi
+  out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+  if [[ "$rc" -eq "$2" ]] && diagnosed; then ok "$1"; else bad "$1 (rc=$rc: $out)"; fi
 }
 expect_tree "a directory is not a file"          1 'mkdir -p scripts/x.sh'
 expect_tree "a symlinked file is not a file"     1 'printf x > ../x.sh && ln -s ../../x.sh scripts/x.sh && [ -f scripts/x.sh ]'

@@ -48,14 +48,16 @@ const spelled = rel => rel.split('/').every((seg, i, segs) => {
 // A file counts only when it is a regular file reached without any symlink, so a
 // directory or a link (to a file or through a parent dir) never satisfies a reference
 // or registers a name, and nothing outside the checkout is read.
-const isFile = rel => {
+// lookup: an unreadable spot is only a miss, since another spot may hold the file;
+// anywhere else it is an error, so an input is never skipped unread.
+const isFile = (rel, lookup = false) => {
   rel = path.posix.normalize(rel);
   if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) return false; // outside the checkout
   try {
     // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
     return fs.lstatSync(abs(rel)).isFile() && fs.realpathSync(abs(rel)) === path.join(REAL_ROOT, rel) && spelled(rel);
   } catch (e) {
-    if (e.code === 'ENOENT' || e.code === 'ENOTDIR' || e.code === 'ELOOP') return false;
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code) || (lookup && e.code === 'EACCES')) return false;
     throw e;
   }
 };
@@ -68,7 +70,7 @@ const walk = dir => fs.readdirSync(abs(dir), { withFileTypes: true }).flatMap(e 
   return e.isFile() ? [rel] : [];
 });
 const isDir = rel => fs.existsSync(abs(rel)) && fs.lstatSync(abs(rel)).isDirectory();
-const list = dir => (isDir(dir) ? walk(dir) : []).filter(isFile);
+const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => isFile(f));
 
 // Each tree is walked once.
 const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
@@ -82,8 +84,8 @@ if (isFile('.claude/CLAUDE.md')) text.push('.claude/CLAUDE.md');
 
 // Strict CommonMark with raw HTML as plain text: agents read these files as
 // source, so a comment or a tag is read like any other text.
-// No nesting limit: the preset's limit drops deeper text silently, and these
-// files are the repository's own.
+// No nesting limit: the preset's limit drops deeper text silently. A file nested
+// past the stack is reported as unparsed instead (see below).
 const md = new MarkdownIt('commonmark', { html: false, maxNesting: Infinity });
 const errors = [];
 for (const f of text) {
@@ -91,19 +93,20 @@ for (const f of text) {
   const dir = path.posix.dirname(f);
   // A reference is reported with the line range of the block that holds it.
   let where = '';
+  const dead = ref => errors.push(`dead reference ${f}:${where} ${ref}`);
   const checkPath = p => {
     if (!PATH_REF.test(p)) return;
     if (/(^|\/)path\/to\//.test(p)) return;
     // A .. segment is never accepted: it would only resolve after normalizing
     // away a directory that may not exist.
-    if (p.split('/').includes('..')) { errors.push(`${f}:${where} ${p}`); return; }
-    if (![p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].some(x => x && isFile(x))) {
-      errors.push(`${f}:${where} ${p}`);
+    if (p.split('/').includes('..')) { dead(p); return; }
+    if (![p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].some(x => x && isFile(x, true))) {
+      dead(p);
     }
   };
   const checkNames = s => {
     for (const [ref, name] of s.matchAll(NAME_REF)) {
-      if (!names.has(name)) errors.push(`${f}:${where} ${ref}`);
+      if (!names.has(name)) dead(ref);
     }
   };
   // Names are matched in each run of text between line breaks and code spans, so
@@ -125,7 +128,15 @@ for (const f of text) {
     }
     flush();
   };
-  for (const t of md.parse(fs.readFileSync(abs(f), 'utf8'), {})) {
+  let tokens;
+  try {
+    tokens = md.parse(fs.readFileSync(abs(f), 'utf8'), {});
+  } catch (e) {
+    if (!(e instanceof RangeError)) throw e;
+    errors.push(`${f} is nested too deeply to check`);
+    continue;
+  }
+  for (const t of tokens) {
     if (t.map) where = t.map[1] - t.map[0] > 1 ? `${t.map[0] + 1}-${t.map[1]}` : `${t.map[0] + 1}`;
     if (t.type === 'inline') inline(t.children);
     else if (t.type === 'fence' || t.type === 'code_block') {
@@ -137,7 +148,7 @@ for (const f of text) {
 }
 
 if (errors.length) {
-  errors.forEach(e => console.error(`ERROR: dead reference ${e}`));
+  errors.forEach(e => console.error(`ERROR: ${e}`));
   process.exit(1);
 }
 console.log(`Validated references in ${text.length} agent-facing files`);

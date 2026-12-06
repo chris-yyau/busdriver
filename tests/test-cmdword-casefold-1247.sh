@@ -107,7 +107,11 @@ def verdicts(lib, cmds, strict=True):
     reads as the write the gate makes of it."""
     r = subprocess.run([sys.executable, "-I", "-c", VERDICTS, lib], input=json.dumps(cmds),
                        capture_output=True, text=True, timeout=600)
-    out = json.loads(r.stdout)
+    out = json.loads(r.stdout) if r.returncode == 0 else []
+    if len(out) != len(cmds):     # a short or failed worker must not shrink the comparison
+        check(False, "verdict worker answered every input (%s)" % lib,
+              "exit %d, %d of %d" % (r.returncode, len(out), len(cmds)))
+        out = (out + ["E:missing"] * len(cmds))[:len(cmds)]
     errs = [(c, v) for c, v in zip(cmds, out) if not isinstance(v, int)]
     if strict:
         check(not errs, "no classifier exception over %d inputs (%s)" % (len(cmds), lib),

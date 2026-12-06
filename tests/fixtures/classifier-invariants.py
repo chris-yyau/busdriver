@@ -14,9 +14,10 @@ The detectors, each one a gate's trigger:
   create    gitcmd_detect.gh_pr(c,"create")[0] litmus pre-PR gate
   merge     gitcmd_detect.gh_pr(c,"merge")[0]  pr-grind pre-merge gate
 
-A second arm sends every single-transform respelling of the git/gh seeds through the real
-hook, because a hook can drop a command before its classifier runs (#1255): whatever the
-classifier detects, the hook must block.
+A second arm sends the single-transform respellings of the git/gh seeds that bash reads as
+the seed AND the classifier detects through the real hook, because a hook can drop a command
+before its classifier runs (#1255): whatever the classifier detects, the hook must block.
+(Classifier misses are the first arm's findings; the hook is not asked about them.)
 
 The spellings are generated, not hand-written: every seed x every word transform x every
 context wrapper, plus pairs of word transforms. The oracle is bash, not a second copy of the
@@ -37,6 +38,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -366,11 +368,25 @@ def setup(argv, repo, env):
 
 def hook_blocks(repo, gate, cmd, env):
     payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
+    # Its own session, so a timeout kills the hook's children too, not just its bash.
+    p = subprocess.Popen(["bash", os.path.join(GATES, gate)], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo, text=True,
+                         env=env, start_new_session=True)
     try:
-        r = subprocess.run(["bash", os.path.join(GATES, gate)], input=payload, cwd=repo, text=True,
-                           capture_output=True, timeout=60, env=env)
-    except subprocess.TimeoutExpired:
-        return "error: timed out on %r" % cmd
+        stdout, stderr = p.communicate(payload, timeout=60)
+    except BaseException as e:   # a timeout, or Ctrl-C: either way the hook must not outlive us
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            p.communicate(timeout=5)     # a descendant in another group may hold the pipes
+        except subprocess.TimeoutExpired:
+            pass
+        if isinstance(e, subprocess.TimeoutExpired):
+            return "error: timed out on %r" % cmd
+        raise
+    r = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
     out = r.stdout.strip()
     if r.returncode != 0:
         return "error: exit %d: %s" % (r.returncode, r.stderr.strip()[-300:])

@@ -442,6 +442,17 @@ def rows(repo):
         cmd = ': "$(cat <' + BS + NL + op + 'E' + NL + SQ + NL + 'E' + NL + ')"; printf %s ' + SQ + "a > b" + SQ
         label = "continued heredoc operator: " + repr(cmd)
         ok(label) if not cmdword.is_file_mod(cmd) else no(label, "is_file_mod said True")
+    # The comment defuser reads a continued operator as bash does: a heredoc body is data, so its
+    # apostrophe leaves the trailing comment's `'` blanked; `<\<nl><<` is a herestring, not `<<`.
+    for cmd in ["cat <" + BS + NL + op + "E" + NL + "it" + SQ + "s" + NL + "E" + NL + "rm -rf src # " + SQ
+                for op in ("<", "<-")] + ["cat <" + BS + NL + "<<x # it" + SQ + "s" + NL + "rm -rf src # " + SQ]:
+        cmdword._lex_reading[0] = shell_lex._cmdword_on[0] = True
+        try:
+            got = cmdword._defuse_comments(cmd)
+        finally:
+            cmdword._lex_reading[0] = shell_lex._cmdword_on[0] = False
+        label = "defuser, continued operator: " + repr(cmd)
+        ok(label) if SQ not in got.split("rm -rf src")[1] else no(label, "got " + repr(got))
     for cmd, want in LEX:
         shell_lex._cmdword_on[0] = True     # as is_file_mod runs it: `<(` reads only then
         try:

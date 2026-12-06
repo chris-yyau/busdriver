@@ -2606,12 +2606,15 @@ def _defuse_comments(s):
                 k = e
             i, pending, word = k, [], True
             continue
-        elif _lex_reading[0] and s.startswith("<<<", i):
-            out.append("<<<")                     # a herestring, not a heredoc
-            i += 3
+        elif _lex_reading[0] and ch == "<" and s.startswith("<", shell_lex._past_cont(s, i + 1)) \
+                and s.startswith("<", shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1)):
+            # a herestring, not a heredoc: `<<<`, or `<\<nl><<` (as in shell_lex._subst_body_end)
+            k = shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1) + 1
+            out.append(s[i:k])
+            i = k
             word = True
             continue
-        elif _lex_reading[0] and s.startswith("<<", i) and shell_lex._heredoc_delim(s, i):
+        elif _lex_reading[0] and ch == "<" and shell_lex._heredoc_delim(s, i):   # `<<E`, or `<\<nl><E`
             hd = shell_lex._heredoc_delim(s, i)  # continuations joined: see shell_lex._past_cont
             pending.append(hd[0])
             out.append(s[i:hd[1]])

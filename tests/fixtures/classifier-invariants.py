@@ -296,7 +296,8 @@ KNOWN_HOOK = {
 
 # No GIT_DIR, GIT_WORK_TREE or the like from the caller: they would point git, in the setup
 # and in the hooks, at the caller's checkout instead of the scratch repo.
-HOOK_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+# Only what a hook needs to run: no BASH_ENV or other startup hooks from the caller either.
+HOOK_ENV = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG") if k in os.environ}
 # Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
 HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                 GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -312,10 +313,16 @@ def hook_blocks(repo, gate, cmd):
     if not out:
         return "allow"
     try:
-        decision = json.loads(out).get("decision")
+        d = json.loads(out)
+        decision, reason = d.get("decision"), d.get("reason", "")
     except (ValueError, AttributeError):
         return "error: not one JSON decision: %r" % out[:200]
-    return "block" if decision == "block" else "error: decision %r" % decision
+    if decision != "block":
+        return "error: decision %r" % decision
+    # The first line of the reason says why; a respelling must block for the seed's reason,
+    # not because the hook failed on it.
+    first = reason.strip().split("\n")[0] if isinstance(reason, str) else ""
+    return "block: " + first if first else "error: a block with no reason"
 
 
 def hook_arm():
@@ -334,14 +341,14 @@ def hook_arm():
             if det not in HOOK:
                 continue
             v = hook_blocks(repo, HOOK[det], seed)
-            if v != "block":
+            if not v.startswith("block: "):
                 unblocked.append((HOOK[det], seed, v))
                 continue
             gated.add(HOOK[det])
             singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
             ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
                   if argv == words and DETECT[det](s)]
-            todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
+            todo += [(HOOK[det], "%s | %s" % (seed, wl), s, v) for wl, s in ok]
         with ThreadPoolExecutor(8) as ex:
             verdicts = list(ex.map(lambda t: hook_blocks(repo, t[0], t[2]), todo))
     finally:
@@ -349,11 +356,11 @@ def hook_arm():
     out, missed = [], {}
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
-    for (gate, label, s), v in zip(todo, verdicts):
+    for (gate, label, _, seed_v), v in zip(todo, verdicts):
         if v == "allow":
             missed.setdefault(gate, []).append(label)
-        elif v != "block":
-            out.append("FAIL  hook %s %s: %s" % (gate, v, label))
+        elif v != seed_v:
+            out.append("FAIL  hook %s, not the seed's %s: %s %s" % (v, seed_v, gate, label))
     for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
         labels = sorted(missed.pop(gate, []))
         got = "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])

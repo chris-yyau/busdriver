@@ -265,10 +265,14 @@ def argv_of(spellings):
     printf's arguments, so the command word is expanded exactly as any other word is."""
     script = "".join("printf '%%s\\0' %s; printf '\\1'\n" % s for s in spellings)
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}   # no EMPTY, no positional args
-    out = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env).stdout
-    rows = out.split("\x01")[:-1]
+    try:
+        r = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env, timeout=300)
+    except subprocess.TimeoutExpired:
+        sys.exit("FAIL  the bash oracle timed out on a batch of %d spellings" % len(spellings))
+    rows = r.stdout.split("\x01")[:-1]
     if len(rows) != len(spellings):
-        sys.exit("FAIL  the bash oracle answered %d of %d spellings" % (len(rows), len(spellings)))
+        sys.exit("FAIL  the bash oracle answered %d of %d spellings (exit %d): %s"
+                 % (len(rows), len(spellings), r.returncode, r.stderr.strip()[-500:]))
     return [r.split("\0")[:-1] for r in rows]
 
 
@@ -327,6 +331,9 @@ REASON = {
     "pre-merge-gate.sh": "Pre-merge gate: pr-grind has not declared this PR clean.",
 }
 GATES = os.path.join(LIB, "..")
+
+# Every respelling the hook arm sends, pinned so that losing one fails even when it blocked.
+HOOK_COVERAGE = "115:2a1762483429"
 
 # (hook, issue, pin): respellings the classifier detects but the hook allows.
 KNOWN_HOOK = {
@@ -448,6 +455,10 @@ def hook_arm():
     with ThreadPoolExecutor(8) as ex:
         verdicts = list(ex.map(lambda t: hook_in_scratch(t[0], t[2]), todo))
     out, missed = [], {}
+    sent = pin("%s | %s | %r" % (gate, label, s) for gate, label, s in todo)
+    if sent != HOOK_COVERAGE:
+        out.append("FAIL  the respellings the hook arm sends: got %s, pinned %s (re-pin HOOK_COVERAGE "
+                   "only if the change is intended)" % (sent, HOOK_COVERAGE))
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
     for (gate, label, _), v in zip(todo, verdicts):

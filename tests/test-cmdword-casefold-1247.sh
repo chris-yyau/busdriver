@@ -123,7 +123,7 @@ BLOCKED = ["RM src/x.py", "Rm -rf src", "SUDO rm src/x.py", "Sudo rm src/x.py", 
            "Zsh -c 'rm src/x'", "GIT rm src/x", "Git clean -fd", "/BIN/RM src/x",
            "/bin/Rm src/x", "SED -i s/a/b/ src/x", "FIND src -delete",
            "sudo -u GIT -p status git checkout .", "SUDO -u GIT status Git checkout .",
-           "sudo -u git status git checkout .", "< GIT '<dir/status' < git git status",
+           "sudo -u git status git checkout .",
            "GIT checkout -- git", "B\"A\"SH <(printf 'rm -rf src')",
            "cat <(printf 'rm -rf src') | B\"A\"SH", "INﬆALL a src/x"]
 ALLOWED = ["ls src", "echo RM src/x", "grep -nE 'RM |MV ' src/x", "EXEC rm src/x",
@@ -139,9 +139,7 @@ BLOCKED += ["printf '%s' 'echo \u0345rm sample' | bash", "grep 'rm sample' \u017
 # _dispatcher_verdict), the wrapped regime's trade, as `sudo grep -n rm f` blocks.
 # Unwrapped, the first `git` is judged as main judges it, so a redirect operand spelled git
 # blocks in any case, as main blocks `< git git status` (parity, over-block included).
-# Likewise every `git` before the command word, in any spelling.
-STATED_OVER_BLOCK = ["env git grep git src/x", "< GIT git status", "< Git git status",
-                     "< git '<dir/status' < git git status", "< GIT '<dir/status' < git Git status"]
+STATED_OVER_BLOCK = ["env git grep git src/x", "< GIT git status", "< Git git status"]
 for c in BLOCKED:
     v = hook(c)
     check(v == "block", "blocks  " + c, v)
@@ -193,6 +191,13 @@ check(not cmdword.is_file_mod("sudo " + " ".join(["git status"] * _cap)),
       "at the hit cap every hit is judged", "blocked")
 check(cmdword.is_file_mod("sudo " + " ".join(["git status"] * (_cap + 1))),
       "past the hit cap a wrapped command is called a write")
+# Classifier-level rows from review: bash would run `<dir/status` here, so these pin
+# is_file_mod (main blocks the first; every `git` up to the command word is judged in any
+# spelling), not a git invocation.
+for c in ("< GIT '<dir/status' < git git status", "< git '<dir/status' < git git status",
+          "< GIT '<dir/status' < git Git status"):
+    check(cmdword.is_file_mod(c), "classifier blocks  " + c)
+
 # Unwrapped, the cap counts judged positions once each, the command word included. A unit
 # check on tokens: a read hit before the command word is not a shape real commands take.
 def _unwrapped(n):
@@ -225,7 +230,11 @@ else:
     widened = [c for c, h, b in zip(inputs, here, base) if b and not h]
     check(not widened, "no allow widened over %d inputs" % len(inputs),
           "%d widened, e.g. %r" % (len(widened), widened[:5]))
-    lower = [c for c, h, b in zip(inputs, here, base) if c in corpus and h != b]
+    # A fixture that re-cases a program name (`RM src/x.py`) is meant to change verdict:
+    # list it here, by hand, when one is added. None is today.
+    RECASED_FIXTURES = set()
+    lower = [c for c, h, b in zip(inputs, here, base)
+             if c in corpus and c not in RECASED_FIXTURES and h != b]
     check(not lower, "every fixture command keeps its verdict",
           "%d changed, e.g. %r" % (len(lower), lower[:5]))
 

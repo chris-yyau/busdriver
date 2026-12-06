@@ -342,7 +342,7 @@ PROMPT
 
 - **Single CLI**: Output prints to stdout. Read it and summarize key findings.
 - **Both CLIs**: Output shows labeled sections for each (Codex + Agy). Synthesize a consensus view — where they agree is high confidence, where they disagree warrants investigation.
-- **Raw output saved** to `${TMPDIR:-/tmp}/dispatch-XXXXXX/dispatch-{cli}-{timestamp}.txt` for reference: a mode-700 directory per run holding a mode-600 file, so other local users cannot read it (#1223).
+- **Raw output saved** to `${TMPDIR:-/tmp}/dispatch-XXXXXX/dispatch-{cli}-{timestamp}.txt` for reference: a mode-700 directory per run holding a mode-600 file, so other local users cannot read it (#1223). Privacy also requires that other users cannot replace the directory entry in `TMPDIR` or an ancestor (#1250).
 
 After dispatch:
 1. Read the output carefully

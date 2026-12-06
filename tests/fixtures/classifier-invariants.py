@@ -141,7 +141,7 @@ STRING_CTX = {
 # new miss, a swap, or a partial fix (re-pin it, or delete the entry once it reaches 0).
 # Pairs bash reads as some other command, so no context tries them. Pinned: a transform change
 # that drops more pairs loses coverage, and that must not pass quietly.
-DROPPED = 280
+DROPPED = "280:e048198b4c46"
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
@@ -243,7 +243,7 @@ def cases(stats):
                 # A pair can legitimately miss (a quote nested in a quote is literal). A
                 # single transform cannot: it is a documented rule, so a miss is a fixture bug.
                 if "+" in wl:
-                    stats["dropped"] += 1
+                    stats["dropped"].append("%s | %s" % (seed, wl))
                 else:
                     stats["broken"].append("%s | %s :: %r -> %r" % (seed, wl, s, argv))
                 continue
@@ -266,6 +266,21 @@ def argv_of(spellings):
     return [r.split("\0")[:-1] for r in rows]
 
 
+def pin(labels):
+    """A set of case labels as "<count>:<digest>", the form every pin is written in."""
+    labels = sorted(labels)
+    return "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])
+
+
+def show(labels):
+    """After a pin mismatch: the labels themselves, when INVARIANTS_SHOW=1 asks for them."""
+    if os.environ.get("INVARIANTS_SHOW") == "1":
+        for label in sorted(labels):
+            print("      " + label)
+    else:
+        print("      (INVARIANTS_SHOW=1 lists the cases now in this set)")
+
+
 def really_runs(words, spelling):
     """Does bash, running this spelling, run the seed's argv? Every command it can reach is
     a stub: PATH holds only the seed's command word (which logs its argv) and the few
@@ -280,10 +295,17 @@ def really_runs(words, spelling):
             real = shutil.which(tool)
             if real and tool != words[0]:
                 os.symlink(real, os.path.join(d, tool))
-        subprocess.run(["bash", "-c", spelling + "\nwait"], cwd=d, env={"PATH": d, "STUB_LOG": log}, timeout=10,
-                       capture_output=True, stdin=subprocess.DEVNULL)
+        try:
+            subprocess.run(["bash", "-c", spelling + "\nwait"], cwd=d, env={"PATH": d, "STUB_LOG": log},
+                           timeout=10, capture_output=True, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            timed_out = True     # a run logged before the hang still counts
+        else:
+            timed_out = False
         runs = open(log).read().split("\x01")[:-1] if os.path.exists(log) else []
-        return any([os.path.basename(r.split("\0")[0])] + r.split("\0")[1:-1] == words for r in runs)
+        if any([os.path.basename(r.split("\0")[0])] + r.split("\0")[1:-1] == words for r in runs):
+            return True
+        return None if timed_out else False      # None: bash hung, so nothing is proven
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -391,10 +413,11 @@ def hook_arm():
         elif v != seed_v:
             out.append("FAIL  hook %s, not the seed's %s: %s %s" % (v, seed_v, gate, label))
     for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
-        labels = sorted(missed.pop(gate, []))
-        got = "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])
+        labels = missed.pop(gate, [])
+        got = pin(labels)
         if got != want:
             out.append("FAIL  KNOWN %s hook %s: got %s, pinned %s (the set of misses changed)" % (issue, gate, got, want))
+            show(labels)
         else:
             print("KNOWN %s  hook %s: %s" % (issue, gate, got))
     for gate, labels in sorted(missed.items()):
@@ -406,7 +429,7 @@ def hook_arm():
 
 def main():
     os.environ.pop("EMPTY", None)
-    stats = {"dropped": 0, "broken": []}
+    stats = {"dropped": [], "broken": []}
     fail = checked = 0
     for det, seed in SEEDS:
         if not DETECT[det](seed):
@@ -428,36 +451,44 @@ def main():
             continue
         # One line per respelling: the contexts it slips through, and one example.
         bypass.setdefault((det, head), [s, []])[1].append(ctx)
-    if stats["dropped"] != DROPPED:
+    dropped = pin(stats["dropped"])
+    if dropped != DROPPED:
         fail += 1
-        print("FAIL  %d pairs dropped by the bash oracle, pinned %d: coverage changed, check the "
-              "transforms before re-pinning DROPPED" % (stats["dropped"], DROPPED))
+        print("FAIL  pairs dropped by the bash oracle: got %s, pinned %s: coverage changed, check "
+              "the transforms before re-pinning DROPPED" % (dropped, DROPPED))
+        show(stats["dropped"])
     for b in stats["broken"]:
         fail += 1
         print("FAIL  a single transform is not what bash reads: " + b)
     for n, ((det, head), (example, ctxs)) in enumerate(sorted(bypass.items())):
         fail += 1
         # Executing is slow (~0.25s); a regression that floods this list is a failure anyway.
-        if n < 40 and not really_runs(head.split(" | ")[0].split(" "), example):
+        runs = really_runs(head.split(" | ")[0].split(" "), example) if n < 40 else True
+        if runs is False:
             print("FAIL  fixture bug, bash does not run the seed here: %s %s :: %r" % (det, head, example))
+            continue
+        if runs is None:
+            print("FAIL  unverified (bash timed out running it), possible bypass %s: %s :: %r"
+                  % (det, head, example))
             continue
         print("FAIL  bypass %s: %s  [%d contexts: %s] e.g. %r"
               % (det, head, len(ctxs), " ".join(ctxs), example))
     for key, (issue, want, _) in sorted(KNOWN.items(), key=lambda kv: (kv[1][0], kv[0][0], sorted(kv[0][1]))):
-        labels = sorted(seen.get(key, []))
-        got = "%d:%s" % (len(labels), hashlib.sha256("\n".join(labels).encode()).hexdigest()[:12])
+        labels = seen.get(key, [])
+        got = pin(labels)
         name = "%s %s" % (key[0], "+".join(sorted(key[1])))
         if got != want:
             fail += 1
             print("FAIL  KNOWN %s %s: got %s, pinned %s (the set of misses changed: a new miss, or "
                   "a fix -- re-pin, or delete the entry once it reaches 0)" % (issue, name, got, want))
+            show(labels)
         else:
             print("KNOWN %s  %s: %s" % (issue, name, got))
     hook_fails, hooked = hook_arm()
     for line in hook_fails:
         fail += 1
         print(line)
-    print("checked=%d hooked=%d dropped=%d known=%d failed=%d" % (checked, hooked, stats["dropped"], len(seen), fail))
+    print("checked=%d hooked=%d dropped=%d known=%d failed=%d" % (checked, hooked, len(stats["dropped"]), len(seen), fail))
     return 1 if fail else 0
 
 

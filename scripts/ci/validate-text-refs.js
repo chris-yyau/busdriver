@@ -22,11 +22,13 @@
  */
 
 const fs = require('fs');
-// A file or root name may hold control characters or #, which a CI runner reads
-// as the start of a log line or a workflow command (::, ##[), so both are printed
-// escaped. Every failure, a thrown one included, is printed this way, and the exit
+// A file or root name may hold control characters, # or ::, which a CI runner
+// reads as a new log line or a workflow command (::cmd, ##[cmd]), so they are
+// printed escaped. Every failure, a thrown one included, is printed this way, and the exit
 // code is set rather than forced, so stderr is flushed in full.
-const safe = s => String(s).replace(/[\x00-\x1f\x7f#]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`);
+const safe = s => String(s)
+  .replace(/[\x00-\x1f\x7f#]/g, c => `\\x${c.charCodeAt(0).toString(16).padStart(2, '0')}`)
+  .replace(/::/g, ':\\x3a');
 process.on('uncaughtException', e => {
   console.error(`ERROR: ${safe(e && e.message ? e.message : e)}`);
   process.exitCode = 1;
@@ -40,7 +42,9 @@ const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '../..'));
 // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
 const abs = rel => path.join(ROOT, rel);
 const DIRS = ['skills', 'agents', 'commands', 'rules'];
-const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\p{L}\p{M}\p{N}_.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/u;
+// Path characters are letters, digits, _ . / @ + and -, so a glob, a variable or a
+// shell operator never forms a path reference.
+const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\p{L}\p{M}\p{N}_.\/@+-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/u;
 // A name is the whole run of letters, digits, _, - and inner dots after the
 // prefix, so a typo is not read as a valid prefix and busdriver:build.docs is one
 // name; trailing dots end a sentence. Only a file name in this alphabet registers.

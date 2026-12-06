@@ -22,7 +22,7 @@ mk() {
   printf '# cmd\n' > "$TMP/r/commands/go.md"
 }
 # A failure must be the lint's own report, never a crash.
-diagnosed() { [[ "$rc" -eq 0 ]] || printf '%s' "$out" | grep -q '^ERROR: '; }
+diagnosed() { [[ "$rc" -eq 0 ]] || printf '%s' "$out" | grep -qE '^ERROR: (dead reference |.* is nested too deeply to check$)'; }
 # expect <name> <exit> <line to append to skills/demo/SKILL.md> [stderr substring]
 expect() {
   mk; printf '%s\n' "$3" >> "$TMP/r/skills/demo/SKILL.md"
@@ -173,6 +173,13 @@ mk; mkdir -p "$TMP/r/.claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/.clau
 out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF 'ERROR: dead reference .claude/CLAUDE.md:1 scripts/gone.sh'; then ok ".claude/CLAUDE.md is checked"; else bad ".claude/CLAUDE.md is checked ($out)"; fi
 
+expect "a path with + or @ is checked"            1 'See `docs/C++@v2.md`.' 'docs/C++@v2.md'
+expect "a glob is out of scope"                    0 'See `docs/*.md`.'
+expect "an extended glob is out of scope"          0 'See `docs/@(guide).md` and `docs/!(x).md`.'
+expect "a shell operator is out of scope"          0 'Run `scripts/build.sh&&scripts/test.sh` or `scripts/a.sh;scripts/b.sh`.'
+mk; mkdir -p "$TMP/r/docs"; printf x > "$TMP/r/docs/C++@v2.md"; printf 'See `docs/C++@v2.md`.\n' >> "$TMP/r/skills/demo/SKILL.md"
+if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "an existing path with + or @ resolves"; else bad "an existing path with + or @ resolves"; fi
+expect "a variable is out of scope"                0 'See `docs/$X.md`.'
 expect "a non-ASCII path is checked"              1 'See `commands/café.md`.' 'commands/café.md'
 mkdir -p "$TMP/empty/skills"
 for root in "$TMP/nope" "$TMP/r/scripts/tool.sh" "$TMP/r/agents" "$TMP/empty"; do
@@ -181,7 +188,7 @@ for root in "$TMP/nope" "$TMP/r/scripts/tool.sh" "$TMP/r/agents" "$TMP/empty"; d
 done
 mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/agents/a"$'\n'"::warning::b.md"
 out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
-if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: '; then ok "a newline in a file name stays on one line"; else bad "a newline in a file name stays on one line ($out)"; fi
+if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: ' && ! printf '%s' "$out" | grep -qF '::'; then ok "a newline in a file name stays on one line"; else bad "a newline in a file name stays on one line ($out)"; fi
 mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/agents/x##[warning]y.md"
 out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
 if [[ "$rc" -eq 1 ]] && ! printf '%s' "$out" | grep -qF '##['; then ok "a ##[ in a file name is escaped"; else bad "a ##[ in a file name is escaped ($out)"; fi
@@ -190,7 +197,7 @@ if ! chmod 000 "$f"; then bad "an unreadable input's name is escaped (chmod fail
 elif [[ -r "$f" ]]; then echo "  SKIP  an unreadable input's name is escaped (permissions not enforced for this user)"
 else
   out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
-  if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: ' && printf '%s' "$out" | grep -qF 'a\x0a::warning::b.md'; then ok "an unreadable input's name is escaped"; else bad "an unreadable input's name is escaped ($out)"; fi
+  if [[ "$rc" -eq 1 ]] && ! printf '%s\n' "$out" | grep -qv '^ERROR: ' && printf '%s' "$out" | grep -qF 'a\x0a:\x3awarning:\x3ab.md'; then ok "an unreadable input's name is escaped"; else bad "an unreadable input's name is escaped ($out)"; fi
 fi
 chmod 644 "$f"
 out="$(node "$LINT" "$TMP/no"$'\n'"::warning::x" 2>&1)"; rc=$?

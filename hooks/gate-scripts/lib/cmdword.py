@@ -5596,10 +5596,16 @@ def _regex_fallback(cmd):
     # because a fold can erase a boundary (U+0345 folds to a word character) (#1247).
     # ASCII-folded as well: it folds the verb but keeps a boundary casefold() can erase,
     # so U+0345 then `RM` or `inﬆall` matches as U+0345 then `rm` or `install` does.
-    pairs = [(v, (shell_lex._fold_ascii(v), shell_lex._fold(v))) for v in _shell_variants(cmd)]
-    return any(re.search(p, raw) or (not p.startswith("-")
-                                     and any(re.search(p, f) for f in folds))
-               for raw, folds in pairs for p in FILE_MOD_PATTERNS)
+    # Raw text first, folding only when that misses; ASCII text folds once (both folds agree).
+    variants = list(_shell_variants(cmd))
+    if any(re.search(p, v) for v in variants for p in FILE_MOD_PATTERNS):
+        return True
+    names = [p for p in FILE_MOD_PATTERNS if not p.startswith("-")]
+    for v in variants:
+        folds = {v.lower()} if v.isascii() else {shell_lex._fold_ascii(v), shell_lex._fold(v)}
+        if any(re.search(p, f) for f in folds - {v} for p in names):
+            return True
+    return False
 
 
 _ESC_RE = re.compile(

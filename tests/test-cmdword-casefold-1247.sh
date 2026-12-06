@@ -36,10 +36,13 @@ bash "$ROOT/hooks/gate-scripts/lib/resolve-repo-dir.sh" arm "$ARMED/docs/plans/t
 BASE="$ARMED/baseline"
 BASE_LIB=""
 head_sha="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || head_sha=""
+# git diff --quiet exits 1 for changes and above 1 on error, which leaves BASE_LIB empty.
 # shellcheck disable=SC2312  # every step's status is tested by the && chain
 if base_sha="$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null)" && [[ -n "$base_sha" ]] \
-   && { [[ "$base_sha" != "$head_sha" ]] || ! git -C "$ROOT" diff --quiet HEAD -- hooks/gate-scripts/lib \
-        || base_sha="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^1^{commit}')"; } \
+   && { [[ "$base_sha" != "$head_sha" ]] \
+        || { git -C "$ROOT" diff --quiet HEAD -- hooks/gate-scripts/lib; lib_rc=$?
+             [[ "$lib_rc" -eq 1 ]] \
+             || { [[ "$lib_rc" -eq 0 ]] && base_sha="$(git -C "$ROOT" rev-parse -q --verify 'HEAD^1^{commit}')"; }; }; } \
    && mkdir "$BASE" && git -C "$ROOT" archive "$base_sha" hooks/gate-scripts/lib | tar -x -C "$BASE" \
    && [[ -f "$BASE/hooks/gate-scripts/lib/cmdword.py" ]]; then
     BASE_LIB="$BASE/hooks/gate-scripts/lib"
@@ -141,15 +144,14 @@ for c in STATED_OVER_BLOCK:
 # Run from a repository with nothing pending, writing into the armed one: the gate finds
 # the destination by the program name (gitcmd_detect write anchors), folded too.
 import tempfile as _tf
-CLEAN = _tf.mkdtemp()
-subprocess.run(["git", "-C", CLEAN, "init", "-q"], check=True)
 import shlex as _sx
-_A, _AS = _sx.quote(ARMED), _sx.quote(ARMED + "/src")
-for c, want in (("echo x | tee %s/f" % _AS, "block"), ("echo x | TEE %s/f" % _AS, "block"),
-                ("GIT -C %s clean -fd" % _A, "block"), ("ls %s" % _AS, "allow")):
-    v = hook(c, CLEAN)
-    check(v == want, "from a clean repo: %s  %s" % (want, c.replace(_AS, "<armed>/src").replace(_A, "<armed>")), v)
-subprocess.run(["rm", "-rf", CLEAN])
+with _tf.TemporaryDirectory() as CLEAN:
+    subprocess.run(["git", "-C", CLEAN, "init", "-q"], check=True)
+    _A, _AS = _sx.quote(ARMED), _sx.quote(ARMED + "/src")
+    for c, want in (("echo x | tee %s/f" % _AS, "block"), ("echo x | TEE %s/f" % _AS, "block"),
+                    ("GIT -C %s clean -fd" % _A, "block"), ("ls %s" % _AS, "allow")):
+        v = hook(c, CLEAN)
+        check(v == want, "from a clean repo: %s  %s" % (want, c.replace(_AS, "<armed>/src").replace(_A, "<armed>")), v)
 
 sys.path.insert(0, LIB)
 import cmdword, shell_lex

@@ -22,22 +22,26 @@ PASS=0; FAIL=0
 ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
 bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
 
+# A unique state dir keeps the dispatch log out of the operator's ~/.claude.
+TEST_STATE="dispatchtest-1223-$$-${RANDOM}"
+# The trap goes in before anything is allocated, so a failed setup leaves nothing.
+TMP=""; STUB=""; OUT=""
+cleanup() {
+  [[ -n "$OUT" ]] && chmod 700 "$OUT" 2>/dev/null
+  [[ -n "$TMP" ]] && rm -rf "$TMP"
+  [[ -n "$STUB" ]] && rm -rf "$STUB"
+  case "$TEST_STATE" in dispatchtest-1223-*) rm -rf "${HOME:?}/$TEST_STATE" ;; esac
+}
+trap cleanup EXIT
+
 # Under /tmp, not the inherited $TMPDIR: dispatch.sh refuses a $TMPDIR inside
 # the checkout it runs from (#1228).
 TMP="$(/usr/bin/mktemp -d /tmp/dispatch-1223.XXXXXX)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 # The stub stays under the inherited $TMPDIR: /tmp may be mounted noexec.
 STUB="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-OUT="$TMP/out"; mkdir -p "$OUT"
+mkdir -p "$TMP/out" || { echo "FATAL: mkdir failed" >&2; exit 1; }
 # Physical path: dispatch.sh saves under the directory $TMPDIR resolves to (#1228).
-OUT="$(cd -P "$OUT" && pwd -P)" || { echo "FATAL: cannot resolve $OUT" >&2; exit 1; }
-# A unique state dir keeps the dispatch log out of the operator's ~/.claude.
-TEST_STATE="dispatchtest-1223-$$-${RANDOM}"
-cleanup() {
-  chmod 700 "$OUT" 2>/dev/null
-  rm -rf "$TMP" "$STUB"
-  case "$TEST_STATE" in dispatchtest-1223-*) rm -rf "${HOME:?}/$TEST_STATE" ;; esac
-}
-trap cleanup EXIT
+OUT="$(cd -P "$TMP/out" && pwd -P)" && [[ -n "$OUT" ]] || { echo "FATAL: cannot resolve $TMP/out" >&2; exit 1; }
 
 # The stub records the answer file's mode while codex is still writing it, before
 # the .clean rename replaces the file.

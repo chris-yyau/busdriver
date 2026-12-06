@@ -19,24 +19,30 @@ PASS=0; FAIL=0
 ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
 bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
 
-# Under /tmp, not the inherited $TMPDIR: a $TMPDIR inside the busdriver checkout
-# would put the "outside" fixtures inside a checkout too.
-TMP="$(/usr/bin/mktemp -d /tmp/dispatch-1228.XXXXXX)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-TMP="$(cd "$TMP" && pwd -P)" && [[ -n "$TMP" ]] || { echo "FATAL: cannot resolve the fixture directory" >&2; exit 1; }
-# The stubs stay under the inherited $TMPDIR: /tmp may be mounted noexec.
-STUB="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
-# Absolute: run() changes directory before it puts the stubs on PATH.
-STUB="$(CDPATH='' cd -P -- "$STUB" && pwd -P)" && [[ -n "$STUB" ]] || { echo "FATAL: cannot resolve the stub directory" >&2; exit 1; }
-REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
-mkdir -p "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
-git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
 # A unique state dir keeps the dispatch log out of the operator's ~/.claude.
 TEST_STATE="dispatchtest-1228-$$-${RANDOM}"
+# The trap goes in before anything is allocated, so a failed setup leaves nothing.
+TMP=""; STUB=""
 cleanup() {
-  rm -rf "$TMP" "$STUB"
+  [[ -n "$TMP" ]] && rm -rf "$TMP"
+  [[ -n "$STUB" ]] && rm -rf "$STUB"
   case "$TEST_STATE" in dispatchtest-1228-*) rm -rf "${HOME:?}/$TEST_STATE" ;; esac
 }
 trap cleanup EXIT
+
+# Under /tmp, not the inherited $TMPDIR: a $TMPDIR inside the busdriver checkout
+# would put the "outside" fixtures inside a checkout too.
+TMP="$(/usr/bin/mktemp -d /tmp/dispatch-1228.XXXXXX)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+_r="$(CDPATH='' cd -P -- "$TMP" && pwd -P)" && [[ -n "$_r" ]] || { echo "FATAL: cannot resolve the fixture directory" >&2; exit 1; }
+TMP="$_r"
+# The stubs stay under the inherited $TMPDIR: /tmp may be mounted noexec.
+STUB="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+# Absolute: run() changes directory before it puts the stubs on PATH.
+_r="$(CDPATH='' cd -P -- "$STUB" && pwd -P)" && [[ -n "$_r" ]] || { echo "FATAL: cannot resolve the stub directory" >&2; exit 1; }
+STUB="$_r"
+REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
+mkdir -p "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
+git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
 
 for c in codex agy; do
   printf '#!/usr/bin/env bash\necho invoked >> %q\necho ANSWER_OK\n' "$TMP/invoked-$c" > "$STUB/$c"
@@ -122,6 +128,11 @@ for sp in "$OUTSIDE" "$OUTSIDE/" "$OUTSIDE/." "$OUTSIDE//" "$OUTSIDE/sub/.." "$R
 done
 done
 rm -rf "$OUTSIDE"/dispatch-*
+
+# A dangling .git link still marks a checkout: the walk fails closed.
+mkdir -p "$TMP/dl/sub" "$TMP/dl/sib" && ln -s "$TMP/dl/missing" "$TMP/dl/.git" \
+  || { echo "FATAL: cannot build the dangling-link fixture" >&2; exit 1; }
+refused "a dangling .git link marks the checkout" "$TMP/dl/sub" "$TMP/dl/sib" codex
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

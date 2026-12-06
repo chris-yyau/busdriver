@@ -24,6 +24,8 @@ bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
 
 TMP="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
 STUB="$TMP/stub"; OUT="$TMP/out"; mkdir -p "$STUB" "$OUT"
+# Physical path: dispatch.sh saves under the directory $TMPDIR resolves to (#1228).
+OUT="$(cd -P "$OUT" && pwd -P)" || { echo "FATAL: cannot resolve $OUT" >&2; exit 1; }
 # A unique state dir keeps the dispatch log out of the operator's ~/.claude.
 TEST_STATE="dispatchtest-1223-$$-${RANDOM}"
 cleanup() {

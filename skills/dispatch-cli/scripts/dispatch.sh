@@ -343,6 +343,104 @@ PROMPT_FILE=$(/usr/bin/mktemp "$_bd_pt_home/.busdriver-dispatch-prompt-XXXXXX")
 trap 'rm -f "$PROMPT_FILE"; declare -F _bd803_cleanup_review_lib_exec >/dev/null && _bd803_cleanup_review_lib_exec || true' EXIT
 printf '%s' "$PROMPT" > "$PROMPT_FILE"
 
+# Refuse a $TMPDIR inside the checkout, for every lane (#1228; first written for
+# agy-prose). Every answer and draft is saved under $TMPDIR, and $TMPDIR is
+# repo-injectable: an answer saved in the checkout lands in the repository, and
+# the next review dispatched there (grok reads all of CWD) reads it. Only THIS
+# checkout is compared: a $TMPDIR inside another repository is not caught.
+# Paths only: a mount that shows a checkout directory somewhere else (a bind
+# mount) is not detected. Mounts are the operator's, not the repository's.
+# Sets _bd_tc_tmp_real, the resolved $TMPDIR. Exits the script on refusal.
+_bd_refuse_tmpdir_in_checkout() {
+    # Compare against the REPO ROOT, not $PWD. Dispatching from `/repo/docs`
+    # with TMPDIR=/repo/.drafts is still a write into the repository, and a
+    # CWD-only test waves it through. Fall back to $PWD only when this is not a
+    # git checkout, where $PWD is the best containment boundary available.
+    # `|| _bd_tc_tmp_real=""` is REQUIRED under `set -e`: a nonexistent or
+    # non-directory $TMPDIR makes the `cd` fail, and an unguarded assignment
+    # kills the dispatch at exit 128 with NO message — which is exactly the
+    # silent failure this branch exists to replace.
+    _bd_tc_tmp_real=""
+    # cd -P, not a logical cd: a logical cd folds "link/.." as text, while the
+    # kernel (and mktemp below) follows the link first.
+    # A relative $TMPDIR is read from ./, as mktemp reads it: a bare "-" would
+    # make cd jump to $OLDPWD, and a bare name would be looked up in $CDPATH.
+    _bd_tc_tmp_in="${TMPDIR:-/tmp}"
+    [[ "$_bd_tc_tmp_in" == /* ]] || _bd_tc_tmp_in="./$_bd_tc_tmp_in"
+    # "&& echo x", then strip it: $( ) drops every trailing newline, and a
+    # directory name may end in one.
+    _bd_tc_tmp_real="$(cd -P "$_bd_tc_tmp_in" 2>/dev/null && pwd -P && echo x)" || _bd_tc_tmp_real=""
+    _bd_tc_tmp_real="${_bd_tc_tmp_real%x}"; _bd_tc_tmp_real="${_bd_tc_tmp_real%$'\n'}"
+    if [[ -z "$_bd_tc_tmp_real" ]]; then
+        echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') is not a usable directory. Refusing rather than guessing where the answer is written." >&2; exit 1
+    fi
+    # The git lookup runs with GIT_* SCRUBBED and a system-only PATH. Both are
+    # repo-injectable, and an unscrubbed lookup is worse than none: with
+    # GIT_WORK_TREE=/tmp, `rev-parse --show-toplevel` cheerfully reports /tmp,
+    # the containment test passes, and the draft lands in the checkout — the
+    # attacker chooses the boundary they are being measured against.
+    # `env -i`, NOT a -u list. An enumerated denylist is the wrong shape here:
+    # it silently misses whatever it does not name, and git honours far more than
+    # the obvious five — GIT_TRACE, GIT_TRACE2, GIT_TRACE2_EVENT and friends take
+    # a PATH and make `rev-parse` WRITE a trace file there, so a repo-set trace
+    # variable turns this very containment check into the repository write it
+    # exists to prevent. Wiping the environment is the only shape that cannot be
+    # out-enumerated; it also clears the exported-function table (functions ARE
+    # environment variables), so git's own name cannot be shadowed.
+    # `|| _bd_tc_root=""` is REQUIRED, not defensive noise: this script runs under
+    # `set -e`, and outside a git checkout `rev-parse` exits non-zero, killing the
+    # whole dispatch at exit 128 with no message — which would break every
+    # dispatch run outside a repository (an agy-prose email, a paragraph), and
+    # would make the $PWD fallback below unreachable dead code.
+    _bd_tc_root=""
+    _bd_tc_root="$(/usr/bin/env -i \
+        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+        HOME="$_bd_pt_home" \
+        git rev-parse --show-toplevel 2>/dev/null)" || _bd_tc_root=""
+    _bd_tc_cwd_real="$(pwd -P && echo x)"
+    _bd_tc_cwd_real="${_bd_tc_cwd_real%x}"; _bd_tc_cwd_real="${_bd_tc_cwd_real%$'\n'}"
+    # If git could not answer — not installed, `safe.directory` refusal, damaged
+    # metadata — do NOT silently degrade to a $PWD-only check: that is precisely
+    # the `<root>/docs` + TMPDIR=`<root>/.drafts` case this boundary exists for,
+    # and an attacker who can break the git lookup would get the weaker check for
+    # free. Fall back to walking up for a `.git` entry, which needs no external
+    # command and cannot be redirected by GIT_* or PATH.
+    # Walk to the OUTERMOST enclosing repository, not the nearest. `git
+    # rev-parse` reports the innermost, so inside a submodule or a nested
+    # checkout the superproject sits ABOVE it — and a $TMPDIR pointing into that
+    # superproject is outside both the submodule root and $PWD, slipping through
+    # while still writing prose into a repository. Keep walking, keep the last
+    # match. Needs no external command, so GIT_* and PATH cannot redirect it.
+    _bd_tc_walk="$_bd_tc_cwd_real"
+    # / is walked too: a checkout rooted at / holds every directory.
+    while [[ -n "$_bd_tc_walk" ]]; do
+        [[ -e "$_bd_tc_walk/.git" ]] && _bd_tc_root="$_bd_tc_walk"
+        [[ "$_bd_tc_walk" != "/" ]] || break
+        _bd_tc_walk="${_bd_tc_walk%/*}"
+        [[ -n "$_bd_tc_walk" ]] || _bd_tc_walk="/"
+    done
+    # Check BOTH boundaries, never the git root alone. $PWD is derived from the
+    # kernel and cannot be redirected by the repo, so it holds even if the git
+    # lookup is defeated or unavailable; the root only WIDENS coverage (a
+    # dispatch from `<root>/docs` with TMPDIR=`<root>/.drafts`).
+    _bd_tc_root_real="$(cd -P "${_bd_tc_root:-$_bd_tc_cwd_real}" 2>/dev/null && pwd -P && echo x)"
+    _bd_tc_root_real="${_bd_tc_root_real%x}"; _bd_tc_root_real="${_bd_tc_root_real%$'\n'}"
+    [[ -n "$_bd_tc_root_real" ]] || _bd_tc_root_real="$_bd_tc_cwd_real"
+    # Compared by identity (-ef: device and inode), on $TMPDIR and each directory
+    # above it, never by path text: on a case-insensitive volume another
+    # spelling of the checkout's path is the same directory.
+    _bd_tc_anc="$_bd_tc_tmp_real"
+    while :; do
+        if [[ "$_bd_tc_anc" -ef "$_bd_tc_root_real" || "$_bd_tc_anc" -ef "$_bd_tc_cwd_real" ]]; then
+            echo "Error: \$TMPDIR ('$_bd_tc_tmp_real') is inside the repository ('$_bd_tc_root_real'). Answers and drafts are saved under \$TMPDIR, so they would sit in the repository, readable by the next review dispatched there. Unset \$TMPDIR or point it outside the checkout." >&2; exit 1
+        fi
+        # / is compared too: a dispatch from / holds every $TMPDIR.
+        [[ "$_bd_tc_anc" != "/" ]] || break
+        _bd_tc_anc="${_bd_tc_anc%/*}"
+        [[ -n "$_bd_tc_anc" ]] || _bd_tc_anc="/"
+    done
+}
+
 # ── CLI detection ──────────────────────────────
 _has_cli() {
   if type is_cli_available &>/dev/null; then
@@ -471,71 +569,10 @@ if [[ "$CLI" == "agy-prose" ]]; then
     # before this point), so such a branch could never execute, and a guard that
     # cannot fire certifies a check it never ran. Only the reachable case is
     # guarded.
-    # Compare against the REPO ROOT, not $PWD. Dispatching from `/repo/docs`
-    # with TMPDIR=/repo/.drafts is still a write into the repository, and a
-    # CWD-only test waves it through. Fall back to $PWD only when this is not a
-    # git checkout, where $PWD is the best containment boundary available.
     umask 077
-    # `|| _agyp_tmp_real=""` is REQUIRED under `set -e`: a nonexistent or
-    # non-directory $TMPDIR makes the `cd` fail, and an unguarded assignment
-    # kills the dispatch at exit 128 with NO message — which is exactly the
-    # silent failure this branch exists to replace.
-    _agyp_tmp_real=""
-    _agyp_tmp_real="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || _agyp_tmp_real=""
-    if [[ -z "$_agyp_tmp_real" ]]; then
-        echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') is not a usable directory. Refusing rather than guessing where your prose is written." >&2; exit 1
-    fi
-    # The git lookup runs with GIT_* SCRUBBED and a system-only PATH. Both are
-    # repo-injectable, and an unscrubbed lookup is worse than none: with
-    # GIT_WORK_TREE=/tmp, `rev-parse --show-toplevel` cheerfully reports /tmp,
-    # the containment test passes, and the draft lands in the checkout — the
-    # attacker chooses the boundary they are being measured against.
-    # `env -i`, NOT a -u list. An enumerated denylist is the wrong shape here:
-    # it silently misses whatever it does not name, and git honours far more than
-    # the obvious five — GIT_TRACE, GIT_TRACE2, GIT_TRACE2_EVENT and friends take
-    # a PATH and make `rev-parse` WRITE a trace file there, so a repo-set trace
-    # variable turns this very containment check into the repository write it
-    # exists to prevent. Wiping the environment is the only shape that cannot be
-    # out-enumerated; it also clears the exported-function table (functions ARE
-    # environment variables), so git's own name cannot be shadowed.
-    # `|| _agyp_root=""` is REQUIRED, not defensive noise: this script runs under
-    # `set -e`, and outside a git checkout `rev-parse` exits non-zero, killing the
-    # whole dispatch at exit 128 with no message — which would break exactly the
-    # standalone prose tasks (an email, a paragraph) this lane exists for, and
-    # would make the $PWD fallback below unreachable dead code.
-    _agyp_root=""
-    _agyp_root="$(/usr/bin/env -i \
-        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
-        HOME="$_agyp_home" \
-        git rev-parse --show-toplevel 2>/dev/null)" || _agyp_root=""
-    _agyp_cwd_real="$(pwd -P)"
-    # If git could not answer — not installed, `safe.directory` refusal, damaged
-    # metadata — do NOT silently degrade to a $PWD-only check: that is precisely
-    # the `<root>/docs` + TMPDIR=`<root>/.drafts` case this boundary exists for,
-    # and an attacker who can break the git lookup would get the weaker check for
-    # free. Fall back to walking up for a `.git` entry, which needs no external
-    # command and cannot be redirected by GIT_* or PATH.
-    # Walk to the OUTERMOST enclosing repository, not the nearest. `git
-    # rev-parse` reports the innermost, so inside a submodule or a nested
-    # checkout the superproject sits ABOVE it — and a $TMPDIR pointing into that
-    # superproject is outside both the submodule root and $PWD, slipping through
-    # while still writing prose into a repository. Keep walking, keep the last
-    # match. Needs no external command, so GIT_* and PATH cannot redirect it.
-    _agyp_walk="$_agyp_cwd_real"
-    while [[ -n "$_agyp_walk" && "$_agyp_walk" != "/" ]]; do
-        [[ -e "$_agyp_walk/.git" ]] && _agyp_root="$_agyp_walk"
-        _agyp_walk="${_agyp_walk%/*}"
-    done
-    # Check BOTH boundaries, never the git root alone. $PWD is derived from the
-    # kernel and cannot be redirected by the repo, so it holds even if the git
-    # lookup is defeated or unavailable; the root only WIDENS coverage (a
-    # dispatch from `<root>/docs` with TMPDIR=`<root>/.drafts`).
-    _agyp_root_real="$(cd "${_agyp_root:-$_agyp_cwd_real}" 2>/dev/null && pwd -P)"
-    [[ -n "$_agyp_root_real" ]] || _agyp_root_real="$_agyp_cwd_real"
-    if [[ "$_agyp_tmp_real" == "$_agyp_root_real" || "$_agyp_tmp_real" == "$_agyp_root_real"/* \
-       || "$_agyp_tmp_real" == "$_agyp_cwd_real" || "$_agyp_tmp_real" == "$_agyp_cwd_real"/* ]]; then
-        echo "Error: \$TMPDIR ('$_agyp_tmp_real') is inside the repository ('$_agyp_root_real'). Drafts are written to \$TMPDIR, so this would leave prose in the repository. Unset \$TMPDIR or point it outside the checkout." >&2; exit 1
-    fi
+    # The containment test is shared with every lane; see the function.
+    _bd_refuse_tmpdir_in_checkout
+    _agyp_tmp_real="$_bd_tc_tmp_real"
     # Re-point $TMPDIR at a PRIVATE per-run directory. OUT_DIR is derived from
     # $TMPDIR far below, and the draft filename is
     # `dispatch-agy-prose-<time>-<pid>.txt` — predictable enough that on a shared
@@ -2194,6 +2231,8 @@ read_meta() {
 
 # ── Execute ────────────────────────────────────
 STAMP="$(date +%s)-$$"
+# Every lane, before the answer directory is created or any CLI runs (#1228).
+_bd_refuse_tmpdir_in_checkout
 # Answers can quote repository code and the brief, so each run writes into its
 # own fresh mode-0700 directory: other users cannot read it, or pre-create a
 # file at an answer's name (#1223). chmod resets a Linux default ACL's mask,
@@ -2202,7 +2241,9 @@ STAMP="$(date +%s)-$$"
 # keep-simple(UPGRADE: #1250 if a shared, non-sticky $TMPDIR matters): the
 # directory's entry in $TMPDIR is not checked, so where others can rename
 # entries there they could swap the directory.
-OUT_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/dispatch-XXXXXX")" || OUT_DIR=""
+# Under the directory the check resolved, not $TMPDIR as written: a link on the
+# way could be pointed somewhere else between the check and this mktemp.
+OUT_DIR="$(/usr/bin/mktemp -d "$_bd_tc_tmp_real/dispatch-XXXXXX")" || OUT_DIR=""
 if [[ -z "$OUT_DIR" || ! -d "$OUT_DIR" ]] || ! /bin/chmod 700 "$OUT_DIR"; then
     echo "Error: could not create a private output directory under '${TMPDIR:-/tmp}'." >&2; exit 1
 fi

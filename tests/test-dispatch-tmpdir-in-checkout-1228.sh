@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2312  # assertions intentionally use command substitution
+# shellcheck disable=SC2015  # ok always returns 0, so A && ok || bad is a real if-then-else here
+# shellcheck disable=SC1091  # the isolation helper is sourced at runtime
+# tests/test-dispatch-tmpdir-in-checkout-1228.sh
+#
+# #1228: dispatch.sh saves every answer under $TMPDIR, and $TMPDIR is
+# repo-injectable. Only the agy-prose lane used to refuse a $TMPDIR inside the
+# checkout, so a grok or codex answer could be saved in the repository, where
+# the next review dispatched there reads it. Every lane now refuses, before the
+# CLI runs and before anything is saved.
+
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+DISPATCH="$PWD/skills/dispatch-cli/scripts/dispatch.sh"
+
+PASS=0; FAIL=0
+ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
+bad() { echo "  ❌ $1"; FAIL=$((FAIL + 1)); }
+
+TMP="$(mktemp -d)" || { echo "FATAL: mktemp -d failed" >&2; exit 1; }
+TMP="$(cd "$TMP" && pwd -P)"
+STUB="$TMP/stub"; REPO="$TMP/repo"; OUTSIDE="$TMP/outside"; LOOSE="$TMP/loose"
+mkdir -p "$STUB" "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
+git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
+# A unique state dir keeps the dispatch log out of the operator's ~/.claude.
+TEST_STATE="dispatchtest-1228-$$-${RANDOM}"
+cleanup() {
+  rm -rf "$TMP"
+  case "$TEST_STATE" in dispatchtest-1228-*) rm -rf "${HOME:?}/$TEST_STATE" ;; esac
+}
+trap cleanup EXIT
+
+for c in codex grok agy; do
+  printf '#!/usr/bin/env bash\necho invoked >> %q\necho ANSWER_OK\n' "$TMP/invoked-$c" > "$STUB/$c"
+  chmod +x "$STUB/$c"
+done
+
+# run <cwd> <tmpdir> <cli>
+run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
+          CDPATH="${CDP:-}" BUSDRIVER_STATE_DIR="$TEST_STATE" BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 \
+          /bin/bash "$DISPATCH" --cli "$3" --prompt p 2>&1 ); }
+
+refused() { # <label> <cwd> <tmpdir> <cli>
+  rm -f "$TMP"/invoked-*
+  out="$(run "$2" "$3" "$4")"; rc=$?
+  loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
+  saved="$(find "$loc" -name 'dispatch-*' 2>/dev/null | head -1)"
+  invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
+  if [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]]; then
+    ok "$1"
+  else
+    bad "$1 (rc=$rc saved=${saved:-none} invoked=${invoked:-none}): $out"
+  fi
+}
+
+echo "── dispatch.sh refuses a \$TMPDIR inside the checkout, on every lane (#1228) ──"
+
+refused "codex: \$TMPDIR inside the repository is refused" "$REPO" "$REPO/.tmp" codex
+refused "codex: refused from a subdirectory too" "$REPO/sub" "$REPO/.tmp" codex
+refused "codex: \$TMPDIR at the repository root is refused" "$REPO/sub" "$REPO" codex
+# grok resolves from a pinned path, so its stub cannot show it never ran: the
+# verdict and the empty $TMPDIR are what this case checks.
+refused "grok: \$TMPDIR inside the repository is refused and nothing is saved" "$REPO/sub" "$REPO/.tmp" grok
+refused "both: refused before either CLI runs" "$REPO" "$REPO/.tmp" both
+refused "outside a repository, \$TMPDIR at the working directory is refused" "$LOOSE" "$LOOSE" codex
+
+# Another spelling of the same directory: on a case-insensitive volume the
+# changed-case path names the checkout itself, so it is refused there too.
+ALT="$(printf '%s' "$REPO/.tmp" | tr '[:lower:]' '[:upper:]')"
+if [[ -d "$ALT" && "$ALT" -ef "$REPO/.tmp" ]]; then
+  refused "a changed-case spelling of the checkout is refused" "$REPO" "$ALT" codex
+else
+  echo "  (skipped: case-sensitive volume, no other spelling of the checkout)"
+fi
+# link/.. : the kernel follows the link before "..", so this names the checkout.
+ln -s "$REPO/sub" "$OUTSIDE/into-repo"
+refused "a link/.. path that resolves into the checkout is refused" "$REPO" "$OUTSIDE/into-repo/.." codex
+
+# A relative $TMPDIR is resolved the way mktemp resolves it, from the working
+# directory: "-" is not $OLDPWD, and a bare name is not looked up in $CDPATH.
+mkdir -p "$REPO/-" "$OUTSIDE/sub"
+refused "a relative \$TMPDIR of - inside the checkout is refused" "$REPO" "-" codex
+CDP="$OUTSIDE" refused "a relative \$TMPDIR is not looked up in \$CDPATH" "$REPO" "sub" codex
+# A dispatch from / holds every directory.
+refused "a dispatch from / refuses a \$TMPDIR below it" "/" "$OUTSIDE" codex
+
+# A checkout whose name ends in a newline: $( ) would drop it, and a sibling
+# directory of the checkout would then pass as outside it.
+NLREPO="$TMP/nl"$'\n'
+mkdir -p "$NLREPO/sub" "$NLREPO/sibling"
+git -C "$NLREPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
+refused "a checkout whose name ends in a newline is still the checkout" "$NLREPO/sub" "$NLREPO/sibling" codex
+
+# Equivalent spellings get the same verdict. Every combination of a prefix and a
+# suffix that names a directory inside the checkout is refused, from the root and
+# from a subdirectory; every spelling of one outside it is accepted from both.
+for cwd in "$REPO" "$REPO/sub"; do
+  for pre in "$REPO" "$REPO/" "$REPO/." "$REPO/sub/.." "$OUTSIDE/../repo"; do
+    for suf in ".tmp" ".tmp/" ".tmp/." "sub/../.tmp"; do
+      refused "inside, from ${cwd#"$TMP"/}, spelled ${pre#"$TMP"/}/$suf: refused" "$cwd" "$pre/$suf" codex
+    done
+  done
+done
+for cwd in "$REPO" "$REPO/sub"; do
+for sp in "$OUTSIDE" "$OUTSIDE/" "$OUTSIDE/." "$OUTSIDE//" "$OUTSIDE/sub/.." "$REPO/../outside"; do
+  rm -f "$TMP"/invoked-*; rm -rf "$OUTSIDE"/dispatch-*
+  out="$(run "$cwd" "$sp" codex)"; rc=$?
+  f="$(find "$OUTSIDE" -maxdepth 2 -name 'dispatch-codex-*.txt' -type f | head -1)"
+  [[ $rc -eq 0 && -e "$TMP/invoked-codex" && -n "$f" ]] && ok "outside, spelled $sp: accepted" \
+    || bad "outside, spelled $sp: rc=$rc saved=${f:-none}: $out"
+done
+done
+rm -rf "$OUTSIDE"/dispatch-*
+
+# Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
+rm -f "$TMP"/invoked-*
+out="$(run "$REPO/sub" "$OUTSIDE" codex)"; rc=$?
+f="$(find "$OUTSIDE" -name 'dispatch-codex-*.txt' -type f | head -1)"
+[[ $rc -eq 0 && -e "$TMP/invoked-codex" && -n "$f" && "$(cat "$f")" == "ANSWER_OK" ]] \
+  && ok "codex: \$TMPDIR outside the checkout is accepted and the answer is saved there" \
+  || bad "codex outside the checkout: rc=$rc saved=${f:-none}: $out"
+
+echo ""
+echo "  $PASS passed, $FAIL failed"
+[[ $FAIL -eq 0 ]]

@@ -27,6 +27,7 @@ const VALIDATORS = [
   'validate-install-manifests.js',
   'validate-no-personal-paths.js',
   'validate-workflow-security.js',
+  'validate-text-refs.js',
   'check-unicode-safety.js',
 ];
 

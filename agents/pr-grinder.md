@@ -70,19 +70,10 @@ Both on-demand reads resolve against the busdriver plugin's own install root, no
 Execute verbatim:
 
 ```bash
-# Phase 0 (#515): a PR that CANNOT run CI must never be evaluated for greenness.
-# Once a PR goes CONFLICTING/DIRTY, GitHub stops firing pull_request workflows,
-# so the required checks never post for this HEAD. Phase 2/2.5 now count those
-# non-reporters as pending (relevant-check-status.sh), which is correct but only
-# tells you "still pending" after five minutes of waiting. Asking merge state
-# first names the actual cause and skips the pointless 900s --watch.
-# `mergeable` (MergeableState: CONFLICTING|MERGEABLE|UNKNOWN) and
-# `mergeStateStatus` (MergeStateStatus: BEHIND|BLOCKED|CLEAN|DIRTY|DRAFT|
-# HAS_HOOKS|UNKNOWN|UNSTABLE) are DISTINCT fields — CONFLICTING is a value of
-# `mergeable`, never of `mergeStateStatus`, so matching "CONFLICTING" against
-# mergeStateStatus alone was dead code. Fetch both, and treat a `gh` failure
-# as a loud env bail instead of silently swallowing it to an empty string
-# (which would fall through the case and mask a real conflict/API outage).
+# Phase 0 (#515): a CONFLICTING/DIRTY PR runs no CI, so no check covers this
+# HEAD; ask merge state before the 900s --watch. `mergeable` and
+# `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
+# value). A `gh` failure is a loud env bail, never an empty string.
 if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" --json mergeable,mergeStateStatus 2>&1); then
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
   exit 1
@@ -108,25 +99,10 @@ REPO_DIR="${WORKTREE_DIR:-$(git rev-parse --show-toplevel)}"
 RCS="${CLAUDE_PLUGIN_ROOT}/scripts/relevant-check-status.sh"
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
-# #515 side effect: relevant-check-status.sh now counts a lock-required check
-# with NO row as pending (not absent). That's correct when gh genuinely
-# reported a partial set, but if `gh pr checks` itself fails (auth/rate-limit/
-# network), its output is empty/garbled too — and the OLD behavior (empty
-# input -> kept=0, pending=0) would have broken this loop immediately and let
-# Phase 2.5's explicit GH_EXIT check bail cleanly. Post-#515, that same empty
-# input now counts every required check as "pending", so a genuine CLI
-# failure gets masked as "still pending" for 5 whole retries before any error
-# surfaces. Classify the gh failure explicitly, inside the loop, before it
-# ever reaches the check-status parser.
-# Classifier: a genuine `gh pr checks` tabular row carries a KNOWN status
-# token (pass/fail/pending/...) as its OWN tab-separated column, never as a
-# loose substring. A CLI error line like "failed to connect to api.github.com"
-# contains the substring "fail" but is not a status column — a plain
-# `grep -qE "pass|fail|pending"` misclassifies that error text as valid check
-# output (Codex finding on #522), swallowing a real `gh` failure into 5
-# misleading pending retries instead of the immediate env bail below.
-# Require the token to occupy the whole second field instead of matching
-# anywhere in the raw text.
+# The helper counts a required check with no row as pending (#515), so a failed
+# `gh pr checks` (empty output) would read as five rounds of "pending". Bail at
+# once unless the output has a real status column: the token must be a whole
+# tab-separated field, so an error like "failed to connect" never counts (#522).
 _looks_like_check_table() {
   printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
 }

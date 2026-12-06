@@ -344,7 +344,9 @@ def hook_arm():
     repo = tempfile.mkdtemp()
     HOOK_ENV["HOME"] = tempfile.mkdtemp()
     try:
-        for argv in (["git", "init", "-q"], ["git", "commit", "-q", "--allow-empty", "-m", "i"]):
+        # No template dir (it can carry hooks) and no hooks for the setup commit.
+        for argv in (["git", "init", "-q", "--template="],
+                     ["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"]):
             subprocess.run(argv, cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
         # A staged change, so every seed (an --amend included) has something to review.
         with open(os.path.join(repo, "f"), "w") as f:

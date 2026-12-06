@@ -255,10 +255,10 @@ This is where the value is. A well-constructed prompt is the difference between 
 **Example — Audit prompt:**
 ```
 ## Task
-Audit the shell scripts under ${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/ for correctness, edge cases, and bugs.
+Audit the shell scripts under hooks/gate-scripts/ in this repository for correctness, edge cases, and bugs.
 
 ## Scope
-All .sh files in ${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/ and ~/.claude/skills/*/scripts/
+All .sh files in hooks/gate-scripts/ and skills/*/scripts/ (paths relative to the repository root)
 
 ## Focus Areas
 - Race conditions in concurrent operations
@@ -296,10 +296,10 @@ Do not change any external interfaces. Gate behavior must remain identical.
 
 ### Step 2: Invoke the Script
 
-**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines):
+**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines). `CLAUDE_PLUGIN_ROOT` is not set in every harness (it is empty in SDK/child sessions and in a plain shell); there, set `BUSDRIVER_PLUGIN_ROOT` to the plugin's install directory first. When neither is set, the examples stop with an error instead of running `/skills/...`:
 ```bash
 # Single CLI, read-only (default and safest)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli codex \
   --timeout 300 <<'PROMPT'
 Your task description here.
@@ -307,20 +307,20 @@ Can contain "quotes", `backticks`, $variables safely.
 PROMPT
 
 # Both CLIs for consensus (parallel execution)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli both <<'PROMPT'
 Your task description here
 PROMPT
 
 # Write mode (user explicitly requested changes)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli codex \
   --mode auto <<'PROMPT'
 Your task description here
 PROMPT
 
 # With custom timeout (agy v1.0.0 does not support --model)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli agy \
   --timeout 600 <<'PROMPT'
 Your task description here

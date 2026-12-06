@@ -15,7 +15,7 @@ Write the test first. Watch it fail. Write minimal code to pass.
 
 ## When to Use
 
-**Always:**
+TDD is opt-in (ADR 0038). Once you are doing it, it covers:
 - New features
 - Bug fixes
 - Refactoring

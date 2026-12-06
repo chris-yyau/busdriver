@@ -133,6 +133,7 @@ ci: harden security workflow permissions
    name: my-agent
    description: When to use this agent and what it does
    tools: [Read, Grep, Glob, Bash]
+   model: opus
    ---
 
    # Agent instructions

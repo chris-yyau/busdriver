@@ -94,7 +94,7 @@ Triggers on: `rm -rf`, `git reset --hard`, `git push --force`, `drop table`, etc
 
 ## Quick Start
 
-### Option A: Use the ECC hook (zero install)
+### Use the ECC hook (zero install)
 
 The hook at `scripts/hooks/gateguard-fact-force.js` **is registered** in
 `hooks/hooks.json` as two PreToolUse entries — `pre:edit-write:gateguard-fact-force`
@@ -248,7 +248,7 @@ What it denies, precisely (it is narrower than the three-stage summary above sug
 - `Bash` — destructive commands (`rm -rf`, `git reset --hard`, force-push, `drop
   table`, …) are gated **once per distinct command string**, not every time: the
   hook keys state on a SHA-256 of the exact command
-  (`gateguard-fact-force.js:876-879`), so re-running a byte-identical destructive
+  (the `__destructive__` key in `gateguard-fact-force.js`), so re-running a byte-identical destructive
   command later in the session is allowed straight through. Any command that
   differs by even one character is a new key and gates again. (This contradicts
   the "every destructive command" heading inherited from upstream above — the
@@ -330,15 +330,6 @@ before you read a block message:
   gated.
 
 
-### Option B: Full package with config
-
-```bash
-pip install gateguard-ai
-gateguard init
-```
-
-This adds `.gateguard.yml` for per-project configuration (custom messages, ignore paths, gate toggles).
-
 ## Anti-Patterns
 
 - **Don't use self-evaluation instead.** "Are you sure?" always gets "yes." This is experimentally verified.
@@ -349,7 +340,6 @@ This adds `.gateguard.yml` for per-project configuration (custom messages, ignor
 
 - Let the gate fire naturally. Don't try to pre-answer the gate questions — the investigation itself is what improves quality.
 - Customize gate messages for your domain. If your project has specific conventions, add them to the gate prompts.
-- Use `.gateguard.yml` to ignore paths like `.venv/`, `node_modules/`, `.git/`.
 
 ## Related Skills
 

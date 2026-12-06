@@ -14,16 +14,13 @@ Manage Claude Code session history - list, load, alias, and edit sessions stored
 
 ### List Sessions
 
-Display all sessions with metadata, filtering, and pagination.
+Display the 20 most recent sessions with metadata.
 
 Use `/sessions info` when you need operator-surface context for a swarm: branch, worktree path, and session recency.
 
 ```bash
-/sessions                              # List all sessions (default)
-/sessions list                         # Same as above
-/sessions list --limit 10              # Show 10 sessions
-/sessions list --date 2026-02-01       # Filter by date
-/sessions list --search abc            # Search by session ID
+/sessions                              # List the 20 most recent sessions (default)
+/sessions list                         # Same as above (shows the 20 most recent)
 ```
 
 **Script:**
@@ -297,10 +294,7 @@ if (aliases.length === 0) {
 ## Arguments
 
 $ARGUMENTS:
-- `list [options]` - List sessions
-  - `--limit <n>` - Max sessions to show (default: 50)
-  - `--date <YYYY-MM-DD>` - Filter by date
-  - `--search <pattern>` - Search in session ID
+- `list` - List the 20 most recent sessions
 - `load <id|alias>` - Load session content
 - `alias <id> <name>` - Create alias for session
 - `alias --remove <name>` - Remove alias
@@ -312,7 +306,7 @@ $ARGUMENTS:
 ## Examples
 
 ```bash
-# List all sessions
+# List the 20 most recent sessions
 /sessions list
 
 # Create an alias for today's session

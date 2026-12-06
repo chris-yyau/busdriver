@@ -2484,6 +2484,7 @@ def _defuse_comments(s):
     the real separator that followed.
     """
     out, in_s, in_d, esc = [], False, False, False
+    dq_failed = False                     # an unclosed opener in "…": stop rescanning (#1101)
     word = True                           # a `#` HERE would open a comment
     group = []                            # one bit per open paren: subshell or substitution
     pending = []                          # third reading: heredocs whose bodies start at the next newline
@@ -2517,6 +2518,33 @@ def _defuse_comments(s):
             i += 2
             word = False
             continue
+        elif in_d and _lex_reading[0] and s.startswith("$$", i):
+            out.append("$$")              # the PID: its second `$` opens nothing (`"$${"`)
+            i += 2
+            word = False
+            continue
+        elif in_d and _lex_reading[0] and not dq_failed and (ch == chr(96) or ch == "$" and (
+                _brace_after(s, i + 1) >= 0 or s.startswith("(", i + 1))):
+            # `${`, `$(` and a backtick open FRESH quoting inside "…", so a `"` in them closes
+            # nothing outside: `"${v:-" #"}"` and `"$(echo " #")"` hold no comment, and reading
+            # their inner `"` as the close made the ` #` one and hid the write after it (#1101).
+            # Copied whole and unread, as outside quotes; a `$( )` body is read at the next depth.
+            j = _dq_nested_end(s, i)
+            if j is not None:
+                # Newlines as the `elif in_d` arm emits them: a placeholder, except one a
+                # backslash escapes, which its `esc` arm keeps for _join_continuations.
+                out.append(re.sub(r"\\(.)|\n", lambda m: m.group(0) if m.group(1) is not None else chr(0),
+                                  s[i:j], flags=re.S))
+                i = j
+                word = False
+                continue
+            # No end found: the raw whole-command scan. Stated over-block (#1101): a line
+            # continuation splitting a token the scan reads (`;\<nl>;`, a heredoc terminator,
+            # `)\<nl>)`) lands here too, so a quoted `>` elsewhere then blocks a read-only command.
+            _paren_hash_ambiguous[0] = True
+            dq_failed = True                  # each failed scan runs to the end: once is enough
+            out.append(ch)
+            word = False
         elif in_d:
             out.append(chr(0) if _lex_reading[0] and ch == chr(10) else ch)
             if ch == chr(92):
@@ -2578,13 +2606,16 @@ def _defuse_comments(s):
                 k = e
             i, pending, word = k, [], True
             continue
-        elif _lex_reading[0] and s.startswith("<<<", i):
-            out.append("<<<")                     # a herestring, not a heredoc
-            i += 3
+        elif _lex_reading[0] and ch == "<" and s.startswith("<", shell_lex._past_cont(s, i + 1)) \
+                and s.startswith("<", shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1)):
+            # a herestring, not a heredoc: `<<<`, or `<\<nl><<` (as in shell_lex._subst_body_end)
+            k = shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1) + 1
+            out.append(s[i:k])
+            i = k
             word = True
             continue
-        elif _lex_reading[0] and s.startswith("<<", i) and shell_lex._heredoc_delim(s, i):
-            hd = shell_lex._heredoc_delim(s, i)  # continuations joined: see shell_lex._past_cont
+        elif _lex_reading[0] and ch == "<" and (hd := shell_lex._heredoc_delim(s, i)):   # `<<E`, or `<\<nl><E`
+            # continuations joined: see shell_lex._past_cont
             pending.append(hd[0])
             out.append(s[i:hd[1]])
             i = hd[1]
@@ -2594,6 +2625,14 @@ def _defuse_comments(s):
             e = shell_lex._paren_matches[1][i + 1] + 1   # `$((1<<2))` holds no heredoc
             out.append(s[i:e])
             i, word = e, False
+            continue
+        elif _lex_reading[0] and word and s.startswith("((", i) and _plain_arith_end(s, i):
+            # An arithmetic COMMAND holds no heredoc either: `(( 1 << 2 ))` read `<< 2` as one,
+            # and its pending body swallowed the rest of the program (#1101). It is a whole
+            # command, so a `#` right after it opens a comment (`((1))# x`).
+            e = _plain_arith_end(s, i)
+            out.append(s[i:e])
+            i, word = e, True
             continue
         elif ch == "#" and out and out[-1] == ")":
             # AMBIGUOUS, and deliberately not guessed at. Whether this `)` delimited a
@@ -2652,6 +2691,27 @@ _lex_reading = [False]
 # or `$` block instead: see is_file_mod. A 38,492-command local corpus peaked at 18,755.
 # KEEP IN STEP WITH marker_check._HELPER_SCAN_MAX (#1109).
 _LEX_READING_MAX = 32768
+
+
+def _dq_nested_end(s, i):
+    """Index past the `${…}`, `$(…)`, `$((…))` or backtick at s[i] inside double quotes, or
+    None when its end is not found. KEEP IN STEP WITH shell_lex._subst_body_end's in_d arm."""
+    if s[i] == chr(96):
+        return shell_lex._backtick_span(s, i)
+    if s.startswith("$((", i) and _plain_arith_end(s, i + 1):
+        return _plain_arith_end(s, i + 1)
+    if s.startswith("$(", i):
+        e = shell_lex._subst_body_end(s, i + 1, continued_words=True)
+        return None if e < 0 else e + 1
+    return shell_lex._param_span(s, _brace_after(s, i + 1) - 1, True, continued_words=True)
+
+
+def _plain_arith_end(s, i):
+    """Index past the `((…))` at s[i], or None when it is not arithmetic or shell_lex._arith_reliable
+    finds a construct its quote-blind match does not model inside: such a span is read as
+    before (#1101 reads only what it is sure of), and a `$((` in "…" is left to the quote-aware
+    substitution reading."""
+    return shell_lex._arith_end(s, i) if shell_lex._arith_reliable(s, i) else None
 
 
 def _brace_after(s, k):
@@ -5123,6 +5183,292 @@ def _heredoc_frees(cmd):
             if hf is not None and hf != cmd and hf not in out:
                 out.append(hf)
     return out
+
+
+def _redirect_view(cmd):
+    """The command as the gate's raw redirect check should read its quotes (#1101).
+
+    The check strips `'…'` with a regex before it looks for `>`. A regex cannot tell a quote
+    from an apostrophe inside double quotes, an escaped one or one in a comment, and it
+    deletes a quoted TARGET with its quotes. So `echo x > 'src/f'` left a `>` with nothing
+    after it, and `echo "a'b"; echo x > src/f; echo "c'd"` or `# it's`, newline,
+    `echo x > src/f`, newline, `echo 'y'` paired two apostrophes across the redirect.
+
+    This view turns what bash reads as single-quoted (`'…'`, `$'…'`) into `_`, so a quoted
+    `>` is gone while a quoted target is still a target; turns every apostrophe bash reads as
+    data (escaped, or in double quotes) into `_` too, so the regex has nothing left to pair;
+    and blanks comments. A WORD whose unquoted value is `/dev/null` or empty loses its quotes
+    instead, so `> '/dev/null'` keeps its exemption and `> ''` stays the no-target error bash
+    gives it; a part-by-part rule let `> '&1'` or `> ' /dev/null'` read as exempt. Inside
+    double quotes a `$(…)` ends where the gate's lexer says (_dq_nested_end), not at the
+    first unmatched `)`, which a `case` pattern supplies. Everything else stays in place.
+    The gate checks this IN ADDITION to the raw text, so it can only add a block; where it is
+    unsure (an unclosed quote or substitution) it leaves the rest as written.
+    """
+    out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
+    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX * len(cmd), 4096]
+    wstart = 0                            # where the current word began, quotes read as bash does
+    kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
+    redir_at = -2                         # index of the last unescaped redirect `<` or `>`
+    groups = []                           # open top-level `(`: True for a process substitution
+    while i < n:
+        if ends and i == ends[-1]:        # the lexer's end of a `$(` in double quotes
+            while stack.pop() != ["sub", i, "end"]:
+                pass
+            ends.pop()
+            i, word = i + 1, False
+            continue
+        ch, top = cmd[i], stack[-1]
+        kind = top[0]
+        if kind == "arith" and top[1] is not None and i >= top[1]:
+            stack.pop()                   # past the end the lexer found
+            continue
+        if kind == "arith" and top[1] is None and ch in "()[]":
+            # No lexer end (a quoted operand): count, quote-aware, to its `))` or `]`.
+            if ch in "([":
+                top[2] += 1
+            elif top[2]:
+                top[2] -= 1
+            elif cmd.startswith(top[3], i):
+                stack.pop()
+                i, word = i + len(top[3]), False
+                continue
+            i, word = i + 1, False
+            continue
+        if ch == chr(92):
+            if cmd[i + 1:i + 2] in (_SQ, "<", ">"):
+                out[i + 1] = "_"          # escaped: data, not a quote or a redirect (`"'\>x'"`)
+            # bash drops a line continuation, keeping the boundary before it: `ok \<nl># x`
+            if cmd[i + 1:i + 2] == chr(10) and redir_at == i - 1:
+                redir_at = i + 1          # `>\<nl>|` is still one operator
+            if cmd[i + 1:i + 2] == chr(10) and kw0 == i and word:   # at a boundary, not mid-word
+                kw0 = i + 2               # `if \<nl>[[`; wstart stays, so _quoted_word drops the continuation
+            i, word = i + 2, word and cmd[i + 1:i + 2] == chr(10)
+            continue
+        if kind == "dq":
+            if ch == chr(34):
+                stack.pop()
+            elif ch == _SQ:
+                out[i] = "_"              # literal inside double quotes: the regex must not pair it
+            elif ch in "<>":
+                out[i] = "_"              # data inside double quotes, never a redirect
+            else:
+                depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
+                if j is None:
+                    break                 # no end found: the rest stays as written
+                if j:
+                    i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                    if word:              # a command starts there; `$$` or `${` stays in the word
+                        cmdpos, kw0 = True, j
+                    continue
+            i, word = i + 1, False
+            continue
+        if ch == "}" and kind == "param":
+            stack.pop()
+            i, word = i + 1, False
+            continue
+        if ch in "<>" and kind in ("param", "cond", "arith"):
+            out[i] = "_"                  # `${v#'>'}`, `[[ a > b ]]`, `(( 4 > 3 ))`: never a redirect
+            i, word = i + 1, False
+            continue
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("((", i) \
+                and shell_lex._arith_closes(cmd, i - 1):   # `(( 1 );` is no arithmetic: never masked
+            stack.append(["arith", _plain_arith_end(cmd, i), 0, "))"])   # an arithmetic command
+            i += 2
+            continue
+        if kind == "cond" and ch == ";":
+            stack.pop()                   # no `;` inside [[ ]]: never mask past one
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("[[", i) \
+                and cmd[i + 2:i + 3] in (" ", "\t", chr(10), "("):
+            stack.append(["cond"])        # a `[[ … ]]` command: its `<` and `>` compare strings
+            i += 2
+            continue
+        if (word or cmd[i - 1] == ")") and kind == "cond" and cmd.startswith("]]", i) and cmd[i + 2:i + 3] in ("", " ", "\t", chr(10), ";", "&", "|", ")", "<", ">"):
+            stack.pop()
+            i, word = i + 2, False
+            continue
+        # A `'` inside `${…}` within double quotes is literal (shell_lex._param_span), as zsh
+        # reads it; bash quotes with it, and the dq arm's `>` mask covers what that exposes.
+        literal_sq = kind == "param" and top[1]
+        if ch == "$" and cmd.startswith("$" + _SQ, i) and not literal_sq:
+            j = shell_lex._ansi_c_span(cmd, i)
+        elif ch == _SQ and not literal_sq:
+            j = cmd.find(_SQ, i + 1)
+            j = None if j < 0 else j + 1
+        else:
+            j = -1
+        if literal_sq and ch == _SQ:
+            out[i] = "_"
+        if j is None:
+            break                         # an unclosed quote: the rest stays as written
+        if j >= 0:
+            if i > plain_to:
+                w0, w1, value = _quoted_word(cmd, i, min(wstart, i))
+                dup = w0 >= 2 and cmd[w0 - 1] == "&" and cmd[w0 - 2] in "<>"   # `2>&1''`
+                if value in ("", "/dev/null") or dup and value is not None and re.fullmatch(r"[0-9]*-?", value):
+                    for k in range(w0, w1):
+                        if cmd[k] in (_SQ, chr(34), "$") or cmd[k - 1:k + 1] == chr(92) + chr(10) \
+                                or cmd[k:k + 2] == chr(92) + chr(10):
+                            out[k] = ""   # bash removes the quotes and continuations; the path is left
+                    i, word = max(w1, j), False
+                    continue
+                plain_to = w1             # one look per word, however many quoted parts
+                out[w0:i] = "_" * (i - w0)   # `/dev/null'.log'`: no exempt prefix may remain
+            out[i:j] = "_" * (j - i)
+            i, word, wstart = j, False, max(wstart, j)   # masked up to j: never rescanned (linear)
+            continue
+        if ch == "#" and word and kind != "param":
+            e = cmd.find(chr(10), i)
+            e = n if e < 0 else e
+            out[i:e] = " " * (e - i)
+            i = e
+            continue
+        if ch == chr(96) and kind == "bt":
+            stack.pop()
+        elif ch == ")" and kind == "sub" and len(top) == 2:
+            if top[1] == 0:
+                stack.pop()
+            else:
+                top[1] -= 1
+        elif ch == "(" and kind == "sub" and len(top) == 2:
+            top[1] += 1
+        elif ch == chr(34) or (ch == "$" and cmd.startswith("$" + chr(34), i)):
+            stack.append(["dq", 0])
+            i += 1 if ch == chr(34) else 2
+            word = False
+            continue
+        else:
+            depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
+            if j is None:
+                break
+            if j:
+                i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                if word:
+                    cmdpos, kw0 = True, j
+                continue
+        word = ch in " \t\n;&|(" and kind != "param"
+        if ch in _WORD_BREAK:            # in `${…}` too: the scan below must start in this word
+            if ch in "<>":
+                cmdpos, redir_at = False, i   # `< [[ echo x > f`, `< if [[`: no keyword after a redirect
+            elif ch == ")" and kind == "cmd":
+                # A group's, a function's or a case pattern's `)`: a command follows. A process
+                # substitution's is mid-word: `cat <(true)[[ x > f` writes.
+                cmdpos = not (groups and groups.pop())
+            elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`; `<(` is
+                cmdpos = True
+                if ch == "(" and kind == "cmd":
+                    groups.append(redir_at == i - 1)
+            elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
+                cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
+            kw0 = wstart = i + 1
+        i += 1
+    return "".join(out)
+
+
+_VIEW_LEX_MAX = 256   # characters the lexer may scan per view, in command lengths: more raises (blocks)
+_WORD_BREAK = " \t\n;&|()<>"
+_KEEP_CMDPOS = {"if", "elif", "while", "until", "then", "do", "else", "!", "time", "{", "for"}   # a command follows
+
+
+def _quoted_word(cmd, i, w0):
+    """The word holding the quote at cmd[i] and starting at w0 (redirect_view tracks it, since
+    a backward scan cannot tell a quoted space from a break): its start, its end, and its value
+    with the quotes removed, or None when it holds anything but plain characters, `'…'`,
+    `$'…'` without escapes and plain `"…"` (a `$` expansion, a backslash): only a plain path
+    can be exempt."""
+    k, value = w0, []
+    while k < len(cmd) and cmd[k] not in _WORD_BREAK:
+        c = cmd[k]
+        if c == _SQ or cmd.startswith("$" + _SQ, k):
+            # `$'it\'s'`: an escaped apostrophe closes nothing (shell_lex._ansi_c_span)
+            e = shell_lex._ansi_c_span(cmd, k) if c == "$" else cmd.find(_SQ, k + 1) + 1 or None
+            if e is None:
+                return w0, len(cmd), None
+            part = cmd[k + 1 + (c == "$"):e - 1]
+            if c == "$" and chr(92) in part:
+                value = None
+            elif value is not None:
+                value.append(part)
+            k = e
+            continue
+        if c == chr(34):                  # `"it's"`: its apostrophe opens nothing
+            e = _dq_close(cmd, k + 1)
+            part = cmd[k + 1:e - 1].replace(chr(92) + chr(10), "")   # `"\<nl>"` is empty
+            if any(x in part for x in ("$", chr(92), chr(96))) or not cmd.startswith(chr(34), e - 1):
+                value = None
+            elif value is not None:
+                value.append(part)        # `/dev/null""` is /dev/null
+            k = e
+            continue
+        if c == chr(92):
+            if cmd[k + 1:k + 2] != chr(10):   # a continuation is removed; it changes no value
+                value = None              # `it\'s`: the escaped apostrophe is data
+            k += 2
+            continue
+        if c in ("$", chr(96)):
+            value = None
+        elif value is not None:
+            value.append(c)
+        k += 1
+    return w0, k, None if value is None else "".join(value)
+
+
+def _dq_close(cmd, k):
+    """Index past the `"` closing the double quotes whose body starts at cmd[k], or len(cmd)."""
+    while k < len(cmd) and cmd[k] != chr(34):
+        k += 2 if cmd[k] == chr(92) else 1
+    return min(k + 1, len(cmd))
+
+
+def _redirect_view_open(cmd, i, stack, ends, budget):
+    """Push the context a `$(`, `${` or backtick at cmd[i] opens; the index after its opener,
+    0 when there is none, or None when a `$(` in double quotes has no end. A `sub` frame in
+    double quotes holds the index of its `)` (also on `ends`); any other counts its open
+    parens, where reading a `)` wrong changes nothing, since it reads text as the command
+    around it does. A `param` frame records whether it sits in double quotes, where its `'`
+    is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
+    if cmd.startswith("$$", i):
+        return i + 2                     # the PID: its second `$` opens nothing (`"$${"`)
+    if cmd.startswith("$((", i) and _plain_arith_end(cmd, i + 1):
+        stack.append(["arith", _plain_arith_end(cmd, i + 1), 0, "))"])   # `$(( 4 > 3 ))`
+        return i + 3
+    if cmd.startswith("$[", i):
+        stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
+        return i + 2
+    if cmd.startswith("$(", i):
+        if stack[-1][0] != "dq":
+            stack.append(["sub", 0])
+            return i + 2
+        e = _dq_nested_end(cmd, i)
+        # Charged by the span read, so short disjoint spans cost little; a pattern regex may
+        # also look past the span (C speed), so the call count is capped too. The gate blocks
+        # commands over 65,536 chars first: at most 4,096 calls x 65,536 chars, 0.11s measured.
+        budget[0] -= (e or len(cmd)) - i
+        budget[1] -= 1
+        if budget[0] < 0 or budget[1] < 0:
+            raise ValueError("redirect_view: substitutions in double quotes scanned too much")
+        if e is None:
+            return None
+        stack.append(["sub", e - 1, "end"])
+        ends.append(e - 1)
+        return i + 2
+    if cmd.startswith("${", i):
+        top = stack[-1]
+        stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
+        return i + 2
+    if cmd[i] == chr(96):
+        stack.append(["bt", 0])
+        return i + 1
+    return 0
+
+
+def redirect_view(cmd):
+    # _redirect_view as cmdword reads it: _dq_nested_end joins continuations only then (#1101).
+    prev, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True
+    try:
+        return _redirect_view(cmd)
+    finally:
+        shell_lex._cmdword_on[0] = prev
 
 
 def heredoc_frees(cmd):

@@ -916,8 +916,11 @@ fi
 # zsh, where the helper would resolve its own directory to the checkout under review.
 # The source line must start the line (a commented-out copy does not count).
 # shellcheck disable=SC2016  # ${CLAUDE_PLUGIN_ROOT} is the literal text searched for
-if awk '/^bash -s <<\047STEP_6_5\047$/ { inb = 1; seen = 0; next }
-           inb && /^STEP_6_5$/ { inb = 0; if (seen) found = 1; next }
+if awk '/^bash -s <<\047STEP_6_5\047$/ { inb = 1; seen = 0; head = 0; repo = 0; next }
+           inb && /^STEP_6_5$/ { inb = 0; if (seen && head && repo) found = 1; next }
+           inb && /^[[:space:]]*#/ { next }
+           inb && index($0, "\"${HEAD_FULL_SHA:-}\" != \"$(git rev-parse HEAD)\"") { head = 1 }
+           inb && index($0, "\"$_got\" != \"$_want\"") { repo = 1 }
            inb && index($0, ". \"${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh\" <PR_NUMBER>") == 1 { seen = 1 }
            END { exit !found }' "$GRINDER" \
    && ! grep -qE '^[[:space:]]*(ALL_THREADS|ALL_REVIEWS|ALL_COMMENTS|ALL_CHECK_RUNS|ALL_STATUSES|ALL_REACTIONS)=\$\(gh ' "$GRINDER"; then

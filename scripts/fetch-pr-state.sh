@@ -66,7 +66,12 @@
 # caller can set BASH_SOURCE, or leave it empty so dirname resolves to the CWD,
 # the checkout under review) or any non-bash shell, refuse rather than load
 # helpers from an untrusted directory.
-if [[ -n "${ZSH_VERSION:-}" || -z "${BASH_VERSION:-}" || -z "${BASH_SOURCE[0]:-}" ]]; then
+# POSIX test first, so dash or sh reach the refusal before any bash-only syntax.
+if [ -n "${ZSH_VERSION:-}" ] || [ -z "${BASH_VERSION:-}" ]; then
+    FETCH_OK=0; export FETCH_OK
+    return 0
+fi
+if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
     FETCH_OK=0; export FETCH_OK
     return 0
 fi
@@ -91,9 +96,6 @@ _fetch_pr_state() {
     nwo=$(gh repo view --json nameWithOwner -q '.nameWithOwner' 2>/dev/null) || { FETCH_OK=0; export FETCH_OK; return 0; }
     owner="${nwo%/*}"
     name="${nwo#*/}"
-    # The repository every fetch below targets, so a caller can check it is the
-    # one it meant (agents/pr-grinder.md Step 6.5) without a second lookup.
-    FETCHED_REPO="$nwo"
 
     # Use temporary locals so a gh failure does not clobber the parent-shell
     # exported vars with empty strings (documented contract: "remaining vars
@@ -239,6 +241,12 @@ _fetch_pr_state() {
         # shellcheck source=scripts/augment-equiv-acks.sh disable=SC1091
         if [ -f "$_augment_script" ]; then . "$_augment_script"; fi
     fi
+
+    # The repository the fetches above targeted, so a caller can check it is the one
+    # it meant (agents/pr-grinder.md Step 6.5) without a second lookup. Set only for a
+    # complete snapshot: after a failed fetch it is empty, so it never labels a mix
+    # of old and new data.
+    if [[ "${FETCH_OK:-0}" = "1" ]]; then FETCHED_REPO="$nwo"; else FETCHED_REPO=""; fi
 
     # Export so child processes (e.g. scripts/ack-ledger.sh run as bash child)
     # can read these without the caller needing a separate export step.

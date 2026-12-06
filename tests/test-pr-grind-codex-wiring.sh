@@ -865,7 +865,7 @@ while IFS= read -r _f; do
   K1_SITES=$((K1_SITES + ${_bad##*|}))
   K1_BAD="$K1_BAD${_bad%|*}"
 done < <(grep -rlE '(ALL_THREADS|_tmp)=\$\(gh api graphql' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills")
-if [[ "$K1_SITES" -ge 4 && -z "$K1_BAD" ]]; then
+if [[ "$K1_SITES" -ge 3 && -z "$K1_BAD" ]]; then
   ok "every ALL_THREADS fetch ($K1_SITES sites) is stamped with THREADS_FETCHED_AT just before it"
 else
   fail "ALL_THREADS fetch without a THREADS_FETCHED_AT stamp right before it (sites=$K1_SITES; bad: ${K1_BAD:-none})"
@@ -888,15 +888,15 @@ done < <(grep -rlE '(ALL_THREADS|_tmp)=\$\(gh api graphql' "$SCRIPT_DIR/scripts"
 # D11: the inline fragment pushed completion's first fence past marker_check's budget.
 K1C_FRAG=$(grep -rlF 'on Bot{databaseId}' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills" || true)
 [[ -z "$K1C_FRAG" ]] || K1C_BAD="$K1C_BAD fragment-in:$(printf '%s' "$K1C_FRAG" | tr '\n' ' ')"
-if [[ "$K1C_BLOCKS" -eq 4 && -z "$K1C_BAD" ]]; then
-  ok "every ALL_THREADS fetch (4 blocks) selects pullRequest number+author for the ADR 0064 waiver"
+if [[ "$K1C_BLOCKS" -eq 3 && -z "$K1C_BAD" ]]; then
+  ok "every ALL_THREADS fetch (3 blocks) selects pullRequest number+author for the ADR 0064 waiver"
 else
   fail "ALL_THREADS fetch missing 'number author{__typename login resourcePath}', a leftover Bot fragment, or unexpected block count (blocks=$K1C_BLOCKS; bad: ${K1C_BAD:-none})"
 fi
 # (k1d) ADR 0064: the waiver needs HEAD_FULL_SHA, so every `export FETCH_OK
 # ALL_THREADS ...` statement (continuation-folded; three are indented) names it.
 K1D_BAD=""
-for _spec in "agents/pr-grinder.md:1" "scripts/completion-ack-requery.sh:1" \
+for _spec in "scripts/completion-ack-requery.sh:1" \
              "scripts/fetch-pr-state.sh:1" "scripts/dispatcher-commit-block.sh:2"; do
   _file="${_spec%:*}"; _want="${_spec##*:}"
   _stmts=$(awk '/\\$/ { sub(/\\$/, ""); printf "%s", $0; next } { print }' "$SCRIPT_DIR/$_file" \
@@ -909,6 +909,27 @@ if [[ -z "$K1D_BAD" ]]; then
   ok "every ledger export statement carries HEAD_FULL_SHA (ADR 0064)"
 else
   fail "ledger export statement without HEAD_FULL_SHA or unexpected count:$K1D_BAD"
+fi
+# (k1e) #1242: the worker fetches the ack sources through scripts/fetch-pr-state.sh
+# (the dispatcher's post-push fetch), never an inline copy that could drift from it.
+# It runs under bash (a quoted heredoc), never the Bash tool's shell, which can be
+# zsh, where the helper would resolve its own directory to the checkout under review.
+# The source line must start the line (a commented-out copy does not count).
+# shellcheck disable=SC2016  # ${CLAUDE_PLUGIN_ROOT} is the literal text searched for
+if awk '/^bash -s <<\047STEP_6_5\047$/ { inb = 1; seen = 0; head = 0; repo = 0; reject = 0; early = 0; after = 0; next }
+           inb && /^STEP_6_5$/ { inb = 0; if (seen && early && head && after && repo && reject) found = 1; next }
+           inb && /^[[:space:]]*#/ { next }
+           inb && index($0, "\"${HEAD_FULL_SHA:-}\" != \"$_reviewed_head\"") { head = 1 }
+           inb && $0 == "  FETCH_OK=0; export FETCH_OK" { reject = 1 }
+           inb && !seen && index($0, "_reviewed_head=$(git rev-parse HEAD)") == 1 { early = 1 }
+           inb && index($0, "\"$(git rev-parse HEAD)\" != \"$_reviewed_head\"") { after = 1 }
+           inb && index($0, "\"$_got\" != \"$_want\"") { repo = 1 }
+           inb && index($0, ". \"${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh\" <PR_NUMBER>") == 1 { seen = 1 }
+           END { exit !found }' "$GRINDER" \
+   && ! grep -qE '^[[:space:]]*(ALL_THREADS|ALL_REVIEWS|ALL_COMMENTS|ALL_CHECK_RUNS|ALL_STATUSES|ALL_REACTIONS)=\$\(gh ' "$GRINDER"; then
+  ok "pr-grinder Step 6.5 sources fetch-pr-state.sh and keeps no inline ack fetch"
+else
+  fail "pr-grinder Step 6.5 must source fetch-pr-state.sh and keep no inline ack fetch"
 fi
 # (k1b) busdriver#1059: Tier K reads Kody's unposted-findings comment from
 # ALL_COMMENTS and trusts it as of THREADS_FETCHED_AT, so every comments fetch
@@ -926,7 +947,7 @@ while IFS= read -r _f; do
   K1B_SITES=$((K1B_SITES + ${_bad##*|}))
   K1B_BAD="$K1B_BAD${_bad%|*}"
 done < <(grep -rlE '(ALL_COMMENTS|_tmp)=\$\(gh pr view .*--json comments' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills")
-if [[ "$K1B_SITES" -ge 4 && -z "$K1B_BAD" ]]; then
+if [[ "$K1B_SITES" -ge 3 && -z "$K1B_BAD" ]]; then
   ok "every ALL_COMMENTS fetch ($K1B_SITES sites) follows a THREADS_FETCHED_AT stamp"
 else
   fail "ALL_COMMENTS fetch not preceded by a fresh THREADS_FETCHED_AT stamp (sites=$K1B_SITES; bad: ${K1B_BAD:-none})"

@@ -220,8 +220,8 @@ case "$WT_ACTION" in
   once_restore) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }
     /usr/bin/python3 -c 'import os,sys; s,d=sys.argv[1:]; st=os.stat(s); open(d,"wb").write(open(s,"rb").read()); os.utime(d, ns=(st.st_atime_ns, st.st_mtime_ns))' "$WT_ORIG" "$dir/dirty.md" || { echo "restore failed"; exit 1; } ;;
   once_new) [ "$(wc -l < "$WT_COUNT")" -gt 1 ] || { echo "Error: 503 Service Unavailable"; exit 1; }; echo drafted > "$dir/post.md" ;;
-  ro_out) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt; chmod 555 "$TMPDIR" ;;
-  ro_file) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-agy-*.txt ;;
+  ro_out) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-*/dispatch-agy-*.txt; chmod 555 "$TMPDIR"/dispatch-* ;;
+  ro_file) echo drafted > "$dir/post.md"; chmod 444 "$TMPDIR"/dispatch-*/dispatch-agy-*.txt ;;
   sub)   echo again >> "$dir/sub/inner.md" ;;
   same)  /usr/bin/python3 -c 'import os,sys; p=sys.argv[1]; st=os.stat(p); d=open(p,"rb").read(); open(p,"wb").write(bytes(255-b for b in d)); os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))' "$dir/dirty.md" ;;
   hook)  printf '#!/bin/sh\n' > "$dir/.git/hooks/pre-commit" ;;

@@ -1487,6 +1487,15 @@ dispatch_one() {
     local start exit_code=0
     start=$(date +%s)
 
+    # Owner-only as well as inside the private OUT_DIR, so a copy that leaves it
+    # (the failure archive, an operator's cp -p) starts out 0600; the chmod also
+    # clears a Linux default ACL's mask. The arms' `>` and `>>` keep the mode
+    # (#1223). No meta file means read_meta reports an error.
+    if ! ( umask 077; : > "$outfile" && /bin/chmod 600 "$outfile" ) 2>/dev/null; then
+        echo "busdriver: could not create a private \$outfile at $outfile — not dispatching ${name}" >&2
+        return 0
+    fi
+
     # ── Primary-CLI retry (council voices flake intermittently) ──────
     # Retry the primary CLI on a transient failure or empty output — a single
     # rate-limit/network hiccup shouldn't drop a council voice.
@@ -2149,7 +2158,8 @@ dispatch_one() {
     # Clean ANSI
     if [[ -f "$outfile" ]]; then
         # A failed copy never replaces the draft.
-        if ! { strip_ansi < "$outfile" > "${outfile}.clean"; } 2>/dev/null \
+        # shellcheck disable=SC2310  # strip_ansi's own status is checked here, set -e is not wanted
+        if ! ( umask 077; strip_ansi < "$outfile" > "${outfile}.clean" && /bin/chmod 600 "${outfile}.clean" ) 2>/dev/null \
            || ! mv "${outfile}.clean" "$outfile" 2>/dev/null; then
             rm -f -- "${outfile}.clean" 2>/dev/null || true
         fi
@@ -2184,7 +2194,18 @@ read_meta() {
 
 # ── Execute ────────────────────────────────────
 STAMP="$(date +%s)-$$"
-OUT_DIR="${TMPDIR:-/tmp}"
+# Answers can quote repository code and the brief, so each run writes into its
+# own fresh mode-0700 directory: other users cannot read it, or pre-create a
+# file at an answer's name (#1223). chmod resets a Linux default ACL's mask,
+# which mktemp's mode does not. Absolute paths, as for PROMPT_FILE: PATH is
+# repo-injectable.
+# keep-simple(UPGRADE: #1250 if a shared, non-sticky $TMPDIR matters): the
+# directory's entry in $TMPDIR is not checked, so where others can rename
+# entries there they could swap the directory.
+OUT_DIR="$(/usr/bin/mktemp -d "${TMPDIR:-/tmp}/dispatch-XXXXXX")" || OUT_DIR=""
+if [[ -z "$OUT_DIR" || ! -d "$OUT_DIR" ]] || ! /bin/chmod 700 "$OUT_DIR"; then
+    echo "Error: could not create a private output directory under '${TMPDIR:-/tmp}'." >&2; exit 1
+fi
 
 if [[ "$CLI" == "both" ]]; then
     CODEX_OUT="${OUT_DIR}/dispatch-codex-${STAMP}.txt"
@@ -2327,12 +2348,15 @@ else
     # archived files; a small output did not, because it fit in the pipe buffer
     # and `cat` never received the signal. Recording the run first makes the
     # audit trail independent of whether anyone is still reading stdout.
+    # dispatch_one leaves no answer file when it cannot create a private one, so
+    # neither the log nor the summary below may name a path that does not exist.
+    [[ -f "$OUTFILE" ]] || OUTFILE=""
     log_event "$REPORT_NAME" "$STATUS" "$DURATION" "$OUTFILE"
 
     [[ -f "$OUTFILE" ]] && cat "$OUTFILE"
 
     echo "" >&2
-    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s) | saved: ${OUTFILE}" >&2
+    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s)${OUTFILE:+ | saved: ${OUTFILE}}" >&2
 
     exit "${EXIT_CODE}"
 fi

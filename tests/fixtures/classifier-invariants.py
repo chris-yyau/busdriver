@@ -17,8 +17,8 @@ The detectors, each one a gate's trigger:
 LIMIT. This checks the classifiers in-process, not the hooks. A hook can drop a command
 before its classifier runs: `g""it commit` is detected here and allowed by the real
 pre-commit hook, whose raw-text pre-filter never calls the classifier (#1255). Until #1255
-is fixed, every hook check of these respellings would be a pinned miss, so the real-hook
-check ships with that fix (branch test/gate-hook-arm holds a draft), not here.
+is fixed, every respelling that splits a gated word would be a pinned miss in a hook check,
+so the real-hook check ships with that fix (branch test/gate-hook-arm holds a draft).
 
 The spellings are generated, not hand-written: every seed x every word transform x every
 context wrapper, plus pairs of word transforms. The oracle is bash, not a second copy of the
@@ -42,6 +42,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 LIB = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "hooks", "gate-scripts", "lib")
@@ -244,7 +245,7 @@ def cases(stats):
             stats["coverage"].append("%s | %s | plain=%d backtick=%d"
                                      % (seed, wl, argv == words, bt_argv == words and BT not in s))
             if bt_argv == words and BT not in s:
-                yield det, "%s | %s | backtick" % (seed, wl), ": " + BT + s + BT
+                yield det, "%s | %s | backtick" % (seed, wl), CTX["backtick"] % s
             if argv != words:
                 # A pair can legitimately miss (a quote nested in a quote is literal). A
                 # single transform cannot: it is a documented rule, so a miss is a fixture bug.
@@ -292,7 +293,7 @@ def show(labels):
         print("      (INVARIANTS_SHOW=1 lists the cases now in this set)")
 
 
-def really_runs(words, spelling):
+def really_runs(words, spelling, timeout=10.0):
     """Does bash, running this spelling, run the seed's argv? Every command it can reach is
     a stub: PATH holds only the seed's command word (which logs its argv) and the few
     builtins-adjacent tools the contexts use, so nothing real is ever executed."""
@@ -308,7 +309,7 @@ def really_runs(words, spelling):
                 os.symlink(real, os.path.join(d, tool))
         try:
             subprocess.run(["bash", "-c", spelling + "\nwait"], cwd=d, env={"PATH": d, "STUB_LOG": log},
-                           timeout=10, capture_output=True, stdin=subprocess.DEVNULL)
+                           timeout=timeout, capture_output=True, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             timed_out = True     # a run logged before the hang still counts
         else:
@@ -362,11 +363,16 @@ def main():
     for b in stats["broken"]:
         fail += 1
         print("FAIL  a single transform is not what bash reads: " + b)
+    verify_until = time.monotonic() + 45
     for n, ((det, head), (example, ctxs)) in enumerate(sorted(bypass.items())):
         fail += 1
         # Executing is slow (~0.25s); a regression that floods this list is a failure anyway.
         # One example per group is re-run under bash; the verdict below is that example's.
-        runs = really_runs(head.split(" | ")[0].split(" "), example) if n < 40 else None
+        # Re-runs stop at a total budget well inside the 180s CI deadline; the rest are
+        # reported as unverified, which fails just the same.
+        left = verify_until - time.monotonic()
+        in_budget = n < 40 and left > 0.5
+        runs = really_runs(head.split(" | ")[0].split(" "), example, min(10, left)) if in_budget else None
         if runs is not True:
             print("FAIL  unverified (%s), possible bypass %s: %s  [%d contexts: %s] e.g. %r"
                   % ("bash did not run the seed for the example" if runs is False

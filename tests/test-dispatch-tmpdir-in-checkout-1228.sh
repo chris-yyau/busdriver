@@ -143,6 +143,15 @@ mkdir -p "$TMP/sup/sib" "$TMP/sup/inner/sub" || { echo "FATAL: cannot build the 
 git -C "$TMP/sup" init -q && git -C "$TMP/sup/inner" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
 refused "a nested checkout refuses a \$TMPDIR in its superproject" "$TMP/sup/inner/sub" "$TMP/sup/sib" codex
 
+# A deleted working directory: pwd fails, and the dispatch must refuse with a
+# message, not die silently under set -e or check without the directory.
+rm -f "$TMP"/invoked-*; mkdir -p "$TMP/gone" || { echo "FATAL: mkdir failed" >&2; exit 1; }
+out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" \
+        TMPDIR="$OUTSIDE" BUSDRIVER_STATE_DIR="$TEST_STATE" /bin/bash "$DISPATCH" --cli codex --prompt p 2>&1 )"; rc=$?
+[[ $rc -ne 0 && "$out" == *"cannot resolve the working directory"* && ! -e "$TMP/invoked-codex" ]] \
+  && ok "a deleted working directory is refused with a message" \
+  || bad "deleted working directory: rc=$rc: $out"
+
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*
 out="$(run "$REPO/sub" "$OUTSIDE" codex)"; rc=$?

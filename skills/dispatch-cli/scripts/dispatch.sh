@@ -397,7 +397,10 @@ _bd_refuse_tmpdir_in_checkout() {
         PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
         HOME="$_bd_pt_home" \
         git rev-parse --show-toplevel 2>/dev/null)" || _bd_tc_root=""
-    _bd_tc_cwd_real="$(pwd -P && echo x)"
+    # A deleted or unreadable working directory makes pwd fail: refuse at once, with
+    # a message, rather than abort silently under set -e or check without it.
+    _bd_tc_cwd_real="$(pwd -P && echo x)" || {
+        echo "Error: cannot resolve the working directory. Refusing rather than guessing whether \$TMPDIR is inside the checkout." >&2; exit 1; }
     _bd_tc_cwd_real="${_bd_tc_cwd_real%x}"; _bd_tc_cwd_real="${_bd_tc_cwd_real%$'\n'}"
     # If git could not answer — not installed, `safe.directory` refusal, damaged
     # metadata — do NOT silently degrade to a $PWD-only check: that is precisely

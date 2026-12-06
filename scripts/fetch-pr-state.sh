@@ -66,13 +66,13 @@
 # caller can set BASH_SOURCE, or leave it empty so dirname resolves to the CWD,
 # the checkout under review) or any non-bash shell, refuse rather than load
 # helpers from an untrusted directory.
-# Probe in a subshell with POSIX syntax around it: dash, sh or ksh fail the probe
+# Probe in a subshell with POSIX syntax around it: zsh, dash, sh or ksh fail the probe
 # there and only the subshell dies. `type -t` reporting `shopt` as a builtin is bash
-# alone (ksh has [[ and arrays, and an inherited BASH_VERSION proves nothing).
+# alone (zsh and ksh have [[ and arrays; an inherited BASH_VERSION or ZSH_VERSION
+# proves nothing either way).
 # shellcheck disable=SC2016  # the probe is evaluated, not expanded here
-if [ -n "${ZSH_VERSION:-}" ] \
-   || ! ( eval '[ "$(type -t shopt)" = builtin ] && [[ -n "${BASH_SOURCE[0]:-}" ]]' ) 2>/dev/null; then
-    FETCH_OK=0; export FETCH_OK
+if ! ( eval '[ "$(type -t shopt)" = builtin ] && [[ -n "${BASH_SOURCE[0]:-}" ]]' ) 2>/dev/null; then
+    FETCH_OK=0; FETCHED_REPO=""; export FETCH_OK FETCHED_REPO
     return 0
 fi
 _fetch_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

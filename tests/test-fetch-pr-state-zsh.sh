@@ -61,5 +61,12 @@ if ! command -v ksh >/dev/null 2>&1; then echo "  SKIP  ksh not installed"
 elif [[ "$out5" == "FETCH_OK=0" ]]; then echo "  PASS  ksh with a caller-set BASH_SOURCE refuses"
 else echo "  FAIL  ksh: ${out5:-<no output: the helper ended the caller>}"; fail=1; fi
 if [[ ! -e "$TMP/gh-called" ]]; then echo "  PASS  no GitHub fetch was started"; else echo "  FAIL  gh was called"; fail=1; fi
+# Genuine bash with an inherited ZSH_VERSION must still pass the probe: it fetches
+# (and, with the stub, fails) rather than refusing before any fetch. Runs after the
+# no-fetch check above, which covers the refusing shells.
+(cd "$TMP/decoy" && PATH="$TMP/bin:$PATH" ZSH_VERSION=5.9 bash -c '. "$1" 123' _ "$HELPER" >/dev/null 2>&1)
+if [[ -e "$TMP/gh-called" ]]; then echo "  PASS  bash with an inherited ZSH_VERSION is still accepted"; else echo "  FAIL  bash with ZSH_VERSION was refused"; fail=1; fi
+# Re-read after every run above, the bash one included.
+ran="$(find "$TMP" -maxdepth 1 -name 'ran-*' -print)"
 if [[ -z "$ran" ]]; then echo "  PASS  no decoy in the CWD was loaded"; else echo "  FAIL  decoys ran: $ran"; fail=1; fi
 exit "$fail"

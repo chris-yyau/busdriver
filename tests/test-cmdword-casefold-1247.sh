@@ -73,11 +73,11 @@ def hook(cmd, cwd=None):
                            timeout=30)
     except subprocess.TimeoutExpired:
         return "error:timeout"
+    if r.returncode != 0:
+        return "error:exit %d" % r.returncode
     if "Pre-implementation gate error" in r.stdout:
         return "error:gate ERR trap"
-    if '"block"' in r.stdout:
-        return "block"
-    return "allow" if r.returncode == 0 else "error:exit %d" % r.returncode
+    return "block" if '"block"' in r.stdout else "allow"
 
 
 # One process per lib/, so the baseline's cmdword never imports this tree's shell_lex.

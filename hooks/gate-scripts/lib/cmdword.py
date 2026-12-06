@@ -4252,19 +4252,18 @@ def _dispatcher_verdict(toks, wrapped, at=None):
     the command word (`at`) is judged: the same positions in any spelling, and they hold
     the first exact hit the pre-fold code judged, so no verdict weakens and `< Git git
     status` blocks as `< git git status` does. A hit after the command word is data, so
-    `GIT grep git f` is not judged as a dispatcher.
+    the second `git` in `GIT grep git f` is not judged as a dispatcher.
     """
     for name, spec in _DISPATCHERS.items():
-        hits = (k for k, t in enumerate(toks)
-                if not _ASSIGN_RE.match(t) and _basename(t) == name)
+        end = len(toks) if wrapped or at is None else at + 1   # unwrapped: up to the word
+        hits = (k for k in range(end)
+                if not _ASSIGN_RE.match(toks[k]) and _basename(toks[k]) == name)
         first = next(hits, None)
         if first is None:
             continue
         judge = dict.fromkeys([first] if at is None else [at, first])
-        if wrapped or (at is not None and first < at):
+        if wrapped or at is not None:
             for k in hits:          # lazily: the first hit past the cap decides
-                if not wrapped and k > at:
-                    break
                 judge[k] = None
                 if len(judge) > _MAX_DISPATCHER_HITS:
                     return True, True

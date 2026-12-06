@@ -121,7 +121,7 @@ Since 4.0.0 the consult is one guarded `claude -p --chrome --model sonnet` child
 | `skipped:user` | 0 | `<repo>/${BUSDRIVER_STATE_DIR:-.claude}/skip-ultra-oracle.local` exists. The previous `--out` was removed. No `.err` |
 | `skipped:unavailable` | 3 | Refused before launch, or a clean `setup`-phase result of `extension-not-connected` / not signed in. Not "ChatGPT is down", and not a child that died after submit |
 | `timeout` | 124 | No accepted answer before the cap. A lock wait that gives up is this token; a lock dir that cannot take an atomic `ln` is `error` |
-| `error` | 1 | Rejected input, or the child ran and the answer was not accepted (`pro-unavailable`, `binding`, `download-missing`, …) |
+| `error` | 1 | Rejected input, or the child ran and the answer was not accepted (`draft`, `send`, `pro-unavailable`, `binding`, `download-missing`, …) |
 | `dispatched` | 0 | Background mode only. Completion is `$out.rc`: `0` ok, `124` timeout, `3` unavailable, anything else error |
 
 The two wrappers always exit 0. The token is the status.
@@ -141,6 +141,7 @@ The two wrappers always exit 0. The token is the status.
 7. **The download.** Chrome's download prompt has to be off. The answer file is `uora-<tag>.json` (a ` (1)` copy counts) in each profile's `download.default_directory`, then `~/Downloads`. `download-missing` and `hash-mismatch` are different reasons; the hint lists the directories searched.
 8. **`ok` can still carry a note.** A failed archive or an unclosed tab stays `ok` / `VERDICT`. The witness wrapper prints `NOTE:` after the verdict; the consult wrapper prints it on stderr. An `ok` with no archive/tab notice and no leftover keys writes neither `$out.err` nor `$out.hint`. Leftover keys (item 9) still append their notice to `$out.hint` on `ok`. If a notice cannot be written, an otherwise `ok` run is published as `error` / `internal`.
 9. **Leftover pre-4.0.0 settings.** The USER file is `$HOME/${BUSDRIVER_STATE_DIR:-.claude}/busdriver.json`. Only `timeoutCapSeconds` and the `enabled` switches `brainstorming`, `blueprintReview`, `council`, and `writingPlans` are read, and only from that file. A project `.claude/busdriver.json` cannot turn a surface on. Keys the old CLI left behind — `model`, `browserModelStrategy`, `chromeProfileDir`, `cookiePath`, `remoteHost`, `remoteToken`, `hideWindow`, `attachRunning`, `attachProfileDir` — are named once, by key name, and not applied. Delete `remoteToken`; the notice does not print its value. Seeing `remoteHost` in that list means the consult is not running remotely.
+10. **Home composer holds a draft.** Reason `draft`, while the phase is still `setup`: J-home, or the same check run again as J-recheck after `find` and before the upload, saw a draft, an attachment, an upload this consult did not leave, or more than one composer. Nothing was uploaded. Save any draft you want to keep, let uploads finish, leave one empty ChatGPT home composer, and re-run. That sentence is the hint (`scripts/lib/ultra-oracle-verdict.sh`). Reason `send` is later, after the upload: the composer could not send, and a draft carrying the attachment may still be sitting in the consult tab.
 
 After the fact, `$HOME/.cache/busdriver/ultra-oracle/run-*/record.json` keeps `.status` and `.reason`. Cleanup leaves only that file.
 

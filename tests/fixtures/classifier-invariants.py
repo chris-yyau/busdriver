@@ -139,6 +139,10 @@ STRING_CTX = {
 # entry when every name is a word transform it used or the context it ran in. The pin is
 # "<cases>:<digest of their labels>", so any change to the set of misses in a class fails: a
 # new miss, a swap, or a partial fix (re-pin it, or delete the entry once it reaches 0).
+# Pairs bash reads as some other command, so no context tries them. Pinned: a transform change
+# that drops more pairs loses coverage, and that must not pass quietly.
+DROPPED = 280
+
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
     ("#1251", "commit", ["ansic"], "5240:8f6d0cfba393"), ("#1251", "commit", ["bt"], "5244:8ef191aed346"),
@@ -315,6 +319,12 @@ HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME=
                 GIT_ATTR_NOSYSTEM="1")
 
 
+def setup(argv, repo):
+    r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=HOOK_ENV)
+    if r.returncode:
+        sys.exit("FAIL  hook arm setup: %s exited %d: %s" % (" ".join(argv), r.returncode, r.stderr.strip()))
+
+
 def hook_blocks(repo, gate, cmd):
     payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
     try:
@@ -348,11 +358,11 @@ def hook_arm():
         # No template dir (it can carry hooks) and no hooks for the setup commit.
         for argv in (["git", "init", "-q", "--template="],
                      ["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"]):
-            subprocess.run(argv, cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
+            setup(argv, repo)
         # A staged change, so every seed (an --amend included) has something to review.
         with open(os.path.join(repo, "f"), "w") as f:
             f.write("x\n")
-        subprocess.run(["git", "add", "-f", "f"], cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
+        setup(["git", "add", "-f", "f"], repo)
         os.makedirs(os.path.join(repo, ".claude"))
         todo, unblocked, gated = [], [], set()
         for det, seed, words, respelled in spellings():
@@ -418,6 +428,10 @@ def main():
             continue
         # One line per respelling: the contexts it slips through, and one example.
         bypass.setdefault((det, head), [s, []])[1].append(ctx)
+    if stats["dropped"] != DROPPED:
+        fail += 1
+        print("FAIL  %d pairs dropped by the bash oracle, pinned %d: coverage changed, check the "
+              "transforms before re-pinning DROPPED" % (stats["dropped"], DROPPED))
     for b in stats["broken"]:
         fail += 1
         print("FAIL  a single transform is not what bash reads: " + b)

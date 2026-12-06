@@ -307,7 +307,8 @@ KNOWN_HOOK = {
 # No GIT_DIR, GIT_WORK_TREE or the like from the caller: they would point git, in the setup
 # and in the hooks, at the caller's checkout instead of the scratch repo.
 # Only what a hook needs to run: no BASH_ENV or other startup hooks from the caller either.
-HOOK_ENV = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG") if k in os.environ}
+# HOME is set to a scratch dir by hook_arm, so no per-user git ignore or attributes applies.
+HOOK_ENV = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
 # Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
 HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                 GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
@@ -315,8 +316,11 @@ HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME=
 
 def hook_blocks(repo, gate, cmd):
     payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
-    r = subprocess.run(["bash", os.path.join(GATES, gate)], input=payload, cwd=repo, text=True,
-                       capture_output=True, timeout=60, env=HOOK_ENV)
+    try:
+        r = subprocess.run(["bash", os.path.join(GATES, gate)], input=payload, cwd=repo, text=True,
+                           capture_output=True, timeout=60, env=HOOK_ENV)
+    except subprocess.TimeoutExpired:
+        return "error: timed out on %r" % cmd
     out = r.stdout.strip()
     if r.returncode != 0:
         return "error: exit %d" % r.returncode
@@ -338,6 +342,7 @@ def hook_blocks(repo, gate, cmd):
 def hook_arm():
     """FAIL lines for respellings a hook lets through although its classifier detects them."""
     repo = tempfile.mkdtemp()
+    HOOK_ENV["HOME"] = tempfile.mkdtemp()
     try:
         for argv in (["git", "init", "-q"], ["git", "commit", "-q", "--allow-empty", "-m", "i"]):
             subprocess.run(argv, cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
@@ -363,6 +368,7 @@ def hook_arm():
             verdicts = list(ex.map(lambda t: hook_blocks(repo, t[0], t[2]), todo))
     finally:
         shutil.rmtree(repo, ignore_errors=True)
+        shutil.rmtree(HOOK_ENV["HOME"], ignore_errors=True)
     out, missed = [], {}
     for gate, seed, v in unblocked:
         out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))

@@ -36,7 +36,9 @@ Exit 1 on any FAIL line: a new bypass, any change to a pinned set (a partial fix
 it is re-pinned), or a broken seed or transform. Exit 0 iff nothing failed (see below).
 """
 import hashlib
+import itertools
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -180,50 +182,73 @@ def _transformable(w):
     return len(w) > 1 and (w[0].isalpha() or w[0] == "-") and all(c.isalnum() or c in "/._=-" for c in w)
 
 
+def _pair(words, i, j, a, b):
+    """The words with a on word i and b on word j, or None when that pair is not tried."""
+    ws = list(words)
+    if i != j:
+        ws[i], ws[j] = a(ws[i]), b(ws[j])
+    elif len(ws[i]) >= 3:
+        # b goes inside the tail that a left after char 0.
+        ws[i] = a(ws[i][0] + b(ws[i][1:]))
+    else:
+        return None
+    return ws
+
+
+def _pairs(words, idx):
+    """Pairs of word transforms: on two different words, or nested in one word. Two words: one
+    order (the other yields the same text). One word: both nestings, since a-outside-b and
+    b-outside-a differ."""
+    out = []
+    for i, j, (an, a), (bn, b) in itertools.product(idx, idx, WORD.items(), WORD.items()):
+        ws = _pair(words, i, j, a, b) if i <= j else None
+        if ws is not None:
+            out.append(("%s@%d+%s@%d" % (an, i, bn, j), " ".join(ws)))
+    return out
+
+
 def spellings():
     """Yield (detector, seed, words, [(label, respelling)]) per seed: candidates only."""
     for det, seed in SEEDS:
         words = seed.split(" ")
         idx = [i for i, w in enumerate(words) if _transformable(w)]
         respelled = [("seed", seed)]
-        for i in idx:
-            for tn, t in WORD.items():
-                respelled.append(("%s@%d" % (tn, i), " ".join(words[:i] + [t(words[i])] + words[i + 1:])))
-        # Pairs of word transforms: on two different words, or nested in one word.
-        for i in idx:
-            for j in idx:
-                for an, a in WORD.items():
-                    for bn, b in WORD.items():
-                        # Two words: one order (the other yields the same text). One word:
-                        # both nestings, since a-outside-b and b-outside-a differ.
-                        if i > j:
-                            continue
-                        ws = list(words)
-                        if i == j:
-                            # b goes inside the tail that a left after char 0.
-                            w = ws[i]
-                            if len(w) < 3:
-                                continue
-                            ws[i] = a(w[0] + b(w[1:]))
-                        else:
-                            ws[i], ws[j] = a(ws[i]), b(ws[j])
-                        respelled.append(("%s@%d+%s@%d" % (an, i, bn, j), " ".join(ws)))
-        yield det, seed, words, respelled
+        respelled += [("%s@%d" % (tn, i), " ".join(words[:i] + [t(words[i])] + words[i + 1:]))
+                      for i in idx for tn, t in WORD.items()]
+        yield det, seed, words, respelled + _pairs(words, idx)
 
 
 def _bt_inner(s):
     """What a backtick substitution hands its shell: a backslash-newline is removed, and a
     backslash before a backslash, a dollar or a backtick is dropped (bash's rule for backticks)."""
-    out, i = [], 0
-    while i < len(s):
-        if s[i] == BS and i + 1 < len(s) and s[i + 1] in "\n" + BS + "$" + BT:
-            if s[i + 1] != "\n":
-                out.append(s[i + 1])
-            i += 2
-            continue
-        out.append(s[i])
-        i += 1
-    return "".join(out)
+    return re.sub(r"\\([\n\\$`])", lambda m: "" if m.group(1) == "\n" else m.group(1), s)
+
+
+def _backtick_argvs(texts, plain):
+    """argv_of for each text as the backtick context's shell reads it. Only texts the backtick
+    context changes need a second reading."""
+    redo = [k for k, s in enumerate(texts) if BT not in s and _bt_inner(s) != s]
+    inner = list(plain)
+    for k, argv in zip(redo, argv_of([_bt_inner(texts[k]) for k in redo])):
+        inner[k] = argv
+    return inner
+
+
+def _misread(stats, seed, wl, s, argv):
+    """Record a respelling bash does not read as the seed. A pair can legitimately miss (a quote
+    nested in a quote is literal). A single transform cannot: it is a documented rule, so a
+    miss is a fixture bug."""
+    if "+" in wl:
+        stats["dropped"].append("%s | %s" % (seed, wl))
+    else:
+        stats["broken"].append("%s | %s :: %r -> %r" % (seed, wl, s, argv))
+
+
+def _contexts(det, seed, wl, s):
+    """The cases for a respelling bash reads as the seed: every context but the backtick one."""
+    head = "%s | %s | " % (seed, wl)
+    return ([(det, head + cn, c % s) for cn, c in CTX.items() if cn != "backtick"]
+            + [(det, head + cn, f(s)) for cn, f in STRING_CTX.items()])
 
 
 def cases(stats):
@@ -234,31 +259,17 @@ def cases(stats):
     for det, seed, words, respelled in spellings():
         texts = [s for _, s in respelled]
         plain = argv_of(texts)
-        # Only texts the backtick context changes need a second reading.
-        redo = [k for k, s in enumerate(texts) if BT not in s and _bt_inner(s) != s]
-        inner = list(plain)
-        for k, argv in zip(redo, argv_of([_bt_inner(texts[k]) for k in redo])):
-            inner[k] = argv
-        for (wl, s), argv, bt_argv in zip(respelled, plain, inner):
+        for (wl, s), argv, bt_argv in zip(respelled, plain, _backtick_argvs(texts, plain)):
+            in_bt = bt_argv == words and BT not in s
             # Every respelling's coverage, kept or not, goes into the pinned digest: a change
             # to which contexts try it is a change in what this suite checks.
-            stats["coverage"].append("%s | %s | plain=%d backtick=%d"
-                                     % (seed, wl, argv == words, bt_argv == words and BT not in s))
-            if bt_argv == words and BT not in s:
+            stats["coverage"].append("%s | %s | plain=%d backtick=%d" % (seed, wl, argv == words, in_bt))
+            if in_bt:
                 yield det, "%s | %s | backtick" % (seed, wl), CTX["backtick"] % s
             if argv != words:
-                # A pair can legitimately miss (a quote nested in a quote is literal). A
-                # single transform cannot: it is a documented rule, so a miss is a fixture bug.
-                if "+" in wl:
-                    stats["dropped"].append("%s | %s" % (seed, wl))
-                else:
-                    stats["broken"].append("%s | %s :: %r -> %r" % (seed, wl, s, argv))
+                _misread(stats, seed, wl, s, argv)
                 continue
-            for cn, c in CTX.items():
-                if cn != "backtick":
-                    yield det, "%s | %s | %s" % (seed, wl, cn), c % s
-            for cn, f in STRING_CTX.items():
-                yield det, "%s | %s | %s" % (seed, wl, cn), f(s)
+            yield from _contexts(det, seed, wl, s)
 
 
 def argv_of(spellings):
@@ -322,16 +333,32 @@ def really_runs(words, spelling, timeout=10.0):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def main():
-    os.environ.pop("EMPTY", None)
-    stats = {"dropped": [], "broken": [], "coverage": []}
-    fail = checked = 0
-    for det, seed in SEEDS:
-        if not DETECT[det](seed):
-            fail += 1
-            print("FAIL  seed not detected, so nothing built on it is checked: %s %r" % (det, seed))
+def _check_seeds():
+    """Every seed must be detected, or nothing built on it is checked. Returns the failures."""
+    missed = [(det, seed) for det, seed in SEEDS if not DETECT[det](seed)]
+    for det, seed in missed:
+        print("FAIL  seed not detected, so nothing built on it is checked: %s %r" % (det, seed))
+    return len(missed)
+
+
+def _record_miss(det, label, s, seen, bypass):
+    """File a case its detector missed: under each KNOWN class it falls in, else as a bypass."""
+    head, _, ctx = label.rpartition(" | ")
+    seed, _, wl = head.partition(" | ")
+    used = wl.split("+")
+    names = {t.split("@")[0] for t in used} | set(used) | {ctx}
+    known_as = [k for k in KNOWN if k[0] == det and k[1] <= names and KNOWN[k][2] in ("", seed)]
+    for k in known_as:
+        seen.setdefault(k, []).append(label)
+    if not known_as:
+        # One line per respelling: the contexts it slips through, and one example.
+        bypass.setdefault((det, head), [s, []])[1].append(ctx)
+
+
+def _run_cases(stats):
+    """Run every case through its detector. Returns (coverage, rows, seen, bypass)."""
     seen, bypass = {}, {}
-    every, rows = hashlib.sha256(), []
+    every, rows, checked = hashlib.sha256(), [], 0
     keep_rows = os.environ.get("INVARIANTS_SHOW") == "1"
     for det, label, s in cases(stats):
         checked += 1
@@ -339,37 +366,22 @@ def main():
         every.update((row + "\n").encode())
         if keep_rows:
             rows.append(row)
-        if DETECT[det](s):
-            continue
-        head, _, ctx = label.rpartition(" | ")
-        seed, _, wl = head.partition(" | ")
-        used = wl.split("+")
-        names = {t.split("@")[0] for t in used} | set(used) | {ctx}
-        known_as = [k for k in KNOWN if k[0] == det and k[1] <= names and KNOWN[k][2] in ("", seed)]
-        if known_as:
-            for k in known_as:
-                seen.setdefault(k, []).append(label)
-            continue
-        # One line per respelling: the contexts it slips through, and one example.
-        bypass.setdefault((det, head), [s, []])[1].append(ctx)
+        if not DETECT[det](s):
+            _record_miss(det, label, s, seen, bypass)
     # Every case that reached a detector, in generation order, plus each respelling's
     # eligibility: a wrapper that degenerates into another changes this too.
     coverage = "%d:%s" % (checked, hashlib.sha256((every.hexdigest() + pin(stats["coverage"])).encode()).hexdigest()[:12])
-    if coverage != COVERAGE:
-        fail += 1
-        print("FAIL  which contexts try which respellings: got %s, pinned %s: coverage changed, "
-              "check the transforms before re-pinning COVERAGE" % (coverage, COVERAGE))
-        show(stats["coverage"] + rows)
-    for b in stats["broken"]:
-        fail += 1
-        print("FAIL  a single transform is not what bash reads: " + b)
+    return coverage, rows, seen, bypass
+
+
+def _report_bypasses(bypass):
+    """One FAIL line per bypass group, re-running its example under bash. Returns the failures.
+    Executing is slow (~0.25s); a regression that floods this list is a failure anyway. One
+    example per group is re-run under bash; the verdict below is that example's. Re-runs stop
+    at a total budget well inside the 180s CI deadline; the rest are reported as unverified,
+    which fails just the same."""
     verify_until = time.monotonic() + 45
     for n, ((det, head), (example, ctxs)) in enumerate(sorted(bypass.items())):
-        fail += 1
-        # Executing is slow (~0.25s); a regression that floods this list is a failure anyway.
-        # One example per group is re-run under bash; the verdict below is that example's.
-        # Re-runs stop at a total budget well inside the 180s CI deadline; the rest are
-        # reported as unverified, which fails just the same.
         left = verify_until - time.monotonic()
         in_budget = n < 40 and left > 0.5
         runs = really_runs(head.split(" | ")[0].split(" "), example, min(10, left)) if in_budget else None
@@ -381,17 +393,42 @@ def main():
             continue
         print("FAIL  bypass %s: %s  [%d contexts: %s] bash-verified on %r"
               % (det, head, len(ctxs), " ".join(ctxs), example))
+    return len(bypass)
+
+
+def _report_known(seen):
+    """Check each KNOWN class's misses against its pin. Returns the failures."""
+    fail = 0
     for key, (issue, want, _) in sorted(KNOWN.items(), key=lambda kv: (kv[1][0], kv[0][0], sorted(kv[0][1]))):
         labels = seen.get(key, [])
         got = pin(labels)
         name = "%s %s" % (key[0], "+".join(sorted(key[1])))
-        if got != want:
-            fail += 1
-            print("FAIL  KNOWN %s %s: got %s, pinned %s (the set of misses changed: a new miss, or "
-                  "a fix -- re-pin, or delete the entry once it reaches 0)" % (issue, name, got, want))
-            show(labels)
-        else:
+        if got == want:
             print("KNOWN %s  %s: %s" % (issue, name, got))
+            continue
+        fail += 1
+        print("FAIL  KNOWN %s %s: got %s, pinned %s (the set of misses changed: a new miss, or "
+              "a fix -- re-pin, or delete the entry once it reaches 0)" % (issue, name, got, want))
+        show(labels)
+    return fail
+
+
+def main():
+    os.environ.pop("EMPTY", None)
+    stats = {"dropped": [], "broken": [], "coverage": []}
+    fail = _check_seeds()
+    coverage, rows, seen, bypass = _run_cases(stats)
+    checked = int(coverage.split(":")[0])
+    if coverage != COVERAGE:
+        fail += 1
+        print("FAIL  which contexts try which respellings: got %s, pinned %s: coverage changed, "
+              "check the transforms before re-pinning COVERAGE" % (coverage, COVERAGE))
+        show(stats["coverage"] + rows)
+    for b in stats["broken"]:
+        fail += 1
+        print("FAIL  a single transform is not what bash reads: " + b)
+    fail += _report_bypasses(bypass)
+    fail += _report_known(seen)
     print("checked=%d dropped=%d known=%d failed=%d" % (checked, len(stats["dropped"]), len(seen), fail))
     return 1 if fail else 0
 

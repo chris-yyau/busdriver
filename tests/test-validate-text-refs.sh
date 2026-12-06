@@ -72,6 +72,18 @@ expect "a doubled dot is part of the name"         1 'Run busdriver:go..docs now
 expect "an ellipsis does not hide a name"          1 'Next...busdriver:missing' 'busdriver:missing'
 mk; printf '# c\n' > "$TMP/r/commands/build.docs.md"; printf 'Run busdriver:build.docs.\n' >> "$TMP/r/skills/demo/SKILL.md"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a registered dotted name resolves"; else bad "a registered dotted name resolves"; fi
+mk; printf '# c\n' > "$TMP/r/commands/café.md"; printf 'Run busdriver:café.\n' >> "$TMP/r/skills/demo/SKILL.md"
+if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a non-ASCII name resolves"; else bad "a non-ASCII name resolves"; fi
+# Registration and matching share one alphabet: every name a file can register is
+# read whole, trailing dot and all, in prose and in a code span.
+for n in go-2 a_b x.y.z café cafe$'\xcc\x81' 漢字 n٣ v1.2; do
+  mk; printf '# c\n' > "$TMP/r/commands/$n.md"; printf 'Run busdriver:%s. Or `busdriver:%s`.\n' "$n" "$n" >> "$TMP/r/skills/demo/SKILL.md"
+  if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "registered name $n resolves"; else bad "registered name $n resolves"; fi
+  mk; printf 'Run busdriver:%s.\n' "$n" >> "$TMP/r/skills/demo/SKILL.md"
+  out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+  if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF "busdriver:$n"; then ok "unregistered name $n is reported whole"; else bad "unregistered name $n is reported whole ($out)"; fi
+done
+expect "a non-ASCII name is read whole"            1 'Run busdriver:goé now.' 'busdriver:goé'
 expect "a placeholder never excuses a .. segment" 1 'See `docs/path/to/../missing.md`.' 'docs/path/to/../missing.md'
 expect "prose does not hide a name in a code span" 1 'Use`busdriver:missing`' 'busdriver:missing'
 expect "a wrapped HTML comment hides nothing after" 1 $'Text <!-- one\ntwo --> busdriver:missing' 'SKILL.md:2-3 busdriver:missing'
@@ -80,8 +92,8 @@ mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/skills/demo/tests/case.md"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "tests/ dirs are skipped"; else bad "tests/ dirs are skipped"; fi
 
 mk; mkdir -p "$TMP/r/skills/tests"; printf '# t\nRun `scripts/gone.sh`.\n' > "$TMP/r/skills/tests/SKILL.md"
-out="$(node "$LINT" "$TMP/r" 2>&1)"
-if printf '%s' "$out" | grep -qF 'ERROR: dead reference skills/tests/SKILL.md:2 scripts/gone.sh'; then ok "a skill named tests is scanned"; else bad "a skill named tests is scanned ($out)"; fi
+out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF 'ERROR: dead reference skills/tests/SKILL.md:2 scripts/gone.sh'; then ok "a skill named tests is scanned"; else bad "a skill named tests is scanned ($out)"; fi
 mk; mkdir -p "$TMP/r/skills/tests"; printf '# t\n' > "$TMP/r/skills/tests/SKILL.md"; printf 'Invoke busdriver:tests.\n' >> "$TMP/r/skills/demo/SKILL.md"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a skill named tests is registered"; else bad "a skill named tests is registered"; fi
 for d in agents/fixtures agents/tests commands/fixtures skills/demo/fixtures skills/demo/sub/tests; do
@@ -158,7 +170,8 @@ mk; mkdir -p "$TMP/real-claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/real-
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "CLAUDE.md through a symlinked .claude is not read"; else bad "CLAUDE.md through a symlinked .claude is not read"; fi
 
 mk; mkdir -p "$TMP/r/.claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/.claude/CLAUDE.md"
-if ! node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok ".claude/CLAUDE.md is checked"; else bad ".claude/CLAUDE.md is checked"; fi
+out="$(node "$LINT" "$TMP/r" 2>&1)"; rc=$?
+if [[ "$rc" -eq 1 ]] && printf '%s' "$out" | grep -qF 'ERROR: dead reference .claude/CLAUDE.md:1 scripts/gone.sh'; then ok ".claude/CLAUDE.md is checked"; else bad ".claude/CLAUDE.md is checked ($out)"; fi
 
 if node "$LINT" >/dev/null 2>&1; then ok "this repository has no dead references"; else bad "this repository has no dead references"; fi
 

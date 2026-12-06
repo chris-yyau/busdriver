@@ -32,33 +32,43 @@ const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '../..'));
 const abs = rel => path.join(ROOT, rel);
 const DIRS = ['skills', 'agents', 'commands', 'rules'];
 const PATH_REF = /^(?:skills|agents|commands|scripts|hooks|rules|tests|__tests__|docs)\/[\w.\/-]+\.(?:md|sh|bash|js|cjs|mjs|ts|py|json|jsonc|yml|yaml|toml|txt|tsv)$/;
-// The whole token after the prefix is the name, so a typo is not read as a valid prefix.
-// The name is the whole run of word characters, dots and hyphens, minus trailing
-// dots, which end a sentence: busdriver:build.docs is one name.
-const NAME_REF = /(?<![\w-])busdriver:([\w.-]*[\w-])/g;
+// A name is the whole run of letters, digits, _, - and inner dots after the
+// prefix, so a typo is not read as a valid prefix and busdriver:build.docs is one
+// name; trailing dots end a sentence. Only a file name in this alphabet registers.
+const CH = '\\p{L}\\p{M}\\p{N}_-';
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+const NAME_REF = new RegExp(`(?<![${CH}])busdriver:([.${CH}]*[${CH}])`, 'gu');
+// nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+const NAME_ONLY = new RegExp(`^[.${CH}]*[${CH}]$`, 'u');
 
-const REAL_ROOT = fs.realpathSync(ROOT);
-// Every segment must be spelled as it is on disk, so a case-insensitive checkout
-// agrees with a case-sensitive one.
+// Directory listings, read once each; a segment must appear in its parent's
+// listing, so a case-insensitive checkout agrees with a case-sensitive one.
 const dirEntries = new Map();
-const spelled = rel => rel.split('/').every((seg, i, segs) => {
-  const dir = segs.slice(0, i).join('/') || '.';
+const entries = dir => {
   // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
   if (!dirEntries.has(dir)) dirEntries.set(dir, new Set(fs.readdirSync(abs(dir))));
-  return dirEntries.get(dir).has(seg);
-});
+  return dirEntries.get(dir);
+};
 // A file counts only when it is a regular file reached without any symlink, so a
-// directory or a link (to a file or through a parent dir) never satisfies a reference
-// or registers a name, and nothing outside the checkout is read.
+// directory or a link (to a file or through a parent dir) never satisfies a
+// reference or registers a name. Each segment is checked with lstat in turn, and
+// only below a segment already known to be a real directory, so nothing outside
+// the checkout is read or even looked up.
 // lookup: a path this spot cannot reach (missing, unreadable, too long) is only a
 // miss, since another spot may hold the file and a reference no spot holds is
 // reported; for an input it is an error, so an input is never skipped unread.
 const isFile = (rel, lookup = false) => {
   rel = path.posix.normalize(rel);
   if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) return false; // outside the checkout
+  const segs = rel.split('/');
   try {
-    // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
-    return fs.lstatSync(abs(rel)).isFile() && fs.realpathSync(abs(rel)) === path.join(REAL_ROOT, rel) && spelled(rel);
+    for (let i = 0; i < segs.length; i++) {
+      if (!entries(segs.slice(0, i).join('/') || '.').has(segs[i])) return false;
+      // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+      const st = fs.lstatSync(abs(segs.slice(0, i + 1).join('/')));
+      if (!(i < segs.length - 1 ? st.isDirectory() : st.isFile())) return false;
+    }
+    return true;
   } catch (e) {
     if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) return false;
     if (lookup && ['EACCES', 'ENAMETOOLONG'].includes(e.code)) return false;
@@ -93,7 +103,7 @@ const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
 const names = new Set([
   ...files.skills.map(f => /^skills\/([^/]+)\/SKILL\.md$/.exec(f)?.[1]),
   ...files.agents.concat(files.commands).map(f => /^(?:agents|commands)\/([^/]+)\.md$/.exec(f)?.[1]),
-].filter(Boolean));
+].filter(n => n && NAME_ONLY.test(n)));
 
 const text = DIRS.flatMap(d => files[d]);
 // A symlinked .claude is never entered, so its target is not even looked at.

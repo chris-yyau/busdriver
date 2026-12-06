@@ -2348,12 +2348,15 @@ else
     # archived files; a small output did not, because it fit in the pipe buffer
     # and `cat` never received the signal. Recording the run first makes the
     # audit trail independent of whether anyone is still reading stdout.
+    # dispatch_one leaves no answer file when it cannot create a private one, so
+    # neither the log nor the summary below may name a path that does not exist.
+    [[ -f "$OUTFILE" ]] || OUTFILE=""
     log_event "$REPORT_NAME" "$STATUS" "$DURATION" "$OUTFILE"
 
     [[ -f "$OUTFILE" ]] && cat "$OUTFILE"
 
     echo "" >&2
-    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s) | saved: ${OUTFILE}" >&2
+    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s)${OUTFILE:+ | saved: ${OUTFILE}}" >&2
 
     exit "${EXIT_CODE}"
 fi

@@ -77,7 +77,14 @@ def hook(cmd, cwd=None):
         return "error:exit %d" % r.returncode
     if "Pre-implementation gate error" in r.stdout:
         return "error:gate ERR trap"
-    return "block" if '"block"' in r.stdout else "allow"
+    out = r.stdout.strip()
+    if not out:
+        return "allow"
+    try:
+        decision = json.loads(out).get("decision")
+    except (ValueError, AttributeError):
+        return "error:output %r" % out[:80]
+    return "block" if decision == "block" else "error:decision %r" % (decision,)
 
 
 # One process per lib/, so the baseline's cmdword never imports this tree's shell_lex.
@@ -186,11 +193,15 @@ check(not cmdword.is_file_mod("sudo " + " ".join(["git status"] * _cap)),
       "at the hit cap every hit is judged", "blocked")
 check(cmdword.is_file_mod("sudo " + " ".join(["git status"] * (_cap + 1))),
       "past the hit cap a wrapped command is called a write")
-_pre = "< git '<dir/status' "      # a read hit before the command word; the word counts once
-check(not cmdword.is_file_mod(_pre * (_cap - 1) + "git status"),
-      "unwrapped: at the hit cap every hit is judged", "blocked")
-check(cmdword.is_file_mod(_pre * _cap + "git status"),
-      "unwrapped: past the hit cap the command is called a write")
+# Unwrapped, the cap counts judged positions once each, the command word included. A unit
+# check on tokens: a read hit before the command word is not a shape real commands take.
+def _unwrapped(n):
+    toks = ["<", "git", "status"] * n + ["git", "status"]
+    return cmdword._dispatcher_verdict(toks, wrapped=False, at=len(toks) - 2)
+check(_unwrapped(_cap - 1) == (True, False), "unwrapped: at the hit cap every hit is judged",
+      _unwrapped(_cap - 1))
+check(_unwrapped(_cap) == (True, True), "unwrapped: past the hit cap the command is a write",
+      _unwrapped(_cap))
 
 print("=== C. folding never widens an allow ===")
 corpus = set()

@@ -6910,7 +6910,10 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
             status['incomplete'] = True
         cmd_argv = []
     cw = cmd_argv[0] if cmd_argv else ''
-    if _is_exe(cw, 'tee'):
+    # Folded: APFS runs TEE and GIT as tee and git, which the classifier now calls writes
+    # (#1247), so their destinations are anchored too.
+    cwf = cw.rsplit('/', 1)[-1].casefold()
+    if cwf == 'tee':
         files.extend(_wa_tee_operands(cmd_argv))
     # Only /dev/null itself is skipped, to spare the gate a walk on the commonest
     # target. Other device paths need no filter: no repository contains them, so the
@@ -6921,7 +6924,7 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
             yield os.path.normpath(f)
         elif status is not None and _wa_unsure(f):
             status['incomplete'] = True
-    if _is_exe(cw, 'git'):
+    if cwf == 'git':
         yield from _wa_git_anchor(cmd_argv, is_write, status)
 
 

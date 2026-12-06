@@ -2885,7 +2885,11 @@ def _normalize(cmd, strip_headers=True):
 
 
 def _basename(tok):
-    return tok.rsplit("/", 1)[-1]
+    # Folded as APFS looks the program up (`RM` runs rm), by the rule the forge guard uses
+    # (#1247). An option is not a program name and is matched as written: find's
+    # `-DELETE` is no `-delete`, nor is a pattern ending in one (`*/-DELETE`).
+    b = tok.rsplit("/", 1)[-1]
+    return b if b.startswith("-") else shell_lex._bn(tok)
 
 
 def _subst_end(s, start):
@@ -3602,8 +3606,11 @@ def _procsub_producers(pairs, whole, subs):
     # they are `bash.log` and `python3.12.log`, which the boundary correctly refuses -- while
     # the shapes this scan exists for (`b\a\s\h`, a name behind the quote pads) squeeze down
     # to the bare name and still match.
-    if any(_STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
-           for v in _squeezed_variants(whole)):
+    # Folded as well as raw: `B"A"SH` is bash on APFS, and the raw text keeps a boundary
+    # a fold can erase (U+0345 folds to a word character) (#1247).
+    _sq = _squeezed_variants(whole)
+    _interp = lambda v: _STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
+    if any(_interp(v) for v in _sq) or any(_interp(f) for v in _sq for f in shell_lex._folds(v)):
         return [whole]
     # ...and the command-position walk over EVERY variant, squeezed and not. The name half
     # of it wants the squeezed text for the same reason the scan above does; the EXPANSION
@@ -4196,7 +4203,7 @@ def _runs_mod_verb(toks):
         # one (`sudo git clean -fd status` looked safe) and writeflags never applied
         # (`sudo git diff --output=src/x`). Locating `git` by basename and reading
         # forward needs no wrapper-flag arity, so it works under a preamble too.
-        applies, writes = _dispatcher_verdict(toks)
+        applies, writes = _dispatcher_verdict(toks, wrapped=True)
         return applies and writes
     word = _effective_command_word(toks)
     # The RAW token, because a resolved name cannot show a glob in a directory component.
@@ -4219,46 +4226,74 @@ def _runs_mod_verb(toks):
     # wrapper, a `git` token elsewhere is an operand (`echo git clean`), and judging it
     # would resurrect the mention-as-invocation false positive.
     if _basename(word or "") in _DISPATCHERS:
-        applies, writes = _dispatcher_verdict(toks)
+        applies, writes = _dispatcher_verdict(
+            toks, wrapped=False, at=_effective_command_word(toks, want_index=True))
         return applies and writes
     return False
 
 
-def _dispatcher_verdict(toks):
+# Behind a wrapper every `git` is judged as the program; past this many the command is
+# called a write without judging them, so the work stays linear (#1247).
+_MAX_DISPATCHER_HITS = 16
+
+
+def _dispatcher_verdict(toks, wrapped, at=None):
     """(is a dispatcher command, does it write) for the first dispatcher named in toks.
 
     The subcommand is located POSITIONALLY -- the first operand after the dispatcher that
     is neither a global option nor the operand of one -- so a pathspec that happens to
     share a subcommand name cannot vouch for the command.
+
+    Names fold (#1247), so which hit is the dispatcher needs care; any judged write wins.
+    Behind a WRAPPER every hit is judged: a re-cased wrapper OPERAND (`sudo -u GIT ...
+    Git checkout .`) can come first, and telling it from the program is the arity table
+    this module refuses to keep -- the wrapped regime's stated trade, so `env git grep
+    git f` blocks the way `sudo grep -n rm f` does. Unwrapped, every hit up to and including
+    the command word (`at`) is judged: the same positions in any spelling, and they hold
+    the first exact hit the pre-fold code judged, so no verdict weakens and `< Git git
+    status` blocks as `< git git status` does. A hit after the command word is data, so
+    the second `git` in `GIT grep git f` is not judged as a dispatcher.
     """
     for name, spec in _DISPATCHERS.items():
-        i = next((k for k, t in enumerate(toks)
-                  if not _ASSIGN_RE.match(t) and _basename(t) == name), None)
-        if i is None:
+        end = len(toks) if wrapped or at is None else at + 1   # unwrapped: up to the word
+        hits = (k for k in range(end)
+                if not _ASSIGN_RE.match(toks[k]) and _basename(toks[k]) == name)
+        first = next(hits, None)
+        if first is None:
             continue
-        # An ASSIGNMENT PREFIX is a second config channel with the same reach as `-c`:
-        # `GIT_EXTERNAL_DIFF="rm -rf src" git diff` runs it. Naming the dangerous
-        # variables would be an allowlist of safe ones, so any assignment counts.
-        if any(_ASSIGN_RE.match(t) for t in toks[:i]):
-            return True, True
-        regions = _dispatch_regions(toks, name, i)   # kept whole: a mode sees `--` unstripped
-        sub, gopts, sargs = regions
-        # Everything after a bare `--` is a pathspec, however option-shaped it looks.
-        if "--" in sargs:
-            sargs = sargs[:sargs.index("--")]
-        # Options are cleared in THEIR OWN REGION, and only if they are recognised as
-        # inert. One list scanned over every token conflated the global `-c key=val`
-        # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.
-        if not _all_inert(gopts, spec["globalopts"]):
-            return True, True
-        if not sub:
-            return True, False        # bare `git` prints usage
-        if sub not in spec["reads"]:
-            if _readmode_clears(spec["readmodes"], toks, i, regions):
-                return True, False
-            return True, True         # unknown/aliased/writing subcommand -> fail closed
-        return True, not _all_inert(sargs, spec["subopts"])
+        judge = dict.fromkeys([first] if at is None else [at, first])
+        if wrapped or at is not None:
+            for k in hits:          # lazily: the first hit past the cap decides
+                judge[k] = None
+                if len(judge) > _MAX_DISPATCHER_HITS:
+                    return True, True
+        return True, any(_dispatcher_writes(toks, name, spec, i) for i in judge)
     return False, False
+
+
+def _dispatcher_writes(toks, name, spec, i):
+    """Does the dispatcher `name` at `toks[i]` write (see _dispatcher_verdict)."""
+    # An ASSIGNMENT PREFIX is a second config channel with the same reach as `-c`:
+    # `GIT_EXTERNAL_DIFF="rm -rf src" git diff` runs it. Naming the dangerous
+    # variables would be an allowlist of safe ones, so any assignment counts.
+    if any(_ASSIGN_RE.match(t) for t in toks[:i]):
+        return True
+    regions = _dispatch_regions(toks, name, i)   # kept whole: a mode sees `--` unstripped
+    sub, gopts, sargs = regions
+    # Everything after a bare `--` is a pathspec, however option-shaped it looks.
+    if "--" in sargs:
+        sargs = sargs[:sargs.index("--")]
+    # Options are cleared in THEIR OWN REGION, and only if they are recognised as
+    # inert. One list scanned over every token conflated the global `-c key=val`
+    # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.
+    if not _all_inert(gopts, spec["globalopts"]):
+        return True
+    if not sub:
+        return False              # bare `git` prints usage
+    if sub not in spec["reads"]:
+        # unknown/aliased/writing subcommand -> fail closed, unless a read-only mode
+        return not _readmode_clears(spec["readmodes"], toks, i, regions)
+    return not _all_inert(sargs, spec["subopts"])
 
 
 def _readmode_clears(readmodes, toks, i, regions):
@@ -4323,7 +4358,9 @@ def _dispatch_regions(toks, name, i):
         if t.startswith("-"):
             gopts.append(t)           # a bare switch, or the attached `--git-dir=repo`
             continue
-        return _basename(t), gopts, list(toks[j + 1:])
+        # The subcommand is matched as written: git looks it up case-sensitively, so
+        # `git LOG` is not `git log` and folding it would vouch for a read (#1247).
+        return t.rsplit("/", 1)[-1], gopts, list(toks[j + 1:])
     return "", gopts, []
 
 
@@ -5550,8 +5587,19 @@ def _regex_fallback(cmd):
     before it resolves the command word, so removing them here reproduces what bash will
     run. It can only make more text match, so it adds blocks and never removes one.
     """
-    return any(any(re.search(p, v) for v in _shell_variants(cmd))
-               for p in FILE_MOD_PATTERNS)
+    # Every pattern runs on the text as written; the name patterns run on the folded text
+    # too, the way the classifier folds program names (`RM` and `inﬆall` run rm and
+    # install on APFS), so this list stays the wider of the two. An option pattern is not
+    # folded (find's `-DELETE` is no `-delete`), as in _basename. Raw as well as folded,
+    # because a fold can erase a boundary (U+0345 folds to a word character) (#1247).
+    # ASCII-folded as well: it folds the verb but keeps a boundary casefold() can erase,
+    # so U+0345 then `RM` or `inﬆall` matches as U+0345 then `rm` or `install` does.
+    # Raw text first, folding only when that misses; ASCII text folds once (both folds agree).
+    variants = list(_shell_variants(cmd))
+    if any(re.search(p, v) for v in variants for p in FILE_MOD_PATTERNS):
+        return True
+    names = [p for p in FILE_MOD_PATTERNS if not p.startswith("-")]
+    return any(re.search(p, f) for v in variants for f in shell_lex._folds(v) for p in names)
 
 
 _ESC_RE = re.compile(

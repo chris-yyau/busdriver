@@ -1079,3 +1079,72 @@ def _case_seg_step(st, op, seg, pend):
     if w[j + 1:j + 2] == ["esac"]:
         st.pop()
     return False
+
+
+def _bn(t):
+    """The basename as the filesystem looks it up (#1196, #1247). APFS looks names up
+    case-insensitively, so `TOUCH`, `ENV` and `Python3` run touch, env and python3, and
+    `LEASE_SLOT.PY` is lease_slot.py: the name is folded (_fold) wherever a program,
+    interpreter or helper is recognised. Two kinds are NOT looked up on disk, so they
+    keep their spelling: a name holding a glob character, which bash matches
+    case-sensitively, and a bash builtin or keyword with no program of that name
+    (_CASE_ONLY_WORDS: `EXEC` is not `exec`).
+
+    One copy for both classifiers, so the marker forge guard (marker_check) and the
+    design gate (cmdword) cannot disagree about which program a word runs. The contract:
+    a re-cased program, interpreter or helper name gets the verdict its lowercase
+    spelling gets wherever a classifier compares it as one, that spelling's over-blocks
+    included, and folding never widens an allow. tests/test-marker-exec-casefold-1196.sh
+    and tests/test-cmdword-casefold-1247.sh pin it."""
+    b = t.rsplit("/", 1)[-1]
+    if any(c in b for c in "*?["):
+        return b
+    f = _fold(b)
+    # A path is looked up on disk even when it spells a builtin (/tmp/EXEC is /tmp/exec), but
+    # a path spelling a keyword stays exact: bash never reads /opt/tools/IF as `if`.
+    return b if f in _CASE_ONLY_WORDS and ("/" not in t or f in _SHELL_KEYWORDS) else f
+
+
+
+# Bash builtins and keywords that macOS has no program for: re-cased, they are an unknown
+# command, not the builtin (#1196). `command` and `time` are absent on purpose:
+# /usr/bin/command and /usr/bin/time run what the builtins would.
+_CASE_ONLY_WORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
+    "do", "done", "in", "function", "coproc", "exec", "eval", "builtin", "source", "export",
+    "declare", "typeset", "local", "readonly", "set", "shift", "trap", "unset", "let",
+    "enable", "shopt", "return", "exit", "break", "continue"))
+_SHELL_KEYWORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
+    "do", "done", "in", "function", "coproc"))
+
+
+def _fold_ascii(text):
+    # Only the folds that land on ASCII (case, the st/ff/fi ligatures, long s), one
+    # character at a time, so a character whose own fold is a letter (U+0345) still
+    # bounds a word: a regex scan needs both this and _fold to stay wider (#1247).
+    out = []
+    for c in text:
+        f = c.casefold()
+        out.append(f if f.isascii() else c)
+    return "".join(out)
+
+
+def _folds(text):
+    # The folded readings of text that differ from it; ASCII text has one, both folds agree.
+    folds = {text.lower()} if text.isascii() else {_fold_ascii(text), _fold(text)}
+    folds.discard(text)
+    return folds
+
+
+def _fold(text):
+    # #1185: macOS APFS looks names up case-insensitively, so .claude/SKIP-LITMUS.local IS
+    # skip-litmus.local there. Beyond ASCII case it folds 11 more characters to ASCII,
+    # some to two or three letters (long s and Kelvin sign; sharp s to ss; the ff/fi/fl/st
+    # ligatures). Measured on APFS over every code point whose case or normal form is
+    # ASCII: casefold() maps all 11 and misses none. Markers are lowercase ASCII, so a
+    # name is matched against the FOLDED text, folded once per lookup. Folding on every
+    # volume is deliberate: on a case-sensitive one it only over-blocks a name no gate
+    # reads (the trade the substring match already makes), and probing the volume would
+    # read state the gated command itself can change. Fail closed.
+    return text.casefold()

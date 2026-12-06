@@ -132,7 +132,9 @@ BLOCKED += ["printf '%s' 'echo \u0345rm sample' | bash", "grep 'rm sample' \u017
 # _dispatcher_verdict), the wrapped regime's trade, as `sudo grep -n rm f` blocks.
 # Unwrapped, the first `git` is judged as main judges it, so a redirect operand spelled git
 # blocks in any case, as main blocks `< git git status` (parity, over-block included).
-STATED_OVER_BLOCK = ["env git grep git src/x", "< GIT git status", "< Git git status"]
+# Likewise every `git` before the command word, in any spelling.
+STATED_OVER_BLOCK = ["env git grep git src/x", "< GIT git status", "< Git git status",
+                     "< git '<dir/status' < git git status", "< GIT '<dir/status' < git Git status"]
 for c in BLOCKED:
     v = hook(c)
     check(v == "block", "blocks  " + c, v)
@@ -184,6 +186,11 @@ check(not cmdword.is_file_mod("sudo " + " ".join(["git status"] * _cap)),
       "at the hit cap every hit is judged", "blocked")
 check(cmdword.is_file_mod("sudo " + " ".join(["git status"] * (_cap + 1))),
       "past the hit cap a wrapped command is called a write")
+_pre = "< git '<dir/status' "      # a read hit before the command word; the word counts once
+check(not cmdword.is_file_mod(_pre * (_cap - 1) + "git status"),
+      "unwrapped: at the hit cap every hit is judged", "blocked")
+check(cmdword.is_file_mod(_pre * _cap + "git status"),
+      "unwrapped: past the hit cap the command is called a write")
 
 print("=== C. folding never widens an allow ===")
 corpus = set()

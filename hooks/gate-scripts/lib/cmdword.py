@@ -4227,8 +4227,7 @@ def _runs_mod_verb(toks):
     # would resurrect the mention-as-invocation false positive.
     if _basename(word or "") in _DISPATCHERS:
         applies, writes = _dispatcher_verdict(
-            toks, wrapped=False, at=_effective_command_word(toks, want_index=True),
-            exact_word=(raw_word or "").rsplit("/", 1)[-1] in _DISPATCHERS)
+            toks, wrapped=False, at=_effective_command_word(toks, want_index=True))
         return applies and writes
     return False
 
@@ -4238,7 +4237,7 @@ def _runs_mod_verb(toks):
 _MAX_DISPATCHER_HITS = 16
 
 
-def _dispatcher_verdict(toks, wrapped, at=None, exact_word=False):
+def _dispatcher_verdict(toks, wrapped, at=None):
     """(is a dispatcher command, does it write) for the first dispatcher named in toks.
 
     The subcommand is located POSITIONALLY -- the first operand after the dispatcher that
@@ -4249,11 +4248,10 @@ def _dispatcher_verdict(toks, wrapped, at=None, exact_word=False):
     Behind a WRAPPER every hit is judged: a re-cased wrapper OPERAND (`sudo -u GIT ...
     Git checkout .`) can come first, and telling it from the program is the arity table
     this module refuses to keep -- the wrapped regime's stated trade, so `env git grep
-    git f` blocks the way `sudo grep -n rm f` does. Unwrapped, the command word is judged
-    where it stands (`at`: `Git checkout -- git`, `< GIT git status`), plus the first
-    hit folded like every name, plus, when the command word is spelled exactly
-    (`exact_word`), the first EXACT hit, the one the pre-fold code judged; so no verdict
-    weakens, `< Git git status` blocks as `< git git status` does, and the data word in
+    git f` blocks the way `sudo grep -n rm f` does. Unwrapped, every hit up to and including
+    the command word (`at`) is judged: the same positions in any spelling, and they hold
+    the first exact hit the pre-fold code judged, so no verdict weakens and `< Git git
+    status` blocks as `< git git status` does. A hit after the command word is data, so
     `GIT grep git f` is not judged as a dispatcher.
     """
     for name, spec in _DISPATCHERS.items():
@@ -4262,18 +4260,15 @@ def _dispatcher_verdict(toks, wrapped, at=None, exact_word=False):
         first = next(hits, None)
         if first is None:
             continue
-        judge = [first] if at is None else [at, first]
-        if wrapped:
+        judge = dict.fromkeys([first] if at is None else [at, first])
+        if wrapped or (at is not None and first < at):
             for k in hits:          # lazily: the first hit past the cap decides
-                judge.append(k)
+                if not wrapped and k > at:
+                    break
+                judge[k] = None
                 if len(judge) > _MAX_DISPATCHER_HITS:
                     return True, True
-        elif exact_word and toks[first].rsplit("/", 1)[-1] != name:
-            exact = next((k for k in hits if toks[k].rsplit("/", 1)[-1] == name), None)
-            if exact is not None:
-                judge.append(exact)
-        return True, any(_dispatcher_writes(toks, name, spec, i)
-                         for i in dict.fromkeys(judge))
+        return True, any(_dispatcher_writes(toks, name, spec, i) for i in judge)
     return False, False
 
 

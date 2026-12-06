@@ -1232,6 +1232,16 @@ deny = []' > "$tmp/commented.toml"
   printf '%s\n' '[profiles.other]' 'deny = """' '[profiles.busdriver-review]' '"""' > "$tmp/old-in-multiline.toml"
   # An escape even in a value: absence is not provable, so no append hint.
   { printf '%s\n' "$_old_block" '[profiles.other]' 'note = "a\u0022b"'; } > "$tmp/escaped-value.toml"
+  # #1234: the bare header plus the name spelled again with an escape, as a
+  # header or a top-level dotted key; and an escape in another profile's value,
+  # which is fine.
+  { _profile; printf '%s\n' '[profiles."busdriver-grok-r\u0065view"]' 'extends = "strict"'; } > "$tmp/dup-escaped.toml"
+  { printf '%s\n' 'profiles . "busdriver-grok-r\u0065view" . restrict_network = false'; _profile; } > "$tmp/dup-escaped-dotted.toml"
+  # A decoded name next to another escape stays apart; a malformed escape does
+  # not swallow the name after it.
+  { printf '%s\n' 'note = "busdriver-grok-r\u0065\\view"'; _profile; } > "$tmp/escape-beside-ok.toml"
+  { printf '%s\n' 'note = "\ubusdriver-grok-review"'; _profile; } > "$tmp/bad-escape-name.toml"
+  { _profile; printf '%s\n' '[profiles.other]' 'note = "a\u0022b"' 'deny = [' '  ["x\u0065"],' ']' '[profiles."\u0065xtra"]' 'extends = "strict"'; } > "$tmp/escaped-value-ok.toml"
   { _profile; printf '%s\n' '[profiles.busdriver-grok-review-backup]' 'extends = "strict"' 'profiles.busdriver-grok-review2.restrict_network = false'; } > "$tmp/longer-name.toml"
   # A multiline string in ANOTHER profile, holding a header-shaped line.
   { _profile; printf '%s\n' '[profiles.other]' 'extends = """' '[profiles.x]' '"""'; } > "$tmp/multiline-elsewhere.toml"
@@ -1243,7 +1253,8 @@ deny = []' > "$tmp/commented.toml"
              "quoted-only.toml|WHY=profile-grok-review" "dotted.toml|WHY=profile-grok-review" \
              "multiline-elsewhere.toml|WHY=profile-grok-review" "multiline-sq-elsewhere.toml|WHY=profile-grok-review" \
              "escaped-name.toml|WHY=profile-grok-review" "escaped-value.toml|WHY=profile-grok-review" \
-             "old-in-multiline.toml|WHY=profile-grok-review"; do
+             "old-in-multiline.toml|WHY=profile-grok-review" "dup-escaped.toml|WHY=profile-grok-review" \
+             "dup-escaped-dotted.toml|WHY=profile-grok-review" "bad-escape-name.toml|WHY=profile-grok-review"; do
     _f="${_hc%%|*}"; _want="${_hc#*|}"
     _pf_out="$(_pf_darwin "$tmp/$_f")"
     if [[ "$_pf_out" == "$_want" ]]; then
@@ -1252,12 +1263,33 @@ deny = []' > "$tmp/commented.toml"
       fail "header rule: $_f produced '${_pf_out:-<empty>}' instead of $_want"
     fi
   done
-  for _f in both.toml comment-names.toml triple-quote-text.toml longer-name.toml; do
+  for _f in both.toml comment-names.toml triple-quote-text.toml longer-name.toml escaped-value-ok.toml escape-beside-ok.toml; do
+    # shellcheck disable=SC2310  # a refusal is the result under test, not an error
     if _pf_out="$(_pf_darwin "$tmp/$_f")" && [[ "$_pf_out" == HOME=* ]]; then
       pass "header rule: $_f is accepted"
     else
       fail "header rule: $_f was refused ('${_pf_out:-<empty>}')"
     fi
+  done
+  # #1234: an escape changes nothing but the spelling. A quoted name, written
+  # literally and with every e as an escape, gets the same verdict (refused for
+  # the review profile's own name, accepted otherwise), as a
+  # header, a dotted key and a value. Each goes before the review block: inside
+  # it any escape refuses (the body rules), whatever it spells.
+  _ESC_E="$(printf '%s' '\u0065')"
+  for _nm in busdriver-grok-review busdriver-grok-review-backup other; do
+    for _tpl in '[profiles."@"]' 'profiles."@".extends = "strict"' 'note = "@"'; do
+      { printf '%s\n' "${_tpl/@/$_nm}"; _profile; } > "$tmp/eq-lit.toml"
+      { printf '%s\n' "${_tpl/@/${_nm//e/$_ESC_E}}"; _profile; } > "$tmp/eq-esc.toml"
+      _eq_lit="$(_pf_darwin "$tmp/eq-lit.toml")"; _eq_esc="$(_pf_darwin "$tmp/eq-esc.toml")"
+      _eq_want='HOME=*'; [[ "$_nm" == busdriver-grok-review ]] && _eq_want=WHY=profile-grok-review
+      # shellcheck disable=SC2053  # _eq_want is a pattern
+      if [[ "${_eq_lit%%$'\n'*}" == $_eq_want && "${_eq_esc%%$'\n'*}" == $_eq_want ]]; then
+        pass "header rule: ${_tpl/@/$_nm} gets the same verdict spelled with escapes"
+      else
+        fail "header rule: ${_tpl/@/$_nm} got '${_eq_lit%%$'\n'*}' literally and '${_eq_esc%%$'\n'*}' with escapes, want $_eq_want"
+      fi
+    done
   done
 
   # The child's success output: exactly HOME=, PROFILE=, PATH=, in that order.

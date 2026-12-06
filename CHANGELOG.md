@@ -1,3 +1,10 @@
+## [6.4.4](https://github.com/chris-yyau/busdriver/compare/v6.4.3...v6.4.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **grok:** count an escaped spelling of the review profile name ([#1234](https://github.com/chris-yyau/busdriver/issues/1234)) ([#1263](https://github.com/chris-yyau/busdriver/issues/1263)) ([758a3cf](https://github.com/chris-yyau/busdriver/commit/758a3cfccd0522470926143e6af61f088c63b230))
+
 ## [6.4.3](https://github.com/chris-yyau/busdriver/compare/v6.4.2...v6.4.3) (2026-12-06)
 
 

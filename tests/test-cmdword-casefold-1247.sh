@@ -116,14 +116,13 @@ BLOCKED = ["RM src/x.py", "Rm -rf src", "SUDO rm src/x.py", "Sudo rm src/x.py", 
            "Zsh -c 'rm src/x'", "GIT rm src/x", "Git clean -fd", "/BIN/RM src/x",
            "/bin/Rm src/x", "SED -i s/a/b/ src/x", "FIND src -delete",
            "sudo -u GIT -p status git checkout .", "SUDO -u GIT status Git checkout .",
-           "sudo -u git status git checkout .",
+           "sudo -u git status git checkout .", "< GIT '<dir/status' < git git status",
            "GIT checkout -- git", "B\"A\"SH <(printf 'rm -rf src')",
            "cat <(printf 'rm -rf src') | B\"A\"SH", "INﬆALL a src/x"]
 ALLOWED = ["ls src", "echo RM src/x", "grep -nE 'RM |MV ' src/x", "EXEC rm src/x",
            "EVAL 'rm src/x'", "for RM in a b; do echo $RM; done", "cat src/x | GREP rm",
            "find src -DELETE", "find src -name -DELETE", "find src -path '*/-DELETE'",
            "git grep git src/x", "git diff -- git src/x", "GIT grep git src/x", "< src/x GIT status",
-           "< GIT git status",
            "printf '%s' 'find . -name -DELETE' | bash"]
 # A fold must never erase a match: U+0345 folds to a word character, U+017F to s (#1247).
 BLOCKED += ["printf '%s' 'echo \u0345rm sample' | bash", "grep 'rm sample' \u017fbash <(echo example)",
@@ -131,7 +130,9 @@ BLOCKED += ["printf '%s' 'echo \u0345rm sample' | bash", "grep 'rm sample' \u017
             "printf '%s' 'echo \u0345in\ufb06all a src/x' | bash"]
 # Stated over-block: behind a wrapper every `git` is judged as the program (cmdword
 # _dispatcher_verdict), the wrapped regime's trade, as `sudo grep -n rm f` blocks.
-STATED_OVER_BLOCK = ["env git grep git src/x"]
+# Unwrapped, the first `git` is judged as main judges it, so a redirect operand spelled git
+# blocks in any case, as main blocks `< git git status` (parity, over-block included).
+STATED_OVER_BLOCK = ["env git grep git src/x", "< GIT git status", "< Git git status"]
 for c in BLOCKED:
     v = hook(c)
     check(v == "block", "blocks  " + c, v)
@@ -174,8 +175,8 @@ for low, vs in rows:
         continue
     bad = [v for v in vs if got[v] != got[low]]
     check(not bad, "parity  " + low, "%s differ from %d" % (bad, got[low]))
-check(cmdword.is_file_mod("git LOG -1") == cmdword.is_file_mod("git FROB -1"),
-      "a git subcommand is matched as written", "git LOG read as git log")
+check(cmdword.is_file_mod("git LOG -1") and cmdword.is_file_mod("git FROB -1"),
+      "a git subcommand is matched as written: an unknown one is a write", "git LOG read as git log")
 many = "sudo " + " ".join(["git status"] * (cmdword._MAX_DISPATCHER_HITS + 1))
 check(cmdword.is_file_mod(many), "past the hit cap a wrapped command is called a write")
 

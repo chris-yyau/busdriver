@@ -4251,23 +4251,27 @@ def _dispatcher_verdict(toks, wrapped, at=None, exact_word=False):
     this module refuses to keep -- the wrapped regime's stated trade, so `env git grep
     git f` blocks the way `sudo grep -n rm f` does. Unwrapped, the command word is judged
     where it stands (`at`: `Git checkout -- git`, `< GIT git status`), plus the first
-    exact hit when the command word is spelled exactly (`exact_word`), the one case the
-    pre-fold code judged; so no verdict weakens, and the data word in `GIT grep git f` is
-    not judged as a dispatcher.
+    hit folded like every name, plus, when the command word is spelled exactly
+    (`exact_word`), the first EXACT hit, the one the pre-fold code judged; so no verdict
+    weakens, `< Git git status` blocks as `< git git status` does, and the data word in
+    `GIT grep git f` is not judged as a dispatcher.
     """
     for name, spec in _DISPATCHERS.items():
-        hits = [k for k, t in enumerate(toks)
-                if not _ASSIGN_RE.match(t) and _basename(t) == name]
-        if not hits:
+        hits = (k for k, t in enumerate(toks)
+                if not _ASSIGN_RE.match(t) and _basename(t) == name)
+        first = next(hits, None)
+        if first is None:
             continue
+        judge = [first] if at is None else [at, first]
         if wrapped:
-            if len(hits) > _MAX_DISPATCHER_HITS:
-                return True, True
-            judge = hits
-        else:
-            judge = [at if at is not None else hits[0]]
-            if exact_word:
-                judge += [k for k in hits if toks[k].rsplit("/", 1)[-1] == name][:1]
+            for k in hits:          # lazily: the first hit past the cap decides
+                judge.append(k)
+                if len(judge) > _MAX_DISPATCHER_HITS:
+                    return True, True
+        elif exact_word and toks[first].rsplit("/", 1)[-1] != name:
+            exact = next((k for k in hits if toks[k].rsplit("/", 1)[-1] == name), None)
+            if exact is not None:
+                judge.append(exact)
         return True, any(_dispatcher_writes(toks, name, spec, i)
                          for i in dict.fromkeys(judge))
     return False, False

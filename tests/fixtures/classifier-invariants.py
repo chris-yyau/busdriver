@@ -34,7 +34,6 @@ Exit 1 on any FAIL line: a new bypass, any change to a pinned set (a partial fix
 it is re-pinned), a broken seed or transform, or a hook arm that cannot run. Exit 0 iff nothing failed (see below).
 """
 import hashlib
-import itertools
 import json
 import os
 import shutil
@@ -144,7 +143,7 @@ STRING_CTX = {
 # For every respelling, whether the plain contexts and the backtick context try it (bash
 # must read it as the seed there). Pinned: a transform change that loses coverage must not
 # pass quietly.
-COVERAGE = "6874:e44b4e3d66d4"
+COVERAGE = "163746:0fe2aa88e14c"
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
@@ -350,7 +349,10 @@ HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME=
 
 
 def setup(argv, repo, env):
-    r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=env)
+    try:
+        r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=env, timeout=60)
+    except subprocess.TimeoutExpired:
+        sys.exit("FAIL  hook arm setup: %s timed out" % " ".join(argv))
     if r.returncode:
         sys.exit("FAIL  hook arm setup: %s exited %d: %s" % (" ".join(argv), r.returncode, r.stderr.strip()))
 
@@ -380,17 +382,29 @@ def hook_blocks(repo, gate, cmd, env):
     return "block: " + first if first else "error: a block with no reason"
 
 
-_REPO_IDS = itertools.count()
+GATED_WORDS = ("git", "commit", "gh", "pr", "create", "merge", "Bash")
 
 
 def scratch_repo(env):
     """A repo with one commit and a staged change, so every seed (an --amend too) has
     something to review. One per hook call: hooks keep state under .claude, and parallel
     calls sharing a repo would race on it."""
-    # The hooks' raw-text pre-filter (#1255) reads the payload's cwd too, so a random temp
-    # name holding "gh" or "git" changes the verdict. Digits only, under /tmp.
-    repo = "/tmp/inv%d_%d" % (os.getpid(), next(_REPO_IDS))
-    os.mkdir(repo, 0o700)
+    # The hooks' raw-text pre-filter (#1255) reads the payload's cwd too, so a temp name
+    # holding a gated word changes the verdict: draw again until it holds none.
+    while True:
+        repo = tempfile.mkdtemp(dir="/tmp")
+        if not any(w in repo for w in GATED_WORDS):
+            break
+        os.rmdir(repo)
+    try:
+        _fill_repo(repo, env)
+    except BaseException:
+        shutil.rmtree(repo, ignore_errors=True)
+        raise
+    return repo
+
+
+def _fill_repo(repo, env):
     # No template dir (it can carry hooks) and no hooks for the setup commit.
     setup(["git", "init", "-q", "--template="], repo, env)
     setup(["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"], repo, env)
@@ -398,7 +412,6 @@ def scratch_repo(env):
         f.write("x\n")
     setup(["git", "add", "-f", "f"], repo, env)
     os.makedirs(os.path.join(repo, ".claude"))
-    return repo
 
 
 def hook_in_scratch(gate, cmd):
@@ -466,8 +479,10 @@ def main():
             fail += 1
             print("FAIL  seed not detected, so nothing built on it is checked: %s %r" % (det, seed))
     seen, bypass = {}, {}
+    every = hashlib.sha256()
     for det, label, s in cases(stats):
         checked += 1
+        every.update(("%s\0%s\0%s\n" % (det, label, s)).encode())
         if DETECT[det](s):
             continue
         head, _, ctx = label.rpartition(" | ")
@@ -481,7 +496,9 @@ def main():
             continue
         # One line per respelling: the contexts it slips through, and one example.
         bypass.setdefault((det, head), [s, []])[1].append(ctx)
-    coverage = pin(stats["coverage"])
+    # Every case that reached a detector, in generation order, plus each respelling's
+    # eligibility: a wrapper that degenerates into another changes this too.
+    coverage = "%d:%s" % (checked, hashlib.sha256((every.hexdigest() + pin(stats["coverage"])).encode()).hexdigest()[:12])
     if coverage != COVERAGE:
         fail += 1
         print("FAIL  which contexts try which respellings: got %s, pinned %s: coverage changed, "

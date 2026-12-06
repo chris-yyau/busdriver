@@ -1,3 +1,10 @@
+## [6.4.3](https://github.com/chris-yyau/busdriver/compare/v6.4.2...v6.4.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **dispatch:** keep saved answers private to the operator ([#1223](https://github.com/chris-yyau/busdriver/issues/1223)) ([#1256](https://github.com/chris-yyau/busdriver/issues/1256)) ([8ea5d57](https://github.com/chris-yyau/busdriver/commit/8ea5d5748c10f696f8753e7b6aa91b9d98d0bfa1)), closes [#1250](https://github.com/chris-yyau/busdriver/issues/1250) [#1250](https://github.com/chris-yyau/busdriver/issues/1250)
+
 ## [6.4.2](https://github.com/chris-yyau/busdriver/compare/v6.4.1...v6.4.2) (2026-12-05)
 
 

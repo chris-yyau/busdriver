@@ -316,7 +316,21 @@ named="$(/usr/bin/awk '{
   out = ""; dq = 0; sq = 0
   for (i = 1; i <= length($0); i++) {
     c = substr($0, i, 1)
-    if (dq && c == "\\") { if (substr($0, i + 1, 1) ~ /[uU]/) e++; i++; continue }
+    if (dq && c == "\\") {
+      # Decoded, so an escaped spelling of the name is counted (#1234). Any
+      # other escape, or a malformed \u, stands as one non-name character and
+      # leaves the text after it to be read as it is.
+      d = substr($0, i + 1, 1); w = (d == "u") ? 4 : (d == "U") ? 8 : 0
+      if (w) e++
+      h = substr($0, i + 2, w)
+      if (w && length(h) == w && h !~ /[^0-9A-Fa-f]/) {
+        v = 0
+        for (j = 1; j <= w; j++) v = v * 16 + index("0123456789abcdef", tolower(substr(h, j, 1))) - 1
+        out = out ((v > 32 && v < 127) ? sprintf("%c", v) : "?")
+        i += 1 + w; continue
+      }
+      out = out "?"; i++; continue
+    }
     if (c == "\"" && !sq) dq = !dq
     else if (c == "\047" && !dq) sq = !sq
     else if (c == "#" && !dq && !sq) break
@@ -324,10 +338,11 @@ named="$(/usr/bin/awk '{
   }
   if (out ~ /(^|[^A-Za-z0-9_-])busdriver-grok-review([^A-Za-z0-9_-]|$)/) n++
 } END { print n + 0, e + 0 }' "$file" 2>/dev/null)"
-# A \u or \U escape in a basic string can spell the name in a key, and
-# telling keys from values across lines is more parsing than this needs, so
-# with one anywhere a zero count does not prove the block absent and no append
-# hint is given.
+# A \u or \U escape is decoded before the name is matched, so a second
+# header spelled with one counts as a duplicate (#1234); an escape that spells
+# anything else, in a key or a value, changes nothing. The append hint below
+# still wants no escape anywhere: it is the one refusal that tells the operator
+# to edit the file.
 esc="${named#* }"; named="${named%% *}"
 bare="$(/usr/bin/grep -cE '^[[:space:]]*\[profiles\.busdriver-grok-review\][[:space:]]*$' -- "$file" 2>/dev/null)"
 [[ "$named" =~ ^[0-9]+$ && "$esc" =~ ^[0-9]+$ && "$bare" =~ ^[0-9]+$ ]] || why profile

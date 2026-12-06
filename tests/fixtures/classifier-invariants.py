@@ -367,13 +367,14 @@ def setup(argv, repo, env):
 
 def hook_blocks(repo, gate, cmd, env):
     payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
-    # Its own session, so a timeout kills the hook's children too, not just its bash.
+    # Its own process group, so a timeout or an interrupt kills the hook's children as well.
+    # SIGTERM is turned into SystemExit in main(), so it reaches the cleanup below too.
     p = subprocess.Popen(["bash", os.path.join(GATES, gate)], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo, text=True,
                          env=env, start_new_session=True)
     try:
-        stdout, stderr = p.communicate(payload, timeout=HOOK_TIMEOUT)
-    except BaseException as e:   # a timeout, or Ctrl-C: either way the hook must not outlive us
+        stdout, stderr = p.communicate(payload, timeout=HOOK_TIMEOUT[gate])
+    except BaseException as e:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -383,7 +384,7 @@ def hook_blocks(repo, gate, cmd, env):
         except subprocess.TimeoutExpired:
             pass
         if isinstance(e, subprocess.TimeoutExpired):
-            return "error: timed out on %r" % cmd
+            return "error: past its %ds hooks.json budget on %r" % (HOOK_TIMEOUT[gate], cmd)
         raise
     r = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
     out = r.stdout.strip()
@@ -404,8 +405,28 @@ def hook_blocks(repo, gate, cmd, env):
     return "block: " + first if first else "error: a block with no reason"
 
 
-# The hooks.json budget for these gates is 10-20s; a call past it is broken, not slow.
-HOOK_TIMEOUT = 20
+# Each gate's own budget from hooks.json: a call past it is one the harness would kill.
+def _budgets():
+    def walk(node):
+        if isinstance(node, dict):
+            yield node
+            for v in node.values():
+                yield from walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from walk(v)
+    with open(os.path.join(GATES, "..", "hooks.json")) as f:
+        entries = list(walk(json.load(f)))
+    out = {}
+    for gate in HOOK.values():
+        found = [e["timeout"] for e in entries if "timeout" in e and gate in json.dumps(e)]
+        if len(found) != 1:
+            sys.exit("FAIL  want one hooks.json timeout for %s, found %r" % (gate, found))
+        out[gate] = int(found[0])
+    return out
+
+
+HOOK_TIMEOUT = _budgets()
 GATED_WORDS = ("git", "commit", "gh", "pr", "create", "merge", "Bash")
 
 
@@ -473,10 +494,14 @@ def hook_arm():
     # after a few timeouts rather than wait out every case.
     verdicts = []
     for gate, _, s in todo:
-        if sum(v.startswith("error: timed out") for v in verdicts) >= 3:
-            sys.exit("FAIL  hook arm stopped after 3 hook timeouts (%ds each)" % HOOK_TIMEOUT)
+        if sum(v.startswith("error: past its") for v in verdicts) >= 3:
+            break                    # the rest are reported as not run, below
         verdicts.append(hook_in_scratch(gate, s))
     out, missed = [], {}
+    if len(verdicts) < len(todo):
+        # Pins describe a full run; a partial one says only that it stopped.
+        return ["FAIL  hook arm stopped after 3 hook timeouts; %d of %d cases not run"
+                % (len(todo) - len(verdicts), len(todo))], len(verdicts)
     sent_rows = ["%s | %s | %r" % (gate, label, s) for gate, label, s in todo]
     sent = pin(sent_rows)
     if sent != HOOK_COVERAGE:
@@ -506,6 +531,7 @@ def hook_arm():
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("FAIL  terminated"))
     os.environ.pop("EMPTY", None)
     stats = {"dropped": [], "broken": [], "coverage": []}
     fail = checked = 0

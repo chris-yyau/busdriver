@@ -498,13 +498,10 @@ def hook_arm():
             break                    # the rest are reported as not run, below
         verdicts.append(hook_in_scratch(gate, s))
     out, missed = [], {}
-    if len(verdicts) < len(todo):
-        # Pins describe a full run; a partial one says only that it stopped.
-        return ["FAIL  hook arm stopped after 3 hook timeouts; %d of %d cases not run"
-                % (len(todo) - len(verdicts), len(todo))], len(verdicts)
+    partial = len(verdicts) < len(todo)
     sent_rows = ["%s | %s | %r" % (gate, label, s) for gate, label, s in todo]
     sent = pin(sent_rows)
-    if sent != HOOK_COVERAGE:
+    if not partial and sent != HOOK_COVERAGE:
         out.append("FAIL  the respellings the hook arm sends: got %s, pinned %s (re-pin HOOK_COVERAGE "
                    "only if the change is intended)" % (sent, HOOK_COVERAGE))
         show(sent_rows)
@@ -515,6 +512,13 @@ def hook_arm():
             missed.setdefault(gate, []).append(label)
         elif not v.startswith("block: " + REASON[gate]):
             out.append("FAIL  hook %s, not the review block the seed got: %s %s" % (v[:200], gate, label))
+    if partial:
+        # Pins describe a full run: report what ran, and that the rest did not.
+        out.append("FAIL  hook arm stopped after 3 hook timeouts; %d of %d cases not run"
+                   % (len(todo) - len(verdicts), len(todo)))
+        out += ["FAIL  allowed (unpinned in a partial run) %s: %s" % (g, l)
+                for g, labels in sorted(missed.items()) for l in sorted(labels)]
+        return out, len(verdicts)
     for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
         labels = missed.pop(gate, [])
         got = pin(labels)

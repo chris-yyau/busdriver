@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tests/test-validate-text-refs.sh — scripts/ci/validate-text-refs.js (#1241)
 # Backticks in the single-quoted fixture lines are literal Markdown, not substitutions.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC1091
 set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LINT="$ROOT/scripts/ci/validate-text-refs.js"
 PASS=0; FAIL=0

@@ -3,6 +3,7 @@
 # shellcheck disable=SC2015  # `ok` always returns 0, so A && ok || bad is a real if-then-else here
 # shellcheck disable=SC2012  # one known file name; ls -l is the portable way to read its mode
 # shellcheck disable=SC2016  # the codex stub's $TMPDIR must expand when the stub runs, not here
+# shellcheck disable=SC1091  # the isolation helper is sourced at runtime
 # tests/test-dispatch-answer-mode-1223.sh
 #
 # #1223: dispatch.sh saves each answer to
@@ -13,7 +14,6 @@
 # that rewrite run too.
 
 set -uo pipefail
-# shellcheck disable=SC1091  # sourced at runtime
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 DISPATCH="skills/dispatch-cli/scripts/dispatch.sh"

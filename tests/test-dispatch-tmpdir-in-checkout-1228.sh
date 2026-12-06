@@ -45,8 +45,8 @@ mkdir -p "$REPO/sub" "$REPO/.tmp" "$OUTSIDE" "$LOOSE"
 git -C "$REPO" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
 
 for c in codex agy; do
-  printf '#!/usr/bin/env bash\necho invoked >> %q\necho ANSWER_OK\n' "$TMP/invoked-$c" > "$STUB/$c"
-  chmod +x "$STUB/$c"
+  printf '#!/usr/bin/env bash\necho invoked >> %q\necho ANSWER_OK\n' "$TMP/invoked-$c" > "$STUB/$c" \
+    && chmod +x "$STUB/$c" || { echo "FATAL: cannot write the $c stub" >&2; exit 1; }
 done
 
 # run <cwd> <tmpdir> <cli>
@@ -133,6 +133,12 @@ rm -rf "$OUTSIDE"/dispatch-*
 mkdir -p "$TMP/dl/sub" "$TMP/dl/sib" && ln -s "$TMP/dl/missing" "$TMP/dl/.git" \
   || { echo "FATAL: cannot build the dangling-link fixture" >&2; exit 1; }
 refused "a dangling .git link marks the checkout" "$TMP/dl/sub" "$TMP/dl/sib" codex
+
+# A checkout inside another checkout: the walk keeps going to the outermost one,
+# so the superproject around the working directory is part of it too.
+mkdir -p "$TMP/sup/sib" "$TMP/sup/inner/sub" || { echo "FATAL: cannot build the nested fixture" >&2; exit 1; }
+git -C "$TMP/sup" init -q && git -C "$TMP/sup/inner" init -q || { echo "FATAL: git init failed" >&2; exit 1; }
+refused "a nested checkout refuses a \$TMPDIR in its superproject" "$TMP/sup/inner/sub" "$TMP/sup/sib" codex
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

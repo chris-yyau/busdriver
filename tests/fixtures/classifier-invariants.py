@@ -311,7 +311,8 @@ KNOWN_HOOK = {
 HOOK_ENV = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
 # Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
 HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                GIT_ATTR_NOSYSTEM="1")
 
 
 def hook_blocks(repo, gate, cmd):
@@ -323,7 +324,7 @@ def hook_blocks(repo, gate, cmd):
         return "error: timed out on %r" % cmd
     out = r.stdout.strip()
     if r.returncode != 0:
-        return "error: exit %d" % r.returncode
+        return "error: exit %d: %s" % (r.returncode, r.stderr.strip()[-300:])
     if not out:
         return "allow"
     try:

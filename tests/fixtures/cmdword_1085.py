@@ -340,7 +340,10 @@ STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)",   # spec Residua
                      # falls back to the raw redirect scan (cmdword._defuse_comments). Read-only.
                      ': "$(case x in z) :;' + BS + NL + '; case) :;; esac)"; printf %s ' + SQ + "a > b" + SQ,
                      ': "$(cat <<E' + NL + ')' + NL + 'E' + BS + NL + NL + ')"; printf %s ' + SQ + "a > b" + SQ,
-                     ': "$((1 + $(case x in x) :;; esac)' + BS + NL + '))"; printf %s ' + SQ + "a > b" + SQ]
+                     ': "$((1 + $(case x in x) :;; esac)' + BS + NL + '))"; printf %s ' + SQ + "a > b" + SQ,
+                     # #1101: redirect_view does not track `function NAME`, so a `[[` in its `{ … }` body
+                     # reads as an argument and its `>` as a redirect. Read-only; tracked in #1260.
+                     'function f { [[ "it' + SQ + 's" > "don' + SQ + 't" ]]; }']
 
 
 LEX = [  # shell_lex._subst_bodies directly: shapes the hook rows cannot isolate
@@ -486,12 +489,14 @@ def rows(repo):
                 "[[ a ]]>" + SQ + "src/f" + SQ,   # a compound command's own redirect
                 "< [[ echo x > " + SQ + "src/f" + SQ, "<" + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ,   # a redirect's
                 "2>| [[ echo x > " + SQ + "src/f" + SQ, "<<< [[ echo x > " + SQ + "src/f" + SQ,   # operand opens no test
-                "< if [[ echo x > " + SQ + "src/f" + SQ, ">" + BS + NL + "| " + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ):   # ...nor does a keyword-named operand keep the position
+                "< if [[ echo x > " + SQ + "src/f" + SQ, "echo function f [[ x > " + SQ + "src/f" + SQ, ">" + BS + NL + "| " + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ):   # ...nor does a keyword-named operand keep the position
         got, _ = hook(repo, cmd)
         ok("block: " + repr(cmd)) if got == "block" else no("block: " + repr(cmd), "hook said " + got)
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
                 "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,
+                "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",   # a `function` pattern names nothing
+                "case function in (function ) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",   # ...nor with a blank before its `)`
                 # a "$(…)" whose heredoc operator a continuation splits: its body's `)` closes nothing
                 'echo "it' + SQ + 's"; echo "$(cat <' + BS + NL + '<E' + NL + ')' + NL + 'E' + NL + '> ' + SQ + 'src/f' + SQ + ')"'):
         ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")   # mid-word: no `[[`

@@ -70,21 +70,23 @@ const entries = dir => {
 // lookup: a path this spot cannot reach (missing, unreadable, too long) is only a
 // miss, since another spot may hold the file and a reference no spot holds is
 // reported; for an input it is an error, so an input is never skipped unread.
+// Segment i of segs is listed in its parent and is a real directory (or, last, a file).
+const realSeg = (segs, i) => {
+  if (!entries(segs.slice(0, i).join('/') || '.').has(segs[i])) return false;
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
+  const st = fs.lstatSync(abs(segs.slice(0, i + 1).join('/')));
+  return i < segs.length - 1 ? st.isDirectory() : st.isFile();
+};
+const MISS = ['ENOENT', 'ENOTDIR', 'ELOOP'];
+const LOOKUP_MISS = [...MISS, 'EACCES', 'ENAMETOOLONG'];
 const isFile = (rel, lookup = false) => {
   rel = path.posix.normalize(rel);
-  if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) return false; // outside the checkout
+  if (/^(\/|\.\.(\/|$))/.test(rel)) return false; // outside the checkout
   const segs = rel.split('/');
   try {
-    for (let i = 0; i < segs.length; i++) {
-      if (!entries(segs.slice(0, i).join('/') || '.').has(segs[i])) return false;
-      // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
-      const st = fs.lstatSync(abs(segs.slice(0, i + 1).join('/')));
-      if (!(i < segs.length - 1 ? st.isDirectory() : st.isFile())) return false;
-    }
-    return true;
+    return segs.every((_, i) => realSeg(segs, i));
   } catch (e) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) return false;
-    if (lookup && ['EACCES', 'ENAMETOOLONG'].includes(e.code)) return false;
+    if ((lookup ? LOOKUP_MISS : MISS).includes(e.code)) return false;
     throw e;
   }
 };
@@ -145,9 +147,8 @@ for (const f of text) {
     // away a directory that may not exist.
     if (p.split('/').includes('..')) { dead(p); return; }
     if (/(^|\/)path\/to\//.test(p)) return;
-    if (![p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].some(x => x && isFile(x, true))) {
-      dead(p);
-    }
+    const spots = [p, skillDir && `${skillDir}/${p}`, path.posix.join(dir, p)].filter(Boolean);
+    if (!spots.some(x => isFile(x, true))) dead(p);
   };
   const checkNames = s => {
     for (const [ref, name] of s.matchAll(NAME_REF)) {

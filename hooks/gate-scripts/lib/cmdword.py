@@ -5203,9 +5203,11 @@ def redirect_view(cmd):
     unsure (an unclosed quote or substitution) it leaves the rest as written.
     """
     out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
-    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX]
+    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX * len(cmd), 4096]
     wstart = 0                            # where the current word began, quotes read as bash does
     kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
+    redir_at = -2                         # index of the last unescaped redirect `<` or `>`
+    groups = []                           # open top-level `(`: True for a process substitution
     while i < n:
         if ends and i == ends[-1]:        # the lexer's end of a `$(` in double quotes
             while stack.pop() != ["sub", i, "end"]:
@@ -5234,6 +5236,10 @@ def redirect_view(cmd):
             if cmd[i + 1:i + 2] in (_SQ, "<", ">"):
                 out[i + 1] = "_"          # escaped: data, not a quote or a redirect (`"'\>x'"`)
             # bash drops a line continuation, keeping the boundary before it: `ok \<nl># x`
+            if cmd[i + 1:i + 2] == chr(10) and redir_at == i - 1:
+                redir_at = i + 1          # `>\<nl>|` is still one operator
+            if cmd[i + 1:i + 2] == chr(10) and kw0 == i and word:   # at a boundary, not mid-word
+                kw0 = i + 2               # `if \<nl>[[`; wstart stays, so _quoted_word drops the continuation
             i, word = i + 2, word and cmd[i + 1:i + 2] == chr(10)
             continue
         if kind == "dq":
@@ -5244,12 +5250,13 @@ def redirect_view(cmd):
             elif ch in "<>":
                 out[i] = "_"              # data inside double quotes, never a redirect
             else:
-                j = _redirect_view_open(cmd, i, stack, ends, budget)
+                depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
                 if j is None:
                     break                 # no end found: the rest stays as written
                 if j:
-                    i, word = j, stack[-1][0] in ("sub", "bt")   # a command starts there
-                    cmdpos, kw0 = word or cmdpos, j
+                    i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                    if word:              # a command starts there; `$$` or `${` stays in the word
+                        cmdpos, kw0 = True, j
                     continue
             i, word = i + 1, False
             continue
@@ -5328,17 +5335,26 @@ def redirect_view(cmd):
             word = False
             continue
         else:
-            j = _redirect_view_open(cmd, i, stack, ends, budget)
+            depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
             if j is None:
                 break
             if j:
-                i, word = j, stack[-1][0] in ("sub", "bt")
-                cmdpos, kw0 = word or cmdpos, j
+                i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                if word:
+                    cmdpos, kw0 = True, j
                 continue
         word = ch in " \t\n;&|(" and kind != "param"
         if ch in _WORD_BREAK:            # in `${…}` too: the scan below must start in this word
-            if ch in ";&|(\n" or ch == ")" and kind == "cmd":
-                cmdpos = True             # `)` at the top ends a case pattern: a command follows
+            if ch in "<>":
+                cmdpos, redir_at = False, i   # `< [[ echo x > f`, `< if [[`: no keyword after a redirect
+            elif ch == ")" and kind == "cmd":
+                # A group's, a function's or a case pattern's `)`: a command follows. A process
+                # substitution's is mid-word: `cat <(true)[[ x > f` writes.
+                cmdpos = not (groups and groups.pop())
+            elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`; `<(` is
+                cmdpos = True
+                if ch == "(" and kind == "cmd":
+                    groups.append(redir_at == i - 1)
             elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
                 cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
             kw0 = wstart = i + 1
@@ -5346,7 +5362,7 @@ def redirect_view(cmd):
     return "".join(out)
 
 
-_VIEW_LEX_MAX = 256   # lexer calls per view; each may scan to the end, so more raises (blocks)
+_VIEW_LEX_MAX = 256   # characters the lexer may scan per view, in command lengths: more raises (blocks)
 _WORD_BREAK = " \t\n;&|()<>"
 _KEEP_CMDPOS = {"if", "elif", "while", "until", "then", "do", "else", "!", "time", "{", "for"}   # a command follows
 
@@ -5420,10 +5436,14 @@ def _redirect_view_open(cmd, i, stack, ends, budget):
         if stack[-1][0] != "dq":
             stack.append(["sub", 0])
             return i + 2
-        budget[0] -= 1
-        if budget[0] < 0:
-            raise ValueError("redirect_view: too many substitutions in double quotes")
         e = _dq_nested_end(cmd, i)
+        # Charged by the span read, so short disjoint spans cost little; a pattern regex may
+        # also look past the span (C speed), so the call count is capped too. The gate blocks
+        # commands over 65,536 chars first: at most 4,096 calls x 65,536 chars, 0.11s measured.
+        budget[0] -= (e or len(cmd)) - i
+        budget[1] -= 1
+        if budget[0] < 0 or budget[1] < 0:
+            raise ValueError("redirect_view: substitutions in double quotes scanned too much")
         if e is None:
             return None
         stack.append(["sub", e - 1, "end"])

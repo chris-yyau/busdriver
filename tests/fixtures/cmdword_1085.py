@@ -304,6 +304,13 @@ CONTROLS = [
     "echo ok > /dev/" + SQ + SQ + "null",                  # the WORD is /dev/null
     "printf $" + SQ + "it" + BS + SQ + "s" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # `$'…\'…'` is one quote
     "printf %s" + ' "$(true)"' * 257,                     # no `>`: no redirect view to run out of budget
+    "printf " + SQ + "%s" + SQ + ' "$(true)"' * 300 + " 2>/dev/null",   # short disjoint spans: in budget
+    "if " + BS + NL + '[[ "it' + SQ + 's" > "don' + SQ + 't" ]]; then :; fi',   # `[[` past a continuation
+    'printf "it' + SQ + 's" 2>' + BS + NL + SQ + "/dev/null" + SQ + ' "don' + SQ + 't"',   # a continued /dev/null target
+    "printf " + BS + '<| [[ "it' + SQ + 's" > "don' + SQ + 't" ]]',   # an escaped `<` is no redirect: the pipe starts a command
+    'echo x 2>&1 | [[ "it' + SQ + 's" > "don' + SQ + 't" ]]',          # `>&1` then a pipe: `[[` is a command
+    'case x in (x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]] ;; esac',  # a pattern's `)` starts a command
+    'f() [[ "it' + SQ + 's" > "don' + SQ + 't" ]]',                    # ...as does a function's
     'printf "it' + SQ + 's"' + SQ + "ok" + SQ + " 2>" + SQ + "/dev/null" + SQ,   # a `'` in "…" opens nothing
     "printf " + SQ + "%s" + SQ + ' "${v#' + SQ + ">" + SQ + '}"',   # a `>` in ${…} is an operand
     "printf ok 2>&1" + SQ + SQ,                            # `>&` duplicates: `1''` is fd 1
@@ -465,9 +472,16 @@ def rows(repo):
                 'echo "${v:-it' + SQ + 's}" > ' + SQ + "src/f" + SQ,   # bash: bad substitution; zsh writes
                 "echo [[ x > " + SQ + "src/f" + SQ, "x" + SQ + "if" + SQ + " [[ x > " + SQ + "src/f" + SQ,   # an argument `[[`
                 "[[ a ]]x; echo x > " + SQ + "src/f" + SQ, "(( 1 ); echo x > " + SQ + "src/f" + SQ,   # unclosed frames end
-                "[[ a ]]>" + SQ + "src/f" + SQ):   # a compound command's own redirect
+                "[[ a ]]>" + SQ + "src/f" + SQ,   # a compound command's own redirect
+                "< [[ echo x > " + SQ + "src/f" + SQ, "<" + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ,   # a redirect's
+                "2>| [[ echo x > " + SQ + "src/f" + SQ, "<<< [[ echo x > " + SQ + "src/f" + SQ,   # operand opens no test
+                "< if [[ echo x > " + SQ + "src/f" + SQ, ">" + BS + NL + "| " + BS + NL + "[[ echo x > " + SQ + "src/f" + SQ):   # ...nor does a keyword-named operand keep the position
         got, _ = hook(repo, cmd)
         ok("block: " + repr(cmd)) if got == "block" else no("block: " + repr(cmd), "hook said " + got)
+    check = gate_redirect_check()   # the redirect check alone: other layers also block these
+    for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
+                "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ):
+        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")   # mid-word: no `[[`
     for cmd in STATED_OVER_BLOCK:
         got, _ = hook(repo, cmd)
         label = "stated over-block still blocks: " + repr(cmd)

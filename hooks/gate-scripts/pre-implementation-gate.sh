@@ -1205,8 +1205,16 @@ try:
             return out
         try:
             has_explicit_mod = (is_file_mod(cmd) if is_file_mod is not None
-                                else any(re.search(p, v) for p in FILE_MOD_PATTERNS
-                                         for v in _variants(cmd)))
+                                # Raw, and names folded too (`RM` runs rm on APFS),
+                                # as in cmdword._regex_fallback (#1247).
+                                else any(re.search(p, raw) or (not p.startswith("-")
+                                                               and any(re.search(p, f)
+                                                                       for f in low))
+                                         for raw, low in ((v, ("".join(
+                                             c.casefold() if c.casefold().isascii() else c
+                                             for c in v), v.casefold()))
+                                                          for v in _variants(cmd))
+                                         for p in FILE_MOD_PATTERNS))
         except Exception:
             # #1085: an exception inside the classifier is a write, not an allow. The outer
             # handler below still prints SAFE for payload-parsing failures, and a process

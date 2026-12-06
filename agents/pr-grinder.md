@@ -641,6 +641,9 @@ PR_NUMBER=<PR_NUMBER>
 # shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
 # Clear the outputs first, so a helper that fails to load cannot leave an earlier
 # snapshot standing.
+# Record the commit you reviewed before any network call. The checks below require
+# GitHub's head, and the checkout after the fetch, to both still be that commit.
+_reviewed_head=$(git rev-parse HEAD) || _reviewed_head=""
 unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
 . "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER> || FETCH_OK=0
 # The helper takes the PR head from GitHub and the repository from gh's default for
@@ -650,7 +653,8 @@ unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
 _got=$(printf '%s' "${FETCHED_REPO:-}" | tr '[:upper:]' '[:lower:]') || _got=""
 _want=$(printf '%s' "<OWNER>/<REPO>" | tr '[:upper:]' '[:lower:]') || _want=""
 if [ "${FETCH_OK:-0}" != "1" ] \
-   || [ "${HEAD_FULL_SHA:-}" != "$(git rev-parse HEAD)" ] \
+   || [ -z "$_reviewed_head" ] || [ "${HEAD_FULL_SHA:-}" != "$_reviewed_head" ] \
+   || [ "$(git rev-parse HEAD)" != "$_reviewed_head" ] \
    || [ -z "$_got" ] || [ "$_got" != "$_want" ]; then
   FETCH_OK=0; export FETCH_OK
 fi

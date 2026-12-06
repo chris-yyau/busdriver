@@ -21,7 +21,9 @@
 #   THREADS_FETCHED_AT   (GitHub server time read just before the ALL_THREADS
 #                         query; empty when it cannot be read — Tier K then
 #                         reads kody-ai as stale, ADR 0058)
-#   FETCHED_REPO         (owner/name the fetches targeted, from gh's default repo)
+#   FETCHED_REPO         (owner/name the fetches targeted, from gh's default repo;
+#                         unlike the other outputs, set to empty whenever FETCH_OK
+#                         ends 0, so it never labels a partial or refused snapshot)
 #   HEAD_SHA             (8-char prefix of HEAD)
 #   HEAD_COMMITTED_DATE  (ISO-8601 committer date of HEAD)
 #   HEAD_PUSH_DATE       (ISO-8601 push-event timestamp of HEAD; best-effort,

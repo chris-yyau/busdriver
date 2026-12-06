@@ -227,7 +227,11 @@ def cases(stats):
     for det, seed, words, respelled in spellings():
         texts = [s for _, s in respelled]
         plain = argv_of(texts)
-        inner = argv_of([_bt_inner(s) for s in texts])
+        # Only texts the backtick context changes need a second reading.
+        redo = [k for k, s in enumerate(texts) if BT not in s and _bt_inner(s) != s]
+        inner = list(plain)
+        for k, argv in zip(redo, argv_of([_bt_inner(texts[k]) for k in redo])):
+            inner[k] = argv
         for (wl, s), argv, bt_argv in zip(respelled, plain, inner):
             if bt_argv == words and BT not in s:
                 yield det, "%s | %s | backtick" % (seed, wl), ": " + BT + s + BT
@@ -284,6 +288,12 @@ def really_runs(words, spelling):
 # command before its classifier runs (a raw-text pre-filter, say), which no in-process check
 # sees. Each respelling, in the plain context, goes through the real hook once.
 HOOK = {"commit": "pre-commit-gate.sh", "create": "pre-pr-gate.sh", "merge": "pre-merge-gate.sh"}
+# How each hook's reason starts when it blocks for the review it gates, not for an error.
+REASON = {
+    "pre-commit-gate.sh": "Code review required before committing.",
+    "pre-pr-gate.sh": "Code review required before creating a PR",
+    "pre-merge-gate.sh": "Pre-merge gate: pr-grind has not declared this PR clean.",
+}
 GATES = os.path.join(LIB, "..")
 
 # (hook, issue, pin): respellings the classifier detects but the hook allows.
@@ -334,14 +344,14 @@ def hook_arm():
         # A staged change, so every seed (an --amend included) has something to review.
         with open(os.path.join(repo, "f"), "w") as f:
             f.write("x\n")
-        subprocess.run(["git", "add", "f"], cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
+        subprocess.run(["git", "add", "-f", "f"], cwd=repo, check=True, capture_output=True, env=HOOK_ENV)
         os.makedirs(os.path.join(repo, ".claude"))
         todo, unblocked, gated = [], [], set()
         for det, seed, words, respelled in spellings():
             if det not in HOOK:
                 continue
             v = hook_blocks(repo, HOOK[det], seed)
-            if not v.startswith("block: "):
+            if not v.startswith("block: " + REASON[HOOK[det]]):
                 unblocked.append((HOOK[det], seed, v))
                 continue
             gated.add(HOOK[det])

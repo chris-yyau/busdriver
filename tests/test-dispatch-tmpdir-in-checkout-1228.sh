@@ -78,8 +78,10 @@ refused "codex: \$TMPDIR at the repository root is refused" "$REPO/sub" "$REPO" 
 # (#1227). That refusal has its own message, so "inside the repository" still
 # proves this check is what refused.
 refused "grok: \$TMPDIR inside the repository is refused by this check" "$REPO/sub" "$REPO/.tmp" grok
+refused "agy: \$TMPDIR inside the repository is refused" "$REPO/sub" "$REPO/.tmp" agy
 refused "agy-prose: refused, and no draft directory is left in the checkout" "$REPO/sub" "$REPO/.tmp" agy-prose
 refused "both: refused before either CLI runs" "$REPO" "$REPO/.tmp" both
+refused "all: refused before any CLI runs" "$REPO" "$REPO/.tmp" all
 refused "outside a repository, \$TMPDIR at the working directory is refused" "$LOOSE" "$LOOSE" codex
 
 # Another spelling of the same directory: on a case-insensitive volume the

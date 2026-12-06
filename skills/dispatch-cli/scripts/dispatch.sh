@@ -425,9 +425,13 @@ _bd_refuse_tmpdir_in_checkout() {
     # kernel and cannot be redirected by the repo, so it holds even if the git
     # lookup is defeated or unavailable; the root only WIDENS coverage (a
     # dispatch from `<root>/docs` with TMPDIR=`<root>/.drafts`).
-    _bd_tc_root_real="$(cd -P "${_bd_tc_root:-$_bd_tc_cwd_real}" 2>/dev/null && pwd -P && echo x)"
+    _bd_tc_root_real="$(cd -P "${_bd_tc_root:-$_bd_tc_cwd_real}" 2>/dev/null && pwd -P && echo x)" || _bd_tc_root_real=""
     _bd_tc_root_real="${_bd_tc_root_real%x}"; _bd_tc_root_real="${_bd_tc_root_real%$'\n'}"
-    [[ -n "$_bd_tc_root_real" ]] || _bd_tc_root_real="$_bd_tc_cwd_real"
+    # A root that was found but cannot be resolved is refused, never replaced by the
+    # working directory: from <root>/docs that would accept <root>/.tmp.
+    if [[ -z "$_bd_tc_root_real" ]]; then
+        echo "Error: cannot resolve the checkout root ('${_bd_tc_root:-$_bd_tc_cwd_real}'). Refusing rather than guessing whether \$TMPDIR is inside it." >&2; exit 1
+    fi
     # Compared by identity (-ef: device and inode), on $TMPDIR and each directory
     # above it, never by path text: on a case-insensitive volume another
     # spelling of the checkout's path is the same directory.

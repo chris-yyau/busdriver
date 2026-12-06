@@ -50,8 +50,9 @@ const spelled = rel => rel.split('/').every((seg, i, segs) => {
 // A file counts only when it is a regular file reached without any symlink, so a
 // directory or a link (to a file or through a parent dir) never satisfies a reference
 // or registers a name, and nothing outside the checkout is read.
-// lookup: an unreadable spot is only a miss, since another spot may hold the file;
-// anywhere else it is an error, so an input is never skipped unread.
+// lookup: a path this spot cannot reach (missing, unreadable, too long) is only a
+// miss, since another spot may hold the file and a reference no spot holds is
+// reported; for an input it is an error, so an input is never skipped unread.
 const isFile = (rel, lookup = false) => {
   rel = path.posix.normalize(rel);
   if (rel === '..' || rel.startsWith('../') || path.posix.isAbsolute(rel)) return false; // outside the checkout
@@ -59,7 +60,8 @@ const isFile = (rel, lookup = false) => {
     // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal
     return fs.lstatSync(abs(rel)).isFile() && fs.realpathSync(abs(rel)) === path.join(REAL_ROOT, rel) && spelled(rel);
   } catch (e) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code) || (lookup && e.code === 'EACCES')) return false;
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(e.code)) return false;
+    if (lookup && ['EACCES', 'ENAMETOOLONG'].includes(e.code)) return false;
     throw e;
   }
 };
@@ -74,7 +76,15 @@ const walk = dir => fs.readdirSync(abs(dir), { withFileTypes: true }).flatMap(e 
   }
   return e.isFile() ? [rel] : [];
 });
-const isDir = rel => fs.existsSync(abs(rel)) && fs.lstatSync(abs(rel)).isDirectory();
+// lstat only: a symlink is never a directory here, and its target is not probed.
+const isDir = rel => {
+  try {
+    return fs.lstatSync(abs(rel)).isDirectory();
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return false;
+    throw e;
+  }
+};
 // Only Markdown is ever read or registered.
 const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => f.endsWith('.md') && isFile(f));
 
@@ -86,7 +96,8 @@ const names = new Set([
 ].filter(Boolean));
 
 const text = DIRS.flatMap(d => files[d]);
-if (isFile('.claude/CLAUDE.md')) text.push('.claude/CLAUDE.md');
+// A symlinked .claude is never entered, so its target is not even looked at.
+if (isDir('.claude') && isFile('.claude/CLAUDE.md')) text.push('.claude/CLAUDE.md');
 
 // Strict CommonMark with raw HTML as plain text: agents read these files as
 // source, so a comment or a tag is read like any other text.

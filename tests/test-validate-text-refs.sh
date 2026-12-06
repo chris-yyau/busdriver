@@ -146,6 +146,14 @@ done
 mk; mkdir -p "$TMP/r/agents/ghost.md"; printf 'Dispatch busdriver:ghost.\n' >> "$TMP/r/skills/demo/SKILL.md"
 if ! node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a directory named like an agent registers no name"; else bad "a directory named like an agent registers no name"; fi
 
+mk; mkdir -p "$TMP/locked-claude"; ln -s "$TMP/locked-claude" "$TMP/r/.claude"
+if ! chmod 000 "$TMP/locked-claude"; then bad "a symlinked unreadable .claude is skipped (chmod failed)"
+elif [[ -x "$TMP/locked-claude" ]]; then echo "  SKIP  a symlinked unreadable .claude is skipped (permissions not enforced for this user)"
+elif node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a symlinked unreadable .claude is skipped"; else bad "a symlinked unreadable .claude is skipped"; fi
+chmod 755 "$TMP/locked-claude"
+LONG="$(printf '%300s' '' | tr ' ' 'a')"
+expect "an over-long name is a dead reference"     1 "Run \`scripts/$LONG.sh\`." "scripts/$LONG.sh"
+
 mk; mkdir -p "$TMP/real-claude"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/real-claude/CLAUDE.md"; ln -s "$TMP/real-claude" "$TMP/r/.claude"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "CLAUDE.md through a symlinked .claude is not read"; else bad "CLAUDE.md through a symlinked .claude is not read"; fi
 

@@ -24,8 +24,8 @@
 # heuristic. Do not describe this gate as proving the current HEAD was the
 # branch-creating push; it does not.
 #
-# Keep in sync: scripts/fetch-pr-state.sh, agents/pr-grinder.md Step 6.5,
-# scripts/completion-ack-requery.sh (pr-grind COMPLETION re-query).
+# Keep in sync: scripts/fetch-pr-state.sh (also sourced by agents/pr-grinder.md
+# Step 6.5) and scripts/completion-ack-requery.sh (pr-grind COMPLETION re-query).
 
 # Single-page bound (#624). Do NOT add --paginate without revisiting fail-closed bounds.
 HEAD_PUSH_DATE_EVENTS_PER_PAGE=100

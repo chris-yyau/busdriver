@@ -62,15 +62,19 @@ const isFile = (rel, lookup = false) => {
   }
 };
 // The walk never follows a symlinked directory (a Dirent of a link is neither a
-// directory nor a file), so no tree outside the checkout is enumerated. tests/ and
-// fixtures/ directories hold no agent-facing text and are not entered.
+// directory nor a file), so no tree outside the checkout is enumerated. A tests/ or
+// fixtures/ directory holds no agent-facing text and is not entered, except as a
+// skill: a directory directly under skills/ is a skill whatever its name.
 const walk = dir => fs.readdirSync(abs(dir), { withFileTypes: true }).flatMap(e => {
   const rel = `${dir}/${e.name}`;
-  if (e.isDirectory()) return e.name === 'tests' || e.name === 'fixtures' ? [] : walk(rel);
+  if (e.isDirectory()) {
+    return ['tests', 'fixtures'].includes(e.name) && dir !== 'skills' ? [] : walk(rel);
+  }
   return e.isFile() ? [rel] : [];
 });
 const isDir = rel => fs.existsSync(abs(rel)) && fs.lstatSync(abs(rel)).isDirectory();
-const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => isFile(f));
+// Only Markdown is ever read or registered.
+const list = dir => (isDir(dir) ? walk(dir) : []).filter(f => f.endsWith('.md') && isFile(f));
 
 // Each tree is walked once.
 const files = Object.fromEntries(DIRS.map(d => [d, list(d)]));
@@ -79,7 +83,7 @@ const names = new Set([
   ...files.agents.concat(files.commands).map(f => /^(?:agents|commands)\/([^/]+)\.md$/.exec(f)?.[1]),
 ].filter(Boolean));
 
-const text = DIRS.flatMap(d => files[d]).filter(f => f.endsWith('.md'));
+const text = DIRS.flatMap(d => files[d]);
 if (isFile('.claude/CLAUDE.md')) text.push('.claude/CLAUDE.md');
 
 // Strict CommonMark with raw HTML as plain text: agents read these files as

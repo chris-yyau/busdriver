@@ -71,6 +71,16 @@ expect "a wrapped HTML comment hides nothing after" 1 $'Text <!-- one\ntwo --> b
 mk; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/skills/demo/tests/case.md"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "tests/ dirs are skipped"; else bad "tests/ dirs are skipped"; fi
 
+mk; mkdir -p "$TMP/r/skills/tests"; printf '# t\nRun `scripts/gone.sh`.\n' > "$TMP/r/skills/tests/SKILL.md"
+out="$(node "$LINT" "$TMP/r" 2>&1)"
+if printf '%s' "$out" | grep -qF 'ERROR: dead reference skills/tests/SKILL.md:2 scripts/gone.sh'; then ok "a skill named tests is scanned"; else bad "a skill named tests is scanned ($out)"; fi
+mk; mkdir -p "$TMP/r/skills/tests"; printf '# t\n' > "$TMP/r/skills/tests/SKILL.md"; printf 'Invoke busdriver:tests.\n' >> "$TMP/r/skills/demo/SKILL.md"
+if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "a skill named tests is registered"; else bad "a skill named tests is registered"; fi
+for d in agents/fixtures agents/tests commands/fixtures skills/demo/fixtures skills/demo/sub/tests; do
+  mk; mkdir -p "$TMP/r/$d"; printf 'Run `scripts/gone.sh`.\n' > "$TMP/r/$d/case.md"
+  if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "$d is not entered"; else bad "$d is not entered"; fi
+done
+
 mk; mkdir -p "$TMP/r/skills/demo/tests/locked" && chmod 000 "$TMP/r/skills/demo/tests/locked"
 if node "$LINT" "$TMP/r" >/dev/null 2>&1; then ok "tests/ dirs are not entered"; else bad "tests/ dirs are not entered"; fi
 chmod 755 "$TMP/r/skills/demo/tests/locked"

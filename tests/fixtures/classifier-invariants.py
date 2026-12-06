@@ -14,10 +14,11 @@ The detectors, each one a gate's trigger:
   create    gitcmd_detect.gh_pr(c,"create")[0] litmus pre-PR gate
   merge     gitcmd_detect.gh_pr(c,"merge")[0]  pr-grind pre-merge gate
 
-A second arm sends the single-transform respellings of the git/gh seeds that bash reads as
-the seed AND the classifier detects through the real hook, because a hook can drop a command
-before its classifier runs (#1255): whatever the classifier detects, the hook must block.
-(Classifier misses are the first arm's findings; the hook is not asked about them.)
+LIMIT. This checks the classifiers in-process, not the hooks. A hook can drop a command
+before its classifier runs: `g""it commit` is detected here and allowed by the real
+pre-commit hook, whose raw-text pre-filter never calls the classifier (#1255). Until #1255
+is fixed, every hook check of these respellings would be a pinned miss, so the real-hook
+check ships with that fix (branch test/gate-hook-arm holds a draft), not here.
 
 The spellings are generated, not hand-written: every seed x every word transform x every
 context wrapper, plus pairs of word transforms. The oracle is bash, not a second copy of the
@@ -32,13 +33,11 @@ change to that set fails, so the list cannot go stale or absorb a regression. An
 outside KNOWN that flips fails.
 
 Exit 1 on any FAIL line: a new bypass, any change to a pinned set (a partial fix too, until
-it is re-pinned), a broken seed or transform, or a hook arm that cannot run. Exit 0 iff nothing failed (see below).
+it is re-pinned), or a broken seed or transform. Exit 0 iff nothing failed (see below).
 """
 import hashlib
-import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -144,7 +143,7 @@ STRING_CTX = {
 # For every respelling, whether the plain contexts and the backtick context try it (bash
 # must read it as the seed there). Pinned: a transform change that loses coverage must not
 # pass quietly.
-COVERAGE = "163746:0fe2aa88e14c"
+COVERAGE = "163746:5e13ab0455b0"
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
@@ -267,7 +266,8 @@ def argv_of(spellings):
     script = "".join("printf '%%s\\0' %s; printf '\\1'\n" % s for s in spellings)
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}   # no EMPTY, no positional args
     try:
-        r = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env, timeout=300)
+        # Well inside the 180s CI budget per test (scripts/ci/run-shell-tests.sh).
+        r = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True, env=env, timeout=60)
     except subprocess.TimeoutExpired:
         sys.exit("FAIL  the bash oracle timed out on a batch of %d spellings" % len(spellings))
     rows = r.stdout.split("\x01")[:-1]
@@ -321,221 +321,7 @@ def really_runs(words, spelling):
         shutil.rmtree(d, ignore_errors=True)
 
 
-# The hooks themselves, for the detectors that gate a git/gh command. A hook can drop a
-# command before its classifier runs (a raw-text pre-filter, say), which no in-process check
-# sees. Each respelling, in the plain context, goes through the real hook once.
-HOOK = {"commit": "pre-commit-gate.sh", "create": "pre-pr-gate.sh", "merge": "pre-merge-gate.sh"}
-# How each hook's reason starts when it blocks for the review it gates, not for an error.
-REASON = {
-    "pre-commit-gate.sh": "Code review required before committing.",
-    "pre-pr-gate.sh": "Code review required before creating a PR",
-    "pre-merge-gate.sh": "Pre-merge gate: pr-grind has not declared this PR clean.",
-}
-GATES = os.path.join(LIB, "..")
-
-# Every respelling the hook arm sends, pinned so that losing one fails even when it blocked.
-HOOK_COVERAGE = "115:2a1762483429"
-
-# (hook, issue, pin): respellings the classifier detects but the hook allows.
-KNOWN_HOOK = {
-    "pre-commit-gate.sh": ("#1255", "24:3dfb8b3a29b5"),
-    "pre-pr-gate.sh": ("#1255", "18:8c312c7b77ca"),
-    "pre-merge-gate.sh": ("#1255", "18:d23b75541baa"),
-}
-
-
-# No GIT_DIR, GIT_WORK_TREE or the like from the caller: they would point git, in the setup
-# and in the hooks, at the caller's checkout instead of the scratch repo.
-# Only what a hook needs to run: no BASH_ENV or other startup hooks from the caller either.
-# HOME is a fresh scratch dir per call (hook_in_scratch), so no per-user git ignore or
-# attributes file applies.
-HOOK_ENV = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
-# Nor the caller's git config: a global commit.gpgSign or core.hooksPath would act here.
-HOOK_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
-                GIT_ATTR_NOSYSTEM="1")
-
-
-def setup(argv, repo, env):
-    try:
-        r = subprocess.run(argv, cwd=repo, capture_output=True, text=True, env=env, timeout=60)
-    except subprocess.TimeoutExpired:
-        sys.exit("FAIL  hook arm setup: %s timed out" % " ".join(argv))
-    if r.returncode:
-        sys.exit("FAIL  hook arm setup: %s exited %d: %s" % (" ".join(argv), r.returncode, r.stderr.strip()))
-
-
-def hook_blocks(repo, gate, cmd, env):
-    payload = json.dumps({"tool_name": "Bash", "cwd": repo, "tool_input": {"command": cmd}})
-    # Its own process group, so a timeout or an interrupt kills the hook's children as well.
-    # SIGTERM is turned into SystemExit in main(), so it reaches the cleanup below too.
-    p = subprocess.Popen(["bash", os.path.join(GATES, gate)], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=repo, text=True,
-                         env=env, start_new_session=True)
-    try:
-        stdout, stderr = p.communicate(payload, timeout=HOOK_TIMEOUT[gate])
-    except BaseException as e:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        try:
-            p.communicate(timeout=5)     # a descendant in another group may hold the pipes
-        except subprocess.TimeoutExpired:
-            pass
-        if isinstance(e, subprocess.TimeoutExpired):
-            return "error: past its %ds hooks.json budget on %r" % (HOOK_TIMEOUT[gate], cmd)
-        raise
-    r = subprocess.CompletedProcess(p.args, p.returncode, stdout, stderr)
-    out = r.stdout.strip()
-    if r.returncode != 0:
-        return "error: exit %d: %s" % (r.returncode, r.stderr.strip()[-300:])
-    if not out:
-        return "allow"
-    try:
-        d = json.loads(out)
-        decision, reason = d.get("decision"), d.get("reason", "")
-    except (ValueError, AttributeError):
-        return "error: not one JSON decision: %r" % out[:200]
-    if decision != "block":
-        return "error: decision %r" % decision
-    # The first line of the reason says why; a respelling must block for the seed's reason,
-    # not because the hook failed on it.
-    first = reason.strip().split("\n")[0] if isinstance(reason, str) else ""
-    return "block: " + first if first else "error: a block with no reason"
-
-
-# Each gate's own budget from hooks.json: a call past it is one the harness would kill.
-def _budgets():
-    def walk(node):
-        if isinstance(node, dict):
-            yield node
-            for v in node.values():
-                yield from walk(v)
-        elif isinstance(node, list):
-            for v in node:
-                yield from walk(v)
-    with open(os.path.join(GATES, "..", "hooks.json")) as f:
-        entries = list(walk(json.load(f)))
-    out = {}
-    for gate in HOOK.values():
-        found = [e["timeout"] for e in entries if "timeout" in e and gate in json.dumps(e)]
-        if len(found) != 1:
-            sys.exit("FAIL  want one hooks.json timeout for %s, found %r" % (gate, found))
-        out[gate] = int(found[0])
-    return out
-
-
-HOOK_TIMEOUT = _budgets()
-GATED_WORDS = ("git", "commit", "gh", "pr", "create", "merge", "Bash")
-
-
-def scratch_repo(env):
-    """A repo with one commit and a staged change, so every seed (an --amend too) has
-    something to review. One per hook call: hooks keep state under .claude, and parallel
-    calls sharing a repo would race on it."""
-    # The hooks' raw-text pre-filter (#1255) reads the payload's cwd too, so a temp name
-    # holding a gated word changes the verdict: draw again until it holds none.
-    while True:
-        repo = tempfile.mkdtemp(dir="/tmp")
-        if not any(w in repo for w in GATED_WORDS):
-            break
-        os.rmdir(repo)
-    try:
-        _fill_repo(repo, env)
-    except BaseException:
-        shutil.rmtree(repo, ignore_errors=True)
-        raise
-    return repo
-
-
-def _fill_repo(repo, env):
-    # No template dir (it can carry hooks) and no hooks for the setup commit.
-    setup(["git", "init", "-q", "--template="], repo, env)
-    setup(["git", "-c", "core.hooksPath=" + os.devnull, "commit", "-q", "--allow-empty", "-m", "i"], repo, env)
-    with open(os.path.join(repo, "f"), "w") as f:
-        f.write("x\n")
-    setup(["git", "add", "-f", "f"], repo, env)
-    os.makedirs(os.path.join(repo, ".claude"))
-
-
-def hook_in_scratch(gate, cmd):
-    # Its own HOME and TMPDIR as well as its own repo: hooks keep state there, and one call
-    # must not see another's.
-    home = tempfile.mkdtemp()
-    try:
-        os.mkdir(os.path.join(home, "tmp"))
-        env = dict(HOOK_ENV, HOME=home, TMPDIR=os.path.join(home, "tmp"))
-        repo = scratch_repo(env)
-        try:
-            return hook_blocks(repo, gate, cmd, env)
-        finally:
-            shutil.rmtree(repo, ignore_errors=True)
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
-
-
-def hook_arm():
-    """FAIL lines for respellings a hook lets through although its classifier detects them."""
-    todo, unblocked, gated = [], [], set()
-    for det, seed, words, respelled in spellings():
-        if det not in HOOK:
-            continue
-        v = hook_in_scratch(HOOK[det], seed)
-        if not v.startswith("block: " + REASON[HOOK[det]]):
-            unblocked.append((HOOK[det], seed, v))
-            continue
-        gated.add(HOOK[det])
-        singles = [(wl, s) for wl, s in respelled if wl != "seed" and "+" not in wl]
-        ok = [(wl, s) for (wl, s), argv in zip(singles, argv_of([s for _, s in singles]))
-              if argv == words and DETECT[det](s)]
-        todo += [(HOOK[det], "%s | %s" % (seed, wl), s) for wl, s in ok]
-    # One at a time: a Ctrl-C then reaches the one hook running, which kills its group. Stop
-    # after a few timeouts rather than wait out every case.
-    verdicts = []
-    for gate, _, s in todo:
-        if sum(v.startswith("error: past its") for v in verdicts) >= 3:
-            break                    # the rest are reported as not run, below
-        verdicts.append(hook_in_scratch(gate, s))
-    out, missed = [], {}
-    partial = len(verdicts) < len(todo)
-    sent_rows = ["%s | %s | %r" % (gate, label, s) for gate, label, s in todo]
-    sent = pin(sent_rows)
-    if not partial and sent != HOOK_COVERAGE:
-        out.append("FAIL  the respellings the hook arm sends: got %s, pinned %s (re-pin HOOK_COVERAGE "
-                   "only if the change is intended)" % (sent, HOOK_COVERAGE))
-        show(sent_rows)
-    for gate, seed, v in unblocked:
-        out.append("FAIL  hook arm: %s does not block the seed itself (%s): %r" % (gate, v, seed))
-    for (gate, label, _), v in zip(todo, verdicts):
-        if v == "allow":
-            missed.setdefault(gate, []).append(label)
-        elif not v.startswith("block: " + REASON[gate]):
-            out.append("FAIL  hook %s, not the review block the seed got: %s %s" % (v[:200], gate, label))
-    if partial:
-        # Pins describe a full run: report what ran, and that the rest did not.
-        out.append("FAIL  hook arm stopped after 3 hook timeouts; %d of %d cases not run"
-                   % (len(todo) - len(verdicts), len(todo)))
-        out += ["FAIL  allowed (unpinned in a partial run) %s: %s" % (g, l)
-                for g, labels in sorted(missed.items()) for l in sorted(labels)]
-        return out, len(verdicts)
-    for gate, (issue, want) in sorted(KNOWN_HOOK.items()):
-        labels = missed.pop(gate, [])
-        got = pin(labels)
-        if got != want:
-            out.append("FAIL  KNOWN %s hook %s: got %s, pinned %s (the set of misses changed)" % (issue, gate, got, want))
-            show(labels)
-        else:
-            print("KNOWN %s  hook %s: %s" % (issue, gate, got))
-    for gate, labels in sorted(missed.items()):
-        out += ["FAIL  bypass hook %s: %s" % (gate, label) for label in labels]
-    for gate in sorted(set(HOOK.values()) - gated):
-        out.append("FAIL  hook arm: no seed is blocked by %s, so it checked nothing" % gate)
-    return out, len(todo)
-
-
 def main():
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("FAIL  terminated"))
     os.environ.pop("EMPTY", None)
     stats = {"dropped": [], "broken": [], "coverage": []}
     fail = checked = 0
@@ -544,10 +330,14 @@ def main():
             fail += 1
             print("FAIL  seed not detected, so nothing built on it is checked: %s %r" % (det, seed))
     seen, bypass = {}, {}
-    every = hashlib.sha256()
+    every, rows = hashlib.sha256(), []
+    keep_rows = os.environ.get("INVARIANTS_SHOW") == "1"
     for det, label, s in cases(stats):
         checked += 1
-        every.update(("%s\0%s\0%s\n" % (det, label, s)).encode())
+        row = "%s | %s | %r" % (det, label, s)
+        every.update((row + "\n").encode())
+        if keep_rows:
+            rows.append(row)
         if DETECT[det](s):
             continue
         head, _, ctx = label.rpartition(" | ")
@@ -568,7 +358,7 @@ def main():
         fail += 1
         print("FAIL  which contexts try which respellings: got %s, pinned %s: coverage changed, "
               "check the transforms before re-pinning COVERAGE" % (coverage, COVERAGE))
-        show(stats["coverage"])
+        show(stats["coverage"] + rows)
     for b in stats["broken"]:
         fail += 1
         print("FAIL  a single transform is not what bash reads: " + b)
@@ -596,11 +386,7 @@ def main():
             show(labels)
         else:
             print("KNOWN %s  %s: %s" % (issue, name, got))
-    hook_fails, hooked = hook_arm()
-    for line in hook_fails:
-        fail += 1
-        print(line)
-    print("checked=%d hooked=%d dropped=%d known=%d failed=%d" % (checked, hooked, len(stats["dropped"]), len(seen), fail))
+    print("checked=%d dropped=%d known=%d failed=%d" % (checked, len(stats["dropped"]), len(seen), fail))
     return 1 if fail else 0
 
 

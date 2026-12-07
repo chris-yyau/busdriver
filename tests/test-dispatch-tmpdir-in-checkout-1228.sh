@@ -173,9 +173,9 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 # is not possible: -p ignores SHELLOPTS.) Checked while the library is loaded:
 # its EXIT trap removes the copy, so an end-of-run check passes either way.
 res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" || exit 1
-  # A regular file holding the library; a link would name somewhere else.
+  # A copy of the library: not a link of either kind.
   s=${_BD803_REVIEW_LIB_STAGED:-}
-  [ -f "$s" ] && [ ! -L "$s" ] && cmp -s "$s" "$1" || exit 2
+  [ -f "$s" ] && [ ! -L "$s" ] && [ ! "$s" -ef "$1" ] && cmp -s "$s" "$1" || exit 2
   e=$(find "$d" -mindepth 1 -print -quit) || exit 3
   [ -z "$e" ] || exit 3
   case $_BD803_REVIEW_LIB_STAGED in /*/bd803-lib.*) ;; *) exit 4 ;; esac

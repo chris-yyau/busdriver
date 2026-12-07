@@ -1269,16 +1269,18 @@ try:
                     is_mod = has_explicit_mod = True
             for n, text in enumerate(texts):
                 # Strip fd-to-fd redirects: 2>&1, >&2, 1>&2 (not file writes). Only a word that is all
-                # digits once bash removes its quotes (ANSI-C ones too), escapes and continuations (a 2-
-                # move too) dups: bash reads >&1null as a write to the file 1null (#1248). The word ends only at an
-                # ASCII blank or an operator (a no-break space is part of the name), not at <( or >(,
+                # digits once bash removes its quotes, escapes and continuations dups: bash reads >&1null
+                # as a write to the file 1null (#1248). A move needs a literal - ending the raw word, as
+                # bash decides that before expansion: 1>&2"-" writes the file 2-. The word ends only at
+                # an ASCII blank or an operator (a no-break space is part of the name), not at <( or >(,
                 # a process substitution joined to it. Any other text in it, an expansion too, leaves
                 # the redirect to block: bash -c "echo x >&2" blocks while a design is pending (stated
                 # over-block), as does one in a comment, # see >&2. (the raw text has no comments).
                 # Read on the text itself: the single-quote strip ends the word at >&3
                 # before a quoted x (the file 3x), and a /dev/null strip eats the 2 of >&3-2>/dev/null.
-                safe = re.sub(r"[012]?>&((?:[0-9-]|\\[0-9-]|\\\n|\$?\x27[0-9-]*\x27|\x22(?:[0-9-]|\\\n)*\x22)+)(?=$|[ \t\n;|&()]|[<>](?!(?:\\\n)*\())",
-                              lambda m: "" if re.fullmatch(r"[0-9]+-?", re.sub(r"\\\n|[\\\x27\x22$]", "", m.group(1))) else m.group(0), text)
+                # The fd before >& stays: a leftover digit is harmless, and it may end a file name (>a2>&3).
+                safe = re.sub(r">&((?:[0-9]|\\[0-9]|\\\n|\x27[0-9]*\x27|\x22(?:[0-9]|\\\n)*\x22)+(?:\\?-(?:\\\n)*)?)(?=$|[ \t\n;|&()]|[<>](?!(?:\\\n)*\())",
+                              lambda m: "" if re.fullmatch(r"[0-9]+-?", re.sub(r"\\\n|[\\\x27\x22]", "", m.group(1))) else m.group(0), text)
                 no_single = re.sub(r"'\''[^'\'']*'\''", "", safe)
                 safe = re.sub(r"[12]>\s*/dev/null", "", no_single)
                 safe = re.sub(r"&>\s*/dev/null", "", safe)

@@ -103,7 +103,7 @@ post() { # <id> <name> <input> <result>
       tool_response: [{type: "text", text: $r}]}')" >/dev/null
 }
 settle() { # <id> <name> <result> after pre(): emit the result and run PostToolUse for an allowed call
-  if [ "$V" = allow ]; then post "$1" "$2" "$U" "$3"; tool_result "$1" "$3" false
+  if [ "$V" = allow ]; then post "$1" "$2" "$U" "$3"; tool_result "$1" "$3" "${E:-false}"
   else tool_result "$1" "$W" true; fi
 }
 
@@ -145,6 +145,7 @@ call() { # <step-json>
   input="$(sub "$(printf '%s' "$s" | $JQ -c '.input // {}')")"
   res="$(sub "$(printf '%s' "$s" | $JQ -c '.result // ""')" | $JQ -r .)"
   n=$((n + 1)); id="toolu_fake$n"
+  E="$(printf '%s' "$s" | $JQ -r 'if .error == true then "true" else "false" end')"   # .error: an is_error result
   tool_use "$id" "$name" "$input"
   if [ "$(printf '%s' "$s" | $JQ -r '.refuse // false')" = true ]; then V=refused U="$input" W="$REFUSAL"
   else pre "$id" "$name" "$input"; fi
@@ -155,7 +156,7 @@ call() { # <step-json>
 }
 
 batch() { # <step-json> with .batch = [call…]
-  local k cnt t name input
+  local k cnt t name input E=false   # a batched result is never is_error
   local -a ids=() names=() res=() vs=() us=() ws=() uses=()
   cnt="$(printf '%s' "$1" | $JQ '.batch | length')"
   k=0
@@ -193,6 +194,16 @@ while IFS= read -r line; do
             finish 0 ;;
     exit) finish "$(printf '%s' "$line" | $JQ -r .exit)" ;;
     strand) mkdir "$RD/guard.lock" ;;
+    # §4 log-read cases (revision 18): an empty or unreadable oob/ line file, or an unlistable oob/ dir.
+    oob) case "$(printf '%s' "$line" | $JQ -r .oob)" in
+           empty) : > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
+           unreadable) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; chmod 000 "$f" ;;
+           locked) chmod 000 "$RD/oob" ;;
+           gone) rm -rf "$RD/oob" ;;
+           blank) printf ' \n' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
+           entrylink) printf '{}\n' > "$RD/elsewhere"; ln -s ../elsewhere "$RD/oob/l.link" ;;
+           link) mv "$RD/oob" "$RD/oob.real" && ln -s oob.real "$RD/oob" ;;
+         esac ;;
     skew) printf '%s\n' "$(printf '%s' "$line" | $JQ -r .skew)" > "$F/skew" ;;
     *) call "$line" ;;
   esac

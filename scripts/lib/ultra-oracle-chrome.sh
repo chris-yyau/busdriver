@@ -166,7 +166,8 @@ _uora_sha256() {
   printf '%s' "$h"
 }
 
-# record.json holds no content: hashes, phase, id, status, reason, the tab ledger (§2 "Cleanup").
+# record.json holds no content: hashes, phase, id, status, reason, the tab ledger and, on a run that
+# does not end ok, the closed-set step trace (§2 "Cleanup", "Step trace").
 _uora_record() {
   local rd="$1"
   shift
@@ -422,10 +423,13 @@ _uora_core() (
   if [ "$now" -ge "$cutoff" ]; then _uora_finish "$mode" "$out" "$rd" timeout timeout '{}'; exit 0; fi
   _uora_launch "$rd" "$bin" "$cpath" "$cutoff" &   # exactly one child; its group is dead on return (§4)
   _UORA_LAUNCH_PID=$!
-  wait "$_UORA_LAUNCH_PID"; _UORA_LAUNCH_PID=""
+  wait "$_UORA_LAUNCH_PID"; crc=$?; _UORA_LAUNCH_PID=""
   mv -f -- "$rd/guard.json" "$rd/guard.json.done" 2>/dev/null   # the second fence (§4)
   fx="$(_uora_classify "$rd")"
   $_UORA_JQ -e 'type == "object"' >/dev/null 2>&1 <<<"$fx" || fx='{"audit":"audit","violations":[{"why":"classify"}]}'
+  # §2 "Step trace": the launcher's wait status, kept even when classification failed.
+  fx="$($_UORA_JQ -c --argjson c "$crc" '.child = ((.child // {}) + {rc: $c})' <<<"$fx")" \
+    || fx="{\"audit\":\"audit\",\"violations\":[{\"why\":\"classify\"}],\"child\":{\"rc\":$crc}}"
   audit="$($_UORA_JQ -r '.audit // "audit"' <<<"$fx")"
   saved=0 acc=-
   if [ "$($_UORA_JQ -r '.saved != null' <<<"$fx")" = true ]; then

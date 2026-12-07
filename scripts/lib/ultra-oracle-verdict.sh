@@ -13,6 +13,9 @@ _UORA_FACTS_JQ='' _UORA_PHASE_JQ=''
 read -r -d '' _UORA_FACTS_JQ <<'JQ' || :
 def C: "mcp__claude-in-chrome__";
 def ops: ["j-home","j-recheck","j-attached","j-send","j-id","j-poll","j-get","j-archive"];
+def six: ["tabs_context_mcp","tabs_close_mcp","navigate","find","file_upload","javascript_tool"];
+# The ERR codes the j-*.js snippets emit (§2 "Step trace"); any other code is recorded as `ERR other`.
+def codes: ["archive","auth","binding","draft","focus","gone","network","not-home","origin","pro","rate","schema","send","server","timeout","upload"];
 # The result's first text block only: the live child appends a "Tab Context" block (and sometimes
 # a reminder) after the tool's own text, and the guard's recorder reads tool_response[0] (Task 11).
 def txt: if type == "string" then . elif type == "array" then (map(select(.type == "text") | .text) | first // "") else "" end;
@@ -21,7 +24,7 @@ def grammar: test("\\A(READY|ATTACHED|SENT|UORA_ID [0-9a-f-]{36}|NOID|PENDING|DO
 $S[0] as $s | $L[0] as $l | $G[0] as $g | $SIG[0] as $sig
 | ([$s[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | {id, name, input}]) as $tu
 | ([$s[] | select(.type == "user") | .message.content[]? | select(.type == "tool_result")
-    | {id: .tool_use_id, err: (.is_error // false), text: (.content | txt | strip1)}]) as $tr
+    | {id: .tool_use_id, err: (.is_error // false), ie: .is_error, text: (.content | txt | strip1)}]) as $tr
 | ([$s[] | select(.type == "result")] | last) as $final
 | ([$l[] | select(.half == "pre")]) as $pre
 | def opof($t): [ops[] | select(. == $t or $g.snippets[.] == $t)] | first;
@@ -32,9 +35,9 @@ $S[0] as $s | $L[0] as $l | $G[0] as $g | $SIG[0] as $sig
   [ $tu[] as $u
     | ([$pre[] | select(.id == $u.id)] | first) as $x
     | ([$tr[] | select(.id == $u.id)] | first) as $r
-    | {id: $u.id, tool: ($u.name | ltrimstr(C)),
+    | {id: $u.id, full: $u.name, tool: ($u.name | ltrimstr(C)), ie: (if $r == null then null else $r.ie end),
        op: (if $u.name == C + "javascript_tool" then ($x.input.text // opof($u.input.text // "")) else null end),
-       log: ($x.d // null), cls: cls($r), err: ($r.err // false), text: ($r.text // null),
+       log: ($x.d // null), r: ($x.r // null), cls: cls($r), err: ($r.err // false), text: ($r.text // null),
        bad: (if $x == null then "unlogged"
              elif $x.tool != $u.name then "tool"   # same id and input under another tool name
              elif $u.name == C + "javascript_tool" then
@@ -88,6 +91,32 @@ $S[0] as $s | $L[0] as $l | $G[0] as $g | $SIG[0] as $sig
                  else any($tr[]; .text | contains($sig.disconnect)) end),
     auth: (($final // {}) | tojson | contains($sig.auth))
   }
+# §2 "Step trace" (revision 18, #1296): closed-set values only, never stream text; _uora_finish keeps
+# it on a run that does not end ok.
+| (reduce ($calls[] | {
+      t: (.full as $n | if ($n | type) != "string" then "other" elif (["ToolSearch","Read"] | index($n)) != null then $n
+          elif ([six[] | C + .] | index($n)) != null then ($n | ltrimstr(C)) else "other" end),
+      op: (if .full == C + "javascript_tool" then (.op as $o | if ($o | type) == "string" and (ops | index($o)) != null then $o else "other" end) else null end),
+      c: .cls,
+      d: (.r as $r | if ($r | type) == "string" and (["busy","not-yet","forbidden","no-ref"] | index($r)) != null then $r else null end),
+      e: (.ie | if type == "boolean" then . else null end),
+      k: (.op as $o | if ($o | type) == "string" and (ops | index($o)) != null and .cls == "executed" and (.err | not) and ((.text // "") | grammar)
+          then (.text | split(" ")) as $w
+          | if $w[0] == "ERR" then "ERR " + (if (codes | index($w[1])) != null then $w[1] else "other" end) + (if ($w | length) > 2 then " " + $w[2] else "" end)
+            else $w[0] end
+          else null end),
+      v: (.bad as $b | if (["unlogged","tool","input","executed-without-allow","nongrammar"] | index($b)) != null then $b else null end)}) as $x ({s: [], d: 0};
+     # fold, then keep the last 200 as it goes, so a long run never holds a second full-length array
+     if (.s | length) > 0 and (.s[-1] | del(.n)) == $x then .s[-1].n += 1
+     elif (.s | length) < 200 then .s += [$x + {n: 1}]
+     else .s = .s[1:] + [$x + {n: 1}] | .d += 1 end)) as $fold
+| . + {steps: $fold.s, steps_dropped: $fold.d,
+       child: (($final // {}) as $f | {
+         subtype: ($f.subtype as $s | if $s == null then null
+                   elif ($s | type) == "string" and (["success","error_during_execution","error_max_turns","error_max_budget_usd","error_max_structured_output_retries"] | index($s)) != null then $s
+                   else "other" end),
+         is_error: ($f.is_error | if type == "boolean" then . else null end),
+         num_turns: ($f.num_turns | if type == "number" and . == floor then . else null end)})}
 JQ
 
 # §2 phase table, applied to the facts. Only reached with a clean audit, no SAVED, no cutoff and no
@@ -124,10 +153,25 @@ JQ
 
 # _uora_classify <rd>: merge the log, replay it through guard.sh's pure mode, join it to the stream.
 _uora_classify() {
-  local rd="$1" s="$1/scratch" f viol pf cut=false
+  local rd="$1" s="$1/scratch" f viol pf cut=false rbad=0 names
   [ -n "$_UORA_FACTS_JQ" ] && [ -n "$_UORA_PHASE_JQ" ] || return 1   # a failed load fails closed
-  { [ -f "$rd/decisions.jsonl" ] && cat "$rd/decisions.jsonl"
-    for f in "$rd"/oob/l.*; do [ -f "$f" ] && cat "$f"; done; } > "$rd/log.merged" 2>/dev/null
+  # §4 log-read (revision 18): an unreadable log, an unlistable oob/ dir or an empty oob/ file (a hook
+  # killed between mktemp and its write) must never replay as a shorter, clean log.
+  { if [ -e "$rd/decisions.jsonl" ] || [ -L "$rd/decisions.jsonl" ]; then
+      if [ -f "$rd/decisions.jsonl" ]; then cat "$rd/decisions.jsonl" || rbad=1; else rbad=1; fi
+    fi
+    # Listed with find, not a glob or ls: a caller's noglob, GLOBIGNORE or ls settings must not hide an oob/ file.
+    # The launcher creates oob/ before the child starts: a missing one is a log-read, not an empty one.
+    if [ ! -L "$rd/oob" ] && [ -d "$rd/oob" ] && [ -r "$rd/oob" ] && [ -x "$rd/oob" ] \
+       && names="$(cd "$rd/oob" && find . -mindepth 1 -maxdepth 1)" \
+       && names="$(printf '%s\n' "$names" | LC_ALL=C sort)"; then
+      while IFS= read -r f; do
+        case "$f" in '') continue ;; ./l.*) ;; *) continue ;; esac
+        # mktemp makes each entry: a symlink, or a file with no non-blank byte, is never an authentic record
+        f="$rd/oob/${f#./}"
+        if [ ! -L "$f" ] && [ -f "$f" ] && grep -q '[^[:space:]]' "$f"; then cat "$f" || rbad=1; else rbad=1; fi
+      done <<<"$names"
+    else rbad=1; fi; } > "$rd/log.merged" 2>/dev/null || rbad=1
   rm -rf "$s"; mkdir -m 700 "$s" "$s/oob" || return 1
   if ! $_UORA_JQ -s -c . "$rd/log.merged" > "$s/log.json" 2>/dev/null; then
     viol='[{"why":"log-parse"}]'; printf '[]\n' > "$s/log.json"   # a torn or absent line fails closed (§4)
@@ -140,6 +184,7 @@ _uora_classify() {
       || viol='[{"why":"replay"}]'
     $_UORA_JQ -e 'type == "array"' >/dev/null 2>&1 <<<"$viol" || viol='[{"why":"replay"}]'
   fi
+  [ "$rbad" = 1 ] && viol="$($_UORA_JQ -c '. + [{"why":"log-read"}]' <<<"$viol" 2>/dev/null || printf '[{"why":"log-read"}]')"
   $_UORA_JQ -n -R -c '[inputs | fromjson? | select(type == "object")]' "$rd/stream.jsonl" > "$s/stream.json" 2>/dev/null \
     || printf '[]\n' > "$s/stream.json"
   [ -f "$rd/guard.json.done" ] && cp "$rd/guard.json.done" "$s/g.json" || printf '{"snippets":{}}\n' > "$s/g.json"
@@ -310,7 +355,17 @@ _uora_finish() { # <mode> <out> <rd> <status> <reason> <facts> [<detail>]
   _uora_record "$rd" --arg s "$st" --arg r "$why" --argjson f "$fx" --argjson e "$(_uora_now)" '
     . + {status: $s, reason: $r, phase: (if $s == "ok" then "captured" else ($f.phase // .phase) end),
          uora_id: ($f.uora_id // null), cutoff: ($f.cutoff // false),
-         tab: ($f.tab // null), tab_closed: ($f.closed // false), finished: $e}' \
+         tab: ($f.tab // null), tab_closed: ($f.closed // false), finished: $e}
+    # §2 "Step trace": kept on the final status, only for a run that launched a child.
+    + (if $s == "ok" or ($f | has("child") | not) then {}
+       else {child: $f.child,
+             violations: ([($f.violations // [])[] | .why as $w
+                           | if ($w | type) == "string" and (["unlogged","tool","input","executed-without-allow","nongrammar","forbidden","mismatch","parse",
+                                  "post-lost","unknown","log-parse","log-read","no-guard-json","replay","classify"] | index($w)) != null
+                             then $w else "other" end]
+                          | reduce .[] as $w ([]; if any(.[]; . == $w) then . else . + [$w] end))}
+            + (if $f | has("steps") then {steps: $f.steps, steps_dropped: $f.steps_dropped,
+                 find_count: ($f.findcount as $c | if ($c | type) == "string" and (["0","1","many"] | index($c)) != null then $c else null end)} else {} end) end)' \
     || { echo "ultra-oracle: record.json could not be written; the consult reports error" >&2; return 1; }
 }
 

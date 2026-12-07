@@ -1,3 +1,10 @@
+## [6.4.7](https://github.com/chris-yyau/busdriver/compare/v6.4.6...v6.4.7) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gate:** read quoted substitutions and quoted redirect targets correctly ([#1101](https://github.com/chris-yyau/busdriver/issues/1101)) ([#1262](https://github.com/chris-yyau/busdriver/issues/1262)) ([8a28d70](https://github.com/chris-yyau/busdriver/commit/8a28d701142701e45ae523016d8d22c48765a170))
+
 ## [6.4.6](https://github.com/chris-yyau/busdriver/compare/v6.4.5...v6.4.6) (2026-12-07)
 
 

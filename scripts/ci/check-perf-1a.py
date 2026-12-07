@@ -86,6 +86,29 @@ def contained_rows(h):
             for ev, gs in h["hooks"].items()}
 
 
+ROOT_PREFIX = "${CLAUDE_PLUGIN_ROOT}/"
+RUNNER = "scripts/hooks/run-with-flags.js"
+
+
+# The only two shapes an approved registration has; anything else (other quoting, extra
+# arguments, a longer name) is not an approved occurrence.
+SHAPES = [re.compile(r'node "\$\{CLAUDE_PLUGIN_ROOT\}/(scripts/hooks/[A-Za-z0-9_.-]+)"'),
+          re.compile(r'node "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/hooks/run-with-flags\.js" "[a-z:-]+" '
+                     r'"(scripts/hooks/[A-Za-z0-9_.-]+)" "[a-z,]+"')]
+
+
+def script_of(x):
+    """The script a shell-form registration runs, if it has one of SHAPES; else None."""
+    cmd = None if "args" in x else x.get("command")
+    if not isinstance(cmd, str):
+        return None
+    for shape in SHAPES:
+        m = shape.fullmatch(cmd)
+        if m:
+            return m.group(1)
+    return None
+
+
 def expected_candidate(h):
     h = copy.deepcopy(h)
     removed = []
@@ -93,7 +116,7 @@ def expected_candidate(h):
         for g in gs:
             keep = []
             for x in g["hooks"]:
-                hit = [s for e, s in APPROVED if e == ev and s in x.get("command", "")]
+                hit = [s for e, s in APPROVED if e == ev and script_of(x) == s]
                 (removed.append((ev, hit[0])) if hit else keep.append(x))
             g["hooks"] = keep
         h["hooks"][ev] = [g for g in gs if g["hooks"]]
@@ -201,7 +224,7 @@ def _fixture(root):
             "args": ["closed", "/bin/bash", "sanitized-gate.sh", "careful-guard.sh"], "timeout": 10}
     hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [gate]}], "PostToolUse": [], "Stop": []}
     for ev, s in APPROVED:
-        hooks[ev].append({"matcher": "*", "hooks": [{"type": "command", "command": 'node "' + s + '"'}]})
+        hooks[ev].append({"matcher": "*", "hooks": [{"type": "command", "command": 'node "' + ROOT_PREFIX + s + '"'}]})
     hooks["Stop"].append({"matcher": "*", "hooks": [{"type": "command", "command": "node scripts/hooks/session-end.js", "async": True}]})
     _write(root, "hooks/hooks.json", json.dumps({"hooks": hooks}, indent=1))
     _write(root, CONTAINED, "#!/bin/bash\n")       # made executable in the index by self_test
@@ -288,7 +311,35 @@ def self_test():
             ("lock emptied", lambda: _write(tmp, ".gate-integrity.lock", "")),
             ("upstream coordinates changed", lambda: edit_json(".upstream-sources.json", lambda u: u.__setitem__("upstreams", {"ecc": "other"}))),
         ]
+        def removed_by(cmd):
+            h = {"hooks": {"PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": cmd}]}]}}
+            return expected_candidate(h)[1]
+
+        qg = "scripts/hooks/quality-gate.js"
+        post = [s for e, s in APPROVED if e == "PostToolUse"]
+
+        def direct(s):
+            return 'node "%s%s"' % (ROOT_PREFIX, s)
+
+        def wrapped(s):
+            return 'node "%s%s" "post:x" "%s" "standard,strict"' % (ROOT_PREFIX, RUNNER, s)
+
+        def variants(s):
+            return ["node '%s%s'" % (ROOT_PREFIX, s),                 # single quotes: a literal $
+                    "node %s%s" % (ROOT_PREFIX, s),                   # unquoted
+                    direct(s) + " extra",                              # extra argument
+                    'node "%sx/%s"' % (ROOT_PREFIX, s),               # other directory
+                    'node "%s%sx"' % (ROOT_PREFIX, s),                # longer name
+                    'node "%s%s" "post:x" \'%s\' "standard"' % (ROOT_PREFIX, RUNNER, s)]
         results = [("correct candidate passes", check(tmp, base, good) == []),
+                   ("direct approved hook matched", removed_by('node "${CLAUDE_PLUGIN_ROOT}/%s"' % qg) == [("PostToolUse", qg)]),
+                   ("runner-wrapped approved hook matched", removed_by('node "${CLAUDE_PLUGIN_ROOT}/%s" "post:quality-gate" "%s" "standard,strict"' % (RUNNER, qg)) == [("PostToolUse", qg)]),
+                   ("approved path as another hook's argument kept", removed_by('node "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/other.js" "%s"' % qg) == []),
+                   ("longer filename sharing an approved prefix kept", removed_by('node "${CLAUDE_PLUGIN_ROOT}/%s.bak"' % qg) == []),
+                   ("every PostToolUse approved script matched in both shapes",
+                    all(removed_by(f(s)) == [("PostToolUse", s)] for s in post for f in (direct, wrapped))),
+                   ("no quoting, argument or name variant matched",
+                    all(removed_by(v) == [] for s in post for v in variants(s))),
                    ("unknown revision reported, not raised", bool(check(tmp, base, "0" * 40)))]
         for name, fn in mutations:
             git(tmp, "reset", "-q", "--hard", good)

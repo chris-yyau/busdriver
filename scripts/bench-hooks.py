@@ -142,6 +142,8 @@ def run_event(regs, root, payload, env, cwd, scratch):
         x["out"].close()
         x["err"].close()
     sync = [x for x in procs if x["sync"]]
+    # Spec: sync wall runs from dispatch to the last sync exit, launch time included. Claude Code
+    # also launches each registration, so removing registrations is a real launch-time saving.
     last = max(sync, key=lambda x: x["end"]) if sync else None
     return {"wall": last["end"] if last else 0.0, "last_sync": last["label"] if last else None,
             "cpu": sum(x["cpu"] for x in procs), "regs": procs}

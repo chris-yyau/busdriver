@@ -103,7 +103,7 @@ chk "...and under a caller's GLOBIGNORE (oob/ is listed, not globbed)" error aud
 uora_run blocking ctx nav home find recheck upload '{"oob":"link"}' close exit0
 chk "a symlinked oob/ dir -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "link oob: $(last_record -c .violations)"
-for m in blank entrylink; do
+for m in blank entrylink newline trailnl; do
   uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
   chk "oob/ $m -> audit" error audit
   [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"

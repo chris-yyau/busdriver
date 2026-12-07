@@ -200,6 +200,10 @@ while IFS= read -r line; do
            unreadable) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; chmod 000 "$f" ;;
            locked) chmod 000 "$RD/oob" ;;
            gone) rm -rf "$RD/oob" ;;
+           newline) printf '{}\n' > "$RD/oob/l.a
+b" ;;
+           trailnl) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; printf '{}\n' > "$f
+" ;;
            blank) printf ' \n' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
            entrylink) printf '{}\n' > "$RD/elsewhere"; ln -s ../elsewhere "$RD/oob/l.link" ;;
            link) mv "$RD/oob" "$RD/oob.real" && ln -s oob.real "$RD/oob" ;;

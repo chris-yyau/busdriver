@@ -158,15 +158,15 @@ _uora_classify() {
   # §4 log-read (revision 18): an unreadable log, an unlistable oob/ dir or an empty oob/ file (a hook
   # killed between mktemp and its write) must never replay as a shorter, clean log.
   { if [ -e "$rd/decisions.jsonl" ] || [ -L "$rd/decisions.jsonl" ]; then
-      if [ -f "$rd/decisions.jsonl" ]; then cat "$rd/decisions.jsonl" || rbad=1; else rbad=1; fi
+      if [ ! -L "$rd/decisions.jsonl" ] && [ -f "$rd/decisions.jsonl" ]; then cat "$rd/decisions.jsonl" || rbad=1; else rbad=1; fi
     fi
     # Listed with find, not a glob or ls: a caller's noglob, GLOBIGNORE or ls settings must not hide an oob/ file.
     # The launcher creates oob/ before the child starts: a missing one is a log-read, not an empty one.
     if [ ! -L "$rd/oob" ] && [ -d "$rd/oob" ] && [ -r "$rd/oob" ] && [ -x "$rd/oob" ] \
-       && names="$(cd "$rd/oob" && find . -mindepth 1 -maxdepth 1)" \
-       && names="$(printf '%s\n' "$names" | LC_ALL=C sort)"; then
+       && names="$(set -o pipefail; cd "$rd/oob" && find . -mindepth 1 -maxdepth 1 -print0 | tr '\n\0' '?\n' | LC_ALL=C sort)"; then
       while IFS= read -r f; do
-        case "$f" in '') continue ;; ./l.*) ;; *) continue ;; esac
+        # one ./name per line, any newline in a name turned into ?: an odd byte means a name mktemp never makes
+        case "$f" in '') continue ;; ./*[!A-Za-z0-9._/]*|[!.]*|.[!/]*) rbad=1; continue ;; ./l.*) ;; *) continue ;; esac
         # mktemp makes each entry: a symlink, or a file with no non-blank byte, is never an authentic record
         f="$rd/oob/${f#./}"
         if [ ! -L "$f" ] && [ -f "$f" ] && grep -q '[^[:space:]]' "$f"; then cat "$f" || rbad=1; else rbad=1; fi

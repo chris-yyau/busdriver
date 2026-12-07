@@ -176,8 +176,10 @@ res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" || e
   [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] || exit 2
   e=$(find "$d" -mindepth 1 -exec printf x \; -quit) || exit 3
   [ -z "$e" ] || exit 3
-  printf "%s" "$_BD803_REVIEW_LIB_STAGED"' _ "$LIB")"; rc=$?
-[[ $rc -eq 0 && "$res" == /*/bd803-lib.* && "$res" != "$REPO"* ]] \
+  case $_BD803_REVIEW_LIB_STAGED in /*/bd803-lib.*) ;; *) exit 4 ;; esac
+  # The physical directory, so a link into the checkout does not hide it.
+  cd -P "${_BD803_REVIEW_LIB_STAGED%/*}" && pwd -P' _ "$LIB")"; rc=$?
+[[ $rc -eq 0 && "$res" == /* && "$res" != "$REPO" && "$res" != "$REPO"/* ]] \
   && ok "the library's staged copy is not written to a \$TMPDIR inside the checkout" \
   || bad "staged copy (rc=$rc): ${res:-none}"
 

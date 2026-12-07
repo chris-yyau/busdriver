@@ -21,12 +21,17 @@ mkdir -p "$T/bin"
 # the n-th call (the last one repeats), exiting with $FX/checks.<n>.rc when present.
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
+pwd -P >> "$FX/pwds"
+printf '%s\n' "${GH_REPO:-}" >> "$FX/ghrepo"
 case "$*" in
-  "pr view 7 -R o/r --json mergeable,mergeStateStatus")
+  "repo view --json nameWithOwner,url -q .nameWithOwner + \" \" + .url")
+    echo "warning: a diagnostic on stderr" >&2
+    r=$(cat "$FX/repo" 2>/dev/null || echo o/r); echo "$r ${GH_URL_HOST:-https://github.com}/$r" ;;
+  "pr view 7 -R github.com/o/r --json mergeable,mergeStateStatus")
     if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials"; exit 1; fi
     cat "$FX/view" ;;
-  "pr checks 7 -R o/r --watch") echo "WATCH-NOISE" ;;
-  "pr checks 7 -R o/r")
+  "pr checks 7 -R github.com/o/r --watch") echo "WATCH-NOISE" ;;
+  "pr checks 7 -R github.com/o/r")
     n=$(( $(cat "$FX/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/calls"
     while [ "$n" -gt 1 ] && [ ! -e "$FX/checks.$n" ]; do n=$((n - 1)); done
     cat "$FX/checks.$n"
@@ -42,7 +47,8 @@ chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout"
 row() { printf '%s\t%s\t1s\thttps://x\n' "$1" "$2"; }
 # fresh <lock-json or ""> <view-json>: new repo dir + fixture dir, exported as REPO/FX
 fresh() {
-  REPO="$(mktemp -d "$T/repo.XXXX")" || exit 1; FX="$(mktemp -d "$T/fx.XXXX")" || exit 1; export FX
+  REPO="$(mktemp -d "$T/repo.XXXX")" || exit 1
+  git init -q "$REPO" || exit 1; FX="$(mktemp -d "$T/fx.XXXX")" || exit 1; export FX
   if [ -n "$1" ]; then mkdir -p "$REPO/.github"; printf '%s' "$1" > "$REPO/.github/required-checks.lock"; fi
   printf '%s' "$2" > "$FX/view"
 }
@@ -72,6 +78,43 @@ mkdir -p "$T/locked" && chmod 000 "$T/locked" || exit 1
 if [ -x "$T/locked" ]; then ok "unsearchable REPO_DIR (skipped: running as root)"
 else run 7 o/r "$T/locked"; expect "an unsearchable REPO_DIR is exit 14" 14; fi
 chmod 755 "$T/locked"
+
+echo "== gh runs in the checkout"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+run 7 o/r "$REPO"; expect "a green run" 0 'FAILED=0'
+if [ "$(sort -u "$FX/pwds")" = "$(cd "$REPO" && pwd -P)" ]; then ok "every gh call ran in the checkout (repo and host come from its remote)"
+else no "every gh call ran in the checkout" "$(sort -u "$FX/pwds")"; fi
+
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(GH_REPO=evil/repo PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "an inherited GH_REPO" 0 'FAILED=0'
+[ -z "$(sort -u "$FX/ghrepo")" ] && ok "gh never sees an inherited GH_REPO" || no "gh never sees an inherited GH_REPO" "$(sort -u "$FX/ghrepo")"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+mkdir -p "$REPO/relbin" && printf '#!/usr/bin/env bash\ntouch %s\n' "'$T/relshadow'" > "$REPO/relbin/gh" && chmod +x "$REPO/relbin/gh" || exit 1
+mkdir -p "$T/relbin" && cp "$REPO/relbin/gh" "$T/relbin/gh" || exit 1
+OUT="$(cd "$T" && PATH="relbin:$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a relative PATH entry naming a directory" 0 'FAILED=0'
+[ ! -e "$T/relshadow" ] && ok "no gh from a relative PATH entry ran" || no "no gh from a relative PATH entry ran"
+
+echo "== the checkout must be OWNER/REPO"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo fork/r > "$FX/repo"
+run 7 o/r "$REPO"; expect "a checkout whose gh default repo differs is exit 14" 14
+[ ! -e "$FX/calls" ] && ok "no PR query against the wrong repository" || no "no PR query against the wrong repository"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo o/r > "$FX/repo"
+OUT="$(GH_URL_HOST=https://ghe.example PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+if [ "$RC" -eq 11 ] && printf '%s' "$OUT" | grep -q "unexpected: pr view 7 -R ghe.example/o/r"; then ok "every PR query is pinned to gh's own host"
+else no "every PR query is pinned to gh's own host" "rc=$RC out=$OUT"; fi
+OUT="$(GH_URL_HOST=ssh://x PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a non-https repo URL is exit 11" 11
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo O/R > "$FX/repo"
+run 7 o/r "$REPO"
+if printf '%s' "$OUT" | grep -q "unexpected: pr view 7 -R github.com/O/R"; then ok "the repository match ignores case"
+else no "the repository match ignores case" "rc=$RC out=$OUT"; fi
+
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; mkdir -p "$REPO/sub" || exit 1
+run 7 o/r "$REPO/sub"; expect "a subdirectory of the worktree is exit 14" 14
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; rm -rf "$REPO/.git"
+run 7 o/r "$REPO"; expect "a directory outside any worktree is exit 14" 14
 
 echo "== Phase 0: merge state"
 fresh "$LOCK" "$CLEAN"; : > "$FX/view.fail"

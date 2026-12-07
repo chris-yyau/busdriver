@@ -2,49 +2,82 @@
 # pr-grind-check-wait.sh — pr-grinder Step 1: wait for checks, then count them (#1242).
 #
 # Usage: bash pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>
-#   Not executable on purpose: start it with an absolute or trusted bash from a
-#   trusted directory (the worker runs it from /).
-#   gh is pinned to OWNER/REPO with -R; REPO_DIR (absolute) is the PR's checkout,
-#   read only for its .github/required-checks.lock. The script moves to / before its
-#   first command lookup, so a relative PATH entry or CDPATH cannot resolve into the
-#   checkout. PATH itself is the caller's: an absolute checkout directory in it is
-#   out of scope here, as it is for every other command the worker runs.
+#   Not executable on purpose: start it with a trusted bash from a trusted
+#   directory (the worker runs it from /).
+#   REPO_DIR (absolute) is the PR's checkout. gh runs there, as the inline Step 1
+#   did, so it resolves the repository and host from the checkout's remote (GH_REPO
+#   is unset), and checks that this is OWNER/REPO before any PR query. Relative PATH entries are dropped and gh and timeout are looked up
+#   from /, so no checkout file can stand in for a command. relevant-check-status.sh
+#   also runs from /.
 #
 # Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= lines, then one
 # FAILED_ROW=<row> line per failing required check. Other exits:
 #   2  bad arguments
-#   14 REPO_DIR is not an accessible directory
-#   15 relevant-check-status.sh failed
 #   10 the PR conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY)
 #   11 gh pr view failed
 #   12 gh pr checks failed
 #   13 required checks still pending after 5 retries
+#   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO
+#   15 relevant-check-status.sh failed
 set -u
 unset CDPATH   # a relative cd must not resolve against an inherited CDPATH
 
 PR_NUMBER="${1:-}"
-NWO="${2:-}"
+WANT_REPO="${2:-}"
 REPO_DIR="${3:-}"
-_usage() { echo "usage: pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
+# Builtins only until we leave the caller's directory: no command lookup may run there.
+_src="${BASH_SOURCE[0]}"
+case "$_src" in /*) ;; *) _src="$PWD/$_src" ;; esac
+RCS="${_src%/*}/relevant-check-status.sh"
+cd / || exit 14
+# Keep only absolute PATH entries (children inherit this PATH), and let nothing but
+# the checkout's own remote pick the repository.
+_p="" _rest="$PATH:"
+while [ -n "$_rest" ]; do
+  _d="${_rest%%:*}"; _rest="${_rest#*:}"
+  case "$_d" in /*) _p="${_p:+$_p:}$_d" ;; esac
+done
+if [ -z "$_p" ]; then echo "❌ PATH has no absolute directory"; exit 11; fi
+PATH="$_p"; export PATH
+unset GH_REPO
+
+_usage() { echo "usage: bash pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
 case "$PR_NUMBER" in ''|*[!0-9]*) _usage ;; esac
-[[ "$NWO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || _usage
+[[ "$WANT_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || _usage
 [ "$#" -ge 3 ] || _usage
 if [ -z "$REPO_DIR" ]; then echo "pr-grind-check-wait: REPO_DIR is empty" >&2; exit 14; fi
 case "$REPO_DIR" in /*) ;; *) _usage ;; esac
 if [ ! -d "$REPO_DIR" ] || [ ! -x "$REPO_DIR" ]; then
   echo "pr-grind-check-wait: REPO_DIR is not an accessible directory: $REPO_DIR" >&2; exit 14
 fi
-# Builtins only until we leave the caller's directory: no command lookup may run there.
-_src="${BASH_SOURCE[0]}"
-case "$_src" in /*) ;; *) _src="$PWD/$_src" ;; esac
-RCS="${_src%/*}/relevant-check-status.sh"
-cd / || exit 14
+GH_BIN=$(command -v gh) || { echo "❌ gh not found on PATH"; exit 11; }
+TIMEOUT_BIN=$(command -v timeout) || TIMEOUT_BIN=""
+_gh() { ( cd -- "$REPO_DIR" && "$GH_BIN" "$@" ); }
+# gh picks the repository (and host) from the checkout's remotes; make sure that is
+# the repository the dispatcher meant, then pin it with -R for every PR query.
+# REPO_DIR must be the worktree root: the lock file is read from there.
+_top=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null) || _top=""
+_real=$(cd -- "$REPO_DIR" && pwd -P) || _real=""
+_topreal=$( [ -n "$_top" ] && cd -- "$_top" && pwd -P ) || _topreal=""
+if [ -z "$_real" ] || [ "$_real" != "$_topreal" ]; then
+  echo "❌ $REPO_DIR is not the root of a git worktree."; exit 14
+fi
+GOT=$(_gh repo view --json nameWithOwner,url -q '.nameWithOwner + " " + .url') || {
+  echo "❌ gh repo view failed in $REPO_DIR"; exit 11; }
+GOT_REPO="${GOT%% *}"; GOT_URL="${GOT#* }"
+if ! ( shopt -s nocasematch; [[ "$GOT_REPO" == "$WANT_REPO" ]] ); then
+  echo "❌ $REPO_DIR resolves to $GOT_REPO, not $WANT_REPO."; exit 14
+fi
+# gh's own canonical https URL names the host; pin every later query to it once.
+case "$GOT_URL" in https://*/*) _host="${GOT_URL#https://}"; _host="${_host%%/*}" ;; *) _host="" ;; esac
+if [ -z "$_host" ]; then echo "❌ gh repo view returned no https URL: $GOT_URL"; exit 11; fi
+REPO_ID="$_host/$GOT_REPO"
 
 # Phase 0 (#515): a CONFLICTING/DIRTY PR runs no CI, so no check covers this
 # HEAD; ask merge state before the 900s --watch. `mergeable` and
 # `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
 # value). A `gh` failure is a loud env bail, never an empty string.
-if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" -R "$NWO" --json mergeable,mergeStateStatus 2>&1); then
+if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus 2>&1); then
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
   exit 11
 fi
@@ -58,8 +91,10 @@ fi
 
 # Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
 # --watch waits for the FULL check set; lock-aware filtering applies to the
-# decision below, not this wait.
-timeout 900 gh pr checks "$PR_NUMBER" -R "$NWO" --watch >&2 2>&1 || true
+# decision below, not this wait. Without timeout(1) the wait is skipped, as before.
+if [ -n "$TIMEOUT_BIN" ]; then
+  ( cd -- "$REPO_DIR" && "$TIMEOUT_BIN" 900 "$GH_BIN" pr checks "$PR_NUMBER" -R "$REPO_ID" --watch ) >&2 2>&1 || true
+fi
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
 # The helper counts a required check with no row as pending (#515), so a failed
@@ -70,12 +105,11 @@ _looks_like_check_table() {
   printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
 }
 # A helper failure prints "helper-error" (exit 15), never its partial output. The
-# self-resolver is off: it would re-exec the PR checkout's copy.
+# self-resolver is off: it would re-exec the PR checkout's copy. "1 0 all 0" is the
+# helper's own reserved failure line (failed > kept cannot happen).
 _counts() {
-  # Run from / so the helper's python3 -c cannot import modules from the checkout.
   local out
-  # "1 0 all 0" is the helper's own reserved failure line (failed > kept cannot happen).
-  if out=$(cd / && printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR") \
+  if out=$(printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR") \
      && [ "$out" != "1 0 all 0" ]; then
     printf '%s\n' "$out"
   else
@@ -85,7 +119,7 @@ _counts() {
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do
   GH_EXIT=0
-  CHECKS_RAW=$(gh pr checks "$PR_NUMBER" -R "$NWO" 2>&1) || GH_EXIT=$?
+  CHECKS_RAW=$(_gh pr checks "$PR_NUMBER" -R "$REPO_ID" 2>&1) || GH_EXIT=$?
   if [ "$GH_EXIT" -ne 0 ] && ! _looks_like_check_table "$CHECKS_RAW"; then
     echo "❌ gh pr checks failed (exit $GH_EXIT) — cannot verify check status: $CHECKS_RAW"
     exit 12

@@ -26,70 +26,25 @@ from shell_lex import (  # noqa: E402
     _ansi_c_span, _arith_closes, _backtick_span, _decode_escapes, _heredoc_body_end,
     _heredoc_delim, _join_continuations, _param_span, _paren_closes, _paren_matches,
     _subst_bodies, _subst_body_end, _UNPAIRED_CLOSE,
+    _CASE_ONLY_WORDS, _SHELL_KEYWORDS, _bn, _fold,
 )
 
 _SQ = chr(39)
 _DQ = chr(34)
 
 
-def _bn(t):
-    """The basename as the filesystem looks it up. #1196: APFS looks names up
-    case-insensitively, so `TOUCH`, `ENV` and `Python3` run touch, env and python3, and
-    `LEASE_SLOT.PY` is lease_slot.py: the name is folded (_fold) wherever a program,
-    interpreter or helper is recognised. Two kinds are NOT looked up on disk, so they
-    keep their spelling: a name holding a glob character, which bash matches
-    case-sensitively, and a bash builtin or keyword with no program of that name
-    (_CASE_ONLY_WORDS: `EXEC` is not `exec`). Python module names are not filenames
-    either; they go through _bn_exact.
-
-    The contract: a re-cased PROGRAM, interpreter or helper name gets the verdict its
-    lowercase spelling gets -- wherever this file compares it as one. That includes the
-    over-blocks of the scans that check EVERY word of a wrapped or piped command, which
-    HEAD already makes for the lowercase spelling (`env grep -F rm <marker>`, `env grep
-    python3 <helper>`, `cat <helper> | grep -ebash`). It does not reach further: an
-    argument of an unwrapped command is matched as written (`grep -F RM <marker>` reads),
-    and an allow is never widened by folding: a trusted module needs its exact name, and
-    the marker writer's allowlist is HEAD's regex, unchanged (see the writer check).
-    tests/test-marker-exec-casefold-1196.sh pins each of these."""
-    b = t.rsplit("/", 1)[-1]
-    if any(c in b for c in "*?["):
-        return b
-    f = _fold(b)
-    # A path is looked up on disk even when it spells a builtin (/tmp/EXEC is /tmp/exec), but
-    # a path spelling a keyword stays exact: bash never reads /opt/tools/IF as `if`.
-    return b if f in _CASE_ONLY_WORDS and ("/" not in t or f in _SHELL_KEYWORDS) else f
+# _bn folds a program name as APFS looks it up; it lives in shell_lex, shared with cmdword
+# (#1247). Here it does not reach further than names: an argument of an unwrapped command
+# is matched as written (`grep -F RM <marker>` reads), a trusted module needs its exact
+# name (_bn_exact), and the marker writer's allowlist is the pre-#1196 regex, unchanged.
+# The over-blocks of the every-word scans of a wrapped or piped command follow the
+# lowercase spelling (`env grep -F rm <marker>`). tests/test-marker-exec-casefold-1196.sh.
 
 
 def _bn_exact(t):
     # The basename as written: a Python module name (imports are case-sensitive) or a
     # glob, both matched case-sensitively (#1196).
     return t.rsplit("/", 1)[-1]
-
-
-# Bash builtins and keywords that macOS has no program for: re-cased, they are an unknown
-# command, not the builtin (#1196). `command` and `time` are absent on purpose:
-# /usr/bin/command and /usr/bin/time run what the builtins would.
-_CASE_ONLY_WORDS = frozenset((
-    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
-    "do", "done", "in", "function", "coproc", "exec", "eval", "builtin", "source", "export",
-    "declare", "typeset", "local", "readonly", "set", "shift", "trap", "unset", "let",
-    "enable", "shopt", "return", "exit", "break", "continue"))
-_SHELL_KEYWORDS = frozenset((
-    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
-    "do", "done", "in", "function", "coproc"))
-
-
-def _fold(text):
-    # #1185: macOS APFS looks names up case-insensitively, so .claude/SKIP-LITMUS.local IS
-    # skip-litmus.local there. Beyond ASCII case it folds 11 more characters to ASCII,
-    # some to two or three letters (long s and Kelvin sign; sharp s to ss; the ff/fi/fl/st
-    # ligatures). Measured on APFS over every code point whose case or normal form is
-    # ASCII: casefold() maps all 11 and misses none. Markers are lowercase ASCII, so a
-    # name is matched against the FOLDED text, folded once per lookup. Folding on every
-    # volume is deliberate: on a case-sensitive one it only over-blocks a name no gate
-    # reads (the trade the substring match already makes), and probing the volume would
-    # read state the gated command itself can change. Fail closed.
-    return text.casefold()
 
 
 def _refs(tok):

@@ -363,11 +363,17 @@ out=$(eval "$refuse_shim"; BUSDRIVER_CLI_RETRIES=2 _run_review_with_retries grok
 echo ""
 echo "── dispatch.sh dispatch_one retry ──────────────────────────"
 
+# CHR-22: dispatch.sh logs every run to $HOME/$STATE_DIR/homunculus/dispatch-log.jsonl
+# and archives error/timeout output under failures/ there. Each Part C call gets a
+# scratch HOME (and a pinned state dir) so the suite never writes the operator's
+# live log; the count after C6 proves the entries landed here instead.
+C_HOME="$TMP/home"; mkdir -p "$C_HOME"
+
 # C1: agy transient twice then success → retried, succeeds
 C="$TMP/c1"; make_flaky 2 "Error: 503 overloaded" "$C" "$STUB/agy"
 O="$TMP/c1.out"
 PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null
 rc=$?
 { [[ "$rc" -eq 0 ]] && grep -q REVIEW_OK "$O"; } \
   && ok "council agy transient x2 → retried to success" \
@@ -379,7 +385,7 @@ rc=$?
 C="$TMP/c2"; make_flaky 9 "Error: 503 overloaded" "$C" "$STUB/agy"
 O="$TMP/c2.out"
 PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=0 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
 { [[ "$(cat "$C")" == 1 ]] && [[ "$rc" -ne 0 ]]; } \
   && ok "RETRIES=0 → exactly one attempt, failure reported" \
   || bad "RETRIES=0 → exactly one attempt, failure reported (inv=$(cat "$C") rc=$rc, out=$(tr -d '\n' <"$O"))"
@@ -388,7 +394,7 @@ PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=0 BUSDRIVER_CLI_RETRY_DELAY=0 \
 C="$TMP/c3"; make_flaky 9 "irrelevant" "$C" "$STUB/agy" 124
 O="$TMP/c3.out"
 PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
 { [[ "$(cat "$C")" == 1 ]] && [[ "$rc" -eq 124 ]]; } \
   && ok "council timeout(124) → no retry, failure reported" \
   || bad "council timeout(124) → no retry, failure reported (inv=$(cat "$C") rc=$rc, out=$(tr -d '\n' <"$O"))"
@@ -404,7 +410,7 @@ chmod +x "$STUB/agy"
 O="$TMP/c4.out"
 # Restricted PATH; keep /usr/bin:/bin for dispatch.sh's coreutils + perl timeout.
 PATH="$STUB:/usr/bin:/bin" BUSDRIVER_CLI_RETRIES=2 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >"$O" 2>/dev/null
 rc=$?
 { [[ "$rc" -ne 0 ]]; } \
   && ok "always-empty → reported failure (not silent empty success)" \
@@ -416,7 +422,7 @@ rc=$?
 C="$TMP/c5"; make_flaky 9 "Error: 503 overloaded" "$C" "$STUB/agy"
 O="$TMP/c5.out"
 PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=3 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --mode auto --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --mode auto --timeout 5 --prompt p >"$O" 2>/dev/null; rc=$?
 { [[ "$(cat "$C")" == 1 ]] && [[ "$rc" -ne 0 ]]; } \
   && ok "--mode auto → no retry (failure returned honestly)" \
   || bad "--mode auto → no retry (inv=$(cat "$C") rc=$rc out=[$(tr -d '\n' <"$O")])"
@@ -434,10 +440,16 @@ exit 1   # nonzero, NO output
 EOF
 chmod +x "$STUB/agy"
 PATH="$STUB:$PATH" BUSDRIVER_CLI_RETRIES=2 BUSDRIVER_CLI_RETRY_DELAY=0 \
-  bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >/dev/null 2>&1 || true
+  HOME="$C_HOME" BUSDRIVER_STATE_DIR=.claude bash skills/dispatch-cli/scripts/dispatch.sh --cli agy --timeout 5 --prompt p >/dev/null 2>&1 || true
 [[ "$(cat "$C")" == 3 ]] \
   && ok "council nonzero+empty → retried (3 invocations)" \
   || bad "council nonzero+empty → retried (got $(cat "$C"))"
+
+# CHR-22: all six Part C dispatches logged under the scratch HOME, not the operator's.
+C_LOG="$C_HOME/.claude/homunculus/dispatch-log.jsonl"
+n=$(wc -l <"$C_LOG" 2>/dev/null | tr -d '[:space:]')
+[[ "${n:-0}" -eq 6 ]] && ok "Part C dispatch log stayed in the scratch HOME (6 entries)" \
+  || bad "Part C dispatch log stayed in the scratch HOME (got ${n:-0} entries in $C_LOG)"
 
 # Part D (#832): the perl arm of _portable_timeout reaps its child group when the
 #   wrapper itself is CANCELLED, not only on the alarm. The child calls setpgrp, so

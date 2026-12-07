@@ -175,9 +175,11 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" >/dev/null || exit 1
   # A copy of the library: not a link of either kind.
   s=${_BD803_REVIEW_LIB_STAGED:-}
-  [ -f "$s" ] && [ ! -L "$s" ] && [ -n "$(find "$s" -links 1)" ] && cmp -s "$s" "$1" || exit 2
-  e=$(find "$d" -mindepth 1 -print -quit) || exit 3
+  e=$(find "$d" -mindepth 1 -print) || exit 3
   [ -z "$e" ] || exit 3
+  # No copy staged: nothing to place, so this check cannot run. Reported apart from a misplaced copy.
+  [ -n "$s" ] || exit 5
+  [ -f "$s" ] && [ ! -L "$s" ] && [ -n "$(find "$s" -links 1)" ] && cmp -s "$s" "$1" || exit 2
   case $s in /*) ;; *) exit 4 ;; esac
   case ${s##*/} in bd803-lib.*) ;; *) exit 4 ;; esac
   # The physical directory, so a link into the checkout does not hide it.
@@ -189,9 +191,13 @@ while [[ $rc -eq 0 && "$a" == /* ]]; do
   [[ "$a" != / ]] || break
   a="${a%/*}"; [[ -n "$a" ]] || a=/
 done
-[[ $rc -eq 0 && "$res" == /* && -z "$in_repo" ]] \
-  && ok "the library's staged copy is not written to a \$TMPDIR inside the checkout" \
-  || bad "staged copy (rc=$rc): ${res:-none}"
+if [[ $rc -eq 5 ]]; then
+  bad "the library staged no copy, so its placement cannot be checked (\$TMPDIR stayed empty)"
+elif [[ $rc -eq 0 && "$res" == /* && -z "$in_repo" ]]; then
+  ok "the library's staged copy is not written to a \$TMPDIR inside the checkout"
+else
+  bad "staged copy (rc=$rc): ${res:-none}"
+fi
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

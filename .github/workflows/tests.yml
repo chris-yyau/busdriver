@@ -44,6 +44,13 @@ jobs:
         # filter sourced by the pre-merge gate + pr-grind (issue #154); lint it
         # as a required check (not via the soft scripts/hooks pass below).
         run: shellcheck --severity=warning scripts/relevant-check-status.sh
+      - name: Lint pr-grinder check-wait
+        # scripts/pr-grind-check-wait.sh is pr-grinder Step 1 (#1242); its exit codes
+        # route the worker's bails, so lint it as a required check.
+        run: |
+          shellcheck --severity=warning \
+            scripts/pr-grind-check-wait.sh \
+            tests/test-pr-grind-check-wait.sh
       - name: Lint CI shell-test runner
         # scripts/ci/run-shell-tests.sh is the full-glob gate-test runner the
         # shell-tests-shard job executes — lint it as a required check so it can't drift.

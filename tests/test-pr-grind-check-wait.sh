@@ -125,6 +125,7 @@ echo "== Phase 0: merge state"
 fresh "$LOCK" "$CLEAN"; : > "$FX/view.fail"
 run 7 o/r "$REPO"; expect "gh pr view failure is exit 11" 11
 if grep -q "HTTP 401: Bad credentials" "$T/err"; then ok "gh pr view's stderr error is passed through"; else no "gh pr view's stderr error is passed through" "$(cat "$T/err")"; fi
+if printf '%s\n' "$OUT" | grep -q "Unable to determine PR #7 merge state"; then ok "the exit-11 diagnostic names the undetermined merge state"; else no "the exit-11 diagnostic names the undetermined merge state" "$OUT"; fi
 [ ! -e "$FX/calls" ] && ok "no check query after a view failure" || no "no check query after a view failure"
 fresh "$LOCK" '{"mergeable":"CONFLICTING","mergeStateStatus":"BLOCKED"}'
 run 7 o/r "$REPO"; expect "mergeable=CONFLICTING is exit 10" 10

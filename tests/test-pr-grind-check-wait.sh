@@ -310,7 +310,7 @@ BLOCK="${BLOCK//"<OWNER>"/o}"; BLOCK="${BLOCK//"<REPO>"/r}"
 : > "$FX/pwds"
 # An exported function that would run inside the script if bash imported it (no -p).
 # shellcheck disable=SC2329  # invoked indirectly: exported to the script's bash
-command() { case "${BASH_SOURCE[1]:-}" in *pr-grind-check-wait.sh) : > "$IMPORTED" ;; esac; builtin command "$@"; }
+command() { case "${BASH_SOURCE[1]:-}" in *pr-grind-check-wait.sh|*relevant-check-status.sh) : > "$IMPORTED" ;; esac; builtin command "$@"; }
 IMPORTED="$T/imported"; export IMPORTED; export -f command
 # A BASH_ENV startup file that would run inside the script or the classifier it starts. The outer
 # bash -c is the worker's session shell, outside this boundary by ADR 0026, so the probe ignores it.
@@ -321,7 +321,7 @@ unset -f command
 expect "the documented Step 1 block delivers the worktree path intact" 0 'FAILED=0' 'CHECK_WAIT_RC=0'
 [ "$(sort -u "$FX/pwds")" = "$(cd "$WT" && pwd -P)" ] && ok "gh ran in the exact worktree path" || no "gh ran in the exact worktree path" "$(sort -u "$FX/pwds")"
 [ ! -e "$T/shadowed" ] && ok "the checkout's gh never ran" || no "the checkout's gh never ran"
-[ ! -e "$T/imported" ] && ok "no exported function runs inside the script (bash -p)" || no "no exported function runs inside the script (bash -p)"
+[ ! -e "$T/imported" ] && ok "no exported function runs in the script or the classifier (bash -p)" || no "no exported function runs in the script or the classifier (bash -p)"
 if [ ! -e "$T/bashenv" ]; then ok "no BASH_ENV startup file runs in the script or the classifier"; else no "no BASH_ENV startup file runs in the script or the classifier"; fi
 
 echo "Results: $PASS passed, $FAIL failed"

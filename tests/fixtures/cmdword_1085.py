@@ -66,14 +66,15 @@ def writes(cmd):
 
 
 def made(cmd, name):
-    """True when bash, run in an empty scratch directory, creates a file matching the glob `name` there."""
+    """True when bash, run in an empty scratch directory, creates a file matching the glob `name` there;
+    None when bash hangs, as then the fixture never saw what the command does."""
     d = tempfile.mkdtemp()
     try:
         try:
             subprocess.run([BASH, "-c", cmd], cwd=d, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
                            env={"PATH": os.path.dirname(BASH) + ":/usr/bin:/bin", "HOME": d})
         except subprocess.TimeoutExpired:
-            pass
+            return None
         return bool(glob.glob(os.path.join(d, name)))
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -519,8 +520,7 @@ def rows(repo):
                       ("echo x >&3-2>/dev/null", "3-2"), ("echo x >&2" + BS + NL + "y", "2y"),
                       ("echo x >&3<(true)", "3/dev/fd/*"), ("echo x >&3>(cat)", "3/dev/fd/*"),
                       ("echo x >&3" + SQ + "y" + SQ, "3y"), ("echo x >&3" + SQ * 3 + "y" + SQ, "3y"),
-                      ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x"),
-                      ("echo x >a2>&3", "a2")):   # the 2 ends the name of the first target   # a joined <( or >( is part of the name
+                      ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x")):   # a joined <( or >( is part of the name
         label = "block: " + repr(cmd)
         if not made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name):
             no(label, "bash does not write " + repr(name) + " -- not a reproducer")
@@ -532,8 +532,8 @@ def rows(repo):
                 "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
                 "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
         label = "allow: " + repr(cmd)
-        if made(cmd, "*"):
-            no(label, "bash writes a file -- not a control")
+        if made(cmd, "*") is not False:
+            no(label, "bash writes a file, or hangs -- not a control")
             continue
         got, _ = hook(repo, cmd)
         ok(label) if got == "allow" else no(label, "hook said " + got)
@@ -545,8 +545,8 @@ def rows(repo):
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
     for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
-                "echo x 1>&" + chr(34) + "2-" + chr(34)):
-        if not made(cmd, "2-"):
+                "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3"):
+        if not made(cmd, "2-"):   # the last two: a quoted target the view shows, before a stripped dup
             no("redirect check: " + repr(cmd), "bash does not write '2-' -- not a reproducer")
             continue
         ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")

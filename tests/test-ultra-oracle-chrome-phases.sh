@@ -101,6 +101,11 @@ uora_run blocking ctx nav 'home=READY SECRETPAGE' close exit0
 [ "$(last_record '.steps[2] | "\(.k)/\(.v)"')" = "null/nongrammar" ] && pass "a non-grammar result records v nongrammar, not its text" || fail "nongrammar: $(trace)"
 uora_run blocking ctx nav home find '{"tool":"javascript_tool","input":{"action":"javascript_exec","text":"alert(SECRETPAGE)","tabId":101},"result":"SECRETPAGE"}' close exit0
 [ "$(last_record '.steps[4] | "\(.op)/\(.c)/\(.d)"')" = "other/deny/forbidden" ] && pass "an off-list snippet records op other" || fail "off-list: $(trace)"
+for raw in 5 null false; do
+  uora_run blocking ctx nav home "{\"tool\":\"find\",\"rawname\":$raw,\"input\":{},\"result\":\"x\",\"refuse\":true}" close exit0
+  [ "$(last_record '[.steps[].t] | join(",")')" = "tabs_context_mcp,navigate,javascript_tool,other,tabs_close_mcp" ] \
+    && pass "a $raw tool name records t other and keeps the steps around it" || fail "rawname $raw: $(trace)"
+done
 printf '%s\n' '{"type":"result","subtype":"error_secretpage","is_error":"yes","num_turns":"7","result":"SECRETPAGE"}' > "$F/hostile-result.jsonl"
 uora_run blocking ctx nav home '{"record":"hostile-result.jsonl"}'
 [ "$(last_record '.child | "\(.subtype) \(.is_error) \(.num_turns) \(.rc)"')" = "other null null 1" ] \
@@ -118,7 +123,7 @@ chk "...and an L.XXXXXXXX entry under a caller's nocasematch" error audit
 uora_run blocking ctx nav home find recheck upload '{"oob":"link"}' close exit0
 chk "a symlinked oob/ dir -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "link oob: $(last_record -c .violations)"
-for m in blank entrylink newline trailnl foreign shortname upper torn nul; do
+for m in blank entrylink newline trailnl foreign shortname upper torn nul big; do
   uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
   chk "oob/ $m -> audit" error audit
   [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"

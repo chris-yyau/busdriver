@@ -63,9 +63,9 @@ stream_input() { # <name> <input> -> the input as the stream shows it (the r1 fo
       || $JQ -c --arg op "$op" --argjson i "$2" -n '$i'
   else printf '%s' "$2"; fi
 }
-tool_use() { # <id> <name> <input>
-  $JQ -cn --arg id "$1" --arg n "$2" --argjson i "$(stream_input "$2" "$3")" \
-    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}'
+tool_use() { # <id> <name> <input> [<raw JSON name, for a malformed stream>]
+  $JQ -cn --arg id "$1" --arg n "$2" --arg r "${4:-}" --argjson i "$(stream_input "$2" "$3")" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: (if $r == "" then $n else ($r | fromjson) end), input: $i}]}}'
 }
 tool_result() { # <id> <text> <is_error>
   $JQ -cn --arg id "$1" --arg t "$2" --argjson e "$3" \
@@ -146,7 +146,7 @@ call() { # <step-json>
   res="$(sub "$(printf '%s' "$s" | $JQ -c '.result // ""')" | $JQ -r .)"
   n=$((n + 1)); id="toolu_fake$n"
   E="$(printf '%s' "$s" | $JQ -r 'if .error == true then "true" else "false" end')"   # .error: an is_error result
-  tool_use "$id" "$name" "$input"
+  tool_use "$id" "$name" "$input" "$(printf '%s' "$s" | $JQ -c 'if has("rawname") then .rawname else empty end')"
   if [ "$(printf '%s' "$s" | $JQ -r '.refuse // false')" = true ]; then V=refused U="$input" W="$REFUSAL"
   else pre "$id" "$name" "$input"; fi
   [ "$(printf '%s' "$s" | $JQ -r '.die // false')" = true ] && exit 1
@@ -201,6 +201,7 @@ while IFS= read -r line; do
            locked) chmod 000 "$RD/oob" ;;
            gone) rm -rf "$RD/oob" ;;
            torn) printf '{"id":"x"' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
+           big) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; head -c 1048577 /dev/zero | tr '\0' ' ' > "$f"; printf '{}\n' >> "$f" ;;
            nul) printf '{}\000' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
            foreign) printf '{}\n' > "$RD/oob/pending" ;;
            shortname) printf '{}\n' > "$RD/oob/l.pending" ;;

@@ -155,6 +155,7 @@ JQ
 _uora_classify() {
   local rd="$1" s="$1/scratch" f viol pf cut=false rbad=0 names
   [ -n "$_UORA_FACTS_JQ" ] && [ -n "$_UORA_PHASE_JQ" ] || return 1   # a failed load fails closed
+  rm -rf "$s"; mkdir -m 700 "$s" "$s/oob" || return 1   # the merge writes into a dir made here, never $rd
   # §4 log-read (revision 18): an unreadable log, an unlistable oob/ dir or an empty oob/ file (a hook
   # killed between mktemp and its write) must never replay as a shorter, clean log.
   { if [ -e "$rd/decisions.jsonl" ] || [ -L "$rd/decisions.jsonl" ]; then
@@ -164,23 +165,25 @@ _uora_classify() {
     # The launcher creates oob/ before the child starts: a missing one is a log-read, not an empty one.
     if [ ! -L "$rd/oob" ] && [ -d "$rd/oob" ] && [ -r "$rd/oob" ] && [ -x "$rd/oob" ] \
        && names="$(set -o pipefail; cd "$rd/oob" && find . -mindepth 1 -maxdepth 1 -print0 | tr '\n\0' '?\n' | LC_ALL=C sort)"; then
+      # one ./name per line, a newline in a name turned into ?; grep, not case, so no shell option
+      # (nocasematch, extglob) widens the match: only mktemp's l.XXXXXXXX is an authentic entry
+      printf '%s\n' "$names" | LC_ALL=C grep -Eqv '^(\./l\.[A-Za-z0-9]{8})?$'
+      case $? in 1) ;; *) rbad=1; names="" ;; esac   # a foreign name already fails: read nothing more
       while IFS= read -r f; do
-        # one ./name per line, any newline in a name turned into ?: an odd byte means a name mktemp never makes
-        case "$f" in '') continue ;; ./*[!A-Za-z0-9._/]*|[!.]*|.[!/]*) rbad=1; continue ;; ./l.*) ;; *) continue ;; esac
+        [ -n "$f" ] || continue
         # mktemp makes each entry: a symlink, or a file with no non-blank byte, is never an authentic record
         f="$rd/oob/${f#./}"
         if [ ! -L "$f" ] && [ -f "$f" ] && grep -q '[^[:space:]]' "$f"; then cat "$f" || rbad=1; else rbad=1; fi
       done <<<"$names"
-    else rbad=1; fi; } > "$rd/log.merged" 2>/dev/null || rbad=1
-  rm -rf "$s"; mkdir -m 700 "$s" "$s/oob" || return 1
-  if ! $_UORA_JQ -s -c . "$rd/log.merged" > "$s/log.json" 2>/dev/null; then
+    else rbad=1; fi; } > "$s/log.merged" 2>/dev/null || rbad=1
+  if ! $_UORA_JQ -s -c . "$s/log.merged" > "$s/log.json" 2>/dev/null; then
     viol='[{"why":"log-parse"}]'; printf '[]\n' > "$s/log.json"   # a torn or absent line fails closed (§4)
   elif [ ! -f "$rd/guard.json.done" ]; then
     viol='[{"why":"no-guard-json"}]'
   else
     cp "$rd/guard.json.done" "$s/guard.json" && chmod 600 "$s/guard.json" \
       && printf '{}\n' > "$s/guard-state.json" && printf 'setup\n' > "$s/phase" || return 1
-    viol="$(/usr/bin/env -i PATH=/usr/bin:/bin UORA_RUN_DIR="$s" /bin/bash "$_UORA_CHILD_DIR/guard.sh" replay < "$rd/log.merged" 2>/dev/null)" \
+    viol="$(/usr/bin/env -i PATH=/usr/bin:/bin UORA_RUN_DIR="$s" /bin/bash "$_UORA_CHILD_DIR/guard.sh" replay < "$s/log.merged" 2>/dev/null)" \
       || viol='[{"why":"replay"}]'
     $_UORA_JQ -e 'type == "array"' >/dev/null 2>&1 <<<"$viol" || viol='[{"why":"replay"}]'
   fi

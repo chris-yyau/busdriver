@@ -106,10 +106,10 @@ mkrun $UORA_HAPPY
 printf '{"id":"x","half":"pre"' >> "$RD/decisions.jsonl"
 [ "$(fx .audit)" = audit ] && pass "a torn last log line -> audit" || fail "torn line"
 mkrun $UORA_HAPPY
-printf '%s\n' '{"id":"toolu_fake9","half":"post","tool":"mcp__claude-in-chrome__javascript_tool","input":{},"d":"post-lost","r":null,"rec":null}' > "$RD/oob/l.post"
+printf '%s\n' '{"id":"toolu_fake9","half":"post","tool":"mcp__claude-in-chrome__javascript_tool","input":{},"d":"post-lost","r":null,"rec":null}' > "$RD/oob/l.postlost"   # a mktemp-shaped name (l.XXXXXXXX)
 [ "$(fx .audit)" = audit ] && pass "a post-lost line -> audit" || fail "post-lost"
 mkrun $UORA_HAPPY
-printf '%s\n' '{"id":"toolu_fake4","half":"pre","tool":"mcp__claude-in-chrome__find","input":{},"d":"deny","r":"busy","rec":null}' > "$RD/oob/l.busy"
+printf '%s\n' '{"id":"toolu_fake4","half":"pre","tool":"mcp__claude-in-chrome__find","input":{},"d":"deny","r":"busy","rec":null}' > "$RD/oob/l.busyline"
 [ "$(fx .audit)" = clean ] && pass "a busy line is not a violation" || fail "busy flagged"
 
 # --- forbidden denies

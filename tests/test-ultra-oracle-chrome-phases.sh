@@ -55,7 +55,7 @@ chk "find with no Attach files line, upload skipped -> child-died with the Engli
 # --- §2 "Step trace" (revision 18, #1296): closed-set values only, kept on a run that does not end ok
 trace() { last_record '[.steps[] | "\(.t)/\(.op)/\(.c)/\(.d)/\(.e)/\(.k)/\(.v)/\(.n)"] | join(" ")'; }
 extras() { last_record '[.steps_dropped, .find_count, .child.rc, (.violations | length), .child.subtype, .child.is_error, .child.num_turns] | map(tostring) | join(" ")'; }
-leaks() { grep -l SECRETPAGE "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.json 2>/dev/null; }
+leaks() { grep -il SECRETPAGE "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.json 2>/dev/null; }
 uora_run blocking ctx nav home find exit0
 want="tabs_context_mcp/null/executed/null/false/null/null/1 navigate/null/executed/null/false/null/null/1"
 want="$want javascript_tool/j-home/executed/null/false/READY/null/1 find/null/executed/null/false/null/null/1"
@@ -88,10 +88,10 @@ uora_run blocking ctx nav 'home=READY SECRETPAGE' close exit0
 [ "$(last_record '.steps[2] | "\(.k)/\(.v)"')" = "null/nongrammar" ] && pass "a non-grammar result records v nongrammar, not its text" || fail "nongrammar: $(trace)"
 uora_run blocking ctx nav home find '{"tool":"javascript_tool","input":{"action":"javascript_exec","text":"alert(SECRETPAGE)","tabId":101},"result":"SECRETPAGE"}' close exit0
 [ "$(last_record '.steps[4] | "\(.op)/\(.c)/\(.d)"')" = "other/deny/forbidden" ] && pass "an off-list snippet records op other" || fail "off-list: $(trace)"
-printf '%s\n' '{"type":"result","subtype":"Bad SECRETPAGE","is_error":"yes","num_turns":"7","result":"SECRETPAGE"}' > "$F/hostile-result.jsonl"
+printf '%s\n' '{"type":"result","subtype":"error_secretpage","is_error":"yes","num_turns":"7","result":"SECRETPAGE"}' > "$F/hostile-result.jsonl"
 uora_run blocking ctx nav home '{"record":"hostile-result.jsonl"}'
 [ "$(last_record '.child | "\(.subtype) \(.is_error) \(.num_turns) \(.rc)"')" = "other null null 1" ] \
-  && pass "an off-list subtype and mistyped is_error and num_turns are recorded as other and null" || fail "child: $(last_record -c .child)"
+  && pass "an unknown lowercase subtype and mistyped is_error and num_turns are recorded as other and null" || fail "child: $(last_record -c .child)"
 [ -z "$(leaks)" ] && pass "...and no record.json holds any stream text" || fail "leak: $(leaks)"
 # §4 log-read (revision 18): an oob/ log the parent cannot read in full never replays as a clean, shorter one.
 uora_run blocking ctx nav home find recheck upload '{"oob":"empty"}' close exit0
@@ -100,10 +100,12 @@ chk "an empty oob/ line file -> audit" error audit
 GLOBIGNORE="$HOME/.cache/busdriver/ultra-oracle/run-*/oob/l.*:/private$HOME/.cache/busdriver/ultra-oracle/run-*/oob/l.*"; uora_run blocking ctx nav home find recheck upload '{"oob":"empty"}' close exit0; unset GLOBIGNORE
 chk "...and under a caller's GLOBIGNORE (oob/ is listed, not globbed)" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "GLOBIGNORE oob: $(last_record -c .violations)"
+shopt -s nocasematch; uora_run blocking ctx nav home find recheck upload '{"oob":"upper"}' close exit0; shopt -u nocasematch
+chk "...and an L.XXXXXXXX entry under a caller's nocasematch" error audit
 uora_run blocking ctx nav home find recheck upload '{"oob":"link"}' close exit0
 chk "a symlinked oob/ dir -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "link oob: $(last_record -c .violations)"
-for m in blank entrylink newline trailnl; do
+for m in blank entrylink newline trailnl foreign shortname upper; do
   uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
   chk "oob/ $m -> audit" error audit
   [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"

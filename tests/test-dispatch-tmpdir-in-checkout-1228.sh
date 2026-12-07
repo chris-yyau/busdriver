@@ -14,6 +14,7 @@ set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 DISPATCH="$PWD/skills/dispatch-cli/scripts/dispatch.sh"
+LIB="$PWD/scripts/lib/resolve-cli.sh"
 
 PASS=0; FAIL=0
 ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
@@ -56,9 +57,22 @@ run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
 
 refused() { # <label> <cwd> <tmpdir> <cli>
   rm -f "$TMP"/invoked-*
-  out="$(run "$2" "$3" "$4")"; rc=$?
   loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
-  saved="$(find "$loc" \( -name 'dispatch-*' -o -name 'busdriver-prose-*' \) 2>/dev/null | head -1)"
+  # Any new entry at any depth counts, not just the answer and draft names (#1276).
+  # -H: a $TMPDIR given as a link is listed through the link.
+  before="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
+  # Back-dated, so a change in the same timestamp tick as the run's start still shows.
+  find -H "$loc" -type d -exec touch -t 200001010000 {} + && touch -t 200001010001 "$TMP/mark" || lrc=1
+  out="$(run "$2" "$3" "$4")"; rc=$?
+  after="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
+  # A file made and removed again during the run still moves its directory's mtime.
+  moved="$(find -H "$loc" -type d -newer "$TMP/mark")" || lrc=1
+  if [[ $lrc -eq 0 ]]; then
+    saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || saved="(cannot compare the listings of $loc)"
+    [[ -z "$moved" ]] || saved="${saved}${saved:+ }(changed during the run: $moved)"
+  else
+    saved="(cannot list $loc)"
+  fi
   invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
   if [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]]; then
     ok "$1"
@@ -151,6 +165,39 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 [[ $rc -ne 0 && "$out" == *"cannot resolve the working directory"* && ! -e "$TMP/invoked-codex" ]] \
   && ok "a deleted working directory is refused with a message" \
   || bad "deleted working directory: rc=$rc: $out"
+
+# #1276: resolve-cli.sh stages a copy of itself as soon as it is sourced, before
+# dispatch.sh reaches the check above. The copy is made under env -i, so mktemp
+# never sees the caller's $TMPDIR. Sourced the way dispatch.sh sources it after
+# its re-exec: bash -p, the caller's environment. (A trace of dispatch.sh itself
+# is not possible: -p ignores SHELLOPTS.) Checked while the library is loaded:
+# its EXIT trap removes the copy, so an end-of-run check passes either way.
+res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" >/dev/null || exit 1
+  # A copy of the library: not a link of either kind.
+  s=${_BD803_REVIEW_LIB_STAGED:-}
+  e=$(find "$d" -mindepth 1 -print) || exit 3
+  [ -z "$e" ] || exit 3
+  # No copy staged: nothing to place, so this check cannot run. Reported apart from a misplaced copy.
+  [ -n "$s" ] || exit 5
+  [ -f "$s" ] && [ ! -L "$s" ] && [ -n "$(find "$s" -links 1)" ] && cmp -s "$s" "$1" || exit 2
+  case $s in /*) ;; *) exit 4 ;; esac
+  case ${s##*/} in bd803-lib.*) ;; *) exit 4 ;; esac
+  # The physical directory, so a link into the checkout does not hide it.
+  cd -P "${s%/*}" && pwd -P' _ "$LIB")"; rc=$?
+# By identity, as dispatch.sh compares: a case-insensitive volume has other spellings.
+in_repo=""; a="$res"
+while [[ $rc -eq 0 && "$a" == /* ]]; do
+  [[ "$a" -ef "$REPO" ]] && in_repo=1
+  [[ "$a" != / ]] || break
+  a="${a%/*}"; [[ -n "$a" ]] || a=/
+done
+if [[ $rc -eq 5 ]]; then
+  bad "the library staged no copy, so its placement cannot be checked (\$TMPDIR stayed empty)"
+elif [[ $rc -eq 0 && "$res" == /* && -z "$in_repo" ]]; then
+  ok "the library's staged copy is not written to a \$TMPDIR inside the checkout"
+else
+  bad "staged copy (rc=$rc): ${res:-none}"
+fi
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

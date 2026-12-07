@@ -70,19 +70,10 @@ Both on-demand reads resolve against the busdriver plugin's own install root, no
 Execute verbatim:
 
 ```bash
-# Phase 0 (#515): a PR that CANNOT run CI must never be evaluated for greenness.
-# Once a PR goes CONFLICTING/DIRTY, GitHub stops firing pull_request workflows,
-# so the required checks never post for this HEAD. Phase 2/2.5 now count those
-# non-reporters as pending (relevant-check-status.sh), which is correct but only
-# tells you "still pending" after five minutes of waiting. Asking merge state
-# first names the actual cause and skips the pointless 900s --watch.
-# `mergeable` (MergeableState: CONFLICTING|MERGEABLE|UNKNOWN) and
-# `mergeStateStatus` (MergeStateStatus: BEHIND|BLOCKED|CLEAN|DIRTY|DRAFT|
-# HAS_HOOKS|UNKNOWN|UNSTABLE) are DISTINCT fields — CONFLICTING is a value of
-# `mergeable`, never of `mergeStateStatus`, so matching "CONFLICTING" against
-# mergeStateStatus alone was dead code. Fetch both, and treat a `gh` failure
-# as a loud env bail instead of silently swallowing it to an empty string
-# (which would fall through the case and mask a real conflict/API outage).
+# Phase 0 (#515): a CONFLICTING/DIRTY PR runs no CI, so no check covers this
+# HEAD; ask merge state before the 900s --watch. `mergeable` and
+# `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
+# value). A `gh` failure is a loud env bail, never an empty string.
 if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" --json mergeable,mergeStateStatus 2>&1); then
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
   exit 1
@@ -108,25 +99,10 @@ REPO_DIR="${WORKTREE_DIR:-$(git rev-parse --show-toplevel)}"
 RCS="${CLAUDE_PLUGIN_ROOT}/scripts/relevant-check-status.sh"
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
-# #515 side effect: relevant-check-status.sh now counts a lock-required check
-# with NO row as pending (not absent). That's correct when gh genuinely
-# reported a partial set, but if `gh pr checks` itself fails (auth/rate-limit/
-# network), its output is empty/garbled too — and the OLD behavior (empty
-# input -> kept=0, pending=0) would have broken this loop immediately and let
-# Phase 2.5's explicit GH_EXIT check bail cleanly. Post-#515, that same empty
-# input now counts every required check as "pending", so a genuine CLI
-# failure gets masked as "still pending" for 5 whole retries before any error
-# surfaces. Classify the gh failure explicitly, inside the loop, before it
-# ever reaches the check-status parser.
-# Classifier: a genuine `gh pr checks` tabular row carries a KNOWN status
-# token (pass/fail/pending/...) as its OWN tab-separated column, never as a
-# loose substring. A CLI error line like "failed to connect to api.github.com"
-# contains the substring "fail" but is not a status column — a plain
-# `grep -qE "pass|fail|pending"` misclassifies that error text as valid check
-# output (Codex finding on #522), swallowing a real `gh` failure into 5
-# misleading pending retries instead of the immediate env bail below.
-# Require the token to occupy the whole second field instead of matching
-# anywhere in the raw text.
+# The helper counts a required check with no row as pending (#515), so a failed
+# `gh pr checks` (empty output) would read as five rounds of "pending". Bail at
+# once unless the output has a real status column: the token must be a whole
+# tab-separated field, so an error like "failed to connect" never counts (#522).
 _looks_like_check_table() {
   printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
 }
@@ -248,27 +224,17 @@ The earlier guidance "the GraphQL `isResolved == false AND isOutdated == false` 
 
 ### Step 2.5 — Reviewer ack-ledger registry (conceptual)
 
-The actual ack-ledger compute happens in **Step 6.5**, AFTER any commit/push, so that the emitted ledger reflects bot acknowledgements relative to the SHA the dispatcher will gate against. This sub-step defines WHICH bots are tracked; the compute itself is post-push.
+The ack ledger is computed in **Step 6.5**, after any commit or push, so it reflects the SHA the dispatcher gates on. This step only says which bots are tracked and what their values mean. How each value is derived lives in `scripts/ack-ledger.sh`: its tiers A–K, the content-identity carry-forward that keeps a message-only force-push from dead-ending the gate (ADR 0004; `ACK_CONTENT_IDENTITY=0` disables it) and the `[bot]` login suffix. Read the script for those, not this file.
 
-**Registry of bots whose ack we gate on:**
+**Registered bots (`RESULT_REVIEWER_ACKS`):**
 
 | Login (gh pr view form) | Notes |
 |---|---|
-| `kody-ai` | Kodus (ADR 0058) — **compulsory**. Findings post as inline Source 2 threads; a clean HEAD gets no review object and no SHA. Acked only by **Tier K**: its `Kody Code Review` check-run on HEAD completed `success` and settled ≥ 60 s before the thread snapshot (`THREADS_FETCHED_AT`). No check-run, a skip, a run still going, a live thread, or Kody's own comment that its findings "could not be posted" for that run (busdriver#1059) → `stale`; never `none`. One skip is waived instead (ADR 0064): on a PR opened by the Cursor App bot, Kody's `skipped` run on exactly HEAD with title `Code Review Skipped` and summary `User Not Licensed — Assign seat to user` reads `skipped-unlicensed`, provided every Tier K veto still holds. It is not `stale`, so it does not block `clean`; it is not an ack. Slow on large PRs (26 min on busdriver#800), so it can take several wait-rounds. On a merge-only HEAD (`gh pr update-branch`), or when re-asked on a HEAD it already reviewed, Kody skips; the operator comments `@kody review --force` |
+| `kody-ai` | Kodus (ADR 0058), **compulsory**. Findings arrive as inline Source 2 threads; a clean HEAD gets no review object and no SHA. Acked only by **Tier K**: its `Kody Code Review` check-run on HEAD completed `success` and settled ≥ 60 s before the thread snapshot (`THREADS_FETCHED_AT`). No check-run, a skip, a run still going, a live thread, or Kody's own comment that its findings "could not be posted" for that run (busdriver#1059) → `stale`; never `none`. The one waived skip (ADR 0064): on a PR opened by the Cursor App bot, an unlicensed skip on exactly HEAD reads `skipped-unlicensed` when every Tier K veto still holds; it is not `stale` and not an ack. `scripts/ack-ledger.sh` is the exact rule. Slow on large PRs, so it can take several wait-rounds. On a merge-only HEAD (`gh pr update-branch`), or when re-asked on a HEAD it already reviewed, Kody skips; the operator comments `@kody review --force` |
 
-`cursor` (Bugbot) and `devin-ai-integration` (Devin) are **dropped from this registry (ADR 0035; cursor half restored by ADR 0047 after ADR 0041)** — Devin stays dropped for its 34% exclusive-fix rate; Bugbot is dashboard-disabled so Cursor Auto can keep the shared usage pool, and busdriver Aug 2026 measurement showed ~80% same-file overlap with Codex when Codex posted. Without every-push re-review, gating Bugbot again would reintroduce stranded clean acks (ADR 0027). They may still review on the GitHub side when installed; pr-grind no longer gates on their acks or enumerates their findings. The Case-4 whitelist stays deleted. **Cubic, CodeRabbit and Greptile are removed by ADR 0058** (metered per line / per hour / per review in a way a grind loop exhausts) and replaced by Kody; the same applies to them.
+Dropped from the registry: `cursor` (Bugbot) and `devin-ai-integration` (ADR 0035, ADR 0047), and Cubic, CodeRabbit and Greptile (ADR 0058). They may still post on GitHub; pr-grind neither gates on their acks nor enumerates their findings.
 
-Every registered bot is gated through the same canonical script, `scripts/ack-ledger.sh` — `kody-ai` through Tier A (live threads) then Tier K; tiers A–E (inline threads, `/reviews` `commit_id`, issue-comment body SHA, check-runs, commit-statuses) serve any other login — not bespoke per-bot body parsing. The REST API includes a `[bot]` suffix on logins (e.g. `kody-ai[bot]`) that the GraphQL/`gh pr view` paths strip; the Step 6.5 jq matches both forms.
-
-**Why structured ack signals and not body parsing:** each gated bot exposes a structured per-commit signal — a `/reviews` `commit_id`, a check-run keyed on `head_sha`, or a commit-status — even when its visible output is just an issue comment or inline thread. `ack-ledger.sh` keys on those structured fields: robust against bot-specific markdown drift, no fragile regex on comment bodies, and uniform across the registered bots.
-
-**Content-identity carry-forward — message-only force-pushes don't dead-end the gate.** SHA-keying treats a fresh SHA as un-reviewed even when the *code* is byte-identical to a SHA the bot already acked. A message-only `git commit --amend` + force-push (commitlint header fix, DCO sign-off, GPG re-sign, commit-message typo) produces an identical tree and identical parents but a new SHA — and the bots won't re-post acks because there is nothing to re-review. Without carry-forward, every such force-push guarantees a poll-then-bail at `--max-wait`. Two cooperating pieces fix it, both timestamp-FREE (proven from git object hashes, not backdatable date claims — so neither relaxes the #186/#189 anti-backdating posture), parent-pinned (rebases are rejected), and fail-CLOSED:
-- **Tiers B (`/reviews`) and C (body-SHA):** these endpoints are PR-wide and still carry the pre-amend SHA, so `ack-ledger.sh`'s `acks_head()` HEAD-acks a candidate when git **proves** it has the same tree AND parents as the full HEAD OID. The candidate is sanitized (hex, 7–64 chars — SHA-1 or SHA-256) before it reaches git.
-- **Tier D (check-runs):** fetched HEAD-scoped, so the pre-amend check-run is invisible to the ledger. `scripts/augment-equiv-acks.sh` (sourced just above, additive/best-effort) derives the content-identical predecessor SHA and appends ITS check-runs, then Tier D re-proves identity via `acks_head(check_run.head_sha)` (defense in depth).
-
-Disable all of it with `ACK_CONTENT_IDENTITY=0`. **Tier E (commit-status) is NOT carried forward** — a status carries no SHA to re-prove and an appended predecessor success could override a HEAD pending/failure; it stays correct on its own HEAD-scoped fetch (`none` non-blocking, or legitimately blocking while re-reviewing). The Codex tiers (reaction/resolved-thread) are timestamp-anchored and not carried forward — but Codex re-reviews on every push, so it refreshes its own 👍 on a message-only amend. See `scripts/ack-ledger.sh`, `scripts/augment-equiv-acks.sh`, and ADR 0004.
-
-**Codex (`chatgpt-codex-connector`) is gated, but via a SEPARATE field — `RESULT_CODEX_ACK`, not the `RESULT_REVIEWER_ACKS` registry above.** Codex reviews on pr-open and every push. When it has findings it posts inline review threads (Source 2) and/or a `/reviews` COMMENTED entry (Source 3) — both make `ack-ledger.sh` return `stale` (Codex is excluded from the Tier B `/reviews` clean-ack, and Tier A only clears a Codex thread that is **resolved AND non-outdated** AND anchored to the current HEAD — the thread's last comment must be resolver-authored and newer than `HEAD_PUSH_DATE` (which is why the fetch query carries `resolvedBy{login}` + `resolutionComments`); absent a push date this path fails CLOSED to `stale`. Live, outdated, or resolved-but-stale Codex threads stay `stale`), so the merge BLOCKS until the worker triages them and Codex either re-reviews clean (fresh 👍) or its threads are resolved on the current head. When it has NO findings it emits **one of two** clean signals — never a `/reviews` APPROVED entry, a check-run, or a commit-status. (1) A 👍 **reaction** on the PR body (per OpenAI's GitHub integration: "If Codex has suggestions, it will comment; otherwise it will react with 👍"); `scripts/ack-ledger.sh` **Tier F** reads it as a HEAD-ack when its `created_at` postdates `HEAD_PUSH_DATE` (the push event time; absent a push anchor it fails CLOSED to `stale`, #189) (verified on `chrisyau.me` PR #142 clean / #140 findings). (2) An **issue comment** whose body opens `Codex Review: Didn't find any major issues.` and carries a `**Reviewed commit:** <sha>` line; **Tier G** (#690) acks it when that SHA is HEAD — SHA-keyed, so no push anchor is consulted. Shape (2) is not a fallback for shape (1): observed on PR #687 and #688 it arrived with NO 👍 at all and the 👀 left in place, which read `stale` forever under Tier F alone. Either way the gate can WAIT for Codex without the deadlock a bare-👍-as-`none`/`stale` reading would cause on every clean terminal push. **Why a separate field and not `REGISTERED_ACK_BOTS`:** Codex's clean signal is Codex-specific (a reaction, or a templated comment), unlike the SHA-keyed structured acks of the registered bots; keeping it out of `RESULT_REVIEWER_ACKS` leaves the dispatcher's Invariant 3 intersection scoped to exactly the registered bots. Codex is still enumerated for content in `RESULT_BOT_LEDGER` (Step 2.6), and a `stale` `RESULT_CODEX_ACK` blocks `clean` exactly like a stale registered bot.
+**Codex (`chatgpt-codex-connector`) is gated through its own field, `RESULT_CODEX_ACK`, not the registry.** Its clean signals are Codex-specific rather than structured per-commit acks (a 👍 reaction newer than the last push is Tier F; a clean-verdict comment naming HEAD is Tier G, #690), and its findings can hold it at `stale`. Report the value Step 6.5's `scripts/ack-ledger.sh` call returns; never derive it from this description, since the script alone holds the signals and the order they are weighed in. Keeping it out of `RESULT_REVIEWER_ACKS` leaves the dispatcher's Invariant 3 scoped to the registered bots; Codex is still enumerated for content in `RESULT_BOT_LEDGER` (Step 2.6).
 
 **Interaction with `clean` status:** if any registered bot is `stale` (`kody-ai=skipped-unlicensed`, the ADR 0064 waiver, is not `stale`) — OR `CODEX_ACK` is `stale` (Codex still reviewing or hasn't re-acked HEAD after the last push) — you cannot return `clean`, even if every other check is green and every thread is resolved. Return `needs_more` (let the dispatcher run another round so the bot/Codex can catch up). A `stale` Codex behaves identically to a stale registered bot here: it is a wait-round, counting against `--max-wait`, not `--max-fix`. There is no stuck-bot bail; if bots never catch up, the dispatcher's `--max-wait` iterations backstop ends the loop (wait-rounds — where you return `needs_more` with `RESULT_COMMIT_SHA=none` because no fix was needed, only patience for bots — count specifically against `--max-wait`, not `--max-fix`). `none` is fine — it means either the bot doesn't operate on this repo, or its only reviews are infra-error/rate-limit markers and waiting for HEAD-ack would block forever, or it only posted a non-actionable PR-overview summary on an older commit (see Step 6.5's downgrade rule). All three cases are non-gating. `kody-ai` never reads `none` — a Kody that has not reviewed HEAD is `stale` (ADR 0058).
 
@@ -740,7 +706,7 @@ fi
 STEP_6_5
 ```
 
-The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as `RESULT_REVIEWER_ACKS`, the `Ack tiers:` value (`$ACK_TIERS`) verbatim as `RESULT_ACK_TIERS`, and the `Codex ack:` value (`$CODEX_ACK`) verbatim as `RESULT_CODEX_ACK`. The dispatcher feeds `$ACKS` back as next round's `PRIOR_REVIEWER_ACKS` and uses it to gate `clean`; it reads `$ACK_TIERS` only at invariant-check time (Invariant 3's bodyless-ack exemption) and does not echo it back to the next round. `RESULT_CODEX_ACK` is gated identically to a registered bot (a `stale` value blocks `clean`) but is transported separately because Codex is not part of the three-bot SHA-keyed `RESULT_REVIEWER_ACKS` contract — see Step 2.5.
+The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as `RESULT_REVIEWER_ACKS`, the `Ack tiers:` value (`$ACK_TIERS`) verbatim as `RESULT_ACK_TIERS`, and the `Codex ack:` value (`$CODEX_ACK`) verbatim as `RESULT_CODEX_ACK`. The dispatcher feeds `$ACKS` back as next round's `PRIOR_REVIEWER_ACKS` and uses it to gate `clean`; it reads `$ACK_TIERS` only at invariant-check time (Invariant 3's bodyless-ack exemption) and does not echo it back to the next round. `RESULT_CODEX_ACK` is gated identically to a registered bot (a `stale` value blocks `clean`) but is transported separately because Codex is not one of the registered bots in the `RESULT_REVIEWER_ACKS` contract — see Step 2.5.
 
 You do NOT do the post-round checkpoint or summary. You do NOT write the clean marker. You do NOT merge. You do NOT clean up the worktree. Those belong to the dispatcher.
 

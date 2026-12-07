@@ -426,7 +426,7 @@ _uora_core() (
   wait "$_UORA_LAUNCH_PID"; crc=$?; _UORA_LAUNCH_PID=""
   mv -f -- "$rd/guard.json" "$rd/guard.json.done" 2>/dev/null   # the second fence (§4)
   fx="$(_uora_classify "$rd")" || fx=""   # a classifier that failed is not trusted, whatever it printed
-  { [ -n "$fx" ] && $_UORA_JQ -e 'type == "object"' >/dev/null 2>&1 <<<"$fx"; } || fx='{"audit":"audit","violations":[{"why":"classify"}]}'
+  { [ -n "$fx" ] && $_UORA_JQ -s -e 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$fx"; } || fx='{"audit":"audit","violations":[{"why":"classify"}]}'   # exactly one object
   # §2 "Step trace": the launcher's wait status, kept even when classification failed.
   fx="$($_UORA_JQ -c --argjson c "$crc" '.child = ((.child // {}) + {rc: $c})' <<<"$fx")" \
     || fx="{\"audit\":\"audit\",\"violations\":[{\"why\":\"classify\"}],\"child\":{\"rc\":$crc}}"

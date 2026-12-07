@@ -86,6 +86,9 @@ _uora_classify() { _uora_classify_real "$@"; return 1; }
 uora_run blocking $UORA_HAPPY; eval "$sv"
 chk "a classifier that prints facts but exits non-zero -> audit" error audit
 [ "$(last_record '.violations | join(",")')" = classify ] && pass "...recorded as classify" || fail "classify rc: $(last_record -c .violations)"
+_uora_classify() { printf '{"audit":"clean"}\n'; _uora_classify_real "$@"; }
+uora_run blocking $UORA_HAPPY; eval "$sv"
+chk "a classifier that prints two objects -> audit" error audit
 # Refused calls never reach the guard, so the 202 calls cost the fake only (two tools alternate so nothing folds).
 long=(); for _ in $(seq 101); do long+=('{"tool":"read_page","input":{"tabId":101},"result":"x","refuse":true}' '{"tool":"navigate","input":{"url":"https://chatgpt.com/","tabId":101},"result":"x","refuse":true}'); done
 uora_run blocking ctx nav home find recheck upload attached send id "${long[@]}" close exit0

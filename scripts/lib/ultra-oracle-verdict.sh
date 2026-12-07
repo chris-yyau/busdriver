@@ -152,6 +152,15 @@ phase($pf) as $ph
 JQ
 
 # _uora_classify <rd>: merge the log, replay it through guard.sh's pure mode, join it to the stream.
+# _uora_take <file> <scratch> [nonblank]: print one log file from a private copy, so the checks and
+# the bytes merged are the same read. A torn last record (no final newline: it could join the next
+# file's first), a failed read or, with nonblank, a file of only blank bytes fails.
+_uora_take() {
+  cat -- "$1" > "$2/take" || return 1
+  [ ! -s "$2/take" ] || [ "$(tail -c 1 "$2/take" | wc -l)" -eq 1 ] || return 1
+  [ -z "${3:-}" ] || grep -q '[^[:space:]]' "$2/take" || return 1
+  cat -- "$2/take"
+}
 _uora_classify() {
   local rd="$1" s="$1/scratch" f viol pf cut=false rbad=0 names
   [ -n "$_UORA_FACTS_JQ" ] && [ -n "$_UORA_PHASE_JQ" ] || return 1   # a failed load fails closed
@@ -159,7 +168,8 @@ _uora_classify() {
   # §4 log-read (revision 18): an unreadable log, an unlistable oob/ dir or an empty oob/ file (a hook
   # killed between mktemp and its write) must never replay as a shorter, clean log.
   { if [ -e "$rd/decisions.jsonl" ] || [ -L "$rd/decisions.jsonl" ]; then
-      if [ ! -L "$rd/decisions.jsonl" ] && [ -f "$rd/decisions.jsonl" ]; then cat "$rd/decisions.jsonl" || rbad=1; else rbad=1; fi
+      # every log ends at a line boundary: a torn last record must not join the next file's first one
+      if [ ! -L "$rd/decisions.jsonl" ] && [ -f "$rd/decisions.jsonl" ]; then _uora_take "$rd/decisions.jsonl" "$s" || rbad=1; else rbad=1; fi
     fi
     # Listed with find, not a glob or ls: a caller's noglob, GLOBIGNORE or ls settings must not hide an oob/ file.
     # The launcher creates oob/ before the child starts: a missing one is a log-read, not an empty one.
@@ -173,7 +183,7 @@ _uora_classify() {
         [ -n "$f" ] || continue
         # mktemp makes each entry: a symlink, or a file with no non-blank byte, is never an authentic record
         f="$rd/oob/${f#./}"
-        if [ ! -L "$f" ] && [ -f "$f" ] && grep -q '[^[:space:]]' "$f"; then cat "$f" || rbad=1; else rbad=1; fi
+        if [ ! -L "$f" ] && [ -f "$f" ] && _uora_take "$f" "$s" nonblank; then :; else rbad=1; fi
       done <<<"$names"
     else rbad=1; fi; } > "$s/log.merged" 2>/dev/null || rbad=1
   if ! $_UORA_JQ -s -c . "$s/log.merged" > "$s/log.json" 2>/dev/null; then

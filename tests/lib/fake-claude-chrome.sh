@@ -200,6 +200,8 @@ while IFS= read -r line; do
            unreadable) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; chmod 000 "$f" ;;
            locked) chmod 000 "$RD/oob" ;;
            gone) rm -rf "$RD/oob" ;;
+           torn) printf '{"id":"x"' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
+           nul) printf '{}\000' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
            foreign) printf '{}\n' > "$RD/oob/pending" ;;
            shortname) printf '{}\n' > "$RD/oob/l.pending" ;;
            upper) printf '{}\n' > "$RD/oob/L.12345678" ;;

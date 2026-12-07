@@ -55,7 +55,12 @@ chk "find with no Attach files line, upload skipped -> child-died with the Engli
 # --- §2 "Step trace" (revision 18, #1296): closed-set values only, kept on a run that does not end ok
 trace() { last_record '[.steps[] | "\(.t)/\(.op)/\(.c)/\(.d)/\(.e)/\(.k)/\(.v)/\(.n)"] | join(" ")'; }
 extras() { last_record '[.steps_dropped, .find_count, .child.rc, (.violations | length), .child.subtype, .child.is_error, .child.num_turns] | map(tostring) | join(" ")'; }
-leaks() { grep -il SECRETPAGE "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.json 2>/dev/null; }
+leaks() { # the records holding the sentinel, or "unscanned" when no record could be scanned
+  set -- "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.json
+  [ -f "${1:-}" ] || { echo unscanned; return; }   # nullglob: no argument at all
+  grep -il SECRETPAGE "$@"
+  [ $? -le 1 ] || echo unscanned
+}
 uora_run blocking ctx nav home find exit0
 want="tabs_context_mcp/null/executed/null/false/null/null/1 navigate/null/executed/null/false/null/null/1"
 want="$want javascript_tool/j-home/executed/null/false/READY/null/1 find/null/executed/null/false/null/null/1"
@@ -76,6 +81,11 @@ sv="$_UORA_FACTS_JQ"; _UORA_FACTS_JQ=''; uora_run blocking $UORA_HAPPY; _UORA_FA
 chk "a classification failure -> audit" error audit
 [ "$(last_record '[(.child | keys | join(",")), (.violations | join(",")), (has("steps") | tostring)] | join(" ")')" = "rc classify false" ] \
   && pass "...keeping the child's rc and violations [classify], no steps" || fail "classify trace: $(last_record -c '{child, violations}')"
+sv="$(declare -f _uora_classify)"; eval "_uora_classify_real${sv#_uora_classify}"
+_uora_classify() { _uora_classify_real "$@"; return 1; }
+uora_run blocking $UORA_HAPPY; eval "$sv"
+chk "a classifier that prints facts but exits non-zero -> audit" error audit
+[ "$(last_record '.violations | join(",")')" = classify ] && pass "...recorded as classify" || fail "classify rc: $(last_record -c .violations)"
 # Refused calls never reach the guard, so the 202 calls cost the fake only (two tools alternate so nothing folds).
 long=(); for _ in $(seq 101); do long+=('{"tool":"read_page","input":{"tabId":101},"result":"x","refuse":true}' '{"tool":"navigate","input":{"url":"https://chatgpt.com/","tabId":101},"result":"x","refuse":true}'); done
 uora_run blocking ctx nav home find recheck upload attached send id "${long[@]}" close exit0
@@ -105,7 +115,7 @@ chk "...and an L.XXXXXXXX entry under a caller's nocasematch" error audit
 uora_run blocking ctx nav home find recheck upload '{"oob":"link"}' close exit0
 chk "a symlinked oob/ dir -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "link oob: $(last_record -c .violations)"
-for m in blank entrylink newline trailnl foreign shortname upper; do
+for m in blank entrylink newline trailnl foreign shortname upper torn nul; do
   uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
   chk "oob/ $m -> audit" error audit
   [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"

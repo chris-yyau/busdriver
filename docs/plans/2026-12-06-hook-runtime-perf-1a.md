@@ -1046,7 +1046,8 @@ git -C /Volumes/Work/Projects/bd-perf commit -F docs/reviews/hook-runtime-perf-1
 ```
 
 - [ ] **Step 7: Structural check of the committed candidate.** It uses the checker as committed in Task 2, so the commit it certifies cannot have changed it.
-  - Run: `set -o pipefail; git show "$(cat docs/reviews/hook-runtime-perf-1a/evidence/task2.sha)":scripts/ci/check-perf-1a.py | python3 -I - --base 618c7a84 --cand HEAD | tee docs/reviews/hook-runtime-perf-1a/evidence/check-perf-1a.txt`
+  - Pin the candidate first: `git -C /Volumes/Work/Projects/bd-perf rev-parse HEAD > docs/reviews/hook-runtime-perf-1a/evidence/cand.sha`. From here on, this step and every step of Task 5 name the candidate by that SHA, never by HEAD, so a commit landing mid-run cannot be measured or smoke-tested without the structural check.
+  - Run: `set -o pipefail; git show "$(cat docs/reviews/hook-runtime-perf-1a/evidence/task2.sha)":scripts/ci/check-perf-1a.py | python3 -I - --base 618c7a84 --cand "$(cat docs/reviews/hook-runtime-perf-1a/evidence/cand.sha)" | tee docs/reviews/hook-runtime-perf-1a/evidence/check-perf-1a.txt`
   - Expected: `PASS`.
   - On a FAIL: fix the named path, amend this unpushed commit, and rerun.
 
@@ -1058,11 +1059,11 @@ git -C /Volumes/Work/Projects/bd-perf commit -F docs/reviews/hook-runtime-perf-1
   - If the only failures need a git checkout (UM's snapshot is not one), rerun each such test file locally, not its directory, and record both results. The UM exit then stays non-zero, and the PR's own CI, which runs every suite on a real checkout, is the deciding evidence for those files.
 
 - [ ] **Step 2: Smoke check on the candidate**
-  - Run: `set -o pipefail; python3 -I scripts/bench-hooks.py --smoke HEAD | tee docs/reviews/hook-runtime-perf-1a/evidence/smoke-cand.txt`
+  - Run: `set -o pipefail; python3 -I scripts/bench-hooks.py --smoke "$(cat docs/reviews/hook-runtime-perf-1a/evidence/cand.sha)" | tee docs/reviews/hook-runtime-perf-1a/evidence/smoke-cand.txt`
   - Expected: 5 `OK:`, exit 0.
 
 - [ ] **Step 3: Comparison run**
-  - Run: `python3 -I scripts/bench-hooks.py --base 618c7a84 --cand HEAD --out docs/reviews/hook-runtime-perf-1a/evidence/ab.json`
+  - Run: `python3 -I scripts/bench-hooks.py --base 618c7a84 --cand "$(cat docs/reviews/hook-runtime-perf-1a/evidence/cand.sha)" --out docs/reviews/hook-runtime-perf-1a/evidence/ab.json`
   - Expected:
     - `structural` base → cand: Bash 27 → 19, Edit 16 → 10, Write 15 → 8, MultiEdit 14 → 8, Read 4 → 3;
     - `stop_sync` 2 → 0;

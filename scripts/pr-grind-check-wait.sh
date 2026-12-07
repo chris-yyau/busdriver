@@ -82,7 +82,8 @@ REPO_ID="$_host/$GOT_REPO"
 # `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
 # value). A `gh` failure is a loud env bail, never an empty string.
 if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus); then
-  echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
+  # gh's own error goes to stderr, which is not redirected: it lands just above this line.
+  echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed; its error is on stderr)${MERGE_JSON:+: $MERGE_JSON}"
   exit 11
 fi
 # jq classifies exactly one JSON object; its exit status catches a missing jq or bad input.

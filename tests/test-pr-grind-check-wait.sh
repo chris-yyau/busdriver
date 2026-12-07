@@ -29,7 +29,7 @@ case "$*" in
     r=$(cat "$FX/repo" 2>/dev/null || echo o/r); echo "$r ${GH_URL_HOST:-https://github.com}/$r" ;;
   "pr view 7 -R github.com/o/r --json mergeable,mergeStateStatus")
     echo "warning: a diagnostic on stderr" >&2
-    if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials"; exit 1; fi
+    if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials" >&2; exit 1; fi
     cat "$FX/view" ;;
   "pr checks 7 -R github.com/o/r --watch") echo x >> "$FX/watches"; echo "WATCH-NOISE" ;;
   "pr checks 7 -R github.com/o/r")
@@ -124,6 +124,7 @@ run 7 o/r "$REPO"; expect "a directory outside any worktree is exit 14" 14
 echo "== Phase 0: merge state"
 fresh "$LOCK" "$CLEAN"; : > "$FX/view.fail"
 run 7 o/r "$REPO"; expect "gh pr view failure is exit 11" 11
+if grep -q "HTTP 401: Bad credentials" "$T/err"; then ok "gh pr view's stderr error is passed through"; else no "gh pr view's stderr error is passed through" "$(cat "$T/err")"; fi
 [ ! -e "$FX/calls" ] && ok "no check query after a view failure" || no "no check query after a view failure"
 fresh "$LOCK" '{"mergeable":"CONFLICTING","mergeStateStatus":"BLOCKED"}'
 run 7 o/r "$REPO"; expect "mergeable=CONFLICTING is exit 10" 10

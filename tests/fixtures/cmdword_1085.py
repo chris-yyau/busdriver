@@ -65,15 +65,18 @@ def writes(cmd):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def made(cmd, name):
+def made(cmd, name, clean=False):
     """True when bash, run in an empty scratch directory, creates a file matching the glob `name` there;
-    None when bash hangs, as then the fixture never saw what the command does."""
+    None when bash hangs, or with clean when any part fails (set -eo pipefail), as then the fixture never
+    saw the command work."""
     d = tempfile.mkdtemp()
     try:
         try:
-            subprocess.run([BASH, "-c", cmd], cwd=d, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
-                           env={"PATH": os.path.dirname(BASH) + ":/usr/bin:/bin", "HOME": d})
+            p = subprocess.run([BASH, "-c", ("set -eo pipefail; " if clean else "") + cmd], cwd=d, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+                               env={"PATH": os.path.dirname(BASH) + ":/usr/bin:/bin", "HOME": d})
         except subprocess.TimeoutExpired:
+            return None
+        if clean and p.returncode:
             return None
         return bool(glob.glob(os.path.join(d, name)))
     finally:
@@ -532,8 +535,8 @@ def rows(repo):
                 "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
                 "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
         label = "allow: " + repr(cmd)
-        if made(cmd, "*") is not False:
-            no(label, "bash writes a file, or hangs -- not a control")
+        if made(cmd, "*", clean=True) is not False:
+            no(label, "bash writes a file, fails or hangs -- not a control")
             continue
         got, _ = hook(repo, cmd)
         ok(label) if got == "allow" else no(label, "hook said " + got)
@@ -546,7 +549,9 @@ def rows(repo):
     # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
     for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
                 "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3"):
-        if not made(cmd, "2-"):   # the last two: a quoted target the view shows, before a stripped dup
+        # The last two: a quoted target the view shows, before a stripped dup. No row can see the
+        # [012] prefix the dup strip no longer takes: the view shows every quoted target.
+        if not made(cmd, "2-"):
             no("redirect check: " + repr(cmd), "bash does not write '2-' -- not a reproducer")
             continue
         ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")

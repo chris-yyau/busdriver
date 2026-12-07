@@ -70,22 +70,23 @@ Both on-demand reads resolve against the busdriver plugin's own install root, no
 Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped at 900 s, plus up to five 60 s pending retries):
 
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$WORKTREE_DIR"; rc=$?
-echo "CHECK_WAIT_RC=$rc"
-# Phase 3: grace for late comments (some bots flip their check to pass, then post)
-if [ "$rc" -eq 0 ]; then sleep 30; fi
+( cd / || exit 14   # from /, so a relative PATH entry cannot resolve into the checkout
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$OWNER/$REPO" "$WORKTREE_DIR"; rc=$?
+  echo "CHECK_WAIT_RC=$rc"
+  # Phase 3: grace for late comments (some bots flip their check to pass, then post)
+  if [ "$rc" -eq 0 ]; then sleep 30; fi )
 ```
 
 The script runs Phase 0 (merge state, #515), Phase 1 (`gh pr checks --watch`), Phase 2 (pending retries through the lock-aware `scripts/relevant-check-status.sh`) and Phase 2.5 (the counts). Its header is the contract. Route on `CHECK_WAIT_RC`:
 
 - **0**: it printed `FAILED=`, `PENDING=`, `MODE=`, `KEPT=` and `ADVISORY_FAILED=`, then one `FAILED_ROW=` line per failing required check. Carry these values forward. A missing `FAILED=` line counts as `FAILED=1`.
 - **10**: `mergeable=CONFLICTING` or `mergeStateStatus=DIRTY`. Stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: judgment`, with a reason naming the merge state. Do NOT resolve the conflict yourself. Merging base into the PR branch moves HEAD, strands every bot ack, and forces a full CI re-run; that is the operator's call, same as the `BEHIND` branch-currency path in SKILL.md.
-- **11** (`gh pr view` failed) or **12** (`gh pr checks` failed — auth, rate limit, or network): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's "`gh` CLI auth or rate-limit errors that you can't resolve" row. Do not conflate this with exit 10.
+- **11** (`gh pr view` failed), **12** (`gh pr checks` failed — auth, rate limit, or network), **14** (`WORKTREE_DIR` is not a directory) or **15** (`relevant-check-status.sh` failed): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's `gh` and `WORKTREE_DIR` rows. Do not conflate this with exit 10.
 - **13**: required checks were still pending after the whole wait (about 20 minutes). Run the same call once more. If it returns 13 again, stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the pending count the script printed. Never continue to Step 2 while a required check is pending.
 - **2**: bad arguments. Fix them and re-run; never read it as clean.
 - **Anything else** (for example 127, the script is missing): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the exit code and its message.
 
-If `FAILED` is greater than 0, the failures are real CI breakage. Fold the failing job names (from the `FAILED_ROW=` lines) into `RESULT_REMAINING` and continue to Step 2 to collect details. If `ADVISORY_FAILED` is greater than 0, note it but proceed: CodeScene's pass/fail status is non-blocking, but its **review threads still must be triaged in Step 2** (advisory ≠ ignored — see triage table).
+If `FAILED` is greater than 0, the failures are real CI breakage (with `KEPT=0`, no required check reported at all; say so in `RESULT_REMAINING`). Fold the failing job names (from the `FAILED_ROW=` lines) into `RESULT_REMAINING` and continue to Step 2 to collect details. If `ADVISORY_FAILED` is greater than 0, note it but proceed: CodeScene's pass/fail status is non-blocking, but its **review threads still must be triaged in Step 2** (advisory ≠ ignored — see triage table).
 
 ### Step 2 — Collect feedback from ALL FOUR sources (do not skip any)
 

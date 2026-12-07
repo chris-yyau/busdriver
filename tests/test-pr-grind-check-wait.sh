@@ -22,11 +22,11 @@ mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  "pr view 7 --json mergeable,mergeStateStatus")
+  "pr view 7 -R o/r --json mergeable,mergeStateStatus")
     if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials"; exit 1; fi
     cat "$FX/view" ;;
-  "pr checks 7 --watch") echo "WATCH-NOISE" ;;
-  "pr checks 7")
+  "pr checks 7 -R o/r --watch") echo "WATCH-NOISE" ;;
+  "pr checks 7 -R o/r")
     n=$(( $(cat "$FX/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/calls"
     while [ "$n" -gt 1 ] && [ ! -e "$FX/checks.$n" ]; do n=$((n - 1)); done
     cat "$FX/checks.$n"
@@ -62,96 +62,123 @@ expect() { # <label> <want-rc> <grep -x pattern>...
 echo "== arguments"
 fresh "$LOCK" "$CLEAN"
 run; expect "no PR number" 2
-run x "$REPO"; expect "non-numeric PR number" 2
-run 7 "$T/nope"; expect "REPO_DIR not a directory" 2
-run 7; expect "REPO_DIR missing" 2
+run x o/r "$REPO"; expect "non-numeric PR number" 2
+run 7 "o r" "$REPO"; expect "malformed OWNER/REPO" 2
+run 7 o/r; expect "REPO_DIR missing" 2
+run 7 o/r repo; expect "relative REPO_DIR" 2
+run 7 o/r "$T/nope"; expect "REPO_DIR not a directory is exit 14" 14
+mkdir -p "$T/locked" && chmod 000 "$T/locked" || exit 1
+if [ -x "$T/locked" ]; then ok "unsearchable REPO_DIR (skipped: running as root)"
+else run 7 o/r "$T/locked"; expect "an unsearchable REPO_DIR is exit 14" 14; fi
+chmod 755 "$T/locked"
 
 echo "== Phase 0: merge state"
 fresh "$LOCK" "$CLEAN"; : > "$FX/view.fail"
-run 7 "$REPO"; expect "gh pr view failure is exit 11" 11
+run 7 o/r "$REPO"; expect "gh pr view failure is exit 11" 11
 [ ! -e "$FX/calls" ] && ok "no check query after a view failure" || no "no check query after a view failure"
 fresh "$LOCK" '{"mergeable":"CONFLICTING","mergeStateStatus":"BLOCKED"}'
-run 7 "$REPO"; expect "mergeable=CONFLICTING is exit 10" 10
+run 7 o/r "$REPO"; expect "mergeable=CONFLICTING is exit 10" 10
 fresh "$LOCK" '{"mergeable":"UNKNOWN","mergeStateStatus":"DIRTY"}'
-run 7 "$REPO"; expect "mergeStateStatus=DIRTY is exit 10" 10
+run 7 o/r "$REPO"; expect "mergeStateStatus=DIRTY is exit 10" 10
 
 echo "== Phase 2/2.5: counts"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
-run 7 "$REPO"; expect "all required pass" 0 'FAILED=0' 'PENDING=0' 'MODE=required' 'KEPT=1' 'ADVISORY_FAILED=0'
+run 7 o/r "$REPO"; expect "all required pass" 0 'FAILED=0' 'PENDING=0' 'MODE=required' 'KEPT=1' 'ADVISORY_FAILED=0'
 printf '%s\n' "$OUT" | grep -q '^FAILED_ROW=' && no "no FAILED_ROW when green" "$OUT" || ok "no FAILED_ROW when green"
 printf '%s\n' "$OUT" | grep -q 'WATCH-NOISE' && no "--watch output stays off stdout" "$OUT" || ok "--watch output stays off stdout"
 
 fresh "$LOCK" "$CLEAN"; row shellcheck fail > "$FX/checks.1"
-run 7 "$REPO"; expect "a failing required check" 0 'FAILED=1' 'FAILED_ROW=shellcheck	fail	1s	https://x'
+run 7 o/r "$REPO"; expect "a failing required check" 0 'FAILED=1' 'FAILED_ROW=shellcheck	fail	1s	https://x'
 
 fresh "$LOCK" "$CLEAN"; { row shellcheck pass; row CodeScene fail; } > "$FX/checks.1"
-run 7 "$REPO"; expect "CodeScene failing is advisory only" 0 'FAILED=0' 'ADVISORY_FAILED=1'
+run 7 o/r "$REPO"; expect "CodeScene failing is advisory only" 0 'FAILED=0' 'ADVISORY_FAILED=1'
 
 fresh "" "$CLEAN"; : > "$FX/checks.1"
-run 7 "$REPO"; expect "no lock and no rows (KEPT=0) never reads as clean" 0 'FAILED=1' 'KEPT=0'
+run 7 o/r "$REPO"; expect "no lock and no rows (KEPT=0) never reads as clean" 0 'FAILED=1' 'KEPT=0'
 
 echo "== Phase 2: pending retries"
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"; row shellcheck pass > "$FX/checks.2"
-run 7 "$REPO"; expect "pending then pass" 0 'FAILED=0' 'PENDING=0'
+run 7 o/r "$REPO"; expect "pending then pass" 0 'FAILED=0' 'PENDING=0'
 [ "$(sleeps)" = 1 ] && ok "one 60s wait before the pass" || no "one 60s wait before the pass" "sleeps=$(sleeps)"
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
-run 7 "$REPO"; expect "still pending after 5 retries is exit 13" 13
+run 7 o/r "$REPO"; expect "still pending after 5 retries is exit 13" 13
 [ "$(sleeps)" = 5 ] && ok "five waits before giving up" || no "five waits before giving up" "sleeps=$(sleeps)"
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"; echo 8 > "$FX/checks.1.rc"
-run 7 "$REPO"; expect "gh exit 8 with a real table is pending, not a gh failure" 13
+run 7 o/r "$REPO"; expect "gh exit 8 with a real table is pending, not a gh failure" 13
 
 echo "== gh pr checks failure"
 fresh "$LOCK" "$CLEAN"; echo "failed to connect to api.github.com" > "$FX/checks.1"; echo 1 > "$FX/checks.1.rc"
-run 7 "$REPO"; expect "an error mentioning 'fail' is exit 12, not a check row" 12
+run 7 o/r "$REPO"; expect "an error mentioning 'fail' is exit 12, not a check row" 12
 [ "$(sleeps)" = 0 ] && ok "no pending retries on a gh failure" || no "no pending retries on a gh failure" "sleeps=$(sleeps)"
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"; echo "rate limited" > "$FX/checks.2"; echo 1 > "$FX/checks.2.rc"
-run 7 "$REPO"; expect "a gh failure on a retry query is exit 12" 12
+run 7 o/r "$REPO"; expect "a gh failure on a retry query is exit 12" 12
 
 echo "== one snapshot, and a query after the last wait"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; row shellcheck pending > "$FX/checks.2"
-run 7 "$REPO"; expect "counts come from the snapshot that showed nothing pending" 0 'FAILED=0' 'PENDING=0'
+run 7 o/r "$REPO"; expect "counts come from the snapshot that showed nothing pending" 0 'FAILED=0' 'PENDING=0'
 [ "$(cat "$FX/calls")" = 1 ] && ok "one check query when nothing is pending" || no "one check query when nothing is pending" "calls=$(cat "$FX/calls")"
 fresh "$LOCK" "$CLEAN"; for n in 1 2 3 4 5; do row shellcheck pending > "$FX/checks.$n"; done; row shellcheck pass > "$FX/checks.6"
-run 7 "$REPO"; expect "a check that passes during the fifth wait is seen" 0 'FAILED=0' 'PENDING=0'
+run 7 o/r "$REPO"; expect "a check that passes during the fifth wait is seen" 0 'FAILED=0' 'PENDING=0'
 [ "$(sleeps)" = 5 ] && ok "five waits, then the sixth query" || no "five waits, then the sixth query" "sleeps=$(sleeps)"
 
 echo "== helper missing"
 mkdir -p "$T/lone" && cp "$SCRIPT" "$T/lone/" || exit 1
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
-OUT="$(PATH="$T/bin:$PATH" bash "$T/lone/pr-grind-check-wait.sh" 7 "$REPO" 2>"$T/err")"; RC=$?
-expect "a missing relevant-check-status.sh fails closed" 0 'FAILED=1' 'KEPT=0'
+OUT="$(PATH="$T/bin:$PATH" bash "$T/lone/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a missing relevant-check-status.sh is exit 15" 15
 
 echo "== checkout Python modules"
 # The helper parses with python3 -c; run from the checkout, a planted json.py would load.
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 printf 'open(%s, "w").write("x")\nraise SystemExit(3)\n' "'$T/planted'" > "$REPO/json.py"
 cp "$REPO/json.py" "$REPO/re.py"
-run 7 "$REPO"; expect "a planted json.py/re.py in the checkout does not run" 0 'FAILED=0' 'KEPT=1'
+run 7 o/r "$REPO"; expect "a planted json.py/re.py in the checkout does not run" 0 'FAILED=0' 'KEPT=1'
 [ ! -e "$T/planted" ] && ok "no planted module executed" || no "no planted module executed"
 
 echo "== relative invocation"
 # The checkout carries a decoy helper that reports green; the real one must run.
 fresh "$LOCK" "$CLEAN"; row shellcheck fail > "$FX/checks.1"
 mkdir -p "$REPO/scripts" && printf '#!/usr/bin/env bash\necho "0 0 required 1"\n' > "$REPO/scripts/relevant-check-status.sh" || exit 1
-OUT="$(cd "$ROOT" && PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 "$REPO" 2>"$T/err")"; RC=$?
+OUT="$(cd "$ROOT" && PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "a relative call ignores the checkout's own relevant-check-status.sh" 0 'FAILED=1'
+
+echo "== helper's reserved failure line"
+mkdir -p "$T/crash" && cp "$SCRIPT" "$T/crash/" || exit 1
+printf '#!/usr/bin/env bash\necho "1 0 all 0"\n' > "$T/crash/relevant-check-status.sh" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/bin:$PATH" bash "$T/crash/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "the helper's '1 0 all 0' failure line is exit 15" 15
 
 echo "== helper exits non-zero after a green line"
 mkdir -p "$T/liar" && cp "$SCRIPT" "$T/liar/" || exit 1
 printf '#!/usr/bin/env bash\necho "0 0 required 1"\nexit 1\n' > "$T/liar/relevant-check-status.sh" || exit 1
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
-OUT="$(PATH="$T/bin:$PATH" bash "$T/liar/pr-grind-check-wait.sh" 7 "$REPO" 2>"$T/err")"; RC=$?
-expect "a failing helper's partial output is discarded" 0 'FAILED=1' 'KEPT=0'
-printf '%s\n' "$OUT" | grep -q '^FAILED_ROW=' && no "no FAILED_ROW from a failing helper" "$OUT" || ok "no FAILED_ROW from a failing helper"
+OUT="$(PATH="$T/bin:$PATH" bash "$T/liar/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a helper that prints green and then fails is exit 15" 15
+printf '%s\n' "$OUT" | grep -q '^FAILED=' && no "no counts from a failing helper" "$OUT" || ok "no counts from a failing helper"
 
 echo "== inherited CDPATH"
 mkdir -p "$T/decoy/scripts"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
-OUT="$(cd "$ROOT" && CDPATH="$T/decoy" PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 "$REPO" 2>"$T/err")"; RC=$?
+OUT="$(cd "$ROOT" && CDPATH="$T/decoy" PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "CDPATH does not redirect the helper lookup" 0 'FAILED=0' 'KEPT=1'
+
+echo "== the checkout is never entered"
+# A checkout-local gh reached through a relative PATH entry must not run.
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+printf '#!/usr/bin/env bash\ntouch %s\n' "'$T/shadowed'" > "$REPO/gh" && chmod +x "$REPO/gh" || exit 1
+# A direct call from inside the checkout.
+BASH_BIN="$(command -v bash)" || exit 1   # resolved here, outside the checkout
+OUT="$(cd "$REPO" && PATH=".:$T/bin:$PATH" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a direct call from the checkout with a relative PATH entry" 0 'FAILED=0'
+[ ! -e "$T/shadowed" ] && ok "the checkout's gh never ran (direct call)" || no "the checkout's gh never ran (direct call)"
+# The worker's documented call, started from inside the checkout.
+OUT="$(cd "$REPO" && PATH=".:$T/bin:$PATH" bash -c '( cd / && bash "$1" 7 o/r "$2" )' _ "$SCRIPT" "$REPO" 2>"$T/err")"; RC=$?
+expect "a relative PATH entry cannot reach the checkout" 0 'FAILED=0'
+[ ! -e "$T/shadowed" ] && ok "the checkout's gh never ran" || no "the checkout's gh never ran"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

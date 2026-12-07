@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # pr-grind-check-wait.sh — pr-grinder Step 1: wait for checks, then count them (#1242).
 #
-# Usage: pr-grind-check-wait.sh <PR_NUMBER> <REPO_DIR>
-#   REPO_DIR is the PR's checkout: gh resolves the repo from it, and
-#   relevant-check-status.sh reads its .github/required-checks.lock.
+# Usage: pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>
+#   gh is pinned to OWNER/REPO with -R; REPO_DIR (absolute) is the PR's checkout,
+#   read only for its .github/required-checks.lock. The script moves to / before its
+#   first command lookup, so a relative PATH entry or CDPATH cannot resolve into the
+#   checkout. PATH itself is the caller's: an absolute checkout directory in it is
+#   out of scope here, as it is for every other command the worker runs.
 #
 # Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= lines, then one
 # FAILED_ROW=<row> line per failing required check. Other exits:
 #   2  bad arguments
+#   14 REPO_DIR is not an accessible directory
+#   15 relevant-check-status.sh failed
 #   10 the PR conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY)
 #   11 gh pr view failed
 #   12 gh pr checks failed
@@ -16,21 +21,26 @@ set -u
 unset CDPATH   # a relative cd must not resolve against an inherited CDPATH
 
 PR_NUMBER="${1:-}"
-REPO_DIR="${2:-}"
-case "$PR_NUMBER" in ''|*[!0-9]*) echo "usage: pr-grind-check-wait.sh <PR_NUMBER> <REPO_DIR>" >&2; exit 2 ;; esac
-# Resolve the helper before entering the checkout: a relative BASH_SOURCE would
-# otherwise pick up the checkout's own scripts/relevant-check-status.sh.
-RCS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/relevant-check-status.sh"
-if [ -z "$REPO_DIR" ] || ! cd -- "$REPO_DIR" 2>/dev/null; then
-  echo "pr-grind-check-wait: REPO_DIR is not a directory: $REPO_DIR" >&2; exit 2
+NWO="${2:-}"
+REPO_DIR="${3:-}"
+_usage() { echo "usage: pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
+case "$PR_NUMBER" in ''|*[!0-9]*) _usage ;; esac
+[[ "$NWO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || _usage
+case "$REPO_DIR" in /*) ;; *) _usage ;; esac
+if [ ! -d "$REPO_DIR" ] || [ ! -x "$REPO_DIR" ]; then
+  echo "pr-grind-check-wait: REPO_DIR is not an accessible directory: $REPO_DIR" >&2; exit 14
 fi
-REPO_DIR=$(pwd)
+# Builtins only until we leave the caller's directory: no command lookup may run there.
+_src="${BASH_SOURCE[0]}"
+case "$_src" in /*) ;; *) _src="$PWD/$_src" ;; esac
+RCS="${_src%/*}/relevant-check-status.sh"
+cd / || exit 14
 
 # Phase 0 (#515): a CONFLICTING/DIRTY PR runs no CI, so no check covers this
 # HEAD; ask merge state before the 900s --watch. `mergeable` and
 # `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
 # value). A `gh` failure is a loud env bail, never an empty string.
-if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" --json mergeable,mergeStateStatus 2>&1); then
+if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" -R "$NWO" --json mergeable,mergeStateStatus 2>&1); then
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
   exit 11
 fi
@@ -45,7 +55,7 @@ fi
 # Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
 # --watch waits for the FULL check set; lock-aware filtering applies to the
 # decision below, not this wait.
-timeout 900 gh pr checks "$PR_NUMBER" --watch >&2 2>&1 || true
+timeout 900 gh pr checks "$PR_NUMBER" -R "$NWO" --watch >&2 2>&1 || true
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
 # The helper counts a required check with no row as pending (#515), so a failed
@@ -55,27 +65,29 @@ timeout 900 gh pr checks "$PR_NUMBER" --watch >&2 2>&1 || true
 _looks_like_check_table() {
   printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
 }
-# Fail-CLOSED: any helper error reads as the blocking "1 0 all 0". The self-resolver
-# is off: it would re-exec the PR checkout's copy, which the PR author controls.
+# A helper failure prints "helper-error" (exit 15), never its partial output. The
+# self-resolver is off: it would re-exec the PR checkout's copy.
 _counts() {
   # Run from / so the helper's python3 -c cannot import modules from the checkout.
-  # On a helper failure print only the blocking line, never its partial output.
   local out
-  if out=$(cd / && printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR" 2>/dev/null); then
+  # "1 0 all 0" is the helper's own reserved failure line (failed > kept cannot happen).
+  if out=$(cd / && printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR") \
+     && [ "$out" != "1 0 all 0" ]; then
     printf '%s\n' "$out"
   else
-    printf '1 0 all 0\n'
+    printf 'helper-error\n'
   fi
 }
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do
   GH_EXIT=0
-  CHECKS_RAW=$(gh pr checks "$PR_NUMBER" 2>&1) || GH_EXIT=$?
+  CHECKS_RAW=$(gh pr checks "$PR_NUMBER" -R "$NWO" 2>&1) || GH_EXIT=$?
   if [ "$GH_EXIT" -ne 0 ] && ! _looks_like_check_table "$CHECKS_RAW"; then
     echo "❌ gh pr checks failed (exit $GH_EXIT) — cannot verify check status: $CHECKS_RAW"
     exit 12
   fi
   COUNTS=$(_counts "$CHECKS_RAW")
+  if [ "$COUNTS" = helper-error ]; then echo "❌ relevant-check-status.sh failed: $RCS"; exit 15; fi
   read -r _F PENDING _M _K <<<"$COUNTS"
   [ "${PENDING:-1}" -eq 0 ] && break
   [ "$i" -eq 6 ] && break

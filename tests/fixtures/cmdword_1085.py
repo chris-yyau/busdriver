@@ -441,6 +441,52 @@ def switch_off(shell_lex):
     ok(label) if r.stdout.startswith("BLOCK_MARKER_SCRIPT") else no(label, repr(r.stdout[:80]))
 
 
+def rows_1248(repo, check):
+    # #1248: `>&word` dups only when the word is all digits; otherwise bash writes the file `word`.
+    # bash 5.3 names the escaped-quote row's file 1', bash 5.2 names it 1: either is a write.
+    for cmd, name in (("echo x>&1null", "1null"), ("echo x >&1" + chr(34) + "x" + chr(34), "1x"),
+                      ("echo x >&1" + BS + SQ, "1*"), ("echo x >&2}", "2}"),
+                      ("echo x >&3" + chr(0xa0) + "y", "3" + chr(0xa0) + "y"),
+                      ("echo x >&1" + chr(34) + " y" + chr(34), "1 y"), ("echo x >&1" + chr(96) + "echo y" + chr(96), "1y"),
+                      ("echo x >&3-2>/dev/null", "3-2"), ("echo x >&2" + BS + NL + "y", "2y"),
+                      ("echo x >&3<(true)", "3/dev/fd/*"), ("echo x >&3>(cat)", "3/dev/fd/*"),
+                      ("echo x >&3" + SQ + "y" + SQ, "3y"), ("echo x >&3" + SQ * 3 + "y" + SQ, "3y"),
+                      ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x")):   # a joined <( or >( is part of the name
+        label = "block: " + repr(cmd)
+        if not made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name):
+            no(label, "bash does not write " + repr(name) + " -- not a reproducer")
+            continue
+        got, _ = hook(repo, cmd)
+        ok(label) if got == "block" else no(label, "hook said " + got)
+    for cmd in ("echo x >&2", "echo x 1>&2; ls", "ls 2>&1 | cat", "(echo x >&2)", "echo x 1>&2-",
+                "echo x >&2 2>/dev/null", "echo x >&2" + BS + NL + " y", "echo x 1>&2" + BS + NL + "-", "echo x >&2" + chr(34) * 2,
+                "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
+                "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
+        label = "allow: " + repr(cmd)
+        if made(cmd, "*", clean=True) is not False:
+            no(label, "bash writes a file, fails or hangs -- not a control")
+            continue
+        got, _ = hook(repo, cmd)
+        ok(label) if got == "allow" else no(label, "hook said " + got)
+    # Stated over-block: a quote or backtick after the digits ends no fd word, as it may open a name suffix.
+    for cmd in ("bash -c " + chr(34) + "echo x >&2" + chr(34), "echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
+        got, _ = hook(repo, cmd)
+        label = "stated over-block (#1248): " + repr(cmd)
+        ok(label) if got == "block" else no(label, "hook said " + got)
+    # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
+    for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
+                "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3",
+                "echo x >" + SQ * 2 + "2->&3>/dev/null"):
+        # The last two: a quoted target the view shows, before a stripped dup. No row can see the
+        # [012] prefix the dup strip no longer takes: the view shows every quoted target.
+        if not made(cmd, "2-"):
+            no("redirect check: " + repr(cmd), "bash does not write '2-' -- not a reproducer")
+            continue
+        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
+    for cmd in ("echo x >&$" + chr(34) + "3" + chr(34),):   # a $"..." string is translated: no fd
+        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
+
+
 def rows(repo):
     sys.path.insert(0, LIB)
     import shell_lex
@@ -515,49 +561,8 @@ def rows(repo):
                 "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",
                 "case function in (function ) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac"):
         ok("bash writes: " + repr(cmd)) if writes(cmd) else no("bash writes: " + repr(cmd), "not a reproducer")
-    # #1248: `>&word` dups only when the word is all digits; otherwise bash writes the file `word`.
-    for cmd, name in (("echo x>&1null", "1null"), ("echo x >&1" + chr(34) + "x" + chr(34), "1x"),
-                      ("echo x >&1" + BS + SQ, "1" + SQ), ("echo x >&2}", "2}"),
-                      ("echo x >&3" + chr(0xa0) + "y", "3" + chr(0xa0) + "y"),
-                      ("echo x >&1" + chr(34) + " y" + chr(34), "1 y"), ("echo x >&1" + chr(96) + "echo y" + chr(96), "1y"),
-                      ("echo x >&3-2>/dev/null", "3-2"), ("echo x >&2" + BS + NL + "y", "2y"),
-                      ("echo x >&3<(true)", "3/dev/fd/*"), ("echo x >&3>(cat)", "3/dev/fd/*"),
-                      ("echo x >&3" + SQ + "y" + SQ, "3y"), ("echo x >&3" + SQ * 3 + "y" + SQ, "3y"),
-                      ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x")):   # a joined <( or >( is part of the name
-        label = "block: " + repr(cmd)
-        if not made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name):
-            no(label, "bash does not write " + repr(name) + " -- not a reproducer")
-            continue
-        got, _ = hook(repo, cmd)
-        ok(label) if got == "block" else no(label, "hook said " + got)
-    for cmd in ("echo x >&2", "echo x 1>&2; ls", "ls 2>&1 | cat", "(echo x >&2)", "echo x 1>&2-",
-                "echo x >&2 2>/dev/null", "echo x >&2" + BS + NL + " y", "echo x 1>&2" + BS + NL + "-", "echo x >&2" + chr(34) * 2,
-                "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
-                "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
-        label = "allow: " + repr(cmd)
-        if made(cmd, "*", clean=True) is not False:
-            no(label, "bash writes a file, fails or hangs -- not a control")
-            continue
-        got, _ = hook(repo, cmd)
-        ok(label) if got == "allow" else no(label, "hook said " + got)
-    # Stated over-block: a quote or backtick after the digits ends no fd word, as it may open a name suffix.
-    for cmd in ("bash -c " + chr(34) + "echo x >&2" + chr(34), "echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
-        got, _ = hook(repo, cmd)
-        label = "stated over-block (#1248): " + repr(cmd)
-        ok(label) if got == "block" else no(label, "hook said " + got)
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
-    # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
-    for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
-                "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3",
-                "echo x >" + SQ * 2 + "2->&3>/dev/null"):
-        # The last two: a quoted target the view shows, before a stripped dup. No row can see the
-        # [012] prefix the dup strip no longer takes: the view shows every quoted target.
-        if not made(cmd, "2-"):
-            no("redirect check: " + repr(cmd), "bash does not write '2-' -- not a reproducer")
-            continue
-        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
-    for cmd in ("echo x >&$" + chr(34) + "3" + chr(34),):   # a $"..." string is translated: no fd
-        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
+    rows_1248(repo, check)
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
                 "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,
                 "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",   # a `function` pattern names nothing

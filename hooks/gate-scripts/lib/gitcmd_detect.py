@@ -3437,6 +3437,10 @@ def _fallback_interpreter_name(tok, raw=None):
     literals; it does not re-open the unreadable-word hole.
     """
     name = _interpreter_name(tok)
+    if name is None and tok != tok.casefold():
+        import shell_lex
+        tok = shell_lex._fold(tok)   # APFS runs BASH as bash (#1247)
+        name = _interpreter_name(tok)
     word = _norm_cmd_word(tok)
     if name is None:
         return name
@@ -3462,6 +3466,7 @@ def _fallback_interpreter_name(tok, raw=None):
 def _shell_payloads(cmd):
     """Strings an interpreter/eval will itself execute — `bash -c '<s>'`,
     `sh -c '<s>'`, `eval '<s>' '<t>'`, etc. — for recursive scanning."""
+    import shell_lex
     out = []
     for _op, seg in split_segments(cmd):
         out.extend(_env_split_string_payloads(seg))
@@ -3503,6 +3508,11 @@ def _shell_payloads(cmd):
                     # interpreter.
                     _command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
                                   wrapper_operands=True)]
+        if seg != seg.casefold():
+            # APFS runs BASH as bash: a reading that matches the names in any case,
+            # ADDED so the launcher walk does not consume them as operands (#1247).
+            readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
+                                          wrapper_operands=True, fold=True))
         # ...plus a GRAMMAR-FREE reading: every interpreter token, wherever it
         # sits. This is the terminating move (PR #555, 2026-08-06 council).
         #
@@ -3726,7 +3736,7 @@ def _shell_payloads(cmd):
             if not argv:
                 continue
             base = argv[0].rsplit('/', 1)[-1]
-            if base in _INTERPRETERS:
+            if base in _INTERPRETERS or shell_lex._bn(base) in _INTERPRETERS:   # BASH: #1247
                 found = _interpreter_payloads(argv)
             elif base == 'eval':
                 found = [' '.join(argv[1:])]

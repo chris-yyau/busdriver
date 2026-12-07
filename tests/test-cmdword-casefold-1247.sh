@@ -208,6 +208,11 @@ for _l in ("", "sudo -n ", "env -i ", "command "):
 for _c in ("< git GIT -C /w clean -fd", "X=a/git GIT -C /w clean -fd"):
     _wa = list(gitcmd_detect.write_anchors(_c, lambda c: True))
     check(_wa == ["/w"], "write anchor of " + _c, _wa)
+for _c, _want in (("BASH -c 'git -C /w clean -fd'", ["/w"]), ("/bin/Sh -c 'tee /w/f'", ["/w/f"]),
+                  ("env -i BASH -c 'tee /w/f'", ["/w/f"]), ("sudo -n Sh -c 'git -C /w clean -fd'", ["/w"]),
+                  ("X=$((1 + 2)) BASH -c 'tee /w/f'", ["/w/f"])):
+    _wa = list(gitcmd_detect.write_anchors(_c, lambda c: True))
+    check(_wa == _want, "re-cased shell payload anchored: " + _c, _wa)
 for _c in ("git -C /w clean -fd -- tee", "git -C /w clean -fd -- TEE"):
     _calls = []
     list(gitcmd_detect.write_anchors(_c, lambda c: _calls.append(c) or True))

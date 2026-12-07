@@ -473,12 +473,34 @@ def self_check():
         cpu, sleep = one(q(CPU_LOOP)), one(q("import time; time.sleep(0.2)"))
         grand = one(q("import subprocess,sys; subprocess.run([sys.executable,'-c',%r])" % CPU_LOOP))
         orphan = one("sleep 5 & exit 0")
+
+        def span(n):
+            """Run n identical concurrent sleeps 5 times; return the shortest span of the child
+            that set each event's wall (the last to end). A waiter that reaches its timestamp
+            late inflates that span in every event of the leg with more children (the base);
+            load jitter only lengthens some. None if any sleep failed or ended early."""
+            longest = []
+            for _ in range(5):
+                scratch = tempfile.mkdtemp(dir=tmp)
+                env = {k: os.environ[k] for k in CHILD_ENV_KEEP if k in os.environ}
+                ev = run_event([{"type": "command", "command": "sleep 0.3"}] * n, tmp,
+                               {"hook_event_name": "PreToolUse"}, env, tmp, scratch)
+                spans = [x["end"] - x["start"] for x in ev["regs"]]
+                if event_failures(ev) or len(spans) != n or min(spans) < 0.3:
+                    return None
+                last = max(ev["regs"], key=lambda x: x["end"])
+                longest.append(last["end"] - last["start"])
+            return min(longest)
+
+        s27, s19 = span(27), span(19)
         checks = [
             ("CPU-bound child moves CPU", 0.15 <= cpu["cpu"] - noop["cpu"] <= 0.25),
             ("sleep moves wall", sleep["wall"] - noop["wall"] >= 0.18),
             ("sleep does not move CPU", sleep["cpu"] - noop["cpu"] < 0.02),
             ("waited grandchild CPU counted", grand["cpu"] - noop["cpu"] >= 0.15),
             ("orphan holding stdout does not stall", orphan["elapsed"] < 2.0),
+            ("27 children not timestamped later than 19 by WALL_MARGIN/2",
+             s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
             ("clean registration passes", not event_failures(noop)),
         ]
         cases = (

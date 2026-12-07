@@ -181,6 +181,14 @@ def check(repo, base, cand):
 
 # -- self-test ----------------------------------------------------------------
 
+def _reencode(root, rel, codec):
+    p = os.path.join(root, rel)
+    with open(p, encoding="utf-8") as fh:        # read fully before "wb" truncates the file
+        data = fh.read().encode(codec)
+    with open(p, "wb") as fh:
+        fh.write(data)
+
+
 def _write(root, rel, text):
     p = os.path.join(root, rel)
     os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -263,7 +271,7 @@ def self_test():
             ("README made executable", lambda: git(tmp, "update-index", "--chmod=+x", "hooks/README.md")),
             ("hooks.json not JSON", lambda: _write(tmp, "hooks/hooks.json", "{")),
             ("NaN in a new rejected[] entry", lambda: _write(tmp, ".upstream-sources.json", open(os.path.join(tmp, ".upstream-sources.json")).read().replace('"date": "2026-12-06"', '"date": "2026-12-06", "x": NaN', 1))),
-            ("hooks.json re-encoded as UTF-16", lambda: open(os.path.join(tmp, "hooks/hooks.json"), "wb").write(open(os.path.join(tmp, "hooks/hooks.json"), encoding="utf-8").read().encode("utf-16"))),
+            ("hooks.json re-encoded as UTF-16", lambda: _reencode(tmp, "hooks/hooks.json", "utf-16")),
             ("manifest is a list", lambda: _write(tmp, ".upstream-sources.json", "[]")),
             ("lock deleted", lambda: os.unlink(os.path.join(tmp, ".gate-integrity.lock"))),
             ("files[] removed", lambda: edit_json(".upstream-sources.json", lambda u: u.pop("files"))),

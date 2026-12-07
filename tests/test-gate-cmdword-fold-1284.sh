@@ -87,6 +87,8 @@ for low, v in (("echo $(git commit -m x)", "echo $(GIT commit -m x)"),
 # A lockfile operand spelled like the executable (#641) is skipped in the folded walk too.
 for low, v in (("flock git git commit -m x", "flock git GIT commit -m x"),
                ('g"i"t commit -m x', 'G"I"T commit -m x'),
+               ("X=$(printf git commit -- f) git commit --amend -m x",
+                "X=$(printf git commit -- f) GIT commit --amend -m x"),
                ("flock git git commit -m x", "flock GIT GIT commit -m x")):
     check(g.git_commit(v) == g.git_commit(low) and g.git_commit(low)[0], "git_commit  " + v,
           (g.git_commit(v), g.git_commit(low)))

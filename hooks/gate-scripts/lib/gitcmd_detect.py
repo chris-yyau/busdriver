@@ -4071,9 +4071,17 @@ def _scan_commit(chunk, allow_cd):
             pending_cd = cd           # strict form only: feeds the TRUSTED path
             pending_cd_op = op
             continue
-        r = next((r for r in (_commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds,
-                                          allow_cd)
-                              for fold in _case_readings(seg, 'git')) if r), None)
+        r = None
+        for fold in _case_readings(seg, 'git'):
+            f = _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd)
+            if not r:
+                r = f
+            elif f and f[3] == _TORN_SCOPE:
+                # A torn segment reads amend-ness across every candidate (#634), so
+                # across both readings too: the exact one can miss a GIT --amend (#1284).
+                r = r[:2] + (r[2] or f[2],) + r[3:]
+            if r and r[3] != _TORN_SCOPE:
+                break
         if r:
             return r
         pending_cd = None

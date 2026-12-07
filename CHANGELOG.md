@@ -1,3 +1,24 @@
+## [6.4.5](https://github.com/chris-yyau/busdriver/compare/v6.4.4...v6.4.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **dispatch:** refuse a TMPDIR inside the checkout on every lane ([#1228](https://github.com/chris-yyau/busdriver/issues/1228)) ([#1271](https://github.com/chris-yyau/busdriver/issues/1271)) ([32e8910](https://github.com/chris-yyau/busdriver/commit/32e8910755f5c85f4325056044f53c98ac3e3d07)), closes [#1223](https://github.com/chris-yyau/busdriver/issues/1223)
+
+## [6.4.4](https://github.com/chris-yyau/busdriver/compare/v6.4.3...v6.4.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **grok:** count an escaped spelling of the review profile name ([#1234](https://github.com/chris-yyau/busdriver/issues/1234)) ([#1263](https://github.com/chris-yyau/busdriver/issues/1263)) ([758a3cf](https://github.com/chris-yyau/busdriver/commit/758a3cfccd0522470926143e6af61f088c63b230))
+
+## [6.4.3](https://github.com/chris-yyau/busdriver/compare/v6.4.2...v6.4.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **dispatch:** keep saved answers private to the operator ([#1223](https://github.com/chris-yyau/busdriver/issues/1223)) ([#1256](https://github.com/chris-yyau/busdriver/issues/1256)) ([8ea5d57](https://github.com/chris-yyau/busdriver/commit/8ea5d5748c10f696f8753e7b6aa91b9d98d0bfa1)), closes [#1250](https://github.com/chris-yyau/busdriver/issues/1250) [#1250](https://github.com/chris-yyau/busdriver/issues/1250)
+
 ## [6.4.2](https://github.com/chris-yyau/busdriver/compare/v6.4.1...v6.4.2) (2026-12-05)
 
 

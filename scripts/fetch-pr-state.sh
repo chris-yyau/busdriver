@@ -21,6 +21,9 @@
 #   THREADS_FETCHED_AT   (GitHub server time read just before the ALL_THREADS
 #                         query; empty when it cannot be read — Tier K then
 #                         reads kody-ai as stale, ADR 0058)
+#   FETCHED_REPO         (owner/name the fetches targeted, from gh's default repo;
+#                         unlike the other outputs, set to empty whenever FETCH_OK
+#                         ends 0, so it never labels a partial or refused snapshot)
 #   HEAD_SHA             (8-char prefix of HEAD)
 #   HEAD_COMMITTED_DATE  (ISO-8601 committer date of HEAD)
 #   HEAD_PUSH_DATE       (ISO-8601 push-event timestamp of HEAD; best-effort,
@@ -34,7 +37,8 @@
 #                         GitHub-server-stamped fallback anchor populated ONLY when
 #                         HEAD_PUSH_DATE is empty; ack-ledger prefers HEAD_PUSH_DATE)
 #
-# Shapes (mirrored from agents/pr-grinder.md Step 6.5 fetch block):
+# Shapes (as scripts/ack-ledger.sh reads them; agents/pr-grinder.md Step 6.5 and
+# scripts/dispatcher-commit-block.sh both source this file):
 #   ALL_REVIEWS    : output of `gh api --paginate repos/{owner}/{repo}/pulls/{n}/reviews`
 #                    (array of {user:{login}, commit_id, ...})
 #   ALL_COMMENTS   : output of `gh pr view {n} --json comments`
@@ -60,12 +64,27 @@
 # Fail-CLOSED: any subcommand failure → FETCH_OK=0; remaining vars stay at
 # their pre-call values (empty if first invocation).
 
+# Only bash derives BASH_SOURCE from the sourced file. Sourced from zsh (where a
+# caller can set BASH_SOURCE, or leave it empty so dirname resolves to the CWD,
+# the checkout under review) or any non-bash shell, refuse rather than load
+# helpers from an untrusted directory.
+# Probe in a subshell with POSIX syntax around it: zsh, dash, sh or ksh fail the probe
+# there and only the subshell dies. `type -t` reporting `shopt` as a builtin is bash
+# alone (zsh and ksh have [[ and arrays; an inherited BASH_VERSION or ZSH_VERSION
+# proves nothing either way).
+# shellcheck disable=SC2016  # the probe is evaluated, not expanded here
+if ! ( eval '[ "$(type -t shopt)" = builtin ] && [[ -n "${BASH_SOURCE[0]:-}" ]]' ) 2>/dev/null; then
+    FETCH_OK=0; FETCHED_REPO=""; export FETCH_OK FETCHED_REPO
+    return 0
+fi
 _fetch_lib_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/lib/head-push-date.sh disable=SC1091
 . "$_fetch_lib_dir/lib/head-push-date.sh"
 
 _fetch_pr_state() {
     local pr_number="${1:-}"
+    # Cleared up front so every early return below leaves it empty (see FETCHED_REPO above).
+    FETCHED_REPO=""; export FETCHED_REPO
     if [[ -z "$pr_number" ]]; then
         FETCH_OK=0
         # Export immediately so child processes always see FETCH_OK even on
@@ -214,7 +233,7 @@ _fetch_pr_state() {
     # HEAD-scoped, so a bot's check-run on the PRE-amend SHA is invisible. Widen
     # ALL_CHECK_RUNS with any content-identical predecessor's check-runs (additive,
     # best-effort, git-proven; no-op under ACK_CONTENT_IDENTITY=0). Keep in sync with
-    # agents/pr-grinder.md Step 6.5 and the two scripts/completion-ack-requery.sh mirrors.
+    # the two scripts/completion-ack-requery.sh mirrors.
     # PR_NUMBER lets augment consult the force-push timeline (best-effort).
     # Guard: only source augment when fetch succeeded (FETCH_OK=1); sourcing on a
     # failed fetch could mutate ALL_CHECK_RUNS with stale data from prior
@@ -227,11 +246,17 @@ _fetch_pr_state() {
         if [ -f "$_augment_script" ]; then . "$_augment_script"; fi
     fi
 
+    # The repository the fetches above targeted, so a caller can check it is the one
+    # it meant (agents/pr-grinder.md Step 6.5) without a second lookup. Set only for a
+    # complete snapshot: after a failed fetch it is empty, so it never labels a mix
+    # of old and new data.
+    if [[ "${FETCH_OK:-0}" = "1" ]]; then FETCHED_REPO="$nwo"; else FETCHED_REPO=""; fi
+
     # Export so child processes (e.g. scripts/ack-ledger.sh run as bash child)
     # can read these without the caller needing a separate export step.
     export FETCH_OK ALL_THREADS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES \
         ALL_REACTIONS HEAD_COMMITTED_DATE HEAD_PUSH_DATE HEAD_CHECKS_DATE HEAD_PUSH_CHECKS_FALLBACK_OK \
-        HEAD_PUSH_CREATE_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT
+        HEAD_PUSH_CREATE_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT FETCHED_REPO
 
     return 0
 }

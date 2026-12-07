@@ -125,7 +125,11 @@ for i in 1 2 3 4 5 6; do
     exit 12
   fi
   COUNTS=$(_counts "$CHECKS_RAW")
-  if [ "$COUNTS" = helper-error ]; then echo "❌ relevant-check-status.sh failed: $RCS"; exit 15; fi
+  # The header must be "<failed> <pending> <required|all> <kept>"; anything else is a helper failure.
+  _hdr="${COUNTS%%$'\n'*}"
+  if [ "$COUNTS" = helper-error ] || ! [[ "$_hdr" =~ ^[0-9]{1,9}\ [0-9]{1,9}\ (required|all)\ [0-9]{1,9}$ ]]; then
+    echo "❌ relevant-check-status.sh failed: $RCS"; exit 15
+  fi
   read -r _F PENDING _M _K <<<"$COUNTS"
   [ "${PENDING:-1}" -eq 0 ] && break
   [ "$i" -eq 6 ] && break

@@ -196,6 +196,18 @@ fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 OUT="$(PATH="$T/bin:$PATH" bash "$T/crash/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "the helper's '1 0 all 0' failure line is exit 15" 15
 
+echo "== malformed helper header"
+mkdir -p "$T/bad" && cp "$SCRIPT" "$T/bad/" || exit 1
+printf '#!/usr/bin/env bash\necho "0 unknown required 1"\n' > "$T/bad/relevant-check-status.sh" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/bin:$PATH" bash "$T/bad/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a malformed count header is exit 15" 15
+printf '#!/usr/bin/env bash\necho "0 999999999999999999999999 all 1"\n' > "$T/bad/relevant-check-status.sh" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/bin:$PATH" bash "$T/bad/pr-grind-check-wait.sh" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "an oversized count is exit 15" 15
+[ ! -e "$FX/sleeps" ] && ok "no wait on a malformed header" || no "no wait on a malformed header"
+
 echo "== helper exits non-zero after a green line"
 mkdir -p "$T/liar" && cp "$SCRIPT" "$T/liar/" || exit 1
 printf '#!/usr/bin/env bash\necho "0 0 required 1"\nexit 1\n' > "$T/liar/relevant-check-status.sh" || exit 1

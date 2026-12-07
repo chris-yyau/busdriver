@@ -217,7 +217,7 @@ assert_wired "pr-grind SKILL.md" "$REPO_ROOT/skills/pr-grind/SKILL.md" \
                                  "$REPO_ROOT/skills/pr-grind/references/completion.md"
 # pr-grinder Step 1 runs the helper through scripts/pr-grind-check-wait.sh (#1242).
 assert_wired "pr-grind-check-wait.sh" "$REPO_ROOT/scripts/pr-grind-check-wait.sh"
-if grep -vE '^\s*#' "$REPO_ROOT/agents/pr-grinder.md" | grep -qxF "  /bin/bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh\" '<PR_NUMBER>' '<OWNER>/<REPO>' \"\$wt\" || rc=\$?"; then
+if grep -vE '^\s*#' "$REPO_ROOT/agents/pr-grinder.md" | grep -qxF "  /bin/bash -p \"\${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh\" '<PR_NUMBER>' '<OWNER>/<REPO>' \"\$wt\" || rc=\$?"; then
   echo "  ok   pr-grinder.md Step 1 calls pr-grind-check-wait.sh through /bin/bash"; PASS=$((PASS+1))
 else
   echo "  FAIL pr-grinder.md Step 1 no longer calls pr-grind-check-wait.sh through /bin/bash"; FAIL=$((FAIL+1))

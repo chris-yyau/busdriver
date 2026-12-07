@@ -6,7 +6,7 @@
 #   directory (the worker runs it from /).
 #   REPO_DIR (absolute) is the PR's checkout. gh runs there, as the inline Step 1
 #   did, so it resolves the repository and host from the checkout's remote (GH_REPO
-#   is unset), and checks that this is OWNER/REPO before any PR query. Relative PATH entries are dropped and gh and timeout are looked up
+#   and GH_HOST are unset, as are BASH_ENV and ENV), and checks that this is OWNER/REPO before any PR query. Relative PATH entries are dropped and gh and timeout are looked up
 #   from /, so no relative PATH entry can reach a checkout file. Absolute entries are
 #   trusted, even one inside the checkout (#1277). relevant-check-status.sh
 #   also runs from /.
@@ -41,7 +41,9 @@ while [ -n "$_rest" ]; do
 done
 if [ -z "$_p" ]; then echo "❌ PATH has no absolute directory"; exit 16; fi
 PATH="$_p"; export PATH
-unset GH_REPO
+unset GH_REPO GH_HOST
+# A startup file named by BASH_ENV/ENV must not run in the bash children (the classifier).
+unset BASH_ENV ENV
 # An inherited GIT_DIR / GIT_WORK_TREE / GIT_COMMON_DIR overrides -C and repo discovery.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
@@ -131,7 +133,7 @@ _looks_like_check_table() {
 # helper's own reserved failure line (failed > kept cannot happen).
 _counts() {
   local out
-  if out=$(printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR") \
+  if out=$(printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 /bin/bash -p "$RCS" "$REPO_DIR") \
      && [ "$out" != "1 0 all 0" ]; then
     printf '%s\n' "$out"
   else

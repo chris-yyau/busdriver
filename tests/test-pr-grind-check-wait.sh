@@ -22,7 +22,8 @@ mkdir -p "$T/bin"
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 pwd -P >> "$FX/pwds"
-printf '%s\n' "${GH_REPO:-}" >> "$FX/ghrepo"
+printf '%s\n' "${GH_REPO-unset}" >> "$FX/ghrepo"
+printf '%s\n' "${GH_HOST-unset}" >> "$FX/ghhost"
 case "$*" in
   "repo view --json nameWithOwner,url -q .nameWithOwner + \" \" + .url")
     echo "warning: a diagnostic on stderr" >&2
@@ -89,7 +90,13 @@ else no "every gh call ran in the checkout" "$(sort -u "$FX/pwds")"; fi
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 OUT="$(GH_REPO=evil/repo PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "an inherited GH_REPO" 0 'FAILED=0'
-[ -z "$(sort -u "$FX/ghrepo")" ] && ok "gh never sees an inherited GH_REPO" || no "gh never sees an inherited GH_REPO" "$(sort -u "$FX/ghrepo")"
+seen="$(sort -u "$FX/ghrepo" 2>&1)"
+if [ "$seen" = unset ]; then ok "gh never sees an inherited GH_REPO"; else no "gh never sees an inherited GH_REPO" "$seen"; fi
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(GH_HOST=evil.example PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "an inherited GH_HOST" 0 'FAILED=0'
+seen="$(sort -u "$FX/ghhost" 2>&1)"
+if [ "$seen" = unset ]; then ok "gh never sees an inherited GH_HOST"; else no "gh never sees an inherited GH_HOST" "$seen"; fi
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 mkdir -p "$REPO/relbin" && printf '#!/usr/bin/env bash\ntouch %s\n' "'$T/relshadow'" > "$REPO/relbin/gh" && chmod +x "$REPO/relbin/gh" || exit 1
 mkdir -p "$T/relbin" && cp "$REPO/relbin/gh" "$T/relbin/gh" || exit 1
@@ -292,10 +299,30 @@ BASH_BIN="$(command -v bash)" || exit 1   # resolved here, outside the checkout
 OUT="$(cd "$REPO" && PATH=".:$T/bin:$PATH" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "a direct call from the checkout with a relative PATH entry" 0 'FAILED=0'
 [ ! -e "$T/shadowed" ] && ok "the checkout's gh never ran (direct call)" || no "the checkout's gh never ran (direct call)"
-# The worker's documented call, started from inside the checkout.
-OUT="$(cd "$REPO" && PATH=".:$T/bin:$PATH" bash -c '( cd / && bash "$1" 7 o/r "$2" )' _ "$SCRIPT" "$REPO" 2>"$T/err")"; RC=$?
-expect "a relative PATH entry cannot reach the checkout" 0 'FAILED=0'
+# The worker's documented Step 1 block itself, extracted from agents/pr-grinder.md so its
+# heredoc plumbing runs, started from inside a checkout whose path has a space and a quote.
+WT="$T/it's a & repo" && git init -q "$WT" && mkdir -p "$WT/.github" && cp "$REPO/.github/required-checks.lock" "$WT/.github/" || exit 1
+cp "$REPO/gh" "$WT/gh" || exit 1
+BLOCK="$(awk '/^### Step 1 /{s=1} s && /^```bash$/{f=1; next} f && /^```$/{exit} f' "$ROOT/agents/pr-grinder.md")"
+shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: '&' in $WT would expand
+BLOCK="${BLOCK//"<WORKTREE_DIR>"/$WT}"; BLOCK="${BLOCK//"<PR_NUMBER>"/7}"
+BLOCK="${BLOCK//"<OWNER>"/o}"; BLOCK="${BLOCK//"<REPO>"/r}"
+: > "$FX/pwds"
+# An exported function that would run inside the script if bash imported it (no -p).
+# shellcheck disable=SC2329  # invoked indirectly: exported to the script's bash
+command() { case "${BASH_SOURCE[1]:-}" in *pr-grind-check-wait.sh) : > "$IMPORTED" ;; esac; builtin command "$@"; }
+IMPORTED="$T/imported"; export IMPORTED; export -f command
+# A BASH_ENV startup file that would run inside the script or the classifier it starts. The outer
+# bash -c is the worker's session shell, outside this boundary by ADR 0026, so the probe ignores it.
+BASHENV_MARKER="$T/bashenv"; export BASHENV_MARKER
+printf '%s\n' 'case "$0" in *pr-grind-check-wait.sh|*relevant-check-status.sh) : > "$BASHENV_MARKER" ;; esac' > "$T/startup"
+OUT="$(cd "$WT" && BASH_ENV="$T/startup" CLAUDE_PLUGIN_ROOT="$ROOT" PATH=".:$T/bin:$PATH" bash -c "$BLOCK" 2>"$T/err")"; RC=$?
+unset -f command
+expect "the documented Step 1 block delivers the worktree path intact" 0 'FAILED=0' 'CHECK_WAIT_RC=0'
+[ "$(sort -u "$FX/pwds")" = "$(cd "$WT" && pwd -P)" ] && ok "gh ran in the exact worktree path" || no "gh ran in the exact worktree path" "$(sort -u "$FX/pwds")"
 [ ! -e "$T/shadowed" ] && ok "the checkout's gh never ran" || no "the checkout's gh never ran"
+[ ! -e "$T/imported" ] && ok "no exported function runs inside the script (bash -p)" || no "no exported function runs inside the script (bash -p)"
+if [ ! -e "$T/bashenv" ]; then ok "no BASH_ENV startup file runs in the script or the classifier"; else no "no BASH_ENV startup file runs in the script or the classifier"; fi
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

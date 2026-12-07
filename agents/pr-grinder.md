@@ -76,8 +76,11 @@ Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped 
 <WORKTREE_DIR>
 CHECK WAIT WORKTREE END
   rc=0
-  # /bin/bash, not a PATH lookup, which could find a bash committed in the checkout.
-  /bin/bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" '<PR_NUMBER>' '<OWNER>/<REPO>' "$wt" || rc=$?
+  # /bin/bash, not a PATH lookup, which could find a bash committed in the checkout;
+  # -p, so an inherited BASH_ENV/ENV file or exported function cannot run in the helper itself;
+  # it unsets BASH_ENV/ENV and starts its classifier with -p too. gh and timeout come from absolute
+  # PATH entries, which are trusted (#1277), and this block's own shell is the session's (ADR 0026).
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" '<PR_NUMBER>' '<OWNER>/<REPO>' "$wt" || rc=$?
   echo "CHECK_WAIT_RC=$rc"
   # Phase 3: grace for late comments (some bots flip their check to pass, then post)
   if [ "$rc" -eq 0 ]; then sleep 30; fi )

@@ -13,6 +13,7 @@
 #   12 gh pr checks failed
 #   13 required checks still pending after 5 retries
 set -u
+unset CDPATH   # a relative cd must not resolve against an inherited CDPATH
 
 PR_NUMBER="${1:-}"
 REPO_DIR="${2:-}"
@@ -20,7 +21,7 @@ case "$PR_NUMBER" in ''|*[!0-9]*) echo "usage: pr-grind-check-wait.sh <PR_NUMBER
 # Resolve the helper before entering the checkout: a relative BASH_SOURCE would
 # otherwise pick up the checkout's own scripts/relevant-check-status.sh.
 RCS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/relevant-check-status.sh"
-if [ -z "$REPO_DIR" ] || ! cd "$REPO_DIR" 2>/dev/null; then
+if [ -z "$REPO_DIR" ] || ! cd -- "$REPO_DIR" 2>/dev/null; then
   echo "pr-grind-check-wait: REPO_DIR is not a directory: $REPO_DIR" >&2; exit 2
 fi
 REPO_DIR=$(pwd)
@@ -58,7 +59,13 @@ _looks_like_check_table() {
 # is off: it would re-exec the PR checkout's copy, which the PR author controls.
 _counts() {
   # Run from / so the helper's python3 -c cannot import modules from the checkout.
-  ( cd / && printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR" 2>/dev/null ) || printf '1 0 all 0\n'
+  # On a helper failure print only the blocking line, never its partial output.
+  local out
+  if out=$(cd / && printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 bash "$RCS" "$REPO_DIR" 2>/dev/null); then
+    printf '%s\n' "$out"
+  else
+    printf '1 0 all 0\n'
+  fi
 }
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do

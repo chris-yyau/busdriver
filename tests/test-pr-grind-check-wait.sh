@@ -119,7 +119,7 @@ run 7 "$REPO"; expect "a check that passes during the fifth wait is seen" 0 'FAI
 [ "$(sleeps)" = 5 ] && ok "five waits, then the sixth query" || no "five waits, then the sixth query" "sleeps=$(sleeps)"
 
 echo "== helper missing"
-mkdir -p "$T/lone"; cp "$SCRIPT" "$T/lone/"
+mkdir -p "$T/lone" && cp "$SCRIPT" "$T/lone/" || exit 1
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 OUT="$(PATH="$T/bin:$PATH" bash "$T/lone/pr-grind-check-wait.sh" 7 "$REPO" 2>"$T/err")"; RC=$?
 expect "a missing relevant-check-status.sh fails closed" 0 'FAILED=1' 'KEPT=0'
@@ -135,9 +135,23 @@ run 7 "$REPO"; expect "a planted json.py/re.py in the checkout does not run" 0 '
 echo "== relative invocation"
 # The checkout carries a decoy helper that reports green; the real one must run.
 fresh "$LOCK" "$CLEAN"; row shellcheck fail > "$FX/checks.1"
-mkdir -p "$REPO/scripts"; printf '#!/usr/bin/env bash\necho "0 0 required 1"\n' > "$REPO/scripts/relevant-check-status.sh"
+mkdir -p "$REPO/scripts" && printf '#!/usr/bin/env bash\necho "0 0 required 1"\n' > "$REPO/scripts/relevant-check-status.sh" || exit 1
 OUT="$(cd "$ROOT" && PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 "$REPO" 2>"$T/err")"; RC=$?
 expect "a relative call ignores the checkout's own relevant-check-status.sh" 0 'FAILED=1'
+
+echo "== helper exits non-zero after a green line"
+mkdir -p "$T/liar" && cp "$SCRIPT" "$T/liar/" || exit 1
+printf '#!/usr/bin/env bash\necho "0 0 required 1"\nexit 1\n' > "$T/liar/relevant-check-status.sh" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/bin:$PATH" bash "$T/liar/pr-grind-check-wait.sh" 7 "$REPO" 2>"$T/err")"; RC=$?
+expect "a failing helper's partial output is discarded" 0 'FAILED=1' 'KEPT=0'
+printf '%s\n' "$OUT" | grep -q '^FAILED_ROW=' && no "no FAILED_ROW from a failing helper" "$OUT" || ok "no FAILED_ROW from a failing helper"
+
+echo "== inherited CDPATH"
+mkdir -p "$T/decoy/scripts"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(cd "$ROOT" && CDPATH="$T/decoy" PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 "$REPO" 2>"$T/err")"; RC=$?
+expect "CDPATH does not redirect the helper lookup" 0 'FAILED=0' 'KEPT=1'
 
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

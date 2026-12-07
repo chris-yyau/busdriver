@@ -14,6 +14,7 @@ set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 DISPATCH="$PWD/skills/dispatch-cli/scripts/dispatch.sh"
+LIB="$PWD/scripts/lib/resolve-cli.sh"
 
 PASS=0; FAIL=0
 ok()  { echo "  ✅ $1"; PASS=$((PASS + 1)); }
@@ -56,9 +57,16 @@ run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
 
 refused() { # <label> <cwd> <tmpdir> <cli>
   rm -f "$TMP"/invoked-*
-  out="$(run "$2" "$3" "$4")"; rc=$?
   loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
-  saved="$(find "$loc" \( -name 'dispatch-*' -o -name 'busdriver-prose-*' \) 2>/dev/null | head -1)"
+  # Any new entry at any depth counts, not just the answer and draft names (#1276).
+  before="$(find "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
+  out="$(run "$2" "$3" "$4")"; rc=$?
+  after="$(find "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
+  if [[ $lrc -eq 0 ]]; then
+    saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | head -1)"
+  else
+    saved="(cannot list $loc)"
+  fi
   invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
   if [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]]; then
     ok "$1"
@@ -151,6 +159,18 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 [[ $rc -ne 0 && "$out" == *"cannot resolve the working directory"* && ! -e "$TMP/invoked-codex" ]] \
   && ok "a deleted working directory is refused with a message" \
   || bad "deleted working directory: rc=$rc: $out"
+
+# #1276: resolve-cli.sh stages a copy of itself as soon as it is sourced, before
+# dispatch.sh reaches the check above. The copy is made under env -i, so mktemp
+# never sees the caller's $TMPDIR. Checked while the library is still loaded:
+# its EXIT trap removes the copy, so an end-of-run check would pass either way.
+res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c '. "$1" || exit 1
+  [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] || exit 1
+  printf "%s\n" "$_BD803_REVIEW_LIB_STAGED"; ls -A "$TMPDIR"' _ "$LIB")"; rc=$?
+# Exactly one line, the staged copy, and nothing listed in $TMPDIR after it.
+[[ $rc -eq 0 && "$res" == /*/bd803-lib.* && "$res" != *$'\n'* && "$res" != "$REPO"* ]] \
+  && ok "the library's staged copy is not written to a \$TMPDIR inside the checkout" \
+  || bad "staged copy or other entries in the checkout's \$TMPDIR: $res"
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

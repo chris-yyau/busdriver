@@ -184,7 +184,7 @@ def check(repo, base, cand):
         errs.append("files[] and rejected[] must be lists, and files[] entries objects")
         return errs
     keys = sorted(((f.get("source"), f.get("upstream_path")) for f in ub["files"] if f.get("path") in DELETED), key=repr)
-    if canon(uc["files"]) != canon([f for f in ub["files"] if f["path"] not in DELETED]):
+    if canon(uc["files"]) != canon([f for f in ub["files"] if f.get("path") not in DELETED]):
         errs.append("files[] is not base minus exactly the deleted paths")
     if any((f.get("source"), f.get("upstream_path")) in keys for f in uc["files"]):
         errs.append("files[] still maps a deleted upstream path")
@@ -347,6 +347,19 @@ def self_test():
             git(tmp, "add", "-A")
             git(tmp, "commit", "-q", "-m", name)
             results.append((name + " fails", bool(check(tmp, base, "HEAD"))))
+
+        def with_pathless(rev):
+            git(tmp, "reset", "-q", "--hard", rev)
+            edit_json(".upstream-sources.json", lambda u: u["files"].append({"source": "ecc"}))
+            git(tmp, "add", "-A")
+            git(tmp, "commit", "-q", "-m", "pathless files[] entry")
+            return git(tmp, "rev-parse", "HEAD").decode().strip()
+
+        try:                                       # reported or passed, never raised
+            ok = check(tmp, with_pathless(base), with_pathless(good)) == []
+        except Exception:                          # noqa: BLE001 - a raise is the failure under test
+            ok = False
+        results.append(("pathless files[] entry in the base handled, not raised", ok))
         for name, ok in results:
             print(("OK:   " if ok else "FAIL: ") + name)
         return 0 if all(ok for _, ok in results) else 1

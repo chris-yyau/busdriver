@@ -548,7 +548,8 @@ def rows(repo):
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
     for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
-                "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3"):
+                "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3",
+                "echo x >" + SQ * 2 + "2->&3>/dev/null"):   # a deleted dup would join the 2- to 2>/dev/null
         # The last two: a quoted target the view shows, before a stripped dup. No row can see the
         # [012] prefix the dup strip no longer takes: the view shows every quoted target.
         if not made(cmd, "2-"):

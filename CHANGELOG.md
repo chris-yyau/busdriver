@@ -1,3 +1,17 @@
+## [6.4.7](https://github.com/chris-yyau/busdriver/compare/v6.4.6...v6.4.7) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gate:** read quoted substitutions and quoted redirect targets correctly ([#1101](https://github.com/chris-yyau/busdriver/issues/1101)) ([#1262](https://github.com/chris-yyau/busdriver/issues/1262)) ([8a28d70](https://github.com/chris-yyau/busdriver/commit/8a28d701142701e45ae523016d8d22c48765a170))
+
+## [6.4.6](https://github.com/chris-yyau/busdriver/compare/v6.4.5...v6.4.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gate:** fold case in cmdword program names for APFS ([#1247](https://github.com/chris-yyau/busdriver/issues/1247)) ([#1268](https://github.com/chris-yyau/busdriver/issues/1268)) ([83a43fd](https://github.com/chris-yyau/busdriver/commit/83a43fd25d30cc8b436bfbc1bc7221987d373072)), closes [#1196](https://github.com/chris-yyau/busdriver/issues/1196)
+
 ## [6.4.5](https://github.com/chris-yyau/busdriver/compare/v6.4.4...v6.4.5) (2026-12-07)
 
 

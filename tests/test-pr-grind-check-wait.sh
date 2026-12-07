@@ -28,9 +28,10 @@ case "$*" in
     echo "warning: a diagnostic on stderr" >&2
     r=$(cat "$FX/repo" 2>/dev/null || echo o/r); echo "$r ${GH_URL_HOST:-https://github.com}/$r" ;;
   "pr view 7 -R github.com/o/r --json mergeable,mergeStateStatus")
+    echo "warning: a diagnostic on stderr" >&2
     if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials"; exit 1; fi
     cat "$FX/view" ;;
-  "pr checks 7 -R github.com/o/r --watch") echo "WATCH-NOISE" ;;
+  "pr checks 7 -R github.com/o/r --watch") echo x >> "$FX/watches"; echo "WATCH-NOISE" ;;
   "pr checks 7 -R github.com/o/r")
     n=$(( $(cat "$FX/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/calls"
     while [ "$n" -gt 1 ] && [ ! -e "$FX/checks.$n" ]; do n=$((n - 1)); done
@@ -41,7 +42,7 @@ case "$*" in
 esac
 STUB
 printf '#!/usr/bin/env bash\necho x >> "$FX/sleeps"\n' > "$T/bin/sleep"
-printf '#!/usr/bin/env bash\nshift; exec "$@"\n' > "$T/bin/timeout"
+printf '#!/usr/bin/env bash\necho "$1" >> "$FX/timeouts"; shift; exec "$@"\n' > "$T/bin/timeout"
 chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout"
 
 row() { printf '%s\t%s\t1s\thttps://x\n' "$1" "$2"; }
@@ -106,13 +107,13 @@ run 7 o/r "$REPO"; expect "a checkout whose gh default repo differs is exit 14" 
 [ ! -e "$FX/calls" ] && ok "no PR query against the wrong repository" || no "no PR query against the wrong repository"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo o/r > "$FX/repo"
 OUT="$(GH_URL_HOST=https://ghe.example PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
-if [ "$RC" -eq 11 ] && printf '%s' "$OUT" | grep -q "unexpected: pr view 7 -R ghe.example/o/r"; then ok "every PR query is pinned to gh's own host"
+if [ "$RC" -eq 11 ] && grep -q "unexpected: pr view 7 -R ghe.example/o/r" "$T/err"; then ok "every PR query is pinned to gh's own host"
 else no "every PR query is pinned to gh's own host" "rc=$RC out=$OUT"; fi
 OUT="$(GH_URL_HOST=ssh://x PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "a non-https repo URL is exit 11" 11
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo O/R > "$FX/repo"
 run 7 o/r "$REPO"
-if printf '%s' "$OUT" | grep -q "unexpected: pr view 7 -R github.com/O/R"; then ok "the repository match ignores case"
+if grep -q "unexpected: pr view 7 -R github.com/O/R" "$T/err"; then ok "the repository match ignores case"
 else no "the repository match ignores case" "rc=$RC out=$OUT"; fi
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; mkdir -p "$REPO/sub" || exit 1
@@ -128,10 +129,38 @@ fresh "$LOCK" '{"mergeable":"CONFLICTING","mergeStateStatus":"BLOCKED"}'
 run 7 o/r "$REPO"; expect "mergeable=CONFLICTING is exit 10" 10
 fresh "$LOCK" '{"mergeable":"UNKNOWN","mergeStateStatus":"DIRTY"}'
 run 7 o/r "$REPO"; expect "mergeStateStatus=DIRTY is exit 10" 10
+fresh "$LOCK" 'not json'
+run 7 o/r "$REPO"; expect "an unparseable merge state is exit 11" 11
+[ ! -e "$FX/calls" ] && ok "no check query after an unparseable merge state" || no "no check query after an unparseable merge state"
+fresh "$LOCK" '{"mergeable":"MERGEABLE"}'
+run 7 o/r "$REPO"; expect "a missing mergeStateStatus is exit 11" 11
+fresh "$LOCK" '{"mergeable":"CONFLICTING","mergeStateStatus":null}'
+run 7 o/r "$REPO"; expect "CONFLICTING with a null mergeStateStatus is still exit 10" 10
+fresh "$LOCK" '{"mergeable":null,"mergeStateStatus":"DIRTY"}'
+run 7 o/r "$REPO"; expect "DIRTY with a null mergeable is still exit 10" 10
+fresh "$LOCK" "$CLEAN garbage"
+run 7 o/r "$REPO"; expect "a clean object followed by malformed text is exit 11" 11
+[ ! -e "$FX/watches" ] && ok "no --watch after trailing malformed text" || no "no --watch after trailing malformed text"
+fresh "$LOCK" "$CLEAN$CLEAN"
+run 7 o/r "$REPO"; expect "two merge-state objects are exit 11" 11
+fresh "$LOCK" '{"mergeable":"unexpected value","mergeStateStatus":"DIRTY"}'
+run 7 o/r "$REPO"; expect "DIRTY beside a mergeable with a space is exit 10" 10
+fresh "$LOCK" '{"mergeable":"unexpected value","mergeStateStatus":"CLEAN"}'
+run 7 o/r "$REPO"; expect "a mergeable that is not an enum token is exit 11" 11
+fresh "$LOCK" '{"mergeable":["MERGEABLE"],"mergeStateStatus":"CLEAN"}'
+run 7 o/r "$REPO"; expect "a non-string mergeable is exit 11" 11
+fresh "$LOCK" '{"mergeable":"CONFLICTING\n","mergeStateStatus":"CLEAN"}'
+run 7 o/r "$REPO"; expect "a mergeable with a trailing newline is exit 11" 11
+fresh "$LOCK" '{"mergeable":"DIRTY","mergeStateStatus":"CONFLICTING"}'
+run 7 o/r "$REPO"; expect "values swapped between the fields are exit 11" 11
+fresh "$LOCK" '{"mergeable":"UNKNOWN","mergeStateStatus":"UNKNOWN"}'; row shellcheck pass > "$FX/checks.1"
+run 7 o/r "$REPO"; expect "UNKNOWN in both fields proceeds" 0 'FAILED=0'
 
 echo "== Phase 2/2.5: counts"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
-run 7 o/r "$REPO"; expect "all required pass" 0 'FAILED=0' 'PENDING=0' 'MODE=required' 'KEPT=1' 'ADVISORY_FAILED=0'
+run 7 o/r "$REPO"; expect "all required pass" 0 'FAILED=0' 'PENDING=0' 'MODE=required' 'KEPT=1' 'ADVISORY_FAILED=0' 'WATCH_RC=0'
+[ "$(wc -l < "$FX/watches" 2>/dev/null | tr -d ' ')" = 1 ] && ok "Phase 1 ran --watch once" || no "Phase 1 ran --watch once"
+[ "$(cat "$FX/timeouts" 2>/dev/null)" = 900 ] && ok "the --watch ran under timeout 900" || no "the --watch ran under timeout 900" "$(cat "$FX/timeouts" 2>/dev/null)"
 printf '%s\n' "$OUT" | grep -q '^FAILED_ROW=' && no "no FAILED_ROW when green" "$OUT" || ok "no FAILED_ROW when green"
 printf '%s\n' "$OUT" | grep -q 'WATCH-NOISE' && no "--watch output stays off stdout" "$OUT" || ok "--watch output stays off stdout"
 
@@ -225,6 +254,32 @@ mkdir -p "$T/decoy/scripts"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 OUT="$(cd "$ROOT" && CDPATH="$T/decoy" PATH="$T/bin:$PATH" bash scripts/pr-grind-check-wait.sh 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "CDPATH does not redirect the helper lookup" 0 'FAILED=0' 'KEPT=1'
+
+echo "== PATH and tool lookup"
+BASH_BIN="$(command -v bash)" || exit 1
+mkdir -p "$T/empty"
+OUT="$(PATH="relbin" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a PATH with no absolute directory is exit 16" 16 '❌ PATH has no absolute directory'
+OUT="$(PATH="$T/empty" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "gh missing from PATH is exit 16" 16 '❌ gh not found on PATH'
+# A PATH with every tool the run needs except timeout(1): symlinks, not the system dirs.
+mkdir -p "$T/nt" && cp "$T/bin/gh" "$T/bin/sleep" "$T/nt/" || exit 1
+for t in bash env git python3 jq awk sed grep tail head cat tr dirname sort wc mktemp; do
+  p="$(command -v "$t")" || continue
+  ln -s "$p" "$T/nt/$t" || exit 1
+done
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/nt" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "without timeout(1) the skipped wait is reported" 0 'FAILED=0' 'WATCH_RC=skipped'
+[ ! -e "$FX/watches" ] && ok "no --watch without timeout(1)" || no "no --watch without timeout(1)"
+mkdir -p "$T/t126" && printf '#!/usr/bin/env bash\nexit 126\n' > "$T/t126/timeout" && chmod +x "$T/t126/timeout" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/t126:$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a watch that timeout(1) cannot launch reports its exit" 0 'FAILED=0' 'WATCH_RC=126'
+mkdir -p "$T/t137" && printf '#!/usr/bin/env bash\nexit 137\n' > "$T/t137/timeout" && chmod +x "$T/t137/timeout" || exit 1
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(PATH="$T/t137:$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "a killed watch reports its exit" 0 'FAILED=0' 'WATCH_RC=137'
 
 echo "== the checkout is never entered"
 # A checkout-local gh reached through a relative PATH entry must not run.

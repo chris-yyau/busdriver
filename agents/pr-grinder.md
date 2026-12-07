@@ -85,9 +85,9 @@ CHECK WAIT WORKTREE END
 
 The script runs Phase 0 (merge state, #515), Phase 1 (`gh pr checks --watch`), Phase 2 (pending retries through the lock-aware `scripts/relevant-check-status.sh`) and Phase 2.5 (the counts). Its header is the contract. It always uses the installed `relevant-check-status.sh`, never the checkout's copy, so a busdriver PR that changes that helper is not dogfooded here. Route on `CHECK_WAIT_RC`:
 
-- **0**: it printed `FAILED=`, `PENDING=`, `MODE=`, `KEPT=` and `ADVISORY_FAILED=`, then one `FAILED_ROW=` line per failing required check. Carry these values forward. A missing `FAILED=` line counts as `FAILED=1`.
+- **0**: it printed `FAILED=`, `PENDING=`, `MODE=`, `KEPT=`, `ADVISORY_FAILED=` and `WATCH_RC=`, then one `FAILED_ROW=` line per failing required check. Carry these values forward. A missing `FAILED=` line counts as `FAILED=1`. `WATCH_RC=` is how the Phase 1 wait ended (`skipped` when `timeout(1)` is missing). Anything but `0` means the full check set was not confirmed settled: required checks are still judged by `FAILED=`/`PENDING=` and reviewers by the ack ledger, so continue, but say so in `RESULT_REMAINING`.
 - **10**: `mergeable=CONFLICTING` or `mergeStateStatus=DIRTY`. Stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: judgment`, with a reason naming the merge state. Do NOT resolve the conflict yourself. Merging base into the PR branch moves HEAD, strands every bot ack, and forces a full CI re-run; that is the operator's call, same as the `BEHIND` branch-currency path in SKILL.md.
-- **11** (`gh pr view` failed), **12** (`gh pr checks` failed — auth, rate limit, or network), **14** (`WORKTREE_DIR` is empty, not an accessible directory, or not a checkout of `OWNER/REPO`) or **15** (`relevant-check-status.sh` failed): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's `gh` and `WORKTREE_DIR` rows. Do not conflate this with exit 10.
+- **11** (`gh repo view` or `gh pr view` failed, or the merge state did not parse), **12** (`gh pr checks` failed — auth, rate limit, or network), **14** (`WORKTREE_DIR` is empty, not an accessible directory, or not a checkout of `OWNER/REPO`), **15** (`relevant-check-status.sh` failed) or **16** (`PATH` has no absolute directory, or `gh` is not on it): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's `gh` and `WORKTREE_DIR` rows, quoting the script's message. Do not conflate this with exit 10.
 - **13**: required checks were still pending after the whole wait (about 20 minutes). Run the same call once more. If it returns 13 again, stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the pending count the script printed. Never continue to Step 2 while a required check is pending.
 - **2**: bad arguments. Fix them and re-run; never read it as clean.
 - **Anything else** (for example 127, the script is missing): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the exit code and its message.
@@ -652,7 +652,7 @@ The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as
 
 You do NOT do the post-round checkpoint or summary. You do NOT write the clean marker. You do NOT merge. You do NOT clean up the worktree. Those belong to the dispatcher.
 
-When you finish your round, populate `RESULT_FIXES` with what you changed AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). If you have nothing failing, set `RESULT_REMAINING: none`.
+When you finish your round, populate `RESULT_FIXES` with what you changed AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). When Step 1 exited 0 with a `WATCH_RC=` other than `0`, add `WATCH_RC=<value>`. Otherwise, if you have nothing failing, set `RESULT_REMAINING: none` (a bail's diagnostic goes in `RESULT_BAIL_REASON`).
 
 ## Bail Triggers
 

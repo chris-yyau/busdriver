@@ -11,15 +11,16 @@
 #   trusted, even one inside the checkout (#1277). relevant-check-status.sh
 #   also runs from /.
 #
-# Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= lines, then one
+# Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= WATCH_RC= lines, then one
 # FAILED_ROW=<row> line per failing required check. Other exits:
 #   2  bad arguments
 #   10 the PR conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY)
-#   11 gh pr view failed
+#   11 gh repo view or gh pr view failed, or its merge state did not parse
 #   12 gh pr checks failed
 #   13 required checks still pending after 5 retries
 #   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO
 #   15 relevant-check-status.sh failed
+#   16 PATH has no absolute directory, or gh is not on it
 set -u
 unset CDPATH   # a relative cd must not resolve against an inherited CDPATH
 
@@ -38,7 +39,7 @@ while [ -n "$_rest" ]; do
   _d="${_rest%%:*}"; _rest="${_rest#*:}"
   case "$_d" in /*) _p="${_p:+$_p:}$_d" ;; esac
 done
-if [ -z "$_p" ]; then echo "❌ PATH has no absolute directory"; exit 11; fi
+if [ -z "$_p" ]; then echo "❌ PATH has no absolute directory"; exit 16; fi
 PATH="$_p"; export PATH
 unset GH_REPO
 # An inherited GIT_DIR / GIT_WORK_TREE / GIT_COMMON_DIR overrides -C and repo discovery.
@@ -53,7 +54,7 @@ case "$REPO_DIR" in /*) ;; *) _usage ;; esac
 if [ ! -d "$REPO_DIR" ] || [ ! -x "$REPO_DIR" ]; then
   echo "pr-grind-check-wait: REPO_DIR is not an accessible directory: $REPO_DIR" >&2; exit 14
 fi
-GH_BIN=$(command -v gh) || { echo "❌ gh not found on PATH"; exit 11; }
+GH_BIN=$(command -v gh) || { echo "❌ gh not found on PATH"; exit 16; }
 TIMEOUT_BIN=$(command -v timeout) || TIMEOUT_BIN=""
 _gh() { ( cd -- "$REPO_DIR" && "$GH_BIN" "$@" ); }
 # gh picks the repository (and host) from the checkout's remotes; make sure that is
@@ -80,23 +81,40 @@ REPO_ID="$_host/$GOT_REPO"
 # HEAD; ask merge state before the 900s --watch. `mergeable` and
 # `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
 # value). A `gh` failure is a loud env bail, never an empty string.
-if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus 2>&1); then
+if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus); then
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
   exit 11
 fi
-MERGEABLE=$(printf '%s' "$MERGE_JSON" | jq -r '.mergeable // ""' 2>/dev/null)
-MERGE_STATE=$(printf '%s' "$MERGE_JSON" | jq -r '.mergeStateStatus // ""' 2>/dev/null)
-if [ "$MERGEABLE" = "CONFLICTING" ] || [ "$MERGE_STATE" = "DIRTY" ]; then
-  echo "❌ PR #$PR_NUMBER is mergeable=$MERGEABLE / mergeStateStatus=$MERGE_STATE — the branch conflicts with its base."
-  echo "   GitHub will not run CI in this state; any green check is from an older HEAD."
-  exit 10
+# jq classifies exactly one JSON object; its exit status catches a missing jq or bad input.
+# Either conflict signal alone is enough; otherwise each field must hold one of its own values.
+if ! _disp=$(printf '%s' "$MERGE_JSON" | jq -rs '
+    if length != 1 or (.[0] | type) != "object" then error("not one object") else .[0] end
+    | if .mergeable == "CONFLICTING" or .mergeStateStatus == "DIRTY" then "conflict"
+      elif (.mergeable as $m | ["MERGEABLE", "UNKNOWN"] | map(. == $m) | any)
+        and (.mergeStateStatus as $s | ["BEHIND", "BLOCKED", "CLEAN", "DRAFT", "HAS_HOOKS", "UNKNOWN", "UNSTABLE"] | map(. == $s) | any) then "ok"
+      else "incomplete" end' 2>/dev/null); then
+  echo "❌ Unable to parse PR #$PR_NUMBER merge state (is jq installed?): $MERGE_JSON"
+  exit 11
 fi
+case "$_disp" in
+  conflict)
+    echo "❌ PR #$PR_NUMBER conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY): $MERGE_JSON"
+    echo "   GitHub will not run CI in this state; any green check is from an older HEAD."
+    exit 10 ;;
+  ok) ;;
+  *) echo "❌ PR #$PR_NUMBER merge state is incomplete: $MERGE_JSON"; exit 11 ;;
+esac
 
 # Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
 # --watch waits for the FULL check set; lock-aware filtering applies to the
-# decision below, not this wait. Without timeout(1) the wait is skipped, as before.
+# decision below, not this wait. The wait is best effort: required checks are
+# judged by Phase 2, reviewers by the worker's ack ledger. WATCH_RC= reports how
+# it ended, raw (an exit 1 can be failing checks or an API error), or "skipped"
+# without timeout(1), so the caller can say the full check set was not confirmed.
+WATCH_RC=skipped
 if [ -n "$TIMEOUT_BIN" ]; then
-  ( cd -- "$REPO_DIR" && "$TIMEOUT_BIN" 900 "$GH_BIN" pr checks "$PR_NUMBER" -R "$REPO_ID" --watch ) >&2 2>&1 || true
+  WATCH_RC=0
+  ( cd -- "$REPO_DIR" && "$TIMEOUT_BIN" 900 "$GH_BIN" pr checks "$PR_NUMBER" -R "$REPO_ID" --watch ) >&2 2>&1 || WATCH_RC=$?
 fi
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
@@ -155,6 +173,6 @@ if [ "${KEPT:-0}" -eq 0 ]; then FAILED=1; fi
 # Advisory (cosmetic, mode-independent): CodeScene failing is non-blocking.
 ADVISORY_FAILED=$(printf '%s\n' "$CHECKS_RAW" | grep -iE "CodeScene" | grep -cE "fail" || true)
 
-printf 'FAILED=%s\nPENDING=%s\nMODE=%s\nKEPT=%s\nADVISORY_FAILED=%s\n' \
-  "$FAILED" "${PENDING:-}" "${MODE:-}" "${KEPT:-}" "$ADVISORY_FAILED"
+printf 'FAILED=%s\nPENDING=%s\nMODE=%s\nKEPT=%s\nADVISORY_FAILED=%s\nWATCH_RC=%s\n' \
+  "$FAILED" "${PENDING:-}" "${MODE:-}" "${KEPT:-}" "$ADVISORY_FAILED" "$WATCH_RC"
 printf '%s\n' "$COUNTS" | tail -n +2 | sed '/^$/d; s/^/FAILED_ROW=/'

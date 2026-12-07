@@ -441,6 +441,15 @@ def switch_off(shell_lex):
     ok(label) if r.stdout.startswith("BLOCK_MARKER_SCRIPT") else no(label, repr(r.stdout[:80]))
 
 
+def proved_row(label, proven, why, run, want):
+    # A row counts only once bash proves its premise; run() then gives the verdict to compare.
+    if not proven:
+        no(label, why)
+        return
+    got = run()
+    ok(label) if got == want else no(label, "said " + repr(got))
+
+
 def rows_1248(repo, check):
     # #1248: `>&word` dups only when the word is all digits; otherwise bash writes the file `word`.
     # bash 5.3 names the escaped-quote row's file 1', bash 5.2 names it 1: either is a write.
@@ -452,39 +461,27 @@ def rows_1248(repo, check):
                       ("echo x >&3<(true)", "3/dev/fd/*"), ("echo x >&3>(cat)", "3/dev/fd/*"),
                       ("echo x >&3" + SQ + "y" + SQ, "3y"), ("echo x >&3" + SQ * 3 + "y" + SQ, "3y"),
                       ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x")):   # a joined <( or >( is part of the name
-        label = "block: " + repr(cmd)
-        if not made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name):
-            no(label, "bash does not write " + repr(name) + " -- not a reproducer")
-            continue
-        got, _ = hook(repo, cmd)
-        ok(label) if got == "block" else no(label, "hook said " + got)
+        proved_row("block: " + repr(cmd), made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name),
+                   "bash does not write " + repr(name) + " -- not a reproducer", lambda: hook(repo, cmd)[0], "block")
     for cmd in ("echo x >&2", "echo x 1>&2; ls", "ls 2>&1 | cat", "(echo x >&2)", "echo x 1>&2-",
                 "echo x >&2 2>/dev/null", "echo x >&2" + BS + NL + " y", "echo x 1>&2" + BS + NL + "-", "echo x >&2" + chr(34) * 2,
                 "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
                 "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
-        label = "allow: " + repr(cmd)
-        if made(cmd, "*", clean=True) is not False:
-            no(label, "bash writes a file, fails or hangs -- not a control")
-            continue
-        got, _ = hook(repo, cmd)
-        ok(label) if got == "allow" else no(label, "hook said " + got)
+        proved_row("allow: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: hook(repo, cmd)[0], "allow")
     # Stated over-block: a quote or backtick after the digits ends no fd word, as it may open a name suffix.
     for cmd in ("bash -c " + chr(34) + "echo x >&2" + chr(34), "echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
-        got, _ = hook(repo, cmd)
-        label = "stated over-block (#1248): " + repr(cmd)
-        ok(label) if got == "block" else no(label, "hook said " + got)
+        proved_row("stated over-block (#1248): " + repr(cmd), True, "", lambda: hook(repo, cmd)[0], "block")
     # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
     for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,
                 "echo x 1>&" + chr(34) + "2-" + chr(34), "echo x >" + SQ + "2-" + SQ + ">&3", "echo x >" + SQ + "2" + SQ + "->&3",
                 "echo x >" + SQ * 2 + "2->&3>/dev/null"):
         # The last two: a quoted target the view shows, before a stripped dup. No row can see the
         # [012] prefix the dup strip no longer takes: the view shows every quoted target.
-        if not made(cmd, "2-"):
-            no("redirect check: " + repr(cmd), "bash does not write '2-' -- not a reproducer")
-            continue
-        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
+        proved_row("redirect check: " + repr(cmd), made(cmd, "2-"), "bash does not write '2-' -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
     for cmd in ("echo x >&$" + chr(34) + "3" + chr(34),):   # a $"..." string is translated: no fd
-        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
+        proved_row("redirect check: " + repr(cmd), True, "", lambda: bool(check(cmd)), True)
 
 
 def rows(repo):

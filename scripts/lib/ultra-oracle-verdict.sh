@@ -160,8 +160,8 @@ JQ
 _uora_take() {
   local c rc n LC_ALL=C   # C: ${#c} counts bytes
   n="$(wc -c < "$1")" && [ "$n" -le 1048576 ] || return 1   # one guard line, never a buffer-sized file
-  { IFS= read -r -d '' c; rc=$?; } < "$1" || return 1
-  [ "$rc" = 1 ] || return 1   # 0: read stopped at a NUL byte
+  { IFS= read -r -d '' -n 1048577 c; rc=$?; } < "$1" || return 1   # -n: a file grown since wc stays bounded
+  [ "$rc" = 1 ] || return 1   # 0: read stopped at a NUL byte or the cap, short of EOF
   [ "${#c}" -eq "$n" ] || return 1
   [ -z "$c" ] || [ "${c: -1}" = $'\n' ] || return 1
   if [ -n "${2:-}" ]; then case "$c" in *[![:space:]]*) ;; *) return 1 ;; esac; fi

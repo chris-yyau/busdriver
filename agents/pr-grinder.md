@@ -53,7 +53,7 @@ The dispatcher's invariant-2 gate (clean + any `stale` → BAIL) only fires on `
 
 ### Step 0 — Orientation (this contract is self-contained)
 
-**Do NOT read `skills/pr-grind/SKILL.md`.** It is the *dispatcher's* control flow — the round loop, ephemeral-worktree creation, the commit-block contract, and the merge path. It contains no worker step protocol: there is no Step 1, no Phase 0/1/2 check-verification block, and no ack-ledger function in that file. Everything you execute is inline below, and Steps 1–6.5 here are authoritative in full — the 3-phase check verification, all four feedback sources, the triage table and dismissal rails, the ack-ledger invocation, the bail-trigger table, and the anti-pattern table. A wholesale read costs ~25k tokens per round and returns nothing you do not already have.
+**Do NOT read `skills/pr-grind/SKILL.md`.** It is the *dispatcher's* control flow — the round loop, ephemeral-worktree creation, the commit-block contract, and the merge path. It contains no worker step protocol: there is no Step 1, no Phase 0/1/2 check-verification block, and no ack-ledger function in that file. Everything you execute is below (inline, or a named script you call), and Steps 1–6.5 here are authoritative in full — the Step 1 check-wait call, all four feedback sources, the triage table and dismissal rails, the ack-ledger invocation, the bail-trigger table, and the anti-pattern table. A wholesale read costs ~25k tokens per round and returns nothing you do not already have.
 
 (This paragraph replaces a mandatory pre-flight Read that was ordered on the claim that "the full Step 1–6 protocol" lived in SKILL.md. It does not, and the protocol has been inline here for some time; the order outlived the fact.)
 
@@ -67,90 +67,25 @@ Both on-demand reads resolve against the busdriver plugin's own install root, no
 
 ### Step 1 — Wait for ALL checks + reviewers
 
-Execute verbatim:
+Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped at 900 s, plus up to five 60 s pending retries):
 
 ```bash
-# Phase 0 (#515): a CONFLICTING/DIRTY PR runs no CI, so no check covers this
-# HEAD; ask merge state before the 900s --watch. `mergeable` and
-# `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
-# value). A `gh` failure is a loud env bail, never an empty string.
-if ! MERGE_JSON=$(gh pr view "$PR_NUMBER" --json mergeable,mergeStateStatus 2>&1); then
-  echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed): $MERGE_JSON"
-  exit 1
-fi
-MERGEABLE=$(printf '%s' "$MERGE_JSON" | jq -r '.mergeable // ""' 2>/dev/null)
-MERGE_STATE=$(printf '%s' "$MERGE_JSON" | jq -r '.mergeStateStatus // ""' 2>/dev/null)
-if [ "$MERGEABLE" = "CONFLICTING" ] || [ "$MERGE_STATE" = "DIRTY" ]; then
-  echo "❌ PR #$PR_NUMBER is mergeable=$MERGEABLE / mergeStateStatus=$MERGE_STATE — the branch conflicts with its base."
-  echo "   GitHub will not run CI in this state; any green check is from an older HEAD."
-  exit 1
-fi
-
-# Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
-# --watch waits for the FULL check set (no allowlist knob); lock-aware
-# filtering applies to the DECISION below, not this wait.
-timeout 900 gh pr checks "$PR_NUMBER" --watch 2>&1 || true
-
-# Lock-aware check filter — single source of truth (scripts/relevant-check-status.sh,
-# issue #154). Pass the repo-ROOT DIR (reads .github/required-checks.lock), NOT
-# the repo name. Emits "<failed> <pending> <mode> <kept>" on line 1 + failing
-# rows on lines 2..N. Fail-CLOSED: any error → conservative blocking "1 0 all 0".
-REPO_DIR="${WORKTREE_DIR:-$(git rev-parse --show-toplevel)}"
-RCS="${CLAUDE_PLUGIN_ROOT}/scripts/relevant-check-status.sh"
-
-# Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
-# The helper counts a required check with no row as pending (#515), so a failed
-# `gh pr checks` (empty output) would read as five rounds of "pending". Bail at
-# once unless the output has a real status column: the token must be a whole
-# tab-separated field, so an error like "failed to connect" never counts (#522).
-_looks_like_check_table() {
-  printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
-}
-for i in 1 2 3 4 5; do
-  GH_EXIT=0
-  CHECKS_RAW=$(gh pr checks "$PR_NUMBER" 2>&1) || GH_EXIT=$?
-  if [ "$GH_EXIT" -ne 0 ] && ! _looks_like_check_table "$CHECKS_RAW"; then
-    echo "❌ gh pr checks failed (exit $GH_EXIT) — cannot verify check status: $CHECKS_RAW"
-    exit 1
-  fi
-  COUNTS=$(printf '%s\n' "$CHECKS_RAW" | bash "$RCS" "$REPO_DIR" 2>/dev/null || printf '1 0 all 0\n')
-  read -r _F PENDING _M _K <<<"$COUNTS"
-  [ "${PENDING:-1}" -eq 0 ] && break
-  echo "⏳ $PENDING required checks still pending — waiting 60s (attempt $i/5)..."
-  sleep 60
-done
-if [ "${PENDING:-1}" -gt 0 ]; then
-  echo "❌ $PENDING required checks still pending after 5 retries. Cannot proceed."
-  exit 1
-fi
-
-# Phase 2.5: Verify all REQUIRED checks PASSED (advisory checks like CodeScene are non-blocking).
-GH_EXIT=0
-CHECKS_RAW=$(gh pr checks "$PR_NUMBER" 2>&1) || GH_EXIT=$?
-if [ "$GH_EXIT" -ne 0 ] && ! _looks_like_check_table "$CHECKS_RAW"; then
-  echo "❌ gh pr checks failed (exit $GH_EXIT)."; exit 1
-fi
-COUNTS=$(printf '%s\n' "$CHECKS_RAW" | bash "$RCS" "$REPO_DIR" 2>/dev/null || printf '1 0 all 0\n')
-read -r FAILED PENDING MODE KEPT <<<"$COUNTS"
-if [ -z "${MODE:-}" ] || [ -z "${FAILED:-}" ] || [ -z "${KEPT:-}" ]; then FAILED=1; fi
-# No relevant-check evidence (KEPT=0 — e.g. a required check never posted) must
-# NOT read as clean; mirror the gate's KEPT>0 bootstrap guard. (PENDING is
-# already gated by the Phase 2 loop above, which exits non-zero if any remain.)
-if [ "${KEPT:-0}" -eq 0 ]; then FAILED=1; fi
-FAILED_ROWS=$(printf '%s\n' "$COUNTS" | tail -n +2)   # helper lines 2..N: failing rows
-# Advisory (cosmetic, mode-independent): CodeScene failing is non-blocking.
-ADVISORY_FAILED=$(printf '%s\n' "$CHECKS_RAW" | grep -iE "CodeScene" | grep -cE "fail" || true)
-
-# Phase 3: Grace period for late-arriving comments (some bots flip check to pass, then post)
-sleep 30
+bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$WORKTREE_DIR"; rc=$?
+echo "CHECK_WAIT_RC=$rc"
+# Phase 3: grace for late comments (some bots flip their check to pass, then post)
+if [ "$rc" -eq 0 ]; then sleep 30; fi
 ```
 
-If Phase 0 exits non-zero, stop the round immediately and return `RESULT_STATUS: bail` — but the category depends on WHICH Phase 0 branch fired, per the Bail Triggers table below:
+The script runs Phase 0 (merge state, #515), Phase 1 (`gh pr checks --watch`), Phase 2 (pending retries through the lock-aware `scripts/relevant-check-status.sh`) and Phase 2.5 (the counts). Its header is the contract. Route on `CHECK_WAIT_RC`:
 
-- **`mergeable=CONFLICTING` or `mergeStateStatus=DIRTY`** (the conflict branch): `RESULT_BAIL_CATEGORY: judgment`, with a reason naming the merge state. This is a design/scope-adjacent decision — do NOT resolve the conflict yourself. Merging base into the PR branch moves HEAD, strands every bot ack, and forces a full CI re-run; that is the operator's call, same as the `BEHIND` branch-currency path in SKILL.md.
-- **`gh pr view` itself fails** (the fetch branch — auth, rate-limit, or network outage): `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's "`gh` CLI auth or rate-limit errors that you can't resolve" row. This is a recoverable environment problem, not a scope/design question — do not conflate it with the CONFLICTING/DIRTY branch.
+- **0**: it printed `FAILED=`, `PENDING=`, `MODE=`, `KEPT=` and `ADVISORY_FAILED=`, then one `FAILED_ROW=` line per failing required check. Carry these values forward. A missing `FAILED=` line counts as `FAILED=1`.
+- **10**: `mergeable=CONFLICTING` or `mergeStateStatus=DIRTY`. Stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: judgment`, with a reason naming the merge state. Do NOT resolve the conflict yourself. Merging base into the PR branch moves HEAD, strands every bot ack, and forces a full CI re-run; that is the operator's call, same as the `BEHIND` branch-currency path in SKILL.md.
+- **11** (`gh pr view` failed) or **12** (`gh pr checks` failed — auth, rate limit, or network): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, per the Bail Triggers table's "`gh` CLI auth or rate-limit errors that you can't resolve" row. Do not conflate this with exit 10.
+- **13**: required checks were still pending after the whole wait (about 20 minutes). Run the same call once more. If it returns 13 again, stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the pending count the script printed. Never continue to Step 2 while a required check is pending.
+- **2**: bad arguments. Fix them and re-run; never read it as clean.
+- **Anything else** (for example 127, the script is missing): stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: env`, with the exit code and its message.
 
-If `$FAILED -gt 0`, the failures are real CI breakage — fold the failing job names (from `$FAILED_ROWS`, the helper's lines 2..N) into `RESULT_REMAINING` and continue to Step 2 to collect details. If `$ADVISORY_FAILED -gt 0`, note it but proceed; CodeScene's pass/fail status is non-blocking, but its **review threads still must be triaged in Step 2** (advisory ≠ ignored — see triage table).
+If `FAILED` is greater than 0, the failures are real CI breakage. Fold the failing job names (from the `FAILED_ROW=` lines) into `RESULT_REMAINING` and continue to Step 2 to collect details. If `ADVISORY_FAILED` is greater than 0, note it but proceed: CodeScene's pass/fail status is non-blocking, but its **review threads still must be triaged in Step 2** (advisory ≠ ignored — see triage table).
 
 ### Step 2 — Collect feedback from ALL FOUR sources (do not skip any)
 
@@ -330,7 +265,7 @@ Establish the PR's intent first: the dispatcher passes `PR_NUMBER` but no PR bod
 
 Then judge, **from the branch and not from any issue's open/closed state**, whether EVERY defect and acceptance criterion the PR set out to address is satisfied at the current HEAD. A PR may carry several — all must be closed out, since bailing while one is unresolved abandons it. Issue state proves nothing: `Fixes #n` stays open until merge, and a manually closed issue does not prove this branch fixed anything. **If any originating defect is unfixed, or you cannot determine what they were, this gate does not apply** — fix normally.
 
-**A failing required check also switches the gate OFF, unconditionally.** Step 1 carries `$FAILED > 0` forward for resolution, and CI breakage is not a bot finding — it never appears in `BOT_REVIEWS`, so a gate that weighed only enumerated findings could bail past real breakage on author-written code. While any required check is red, fix it and run the round normally.
+**A failing required check also switches the gate OFF, unconditionally.** Step 1 carries `FAILED > 0` forward for resolution, and CI breakage is not a bot finding — it never appears in `BOT_REVIEWS`, so a gate that weighed only enumerated findings could bail past real breakage on author-written code. While any required check is red, fix it and run the round normally.
 
 When all of them ARE fixed, sort the enumerated findings by that discriminator:
 
@@ -724,8 +659,9 @@ Stop the round and return `RESULT_STATUS: bail` with the appropriate `RESULT_BAI
 | Same flaky CI check name appears in `PRIOR_ATTEMPTS` `failures=` field for 2 prior rounds AND fails again now (3 total) | `judgment` |
 | Fix would require rewriting published git history — commitlint `header-max-length` on an already-pushed commit, oversized commits that need splitting via `git rebase` (interactive or otherwise), anything that needs `git commit --amend` on a pushed SHA, `git filter-branch`, or `git push --force(-with-lease)` | `judgment` |
 | **Local commitlint check fails on commits BASE..HEAD before push** (Step 6 pre-push pre-flight catches subject/body violations while the bad commit is still local-only — the operator can amend locally without force-pushing a published SHA) | **`judgment`** |
-| **Step 1 Phase 0: `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`** — CI cannot run, so no check result covers this HEAD (#515) | **`judgment`** |
+| **Step 1 exit 10 (Phase 0): `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`** — CI cannot run, so no check result covers this HEAD (#515) | **`judgment`** |
 | `gh` CLI auth or rate-limit errors that you can't resolve | `env` |
+| Step 1 returns exit 13 twice in a row: required checks still pending after two full waits | `env` |
 | `WORKTREE_DIR` missing or unreadable | `env` |
 | A PreToolUse gate blocks a Write/Edit/MultiEdit/Bash you cannot route around (design-review, or the freeze guard on Write/Edit/MultiEdit) — surface it, never create a skip file | `env` |
 

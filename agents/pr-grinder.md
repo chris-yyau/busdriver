@@ -67,18 +67,22 @@ Both on-demand reads resolve against the busdriver plugin's own install root, no
 
 ### Step 1 — Wait for ALL checks + reviewers
 
-Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped at 900 s, plus up to five 60 s pending retries):
+Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped at 900 s, plus up to five 60 s pending retries). Substitute the `<...>` literals from your context block first: shell variables do not persist between Bash calls, and an unsubstituted literal is exit 2.
 
 ```bash
 ( cd / || exit 14   # from /, so a relative PATH entry cannot resolve into the checkout
+  # The path arrives through a quoted heredoc, so no character in it is shell syntax.
+  IFS= read -r wt <<'CHECK WAIT WORKTREE END'
+<WORKTREE_DIR>
+CHECK WAIT WORKTREE END
   rc=0
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$OWNER/$REPO" "${WORKTREE_DIR:-}" || rc=$?
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" '<PR_NUMBER>' '<OWNER>/<REPO>' "$wt" || rc=$?
   echo "CHECK_WAIT_RC=$rc"
   # Phase 3: grace for late comments (some bots flip their check to pass, then post)
   if [ "$rc" -eq 0 ]; then sleep 30; fi )
 ```
 
-The script runs Phase 0 (merge state, #515), Phase 1 (`gh pr checks --watch`), Phase 2 (pending retries through the lock-aware `scripts/relevant-check-status.sh`) and Phase 2.5 (the counts). Its header is the contract. Route on `CHECK_WAIT_RC`:
+The script runs Phase 0 (merge state, #515), Phase 1 (`gh pr checks --watch`), Phase 2 (pending retries through the lock-aware `scripts/relevant-check-status.sh`) and Phase 2.5 (the counts). Its header is the contract. It always uses the installed `relevant-check-status.sh`, never the checkout's copy, so a busdriver PR that changes that helper is not dogfooded here. Route on `CHECK_WAIT_RC`:
 
 - **0**: it printed `FAILED=`, `PENDING=`, `MODE=`, `KEPT=` and `ADVISORY_FAILED=`, then one `FAILED_ROW=` line per failing required check. Carry these values forward. A missing `FAILED=` line counts as `FAILED=1`.
 - **10**: `mergeable=CONFLICTING` or `mergeStateStatus=DIRTY`. Stop the round: `RESULT_STATUS: bail`, `RESULT_BAIL_CATEGORY: judgment`, with a reason naming the merge state. Do NOT resolve the conflict yourself. Merging base into the PR branch moves HEAD, strands every bot ack, and forces a full CI re-run; that is the operator's call, same as the `BEHIND` branch-currency path in SKILL.md.

@@ -7,7 +7,8 @@
 #   REPO_DIR (absolute) is the PR's checkout. gh runs there, as the inline Step 1
 #   did, so it resolves the repository and host from the checkout's remote (GH_REPO
 #   is unset), and checks that this is OWNER/REPO before any PR query. Relative PATH entries are dropped and gh and timeout are looked up
-#   from /, so no checkout file can stand in for a command. relevant-check-status.sh
+#   from /, so no relative PATH entry can reach a checkout file. Absolute entries are
+#   trusted, even one inside the checkout (#1277). relevant-check-status.sh
 #   also runs from /.
 #
 # Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= lines, then one
@@ -40,6 +41,8 @@ done
 if [ -z "$_p" ]; then echo "❌ PATH has no absolute directory"; exit 11; fi
 PATH="$_p"; export PATH
 unset GH_REPO
+# An inherited GIT_DIR / GIT_WORK_TREE / GIT_COMMON_DIR overrides -C and repo discovery.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
 
 _usage() { echo "usage: bash pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
 case "$PR_NUMBER" in ''|*[!0-9]*) _usage ;; esac

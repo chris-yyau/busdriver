@@ -96,6 +96,10 @@ OUT="$(cd "$T" && PATH="relbin:$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/
 expect "a relative PATH entry naming a directory" 0 'FAILED=0'
 [ ! -e "$T/relshadow" ] && ok "no gh from a relative PATH entry ran" || no "no gh from a relative PATH entry ran"
 
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; OTHER="$(mktemp -d "$T/other.XXXX")" && git init -q "$OTHER" || exit 1
+OUT="$(GIT_DIR="$OTHER/.git" GIT_WORK_TREE="$OTHER" GIT_COMMON_DIR="$OTHER/.git" PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
+expect "an inherited GIT_DIR/GIT_WORK_TREE does not redirect the worktree check" 0 'FAILED=0'
+
 echo "== the checkout must be OWNER/REPO"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo fork/r > "$FX/repo"
 run 7 o/r "$REPO"; expect "a checkout whose gh default repo differs is exit 14" 14

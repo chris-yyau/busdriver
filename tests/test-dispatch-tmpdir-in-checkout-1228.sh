@@ -175,7 +175,7 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" || exit 1
   # mktemp makes a regular file; a link would name somewhere else.
   [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] && [ ! -L "$_BD803_REVIEW_LIB_STAGED" ] || exit 2
-  e=$(find "$d" -mindepth 1 -exec printf x \; -quit) || exit 3
+  e=$(find "$d" -mindepth 1 -print -quit) || exit 3
   [ -z "$e" ] || exit 3
   case $_BD803_REVIEW_LIB_STAGED in /*/bd803-lib.*) ;; *) exit 4 ;; esac
   # The physical directory, so a link into the checkout does not hide it.

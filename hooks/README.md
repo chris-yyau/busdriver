@@ -19,17 +19,12 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PreToolUse | `Bash` | `check-design-document.sh` | [STATE] Snapshot dirty design docs before a Bash call so the post half arms docs the call changed by effect, not by command spelling [#921] |
 | PreToolUse | `Write\|Edit\|MultiEdit` | `freeze-guard.sh` | [GATE] Freeze/Guard — restrict edits to investigation scope during debugging |
 | PreToolUse | `Bash` | `block-no-verify.js` | Block git hook-bypass flag to protect pre-commit hooks |
-| PreToolUse | `Bash` | `auto-tmux-dev.js` | Auto-start dev servers in tmux with directory-based session names |
-| PreToolUse | `Bash` | `pre-bash-tmux-reminder.js` | Reminder to use tmux for long-running commands |
-| PreToolUse | `Bash` | `pre-bash-git-push-reminder.js` | Reminder before git push to review changes |
 | PreToolUse | `Write\|Edit\|MultiEdit` | `gateguard-fact-force.js` | [GATE] GateGuard: force impact facts (importers, affected API) before editing. Contained under env -i like the wrapped gates (#616); consent is an out-of-tree marker under the operator's passwd home, not an env var. --fail-open because GateGuard guards no boundary — see skills/gateguard/SKILL.md. |
 | PreToolUse | `Bash` | `gateguard-fact-force.js` | [GATE] GateGuard: force blast-radius + rollback facts before a destructive command. Contained under env -i like the wrapped gates (#616); consent is an out-of-tree marker under the operator's passwd home, not an env var. --fail-open because GateGuard guards no boundary — see skills/gateguard/SKILL.md. |
 | PreToolUse | `Bash` | `pre-bash-dev-server-block.js` | Block unattended dev server launches outside tmux |
-| PreToolUse | `Write` | `doc-file-warning.js` | Doc file warning: warn about non-standard documentation files |
 | PreToolUse | `Read` | `pre-read-size-advisory.js` | Advisory: surface when a wholesale Read targets a file verifiably over ~200 lines within a bounded probe (50 MiB cap, 1 MiB scan window) |
 | PreToolUse | `Write\|Edit\|MultiEdit` | `config-protection.js` | Block modifications to linter/formatter config files |
 | PreToolUse | `mcp__.*` | `mcp-health-check.js` | Check MCP server health before MCP tool execution |
-| PreToolUse | `Bash\|Write\|Edit\|MultiEdit` | `governance-capture.js` | Capture governance events. Enable with ECC_GOVERNANCE_CAPTURE=1 |
 | PreToolUse | `*` | `observe.sh` | Capture tool use observations for continuous learning |
 | PreCompact | `*` | `pre-compact.js` | Save state before context compaction |
 | PostToolUse | `Write\|Edit\|MultiEdit\|Bash` | `check-design-document.sh` | [STATE] Flag design docs for review gate |
@@ -39,23 +34,14 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PostToolUse | `Bash` | `post-merge-confirm-bypass.sh` | [CLEANUP] Confirm or release pre-merge skip-pr-grind bypass after gh pr merge |
 | PostToolUse | `Bash` | `codex-nudge-precreate.sh` | [NUDGE] Non-gating: fire @codex review on successful gh pr create so Codex gets its full pre-merge window (ADR 0024 revisit #1 / #473) |
 | PostToolUse | `Bash` | `post-bash-pr-created.js` | Log PR URL and provide review command after PR creation |
-| PostToolUse | `Bash` | `post-bash-build-complete.js` | Async hook for build analysis |
-| PostToolUse | `Edit\|Write\|MultiEdit` | `quality-gate.js` | Run quality gate checks after file edits |
 | PostToolUse | `Edit` | `post-edit-format.js` | Auto-format JS/TS files after edits |
 | PostToolUse | `Edit` | `post-edit-console-warn.js` | Warn about console.log statements after edits |
-| PostToolUse | `Bash\|Write\|Edit\|MultiEdit` | `governance-capture.js` | Capture governance events from tool outputs. Enable with ECC_GOVERNANCE_CAPTURE=1 |
-| PostToolUse | `Edit\|Write\|MultiEdit` | `post-edit-accumulator.js` | Accumulate edited JS/TS file paths for batch format/typecheck at Stop |
-| PostToolUse | `Edit\|Write\|MultiEdit` | `design-quality-check.js` | Frontend design quality hints after editing UI files |
 | PostToolUse | `*` | `observe.sh` | Capture tool use results for continuous learning |
-| PostToolUse | `*` | `session-activity-tracker.js` | Record sanitized tool activity metrics to ~/.claude/metrics/ |
 | PostToolUse | `mcp__plugin_claude-mem_mcp-search__.*` | `post-memory-recall-reminder.sh` | [REMINDER] Verify-before-assert nudge after claude-mem recall (stale-by-default LEAD, not ground truth) |
-| PostToolUse | `Bash` | `post-bash-command-log.js` | Audit log bash commands to ~/.claude/bash-commands.log |
 | PostToolUseFailure | `mcp__.*` | `mcp-health-check.js` | Track failed MCP tool calls, mark unhealthy servers |
 | PostToolUseFailure | `Bash` | `check-design-document.sh` | [STATE] Flag design docs changed by a Bash call that exited non-zero (delivered to PostToolUseFailure, not PostToolUse) [#921] |
-| Stop | `*` | `check-console-log.js` | Check for console.log in modified files |
 | Stop | `*` | `session-end.js` | Persist session state after each response |
 | Stop | `*` | `cost-tracker.js` | Track token and cost metrics per session |
-| Stop | `*` | `stop-format-typecheck.js` | Batch format + typecheck all JS/TS files edited this session |
 | Stop | `*` | `desktop-notify.js` | Native desktop notification when session ends |
 | Stop | `*` | `evaluate-session.js` | Evaluate session for extractable patterns (continuous learning) |
 | SessionEnd | `*` | `session-end-marker.js` | Session end lifecycle marker |
@@ -93,3 +79,27 @@ launch failure that never produced a decision into the registration's declared d
   stop suppressing outbound `@codex review` comments. They are non-gating, so an
   outer-shell SHELLOPTS=noexec silencing them is not a gate bypass — it only skips a
   nudge. The exact command strings are pinned verbatim by `scripts/ci/validate-hooks.js`.
+
+## Removed in hook-runtime perf part 1a
+
+Fourteen non-gate registrations were deleted to cut the per-call cost. A Bash call now launches 19 registrations instead of 27, and no Stop hook runs synchronously. No gate changed. Spec: `docs/specs/2026-12-06-hook-runtime-perf-design.md`.
+
+What an operator can notice:
+
+- **pre-bash-tmux-reminder** (strict profile only): the two reminder lines "[Hook] Consider running in tmux for session persistence" and "[Hook] tmux new -s dev  |  tmux attach -t dev". They appeared outside tmux on non-Windows, before a command containing npm, pnpm or bun install/test, any `yarn ` command, cargo build, make, docker, pytest, vitest or playwright.
+- **pre-bash-git-push-reminder** (strict profile only): the reminder before `git push`.
+- **auto-tmux-dev**: none. It never emitted `updatedInput`, so it never changed a command.
+- **governance-capture**: with `ECC_GOVERNANCE_CAPTURE=1`, the `[governance] {...}` stderr line. It never wrote the governance_events table.
+- **session-activity-tracker**: rows in `~/.claude/metrics/tool-usage.jsonl`. It wrote them only when `ECC_SESSION_ID` or `CLAUDE_SESSION_ID` was set in the hook's environment, and nothing in busdriver reads that file.
+- **post-bash-command-log**: none. As registered, it wrote neither log.
+- **stop-format-typecheck + post-edit-accumulator**: at Stop, the batch formatter `--write` on JS/TS files edited this turn, and `tsc --noEmit` errors on stderr. Edit of JS/TS is still formatted at once by post-edit-format. Write and MultiEdit of JS/TS are no longer formatted, and nothing typechecks at Stop.
+- **quality-gate**: depends on two settings.
+  - Default: check-only runs whose output printed only with `ECC_QUALITY_GATE_STRICT=true`.
+  - With `ECC_QUALITY_GATE_FIX=true`: `--write` on .json/.md (Biome or Prettier) and Prettier `--write` on JS/TS, after Edit, Write or MultiEdit; also `gofmt -w` (go-post-edit still does this) and ruff format on .py.
+  - With strict on and fix off: `gofmt -l`, with its "[QualityGate] gofmt check failed for <path>" (or "[QualityGate] gofmt failed for <path>") stderr warning.
+- **doc-file-warning**: the `additionalContext` warning on Write of ad-hoc doc names (NOTES, TODO, SCRATCH…).
+- **design-quality-check**: the stderr hint after frontend edits.
+- **check-console-log**: the Stop-time warning for console.log in tracked .js/.jsx/.ts/.tsx files that differ from HEAD. It skipped tests, config, scripts/, __tests__/ and __mocks__/. post-edit-console-warn still warns after Edit; after Write or MultiEdit nothing warns.
+- **post-bash-build-complete**: the stderr notice after build commands.
+
+The ECC upstream paths are recorded in `.upstream-sources.json` `rejected[]` (ADR 0062). The upstream sync still reports each one as a new candidate; that record is the answer to it.

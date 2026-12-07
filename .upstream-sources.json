@@ -358,22 +358,10 @@
       "upstream_path": "scripts/gemini-adapt-agents.js"
     },
     {
-      "path": "scripts/hooks/auto-tmux-dev.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/auto-tmux-dev.js"
-    },
-    {
       "path": "scripts/hooks/block-no-verify.js",
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/hooks/block-no-verify.js"
-    },
-    {
-      "path": "scripts/hooks/check-console-log.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/check-console-log.js"
     },
     {
       "path": "scripts/hooks/check-hook-enabled.js",
@@ -395,22 +383,10 @@
       "custom_reason": "per-model-id price table (Fable/Opus/Sonnet/Haiku by generation); upstream only knows three families at old prices"
     },
     {
-      "path": "scripts/hooks/design-quality-check.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/design-quality-check.js"
-    },
-    {
       "path": "scripts/hooks/desktop-notify.js",
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/hooks/desktop-notify.js"
-    },
-    {
-      "path": "scripts/hooks/doc-file-warning.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/doc-file-warning.js"
     },
     {
       "path": "scripts/hooks/evaluate-session.js",
@@ -425,40 +401,16 @@
       "upstream_path": "scripts/hooks/gateguard-fact-force.js"
     },
     {
-      "path": "scripts/hooks/governance-capture.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/governance-capture.js"
-    },
-    {
       "path": "scripts/hooks/mcp-health-check.js",
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/hooks/mcp-health-check.js"
     },
     {
-      "path": "scripts/hooks/post-bash-build-complete.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/post-bash-build-complete.js"
-    },
-    {
-      "path": "scripts/hooks/post-bash-command-log.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/post-bash-command-log.js"
-    },
-    {
       "path": "scripts/hooks/post-bash-pr-created.js",
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/hooks/post-bash-pr-created.js"
-    },
-    {
-      "path": "scripts/hooks/post-edit-accumulator.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/post-edit-accumulator.js"
     },
     {
       "path": "scripts/hooks/post-edit-console-warn.js",
@@ -479,18 +431,6 @@
       "upstream_path": "scripts/hooks/pre-bash-dev-server-block.js"
     },
     {
-      "path": "scripts/hooks/pre-bash-git-push-reminder.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/pre-bash-git-push-reminder.js"
-    },
-    {
-      "path": "scripts/hooks/pre-bash-tmux-reminder.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/pre-bash-tmux-reminder.js"
-    },
-    {
       "path": "scripts/hooks/pre-compact.js",
       "source": "ecc",
       "status": "sync",
@@ -503,12 +443,6 @@
       "upstream_path": "scripts/hooks/pretooluse-visible-output.js"
     },
     {
-      "path": "scripts/hooks/quality-gate.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/quality-gate.js"
-    },
-    {
       "path": "scripts/hooks/run-with-flags-shell.sh",
       "source": "ecc",
       "status": "custom",
@@ -519,12 +453,6 @@
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/hooks/run-with-flags.js"
-    },
-    {
-      "path": "scripts/hooks/session-activity-tracker.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/session-activity-tracker.js"
     },
     {
       "path": "scripts/hooks/session-end-marker.js",
@@ -543,12 +471,6 @@
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/hooks/session-start.js"
-    },
-    {
-      "path": "scripts/hooks/stop-format-typecheck.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/stop-format-typecheck.js"
     },
     {
       "path": "scripts/hooks/suggest-compact.js",
@@ -2517,6 +2439,84 @@
       "upstream_path": "skills/agent-self-evaluation/examples/low-score-example.md",
       "reason": "dead text; deleted by the 2026-12-05 agent-text audit",
       "date": "2026-12-05"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/auto-tmux-dev.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/check-console-log.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/design-quality-check.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/doc-file-warning.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/governance-capture.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/post-bash-build-complete.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/post-bash-command-log.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/post-edit-accumulator.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/pre-bash-git-push-reminder.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/pre-bash-tmux-reminder.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/quality-gate.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/session-activity-tracker.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/stop-format-typecheck.js",
+      "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
+      "date": "2026-12-06"
     }
   ]
 }

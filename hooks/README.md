@@ -92,7 +92,7 @@ What an operator can notice:
 - **governance-capture**: with `ECC_GOVERNANCE_CAPTURE=1`, the `[governance] {...}` stderr line. It never wrote the governance_events table.
 - **session-activity-tracker**: rows in `~/.claude/metrics/tool-usage.jsonl`. It wrote them only when `ECC_SESSION_ID` or `CLAUDE_SESSION_ID` was set in the hook's environment, and nothing in busdriver reads that file.
 - **post-bash-command-log**: none. As registered, it wrote neither log.
-- **stop-format-typecheck + post-edit-accumulator**: at Stop, the batch formatter `--write` on JS/TS files edited this turn, and `tsc --noEmit` errors on stderr. Edit of JS/TS is still formatted at once by post-edit-format. Write and MultiEdit of JS/TS are no longer formatted, and nothing typechecks at Stop.
+- **stop-format-typecheck + post-edit-accumulator**: at Stop, the batch formatter `--write` on JS/TS files edited this turn (with Biome, `biome check --write`: formatting plus safe lint fixes), and `tsc --noEmit` errors on stderr. Edit of JS/TS is still formatted (and, with Biome, lint-fixed) at once by post-edit-format. Write and MultiEdit of JS/TS are no longer formatted or lint-fixed, and nothing typechecks at Stop.
 - **quality-gate**: depends on two settings.
   - Default: check-only runs whose output printed only with `ECC_QUALITY_GATE_STRICT=true`.
   - With `ECC_QUALITY_GATE_FIX=true`: `--write` on .json/.md (Biome or Prettier) and Prettier `--write` on JS/TS, after Edit, Write or MultiEdit; also `gofmt -w` (go-post-edit still does this) and ruff format on .py.

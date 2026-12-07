@@ -269,8 +269,12 @@ else:
     # A fixture that re-cases a program name (`RM src/x.py`) is meant to change verdict:
     # list it here, by hand, when one is added. None is today.
     RECASED_FIXTURES = set()
+    # A fixture another fix moves from allow to block against the baseline, on purpose: #1101's
+    # continued heredoc in a bash -c program writes src/f, and main reads past it. Remove it once
+    # that fix is in the baseline. "No allow widened" above still covers it.
+    VERDICT_FIXED = {"bash -c 'cat <<A\nit'\\''s\nA\ncat <\\\n<B\nhi\nB\necho x > src/f\necho \"'"}
     lower = [c for c, h, b in zip(inputs, here, base)
-             if c in corpus and c not in RECASED_FIXTURES and h != b]
+             if c in corpus and c not in RECASED_FIXTURES | VERDICT_FIXED and h != b]
     check(not lower, "every fixture command keeps its verdict",
           "%d changed, e.g. %r" % (len(lower), lower[:5]))
 

@@ -59,11 +59,12 @@ refused() { # <label> <cwd> <tmpdir> <cli>
   rm -f "$TMP"/invoked-*
   loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
   # Any new entry at any depth counts, not just the answer and draft names (#1276).
-  before="$(find "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
+  # -H: a $TMPDIR given as a link is listed through the link.
+  before="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
   out="$(run "$2" "$3" "$4")"; rc=$?
-  after="$(find "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
+  after="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
   if [[ $lrc -eq 0 ]]; then
-    saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | head -1)"
+    saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || saved="(cannot compare the listings of $loc)"
   else
     saved="(cannot list $loc)"
   fi

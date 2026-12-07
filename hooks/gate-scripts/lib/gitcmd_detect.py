@@ -294,9 +294,20 @@ def _tokenize(seg):
         return [t.strip('\047\042') for t in seg.split()]
 
 
-def _is_exe(tok, name):
-    """True if tok is the executable `name` or an absolute/relative path to it."""
+def _is_exe(tok, name, fold=False):
+    """True if tok is the executable `name` or an absolute/relative path to it; with
+    `fold`, in any case, as APFS resolves it (#1284)."""
+    if fold:
+        tok = tok.rsplit('/', 1)[-1].casefold()
     return tok == name or tok.endswith('/' + name)
+
+
+def _case_readings(seg, name):
+    # (False,) or (False, True): the folded reading of a segment is tried only after
+    # the exact one finds nothing, and only when its letters spell `name` in another
+    # case. Letters only: the tokenizer joins G"I"T into GIT (#1284).
+    s = re.sub(r'[^A-Za-z]', '', seg)
+    return (False, True) if s.lower().count(name) > s.count(name) else (False,)
 
 
 def _is_target_word(word, targets):
@@ -710,7 +721,8 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             prev_dash = False
         elif (wrapper_operands and saw_operand_wrap and is_target
                 and i + 1 < len(toks)
-                and _is_target_word(toks[i + 1].rsplit('/', 1)[-1], targets)):
+                and _is_target_word(toks[i + 1].rsplit('/', 1)[-1].casefold() if fold
+                                    else toks[i + 1].rsplit('/', 1)[-1], targets)):   # #1284
             # #641, second round. A wrapper OPERAND can itself be target-SHAPED,
             # and the `not is_target` guard below then stops the walk on it:
             # `flock /tmp/git git commit -m x` returned argv
@@ -3257,7 +3269,7 @@ def _torn_assignment(toks, upto=None):
 _TORN_SCOPE = '?torn-assignment'
 
 
-def _torn_direct_hits(seg, target, argv):
+def _torn_direct_hits(seg, target, argv, fold=False):
     """Yield every `target` token in a segment whose walk hit a torn assignment.
 
     The DIRECT-route companion to the fallback in _shell_payloads: same trigger
@@ -3304,7 +3316,7 @@ def _torn_direct_hits(seg, target, argv):
     # a hole. Position is irrelevant to the SCAN by design: the debris destroyed
     # argv positions, so it asks only whether the executable appears at all and
     # lets the caller read the subcommand.
-    cands = [k for k, tok in enumerate(toks) if _is_exe(tok, target)]
+    cands = [k for k, tok in enumerate(toks) if _is_exe(tok, target, fold)]
     # NO EXEMPTION HERE, and the attempt to build one is worth recording so it is
     # not retried. #634 review flagged that `_torn_assignment` is presence-based,
     # so an INTACT `TAG=$(git describe) git commit` trips it and stalls. The fix
@@ -3957,6 +3969,95 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
     return _untrusted_cd(cds) if allow_cd else ''
 
 
+def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
+    """_scan_commit's reading of one segment: its result tuple, or None. `fold` matches
+    the git command word in any case, as APFS runs it (#1284)."""
+    argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
+                                   wrapper_operands=True, fold=fold)
+    # #593. A tear anywhere in the prefix makes EVERY argv position in this
+    # segment untrustworthy -- including a walk that appears to have
+    # succeeded -- so recovery runs FIRST and its unresolvable scope wins.
+    # Two verified fail-opens forced that ordering, both of which a
+    # "only when the walk found nothing" gate let through:
+    #   `X=$(printf git x) git commit`            - the torn VALUE supplies a
+    #     `git` ahead of the real one, so the walk lands on it, reads `x)` as
+    #     the subcommand, and the commit behind it runs unseen.
+    #   `X=$(printf git commit x) git -C /tmp commit`
+    #                                             - the debris spells a whole
+    #     `git commit`, so the walk "matches" and reports the CWD scope while
+    #     bash commits in /tmp (verified: the commit lands in /tmp, and the
+    #     cwd repo gets nothing). The gate would have validated the wrong
+    #     repo's marker.
+    # _torn_direct_hits yields nothing when there is no tear, so an untorn
+    # command keeps the ordinary walk and its real, resolvable scope.
+    # Collected rather than short-circuited so amend-ness can be read across
+    # EVERY candidate window (see below); the first match still decides that
+    # a commit is present.
+    _hits = list(_torn_direct_hits(seg, 'git', argv, fold))
+    # LINEAR, not quadratic (#634). Reading each candidate's subcommand from
+    # its full suffix copied the tail once per candidate, and the amend pass
+    # then re-scanned every start per hit: a 12k-candidate segment measured
+    # ~2.25s against this file's 3s guard alarm, which a large Bash command
+    # could ride into a stalled hook. Each candidate is bounded by the NEXT
+    # one instead, so the slices partition the segment rather than stacking.
+    _all = _hits[0][0] if _hits else ()
+    _starts = [_k for _t, _k in _hits]
+    _commit_starts = []
+    for _i, _k in enumerate(_starts):
+        _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
+        if _git_subcommand(_all[_k:_end])[0] == 'commit':
+            _commit_starts.append(_k)
+    if _commit_starts:
+        # Amend-ness reads the OPTION portion only, matching the normal
+        # path's `opt_words` split below (#634 cubic review): a `--amend`
+        # after the `--` pathspec separator is a literal pathspec token, not
+        # the flag, so a torn `... -- --amend` must not report an amendment.
+        #
+        # Each candidate is bounded by the NEXT candidate rather than
+        # running to end-of-segment, and the result is OR-ed across all of
+        # them. Taking the first candidate's whole suffix under-reported
+        # (#634): in `X=$(printf git commit -- x) git commit --amend` the
+        # `--` inside the DEBRIS truncated the scan, so the real outer
+        # amendment read as False. Bounding each window at the next
+        # candidate keeps one invocation's options from being read through
+        # another's debris, without locating where any argv actually ENDS --
+        # that is the span rebuild this file abandoned. OR-ing is the
+        # fail-safe direction for the residual ambiguity: over-reporting an
+        # amendment costs a stricter check, under-reporting hides one.
+        # Bounded at the next COMMIT start, not the next target token: an
+        # ordinary argument VALUE can be the word `git` (`git commit -m git
+        # --amend`), and cutting there truncated the window before the real
+        # `--amend` (#634). Only a candidate that actually reads as a commit
+        # can begin another invocation.
+        _amend = False
+        for _i, _k in enumerate(_commit_starts):
+            _end = (_commit_starts[_i + 1]
+                    if _i + 1 < len(_commit_starts) else len(_all))
+            _window = _all[_k:_end]
+            _opt_words = (_window[:_window.index('--')]
+                          if '--' in _window else _window)
+            if '--amend' in _opt_words:
+                _amend = True
+        return (True, '', _amend, _TORN_SCOPE, False)
+    if not argv or not _is_exe(argv[0], 'git', fold):
+        return None
+    sub, sub_idx = _git_subcommand(argv)
+    if sub != 'commit':
+        return None
+    base = _trusted_cd(pending_cd, op) if allow_cd else ''
+    base, authoritative, tilde_c, nested_c = _apply_global_c(
+        argv, raw_argv, sub_idx, base,
+        _cd_authoritative(base, pending_cd_op, cds), allow_cd)
+    opt_words = argv[:argv.index('--')] if '--' in argv else argv
+    # `authoritative` is surfaced as a 5th element for git_commit's nested-payload
+    # suppression, which must NOT re-derive it from target_dir (see there). This
+    # scanner is private and both call sites re-pack a 4-tuple, so no caller sees it.
+    return (True, base, '--amend' in opt_words,
+            _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c),
+            authoritative)
+
+
+
 def _scan_commit(chunk, allow_cd):
     """Scan one command chunk for a real `git commit`; return the result tuple
     or None. allow_cd=False for substitution bodies (subshell cwd is untrusted)."""
@@ -3970,91 +4071,12 @@ def _scan_commit(chunk, allow_cd):
             pending_cd = cd           # strict form only: feeds the TRUSTED path
             pending_cd_op = op
             continue
-        argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
-                                       wrapper_operands=True)
-        # #593. A tear anywhere in the prefix makes EVERY argv position in this
-        # segment untrustworthy -- including a walk that appears to have
-        # succeeded -- so recovery runs FIRST and its unresolvable scope wins.
-        # Two verified fail-opens forced that ordering, both of which a
-        # "only when the walk found nothing" gate let through:
-        #   `X=$(printf git x) git commit`            - the torn VALUE supplies a
-        #     `git` ahead of the real one, so the walk lands on it, reads `x)` as
-        #     the subcommand, and the commit behind it runs unseen.
-        #   `X=$(printf git commit x) git -C /tmp commit`
-        #                                             - the debris spells a whole
-        #     `git commit`, so the walk "matches" and reports the CWD scope while
-        #     bash commits in /tmp (verified: the commit lands in /tmp, and the
-        #     cwd repo gets nothing). The gate would have validated the wrong
-        #     repo's marker.
-        # _torn_direct_hits yields nothing when there is no tear, so an untorn
-        # command keeps the ordinary walk and its real, resolvable scope.
-        # Collected rather than short-circuited so amend-ness can be read across
-        # EVERY candidate window (see below); the first match still decides that
-        # a commit is present.
-        _hits = list(_torn_direct_hits(seg, 'git', argv))
-        # LINEAR, not quadratic (#634). Reading each candidate's subcommand from
-        # its full suffix copied the tail once per candidate, and the amend pass
-        # then re-scanned every start per hit: a 12k-candidate segment measured
-        # ~2.25s against this file's 3s guard alarm, which a large Bash command
-        # could ride into a stalled hook. Each candidate is bounded by the NEXT
-        # one instead, so the slices partition the segment rather than stacking.
-        _all = _hits[0][0] if _hits else ()
-        _starts = [_k for _t, _k in _hits]
-        _commit_starts = []
-        for _i, _k in enumerate(_starts):
-            _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-            if _git_subcommand(_all[_k:_end])[0] == 'commit':
-                _commit_starts.append(_k)
-        if _commit_starts:
-            # Amend-ness reads the OPTION portion only, matching the normal
-            # path's `opt_words` split below (#634 cubic review): a `--amend`
-            # after the `--` pathspec separator is a literal pathspec token, not
-            # the flag, so a torn `... -- --amend` must not report an amendment.
-            #
-            # Each candidate is bounded by the NEXT candidate rather than
-            # running to end-of-segment, and the result is OR-ed across all of
-            # them. Taking the first candidate's whole suffix under-reported
-            # (#634): in `X=$(printf git commit -- x) git commit --amend` the
-            # `--` inside the DEBRIS truncated the scan, so the real outer
-            # amendment read as False. Bounding each window at the next
-            # candidate keeps one invocation's options from being read through
-            # another's debris, without locating where any argv actually ENDS --
-            # that is the span rebuild this file abandoned. OR-ing is the
-            # fail-safe direction for the residual ambiguity: over-reporting an
-            # amendment costs a stricter check, under-reporting hides one.
-            # Bounded at the next COMMIT start, not the next target token: an
-            # ordinary argument VALUE can be the word `git` (`git commit -m git
-            # --amend`), and cutting there truncated the window before the real
-            # `--amend` (#634). Only a candidate that actually reads as a commit
-            # can begin another invocation.
-            _amend = False
-            for _i, _k in enumerate(_commit_starts):
-                _end = (_commit_starts[_i + 1]
-                        if _i + 1 < len(_commit_starts) else len(_all))
-                _window = _all[_k:_end]
-                _opt_words = (_window[:_window.index('--')]
-                              if '--' in _window else _window)
-                if '--amend' in _opt_words:
-                    _amend = True
-            return (True, '', _amend, _TORN_SCOPE, False)
-        if not argv or not _is_exe(argv[0], 'git'):
-            pending_cd = None
-            continue
-        sub, sub_idx = _git_subcommand(argv)
-        if sub != 'commit':
-            pending_cd = None
-            continue
-        base = _trusted_cd(pending_cd, op) if allow_cd else ''
-        base, authoritative, tilde_c, nested_c = _apply_global_c(
-            argv, raw_argv, sub_idx, base,
-            _cd_authoritative(base, pending_cd_op, cds), allow_cd)
-        opt_words = argv[:argv.index('--')] if '--' in argv else argv
-        # `authoritative` is surfaced as a 5th element for git_commit's nested-payload
-        # suppression, which must NOT re-derive it from target_dir (see there). This
-        # scanner is private and both call sites re-pack a 4-tuple, so no caller sees it.
-        return (True, base, '--amend' in opt_words,
-                _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c),
-                authoritative)
+        r = next((r for r in (_commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds,
+                                          allow_cd)
+                              for fold in _case_readings(seg, 'git')) if r), None)
+        if r:
+            return r
+        pending_cd = None
     return None
 
 
@@ -5787,7 +5809,7 @@ def _gh_cd_fields(pending_cd, op, pending_cd_op, cds, allow_cd):
     return target_dir, _untrusted_cd(cds)
 
 
-def _gh_torn_recovery(seg, argv, subcommand):
+def _gh_torn_recovery(seg, argv, subcommand, fold=False):
     """The recovered PR number for a torn `gh pr <subcommand>` in `seg`, or None
     if no torn `gh` recovers one. '' is a valid recovered number (no digit
     argument, e.g. current-branch `gh pr merge`); only Python None means "no
@@ -5815,7 +5837,7 @@ def _gh_torn_recovery(seg, argv, subcommand):
     gh_pr_count, which the pre-merge gate reads to refuse multi-PR merges.
     Verified: yielding all candidates reported 2 for both of those
     single-merge shapes."""
-    _gh_hits = list(_torn_direct_hits(seg, 'gh', argv))
+    _gh_hits = list(_torn_direct_hits(seg, 'gh', argv, fold))
     _gh_all = _gh_hits[0][0] if _gh_hits else ()
     _gh_starts = [_k for _t, _k in _gh_hits]
     for _i, _k in enumerate(_gh_starts):
@@ -5826,6 +5848,23 @@ def _gh_torn_recovery(seg, argv, subcommand):
         if _j is not None:
             return _gh_pr_number(_rest[_j + 2:])
     return None
+
+
+def _gh_seg(seg, subcommand, fold):
+    """One reading of `seg` for _iter_gh: ('torn', number), ('pr', rest, j) or None.
+    `fold` matches the gh command word in any case, as APFS runs it (#1284)."""
+    argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+    # Recovery first, same as _scan_commit -- see _gh_torn_recovery for the
+    # tear-detection and single-result rationale. Falling through to the
+    # ordinary walk after recovering would yield the SAME invocation twice.
+    number = _gh_torn_recovery(seg, argv, subcommand, fold)
+    if number is not None:
+        return ('torn', number)
+    if not argv or not _is_exe(argv[0], 'gh', fold):
+        return None
+    rest = argv[1:]
+    j = _gh_find_pr_sub(rest, subcommand)
+    return None if j is None else ('pr', rest, j)
 
 
 def _iter_gh(chunk, subcommand, allow_cd):
@@ -5840,23 +5879,16 @@ def _iter_gh(chunk, subcommand, allow_cd):
             pending_cd = cd           # strict form only: feeds the TRUSTED path
             pending_cd_op = op
             continue
-        argv = _command_argv(seg, 'gh', wrapper_operands=True)
-        # Recovery first, same as _scan_commit -- see _gh_torn_recovery for the
-        # tear-detection and single-result rationale. Falling through to the
-        # ordinary walk after recovering would yield the SAME invocation twice.
-        _number = _gh_torn_recovery(seg, argv, subcommand)
-        if _number is not None:
-            yield True, '', _number, _TORN_SCOPE
+        hit = next((h for h in (_gh_seg(seg, subcommand, fold)
+                                 for fold in _case_readings(seg, 'gh')) if h), None)
+        if hit is None:
             pending_cd = None
             continue
-        if not argv or not _is_exe(argv[0], 'gh'):
+        if hit[0] == 'torn':
+            yield True, '', hit[1], _TORN_SCOPE
             pending_cd = None
             continue
-        rest = argv[1:]
-        j = _gh_find_pr_sub(rest, subcommand)
-        if j is None:
-            pending_cd = None
-            continue
+        _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
         yield True, target_dir, _gh_pr_number(rest[j + 2:]), untrusted
@@ -6211,13 +6243,12 @@ def _gh_pr_argv(seg, subcommand):
 
     Split out of gh_pr_repo_override / gh_pr_auto_merge purely to reduce their branch
     count and nesting depth (#513); behavior unchanged."""
-    argv = _command_argv(seg, 'gh', wrapper_operands=True)
-    if not argv or not _is_exe(argv[0], 'gh'):
-        return None
-    rest = argv[1:]
-    if _gh_find_pr_sub(rest, subcommand) is None:
-        return None
-    return rest
+    for fold in _case_readings(seg, 'gh'):   # APFS runs GH as gh (#1284)
+        argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+        if (argv and _is_exe(argv[0], 'gh', fold)
+                and _gh_find_pr_sub(argv[1:], subcommand) is not None):
+            return argv[1:]
+    return None
 
 
 def gh_pr_repo_override(cmd, subcommand):

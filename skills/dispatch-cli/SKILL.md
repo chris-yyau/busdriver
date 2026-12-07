@@ -53,7 +53,7 @@ reads a lane model key (`.writing_prose.model`, see `skills/writing-prose`).
 | Flag | Why it cannot be dropped |
 |------|--------------------------|
 | `--add-dir "$PWD"` | Without it agy resolves its own remembered workspace. A dispatch from this repo answered out of a stale `~/src/busdriver` checkout with confident, correctly-formatted citations for the **wrong tree** — it does not error, it lies with citations. **On every agy dispatch since #686, with the one exception below** — plain `--cli agy` (`blueprint-review.reviewer_1`, `council.pragmatist`) gets the same flag so a reviewer of record cannot cite a remembered foreign tree. Every readonly agy dispatch also runs from a guard workspace (below), with `--add-dir` still naming the checkout; that is strictly narrower than running from the checkout itself, which is what these slots did before. (A 2026-10-10 probe on agy 1.3.2 found a hooks file in an `--add-dir` tree did not run; the 1.2.2 reproduction below found it did — do not rely on either.) **Exception — the agy >=1.2 stream-json review rung (#840):** there agy runs from a fresh `/tmp/agy-review-guard.*` git workspace holding a plugin-owned PreToolUse guard, and `--add-dir` names that workspace, never the checkout. A directory handed to agy as a workspace runs its repo-controlled `.agents/hooks.json` as host commands (reproduced on 1.2.2 with a hostile `--add-dir` tree), so adding the reviewed checkout is deliberately refused; files outside the workspace are still readable by absolute path, which is not confinement. |
-| guard workspace (every readonly agy dispatch) | **`--sandbox` does NOT block writes.** A `--sandbox` probe asked to write created both `./scratch-probe.txt` and `/tmp/agy-write-probe.txt`. `--sandbox` is terminal restrictions, not a filesystem boundary. `--mode plan` blocked that probe on 2026-08-17 but **wrote into the checkout on 2026-10-10** (agy 1.3.2, `toolPermission: always-proceed`), and plain `--sandbox` (the council and reviewer slots' only flag) wrote into it too, so neither is a boundary. Every readonly agy dispatch — the prose lane, `council.pragmatist`, `blueprint-review.reviewer_1` — now runs from a fresh `/tmp/agy-review-guard.*` workspace holding the deny-by-default `agy-review-guard` PreToolUse hook, which denied both `write_to_file` and `call_mcp_tool` in the same session; `--add-dir "$PWD"` still names the checkout. The >=1.2 stream-json review rung keeps `--mode plan` alongside the same guard, unchanged: its result contract rejects any `denied_actions`, so dropping plan mode there could turn a reviewer's attempted write into a rejected review — untested, and left for a separate change. |
+| guard workspace (every readonly agy dispatch) | **`--sandbox` does NOT block writes.** A `--sandbox` probe asked to write created both `./scratch-probe.txt` and `/tmp/agy-write-probe.txt`. `--sandbox` is terminal restrictions, not a filesystem boundary. `--mode plan` blocked that probe on 2026-08-17 but **wrote into the checkout on 2026-10-10** (agy 1.3.2, `toolPermission: always-proceed`), and plain `--sandbox` (the council and reviewer slots' only flag) wrote into it too, so neither is a boundary. Every readonly agy dispatch — the prose lane, `council.pragmatist`, `blueprint-review.reviewer_1` — now runs from a fresh `/tmp/agy-review-guard.*` workspace holding the deny-by-default `agy-review-guard` PreToolUse hook, which denied both `write_to_file` and `call_mcp_tool` in the same session; `--add-dir "$PWD"` still names the checkout. Because the guard is best-effort, `dispatch.sh` also compares the checkout before and after (every tracked, untracked and ignored file, nested repositories (one whose git directory lies outside the checkout is watched only as a submodule registered under `.git/modules`, and then only the config files, hooks and `info/` in that directory, not its config includes, its own `core.hooksPath` or its refs), every config file git reads, every hooks directory git could run, HEAD and the refs as git lists them, plus the loose ref files under `refs/` (walked directly, followed through symlinks), the stash reflog and, in a reftable repository, `tables.list` and the tables it names; but not the index, so a `git add` alone goes unreported; file metadata only, apart from the table names read from `tables.list`, so no clean filter runs), prints `WARNING: the working tree changed` with the changed paths into the output, and never retries an attempt that wrote (#854). A dispatch whose `$TMPDIR` is inside the checkout is refused on every lane before the answer directory is created or any CLI runs: its answer would be saved in the repository, where the next review reads it (#1179, #1228). A scan that fails or takes over 20s reports the dispatch as unchecked. `blueprint-review.reviewer_1` dispatches through `execute_review` in `scripts/lib/resolve-cli.sh`, not `dispatch.sh`: it runs from the guard workspace but its checkout is not compared. Outside the checkout it watches only what git itself reads (config includes, hooks directories, and the refs, which it asks git for): a file a hook or config value merely refers to is not watched. The >=1.2 stream-json review rung keeps `--mode plan` alongside the same guard, unchanged: its result contract rejects any `denied_actions`, so dropping plan mode there could turn a reviewer's attempted write into a rejected review — untested, and left for a separate change. |
 
 **Calibrate the write claim.** The guard is a hook agy runs, not a kernel
 sandbox. Read it as best-effort defense in depth, not write-**proof**. agy also persists each conversation under
@@ -91,6 +91,10 @@ cp "${CLAUDE_PLUGIN_ROOT}"/skills/dispatch-cli/grok-hooks/busdriver-memory.{py,j
 
 Global hooks run outside grok's permission rules, so installing one is the same
 class of decision as adding a git hook. Without it, dispatched grok gets no memory.
+It keeps its once-per-session markers in grok's `TMPDIR` (`~/.grok/sessions` under
+`busdriver-grok-review`, `/tmp` otherwise). **Recopy it wherever it is installed
+before adding the `busdriver-grok-review` block** (setup below): an older copy writes
+its markers to `/tmp`, which the new profile denies, and then sends no memory at all.
 
 **Claude Mem keeps its reads and drops its writes.** The same readonly
 dispatches, both review launchers and the litmus Opus backstop set
@@ -120,22 +124,64 @@ transmitted to Google. Gate on **who wrote the content**, not on where it sits.
 |-----|-------------------|-----------------|
 | codex | `-s read-only` | ⚠️  **unverified** — measured writing files anyway on codex-cli 0.147.0. See below |
 | agy | `--sandbox` (omit `--dangerously-skip-permissions`) | ✅ yes (terminal-restricted sandbox) |
-| grok | `--sandbox busdriver-review` (custom kernel profile) + `--deny Bash(*)/Edit/MCPTool(*)` + vendor hook switches | ✅ yes — reads kernel-confined to CWD; **requires one-time operator setup, see below** |
+| grok | `--sandbox busdriver-grok-review` (custom kernel profile) + `--deny Bash(*)/Edit/MCPTool(*)` + vendor hook switches | ✅ yes — reads confined to CWD, ~/.grok and system paths, with the temp roots kernel-denied; **requires one-time operator setup, see below** |
 
 **grok requires `~/.grok/sandbox.toml` — the lane refuses to dispatch without it.**
-Copy `docs/examples/grok-sandbox.toml` to `~/.grok/sandbox.toml` (edit the absolute
-home paths in its `deny` list) before using `--cli grok`, or the dispatcher exits with
-`grok dispatch refused — the operator sandbox profile is missing or does not meet the
-contract` (`grok_preflight_hint`'s `WHY=profile` branch, `scripts/lib/resolve-cli.sh`).
+It runs under `[profiles.busdriver-grok-review]` (#1227); plugins released before
+that run under `[profiles.busdriver-review]`, so keep both blocks until no session
+runs an older plugin.
+
+- **No `~/.grok/sandbox.toml` yet:** copy `docs/examples/grok-sandbox.toml` there and
+  edit the absolute home paths in both `deny` lists (on Linux, also apply its LINUX notes).
+- **An existing file:** never copy the example over it. grok refuses EVERY profile in a
+  file it cannot parse (an unknown key, or a table defined twice), so:
+  1. Where the memory hook is installed, recopy it first (above).
+  2. Back up the file before any change, repairs included:
+     `cp -p ~/.grok/sandbox.toml ~/.grok/sandbox.toml.bak-$(date +%Y%m%d-%H%M%S)`.
+  3. Append (step 4) only when a `--cli grok` dispatch through this plugin refuses with
+     the message "~/.grok/sandbox.toml has the old [profiles.busdriver-review] block but no
+     [profiles.busdriver-grok-review] block" (reason `profile-migrate`): the preflight gives that only when the old block is there and the
+     new one provably absent. A file without the old block is outside this migration:
+     back it up and rebuild it from the example. On any other `profile-*` refusal do not append: repair what is
+     there against the example until the file has exactly one bare
+     `[profiles.busdriver-grok-review]` header, then go to step 5.
+  4. Append the example's `[profiles.busdriver-grok-review]` block, with `/Users/YOU`
+     replaced by your home and any of its `.ssh`, `.aws` or `.netrc` entries deleted
+     whose path does not exist on this machine (grok on Linux refuses to start on a
+     deny path it cannot bind). On Linux, replace its six `/private/...` temp entries with
+     `"/tmp"` (plus `"/var/tmp"` if that directory exists) and drop the `/**` companions.
+  5. Confirm the new block is accepted: one `--cli grok` dispatch through this
+     plugin must run, not refuse with a `profile-*`, `linux-deny-shape` or `sessions`
+     reason. Then confirm the old block still loads: run one `--cli grok` dispatch
+     through a plugin released before #1227, using that
+     plugin's own `skills/dispatch-cli/scripts/dispatch.sh` with both
+     `BUSDRIVER_PLUGIN_ROOT` and `CLAUDE_PLUGIN_ROOT` unset (`env -u BUSDRIVER_PLUGIN_ROOT
+     -u CLAUDE_PLUGIN_ROOT /bin/bash <that plugin>/skills/dispatch-cli/scripts/dispatch.sh
+     --cli grok --prompt …`), so it loads its own library. If either fails, restore the
+     backup.
+- `~/.grok/sessions` must be a real directory you own, mode 700
+  (`install -d -m 700 ~/.grok/sessions`): busdriver points grok's `TMPDIR` there.
+- **Not verified by any of the above: that the temp roots are actually denied at
+  runtime, and that grok is not blind.** The preflight checks the profile's text;
+  grok enforces it. A deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a
+  glob) makes grok run blind — exit 0 with every file read failing — and the
+  preflight does not detect it, nor a grok upgrade that changes enforcement. #1232
+  tracks a live probe for both, #1229 a runtime blindness check.
+
+Until the block is added, the lane refuses with `profile-migrate` and names this
+section (`grok_preflight_hint`, `scripts/lib/resolve-cli.sh`); a missing file refuses
+with `profile`.
 
 That extra step buys the only fail-CLOSED posture grok offers. Measured 2026-08-19:
 
-| Property | Built-in profile | `busdriver-review` (custom) |
+| Property | Built-in profile | `busdriver-grok-review` (custom) |
 |---|---|---|
 | Kernel policy cannot be applied | **warns and runs unconfined** | **refuses to start** |
 | Definition can come from the reviewed repo | n/a | no — grok's sandbox docs give the user file precedence over a project `.grok/sandbox.toml` of the same name, and busdriver's preflight independently requires the user file to exist and meet the contract, so the repo copy is never what is trusted |
 | `~/.ssh` readable | yes under `readonly` (returned a full key listing) | no — `Permission denied` |
 | In-tree hook sources readable | yes | no — kernel-denied, so a branch-planted hook cannot load |
+| Temp roots (saved dispatch answers, Claude Code's scratch tree) readable | yes under `strict` | no — kernel-denied (#1227, measured 2026-12-03 on macOS and Linux) |
+| `~/.grok` readable | yes | yes — `strict` reads it, and `~/.grok/sessions` holds earlier review prompts (#1228) |
 | Shell / writes / MCP | policy-dependent | denied by the three `--deny` rules |
 
 Residual, unchanged: network egress is not blocked on macOS and grok's own web tools
@@ -209,10 +255,10 @@ This is where the value is. A well-constructed prompt is the difference between 
 **Example — Audit prompt:**
 ```
 ## Task
-Audit the shell scripts under ${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/ for correctness, edge cases, and bugs.
+Audit the shell scripts under hooks/gate-scripts/ in this repository for correctness, edge cases, and bugs.
 
 ## Scope
-All .sh files in ${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/ and ~/.claude/skills/*/scripts/
+All .sh files in hooks/gate-scripts/ and skills/*/scripts/ (paths relative to the repository root)
 
 ## Focus Areas
 - Race conditions in concurrent operations
@@ -250,10 +296,10 @@ Do not change any external interfaces. Gate behavior must remain identical.
 
 ### Step 2: Invoke the Script
 
-**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines):
+**Use heredocs for multi-line prompts** (safe with quotes, backticks, `$`, newlines). `CLAUDE_PLUGIN_ROOT` is not set in every harness (it is empty in SDK/child sessions and in a plain shell); there, set `BUSDRIVER_PLUGIN_ROOT` to the plugin's install directory first. When neither is set, the examples stop with an error instead of running `/skills/...`:
 ```bash
 # Single CLI, read-only (default and safest)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli codex \
   --timeout 300 <<'PROMPT'
 Your task description here.
@@ -261,20 +307,20 @@ Can contain "quotes", `backticks`, $variables safely.
 PROMPT
 
 # Both CLIs for consensus (parallel execution)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli both <<'PROMPT'
 Your task description here
 PROMPT
 
 # Write mode (user explicitly requested changes)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli codex \
   --mode auto <<'PROMPT'
 Your task description here
 PROMPT
 
 # With custom timeout (agy v1.0.0 does not support --model)
-~/.claude/skills/dispatch-cli/scripts/dispatch.sh \
+"${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:?set BUSDRIVER_PLUGIN_ROOT to the busdriver plugin directory}}/skills/dispatch-cli/scripts/dispatch.sh" \
   --cli agy \
   --timeout 600 <<'PROMPT'
 Your task description here
@@ -296,7 +342,7 @@ PROMPT
 
 - **Single CLI**: Output prints to stdout. Read it and summarize key findings.
 - **Both CLIs**: Output shows labeled sections for each (Codex + Agy). Synthesize a consensus view — where they agree is high confidence, where they disagree warrants investigation.
-- **Raw output saved** to `/tmp/dispatch-{cli}-{timestamp}.txt` for reference.
+- **Raw output saved** to `${TMPDIR:-/tmp}/dispatch-XXXXXX/dispatch-{cli}-{timestamp}.txt` for reference: a mode-700 directory per run holding a mode-600 file, so other local users cannot read it (#1223). Privacy also requires that other users cannot replace the directory entry in `TMPDIR` or an ancestor (#1250). A `TMPDIR` inside the checkout is refused (#1228): inside the outermost directory above the working directory that holds any entry named `.git`, or, outside git, at or below the working directory. One inside an unrelated repository is not checked.
 
 After dispatch:
 1. Read the output carefully
@@ -359,7 +405,7 @@ everything except the failure cause.
 
 No CLI here is a read lane (`agy-read` withdrawn in ADR 0052, `pi-read` in ADR 0060).
 To keep large reads out of context, use `codegraph_explore` first and an Explore
-subagent for a broad sweep — see the reading rule in `.claude/CLAUDE.md`.
+subagent for a broad sweep.
 Everything any lane here reads is sent to that lane's provider, so the
 provenance and confidentiality questions still apply to every dispatch: does
 everything the prompt can reach trace back to an author you trust, and are you

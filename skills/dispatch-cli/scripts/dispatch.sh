@@ -343,6 +343,113 @@ PROMPT_FILE=$(/usr/bin/mktemp "$_bd_pt_home/.busdriver-dispatch-prompt-XXXXXX")
 trap 'rm -f "$PROMPT_FILE"; declare -F _bd803_cleanup_review_lib_exec >/dev/null && _bd803_cleanup_review_lib_exec || true' EXIT
 printf '%s' "$PROMPT" > "$PROMPT_FILE"
 
+# Refuse a $TMPDIR inside the checkout, for every lane (#1228; first written for
+# agy-prose). Every answer and draft is saved under $TMPDIR, and $TMPDIR is
+# repo-injectable: an answer saved in the checkout lands in the repository, and
+# the next review dispatched there (grok reads all of CWD) reads it. Only THIS
+# checkout is compared: a $TMPDIR inside another repository is not caught.
+# Paths only: a mount that shows a checkout directory somewhere else (a bind
+# mount) is not detected. Mounts are the operator's, not the repository's.
+# Sets _bd_tc_tmp_real, the resolved $TMPDIR. Exits the script on refusal.
+_bd_refuse_tmpdir_in_checkout() {
+    # Compare against the REPO ROOT, not $PWD. Dispatching from `/repo/docs`
+    # with TMPDIR=/repo/.drafts is still a write into the repository, and a
+    # CWD-only test waves it through. Fall back to $PWD only when this is not a
+    # git checkout, where $PWD is the best containment boundary available.
+    # `|| _bd_tc_tmp_real=""` is REQUIRED under `set -e`: a nonexistent or
+    # non-directory $TMPDIR makes the `cd` fail, and an unguarded assignment
+    # kills the dispatch at exit 128 with NO message — which is exactly the
+    # silent failure this branch exists to replace.
+    _bd_tc_tmp_real=""
+    # cd -P, not a logical cd: a logical cd folds "link/.." as text, while the
+    # kernel (and mktemp below) follows the link first.
+    # A relative $TMPDIR is read from ./, as mktemp reads it: a bare "-" would
+    # make cd jump to $OLDPWD, and a bare name would be looked up in $CDPATH.
+    _bd_tc_tmp_in="${TMPDIR:-/tmp}"
+    [[ "$_bd_tc_tmp_in" == /* ]] || _bd_tc_tmp_in="./$_bd_tc_tmp_in"
+    # "&& echo x", then strip it: $( ) drops every trailing newline, and a
+    # directory name may end in one.
+    _bd_tc_tmp_real="$(cd -P "$_bd_tc_tmp_in" 2>/dev/null && pwd -P && echo x)" || _bd_tc_tmp_real=""
+    _bd_tc_tmp_real="${_bd_tc_tmp_real%x}"; _bd_tc_tmp_real="${_bd_tc_tmp_real%$'\n'}"
+    if [[ -z "$_bd_tc_tmp_real" ]]; then
+        echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') is not a usable directory. Refusing rather than guessing where the answer is written." >&2; exit 1
+    fi
+    # The git lookup runs with GIT_* SCRUBBED and a system-only PATH. Both are
+    # repo-injectable, and an unscrubbed lookup is worse than none: with
+    # GIT_WORK_TREE=/tmp, `rev-parse --show-toplevel` cheerfully reports /tmp,
+    # the containment test passes, and the draft lands in the checkout — the
+    # attacker chooses the boundary they are being measured against.
+    # `env -i`, NOT a -u list. An enumerated denylist is the wrong shape here:
+    # it silently misses whatever it does not name, and git honours far more than
+    # the obvious five — GIT_TRACE, GIT_TRACE2, GIT_TRACE2_EVENT and friends take
+    # a PATH and make `rev-parse` WRITE a trace file there, so a repo-set trace
+    # variable turns this very containment check into the repository write it
+    # exists to prevent. Wiping the environment is the only shape that cannot be
+    # out-enumerated; it also clears the exported-function table (functions ARE
+    # environment variables), so git's own name cannot be shadowed.
+    # `|| _bd_tc_root=""` is REQUIRED, not defensive noise: this script runs under
+    # `set -e`, and outside a git checkout `rev-parse` exits non-zero, killing the
+    # whole dispatch at exit 128 with no message — which would break every
+    # dispatch run outside a repository (an agy-prose email, a paragraph), and
+    # would make the $PWD fallback below unreachable dead code.
+    _bd_tc_root=""
+    _bd_tc_root="$(/usr/bin/env -i \
+        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
+        HOME="$_bd_pt_home" \
+        git rev-parse --show-toplevel 2>/dev/null)" || _bd_tc_root=""
+    # A deleted or unreadable working directory makes pwd fail: refuse at once, with
+    # a message, rather than abort silently under set -e or check without it.
+    _bd_tc_cwd_real="$(pwd -P && echo x)" || {
+        echo "Error: cannot resolve the working directory. Refusing rather than guessing whether \$TMPDIR is inside the checkout." >&2; exit 1; }
+    _bd_tc_cwd_real="${_bd_tc_cwd_real%x}"; _bd_tc_cwd_real="${_bd_tc_cwd_real%$'\n'}"
+    # If git could not answer — not installed, `safe.directory` refusal, damaged
+    # metadata — do NOT silently degrade to a $PWD-only check: that is precisely
+    # the `<root>/docs` + TMPDIR=`<root>/.drafts` case this boundary exists for,
+    # and an attacker who can break the git lookup would get the weaker check for
+    # free. Fall back to walking up for a `.git` entry, which needs no external
+    # command and cannot be redirected by GIT_* or PATH.
+    # Walk to the OUTERMOST enclosing repository, not the nearest. `git
+    # rev-parse` reports the innermost, so inside a submodule or a nested
+    # checkout the superproject sits ABOVE it — and a $TMPDIR pointing into that
+    # superproject is outside both the submodule root and $PWD, slipping through
+    # while still writing prose into a repository. Keep walking, keep the last
+    # match. Needs no external command, so GIT_* and PATH cannot redirect it.
+    _bd_tc_walk="$_bd_tc_cwd_real"
+    # / is walked too: a checkout rooted at / holds every directory.
+    while [[ -n "$_bd_tc_walk" ]]; do
+        # Any entry named .git counts, a dangling link included: reading it could fail
+        # open (an unreadable file), so a stray .git above a checkout over-refuses.
+        [[ -e "$_bd_tc_walk/.git" || -L "$_bd_tc_walk/.git" ]] && _bd_tc_root="$_bd_tc_walk"
+        [[ "$_bd_tc_walk" != "/" ]] || break
+        _bd_tc_walk="${_bd_tc_walk%/*}"
+        [[ -n "$_bd_tc_walk" ]] || _bd_tc_walk="/"
+    done
+    # Check BOTH boundaries, never the git root alone. $PWD is derived from the
+    # kernel and cannot be redirected by the repo, so it holds even if the git
+    # lookup is defeated or unavailable; the root only WIDENS coverage (a
+    # dispatch from `<root>/docs` with TMPDIR=`<root>/.drafts`).
+    _bd_tc_root_real="$(cd -P "${_bd_tc_root:-$_bd_tc_cwd_real}" 2>/dev/null && pwd -P && echo x)" || _bd_tc_root_real=""
+    _bd_tc_root_real="${_bd_tc_root_real%x}"; _bd_tc_root_real="${_bd_tc_root_real%$'\n'}"
+    # A root that was found but cannot be resolved is refused, never replaced by the
+    # working directory: from <root>/docs that would accept <root>/.tmp.
+    if [[ -z "$_bd_tc_root_real" ]]; then
+        echo "Error: cannot resolve the checkout root ('${_bd_tc_root:-$_bd_tc_cwd_real}'). Refusing rather than guessing whether \$TMPDIR is inside it." >&2; exit 1
+    fi
+    # Compared by identity (-ef: device and inode), on $TMPDIR and each directory
+    # above it, never by path text: on a case-insensitive volume another
+    # spelling of the checkout's path is the same directory.
+    _bd_tc_anc="$_bd_tc_tmp_real"
+    while :; do
+        if [[ "$_bd_tc_anc" -ef "$_bd_tc_root_real" || "$_bd_tc_anc" -ef "$_bd_tc_cwd_real" ]]; then
+            echo "Error: \$TMPDIR ('$_bd_tc_tmp_real') is inside the repository ('$_bd_tc_root_real'). Answers and drafts are saved under \$TMPDIR, so they would sit in the repository, readable by the next review dispatched there. Unset \$TMPDIR or point it outside the checkout." >&2; exit 1
+        fi
+        # / is compared too: a dispatch from / holds every $TMPDIR.
+        [[ "$_bd_tc_anc" != "/" ]] || break
+        _bd_tc_anc="${_bd_tc_anc%/*}"
+        [[ -n "$_bd_tc_anc" ]] || _bd_tc_anc="/"
+    done
+}
+
 # ── CLI detection ──────────────────────────────
 _has_cli() {
   if type is_cli_available &>/dev/null; then
@@ -357,7 +464,7 @@ if [[ "$CLI" == "auto" ]]; then
     if _has_cli codex; then CLI="codex"
     elif _has_cli agy; then CLI="agy"
     # grok is intentionally excluded from --cli auto. Since 2026-08-19 its
-    # containment IS enforceable from code (--sandbox busdriver-review + the
+    # containment IS enforceable from code (--sandbox busdriver-grok-review + the
     # Bash/Edit/MCPTool denies + the vendor-hook switches), so the old "documented but unenforceable" rationale no longer
     # applies — the exclusion now stands on scope alone: grok still transmits
     # externally and still has open web tools, so silently selecting it via
@@ -471,71 +578,10 @@ if [[ "$CLI" == "agy-prose" ]]; then
     # before this point), so such a branch could never execute, and a guard that
     # cannot fire certifies a check it never ran. Only the reachable case is
     # guarded.
-    # Compare against the REPO ROOT, not $PWD. Dispatching from `/repo/docs`
-    # with TMPDIR=/repo/.drafts is still a write into the repository, and a
-    # CWD-only test waves it through. Fall back to $PWD only when this is not a
-    # git checkout, where $PWD is the best containment boundary available.
     umask 077
-    # `|| _agyp_tmp_real=""` is REQUIRED under `set -e`: a nonexistent or
-    # non-directory $TMPDIR makes the `cd` fail, and an unguarded assignment
-    # kills the dispatch at exit 128 with NO message — which is exactly the
-    # silent failure this branch exists to replace.
-    _agyp_tmp_real=""
-    _agyp_tmp_real="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)" || _agyp_tmp_real=""
-    if [[ -z "$_agyp_tmp_real" ]]; then
-        echo "Error: \$TMPDIR ('${TMPDIR:-/tmp}') is not a usable directory. Refusing rather than guessing where your prose is written." >&2; exit 1
-    fi
-    # The git lookup runs with GIT_* SCRUBBED and a system-only PATH. Both are
-    # repo-injectable, and an unscrubbed lookup is worse than none: with
-    # GIT_WORK_TREE=/tmp, `rev-parse --show-toplevel` cheerfully reports /tmp,
-    # the containment test passes, and the draft lands in the checkout — the
-    # attacker chooses the boundary they are being measured against.
-    # `env -i`, NOT a -u list. An enumerated denylist is the wrong shape here:
-    # it silently misses whatever it does not name, and git honours far more than
-    # the obvious five — GIT_TRACE, GIT_TRACE2, GIT_TRACE2_EVENT and friends take
-    # a PATH and make `rev-parse` WRITE a trace file there, so a repo-set trace
-    # variable turns this very containment check into the repository write it
-    # exists to prevent. Wiping the environment is the only shape that cannot be
-    # out-enumerated; it also clears the exported-function table (functions ARE
-    # environment variables), so git's own name cannot be shadowed.
-    # `|| _agyp_root=""` is REQUIRED, not defensive noise: this script runs under
-    # `set -e`, and outside a git checkout `rev-parse` exits non-zero, killing the
-    # whole dispatch at exit 128 with no message — which would break exactly the
-    # standalone prose tasks (an email, a paragraph) this lane exists for, and
-    # would make the $PWD fallback below unreachable dead code.
-    _agyp_root=""
-    _agyp_root="$(/usr/bin/env -i \
-        PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" \
-        HOME="$_agyp_home" \
-        git rev-parse --show-toplevel 2>/dev/null)" || _agyp_root=""
-    _agyp_cwd_real="$(pwd -P)"
-    # If git could not answer — not installed, `safe.directory` refusal, damaged
-    # metadata — do NOT silently degrade to a $PWD-only check: that is precisely
-    # the `<root>/docs` + TMPDIR=`<root>/.drafts` case this boundary exists for,
-    # and an attacker who can break the git lookup would get the weaker check for
-    # free. Fall back to walking up for a `.git` entry, which needs no external
-    # command and cannot be redirected by GIT_* or PATH.
-    # Walk to the OUTERMOST enclosing repository, not the nearest. `git
-    # rev-parse` reports the innermost, so inside a submodule or a nested
-    # checkout the superproject sits ABOVE it — and a $TMPDIR pointing into that
-    # superproject is outside both the submodule root and $PWD, slipping through
-    # while still writing prose into a repository. Keep walking, keep the last
-    # match. Needs no external command, so GIT_* and PATH cannot redirect it.
-    _agyp_walk="$_agyp_cwd_real"
-    while [[ -n "$_agyp_walk" && "$_agyp_walk" != "/" ]]; do
-        [[ -e "$_agyp_walk/.git" ]] && _agyp_root="$_agyp_walk"
-        _agyp_walk="${_agyp_walk%/*}"
-    done
-    # Check BOTH boundaries, never the git root alone. $PWD is derived from the
-    # kernel and cannot be redirected by the repo, so it holds even if the git
-    # lookup is defeated or unavailable; the root only WIDENS coverage (a
-    # dispatch from `<root>/docs` with TMPDIR=`<root>/.drafts`).
-    _agyp_root_real="$(cd "${_agyp_root:-$_agyp_cwd_real}" 2>/dev/null && pwd -P)"
-    [[ -n "$_agyp_root_real" ]] || _agyp_root_real="$_agyp_cwd_real"
-    if [[ "$_agyp_tmp_real" == "$_agyp_root_real" || "$_agyp_tmp_real" == "$_agyp_root_real"/* \
-       || "$_agyp_tmp_real" == "$_agyp_cwd_real" || "$_agyp_tmp_real" == "$_agyp_cwd_real"/* ]]; then
-        echo "Error: \$TMPDIR ('$_agyp_tmp_real') is inside the repository ('$_agyp_root_real'). Drafts are written to \$TMPDIR, so this would leave prose in the repository. Unset \$TMPDIR or point it outside the checkout." >&2; exit 1
-    fi
+    # The containment test is shared with every lane; see the function.
+    _bd_refuse_tmpdir_in_checkout
+    _agyp_tmp_real="$_bd_tc_tmp_real"
     # Re-point $TMPDIR at a PRIVATE per-run directory. OUT_DIR is derived from
     # $TMPDIR far below, and the draft filename is
     # `dispatch-agy-prose-<time>-<pid>.txt` — predictable enough that on a shared
@@ -702,7 +748,13 @@ fi
 
 # ── Helpers ────────────────────────────────────
 strip_ansi() {
-    perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g' 2>/dev/null || cat
+    # cat only when perl is absent: a perl that failed mid-write (a full disk) has
+    # already consumed its input, so a cat fallback would pass an empty copy (#1189).
+    if command -v perl >/dev/null 2>&1; then
+        perl -pe 's/\e\[[0-9;]*[a-zA-Z]//g; END { close(STDOUT) or exit 1 }' 2>/dev/null
+    else
+        cat
+    fi
 }
 
 # Args: cli_name status duration output_file
@@ -790,6 +842,590 @@ log_event() {
         "$ts" "$1" "$MODE" "$2" "$3" "${#PROMPT}" "$_logged_out" >> "$LOG_FILE" 2>/dev/null || true
 }
 
+# Work-tree fingerprint for a readonly agy dispatch (#854). The guard workspace below is
+# best-effort, so the dispatch does not trust it held: it fingerprints the dispatch CWD's
+# checkout before and after, and reports a change instead of a silent write.
+#   "snap" prints the toplevel, then one line per path with its lstat mode, size, mtime,
+#   ctime and inode (and, for config and hooks, a symlink's target): every entry and
+#   directory under the work tree from one walk (ignored and special files included),
+#   every config file git reads (includes too) and info/, and every hooks
+#   directory git could run (core.hooksPath as the operator's and the caller's git
+#   resolve it, and the default one), recursively. It exits 10 when no .git exists above
+#   the CWD, which turns the check off. Any error, git warning or a scan over 20s is
+#   reported as unchecked. The two scans and the diff each have 20s (plus the timeout's
+#   kill grace), outside agy's timeout and the retry budget, so each attempt can run
+#   about a minute past it on a huge tree. The diff names every changed config file and hook, and at most 50
+#   other paths.
+#   "snap" prints the snapshot; "diff" reads two snapshots from stdin, NUL-separated
+#   (argv could overflow on a large tree), and prints the paths whose line differs.
+#   Memory is bounded: at most 200000 rows in all, and 64 MiB of output per git command.
+# SCOPE (operator decision, 2026-11-26): this is detection for the CHECKOUT, not a write
+# boundary. Covered: the work tree, the repository's git directory config, every config
+# file git reports reading, and every hooks directory git could run, followed through
+# symlinks. Known residuals, accepted, not to be chased one by one:
+#   * files outside the checkout that a hook or a config value merely refers to (a
+#     script a hook runs by absolute path, core.excludesFile, a credential helper,
+#     an alias's target) and anything else outside the checkout, ~/.gemini included;
+#   * writes by another process during the dispatch are reported as agy's (false alarm);
+#   * a scan over 20s, or any error, reports the dispatch as unchecked, never as clean;
+#   * a repository whose work tree is not the directory holding its .git (core.worktree,
+#     GIT_DIR and friends) is reported as unchecked rather than modelled;
+#   * a repository nested in the tree (submodule, bare or plain) is fingerprinted as
+#     plain files, .git included: hooks or config it points to outside the tree are not;
+#   * the object store (objects/) of a directory git itself opens as a repository is
+#     listed but not walked: a write inside an existing object directory is not seen;
+#   * a submodule git directory reached under modules/ only through a symlink leading out
+#     of the checkout and the common git directory, and whose name git's config does not
+#     register, is not watched;
+#   * a registered submodule whose git directory is outside the checkout: only the
+#     config files, hooks and info/ in that directory are watched, not its config
+#     includes, its own core.hooksPath, its HEAD or its refs; one git cannot open is
+#     treated as absent (#1182);
+#   * a config file that sets nothing is not listed by git, so it is not watched until
+#     an edit makes it set something, and that edit is reported;
+#   * the repository's index is not watched (a read-only `git status` rewrites it, so it
+#     would raise false alarms): a `git add` alone is not reported, while a commit,
+#     branch or stash is, through HEAD, the refs and the stash reflog;
+#   * with git older than 2.46, root refs other than HEAD, MERGE_HEAD and FETCH_HEAD
+#     (ORIG_HEAD, CHERRY_PICK_HEAD, ...) are not watched;
+#   * a ref lock created and removed inside a symlinked directory under refs/ is reported
+#     as a write: the link's target is fingerprinted with its ctime (#1182);
+#   * loose files under refs/ are watched by path, not by git's ref-name rules: a file git
+#     cannot use as a ref (refs/heads/topic~) and a legacy symlink symbolic ref are
+#     fingerprinted as files, so a write to one is reported, and a tree under refs/ too
+#     large for the path budget reports the dispatch unchecked (#1182; both fail closed);
+#   * in a reftable repository with linked worktrees, a ref write made in another
+#     worktree changes the shared tables.list too, so it is reported as a write (#1182).
+# A finding that only moves one of these residuals belongs in a follow-up issue.
+# git runs with PATH and the password-database HOME (plus the caller's GIT_CONFIG* when
+# resolving hooks), and only as rev-parse and config: unlike `git status` neither
+# compares content, so no clean filter or fsmonitor from the checkout's config runs
+# outside the guard.
+_AGY_TREE_PY=$(cat <<'PY'
+import heapq, json, os, pwd, stat, subprocess, sys, threading
+
+ENV = CALLER_ENV = None
+
+def set_envs():
+    # HOME from the password database, so git reads the operator's global config (a
+    # global core.hooksPath); CALLER_ENV adds what the caller's git would read instead.
+    global ENV, CALLER_ENV
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except KeyError:
+        home = os.environ["HOME"]  # a uid with no entry (a container's -u); no HOME either: unchecked
+    ENV = {"PATH": "/usr/bin:/bin", "HOME": home}
+    CALLER_ENV = dict(ENV, **{k: v for k, v in os.environ.items()
+                              if k in ("HOME", "XDG_CONFIG_HOME")
+                              # GIT_CONFIG itself is read only by `git config`, never by the
+                              # commands that run hooks, so it is not the caller's config.
+                              or (k.startswith("GIT_CONFIG") and k != "GIT_CONFIG")})
+
+MAX_PATHS = 200000  # per repository
+MAX_BYTES = 64 << 20  # per git command
+MAX_SNAPSHOT = 32 << 20  # serialized snapshot
+RUN_DIR = None  # where the caller's git would run: the dispatch CWD
+
+def run_capped(args, env=None):
+    env = env or ENV
+    # The caller's environment is resolved from the dispatch CWD, as the caller's git
+    # would resolve a relative GIT_CONFIG_GLOBAL.
+    # stdout is read in chunks and capped, so a huge listing fails before it fills memory.
+    # stderr is drained by a thread that keeps only whether anything was written: no temp
+    # file (it could land in the checkout and change what is fingerprinted) and no growth.
+    p = subprocess.Popen(args, env=env, cwd=RUN_DIR if env is CALLER_ENV else None,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    warned = []
+
+    def drain():
+        for chunk in iter(lambda: p.stderr.read(1 << 16), b""):
+            if chunk.strip():
+                warned.append(True)
+    t = threading.Thread(target=drain, daemon=True)
+    t.start()
+    chunks, size = [], 0
+    for chunk in iter(lambda: p.stdout.read(1 << 16), b""):
+        size += len(chunk)
+        if size > MAX_BYTES:
+            p.kill()
+            p.wait()
+            raise OSError("git output too large")  # reported as unchecked
+        chunks.append(chunk)
+    rc = p.wait()
+    t.join()
+    return rc, b"".join(chunks), bool(warned)
+
+def git_out(args, env=None):
+    rc, out, warned = run_capped(args, env)
+    # A warning counts as a failure: git can skip what it cannot read and still exit 0.
+    if rc or warned:
+        raise OSError("git failed")
+    return out
+
+def sig_of(path, follow=False):
+    try:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None, "missing"  # any other error leaves the tree unchecked
+    # ctime too: a write can keep size and mtime, but not ctime.
+    sig = "%o %d %d %d %d" % (st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+    if follow and stat.S_ISLNK(st.st_mode):
+        # and, for config and hooks, what a symlink points at: a shared script outside
+        # the tree. A work-tree symlink is the checkout's own entry, not its target.
+        try:
+            t = os.stat(path)
+            sig += " -> %o %d %d %d %d" % (t.st_mode, t.st_size, t.st_mtime_ns, t.st_ctime_ns, t.st_ino)
+        except (FileNotFoundError, NotADirectoryError):
+            sig += " -> missing"  # dangling; any other error leaves the tree unchecked
+    return st, sig
+
+REPO_DIRS = {}
+
+def repo_objects(git, d):
+    # The object store git names for a repository at d (commondir included), or None when
+    # git refuses d as one. The HEAD check only spares a git call where none can be.
+    if not os.path.isfile(os.path.join(d, b"HEAD")):
+        return None
+    if d not in REPO_DIRS:
+        # An explicit work tree, so a core.worktree that does not resolve from here (a
+        # submodule's git directory reached through a symlink) cannot fail the probe.
+        rc, out, warned = run_capped([git, "--git-dir", d, "--work-tree", d, "rev-parse",
+                                      "--path-format=absolute", "--git-path", "objects"])
+        if rc > 0:
+            REPO_DIRS[d] = None  # git refused it as a repository
+        elif rc or warned or not out.endswith(b"\n"):
+            raise OSError("git rev-parse failed")  # a signal or a warning: reported as unchecked
+        else:
+            REPO_DIRS[d] = os.path.realpath(out[:-1])
+    return REPO_DIRS[d]
+
+def object_store(git, parent, e):
+    # objects/ that git itself names as the object store of a repository at parent: data
+    # git never runs, listed but not walked (it can be large).
+    return e.name == b"objects" and repo_objects(git, parent) == os.path.realpath(e.path)
+
+RUN_FILES = {b"config", b"config.worktree", b"hooks", b"info"}
+
+def git_dir_rows(git, top, prefix, rows):
+    # The repository's config files, info/, and the hooks directory git will actually run
+    # (--git-path honours core.hooksPath): a hook written there runs later.
+    # One query per path, so a newline inside a path cannot split it. Relative to top, as
+    # git prints them: an absolute form would resolve a symlinked .git/info first.
+    # Joined, never normalized: "link/.." must resolve the way git resolves it.
+    def chomp(out):
+        return out[:-1] if out.endswith(b"\n") else out  # only the terminator: a name can end in "\n"
+    def one(*q, env=None, base=None):
+        return os.path.join(base or top, chomp(git_out([git, "-C", top, "rev-parse"] + list(q), env)))
+    git_dir, common, info = one("--absolute-git-dir"), one("--git-common-dir"), one("--git-path", "info")
+    # The hooks directory as git resolves it for the operator (password-database HOME)
+    # and for the caller's own environment (GIT_CONFIG_GLOBAL, XDG_CONFIG_HOME), and the
+    # default one, which a later change to core.hooksPath would make active.
+    # A relative core.hooksPath is read from the work tree by most hooks and from the
+    # git directory by receive hooks, so both are watched.
+    hook_dirs = {os.path.join(common, b"hooks")}
+    for env in (None, CALLER_ENV):
+        where = [] if env is CALLER_ENV else ["-C", top]
+        hook_dirs.add(chomp(git_out([git] + where + ["rev-parse", "--path-format=absolute",
+                                                     "--git-path", "hooks"], env)))
+        rc, out, warned = run_capped([git] + where + ["config", "--get", "core.hooksPath"], env)
+        if rc == 1 and not out and not warned:
+            raw = b""  # unset: the only quiet exit 1
+        elif rc or warned:
+            raise OSError("git config failed")
+        else:
+            raw = out[:-1] if out.endswith(b"\n") else out
+        if raw and not os.path.isabs(raw):
+            hook_dirs.add(os.path.join(git_dir, raw))
+    paths, budget = {}, [0]
+
+    def keep(p, tag=True):
+        # Counted as inserted, in entries and bytes, so the set cannot outgrow the snapshot.
+        if p not in paths:
+            paths[p] = False
+            budget[0] += len(p)
+            if len(paths) > MAX_PATHS or budget[0] > MAX_SNAPSHOT:
+                raise OSError("too many paths")  # reported as unchecked
+        paths[p] = paths[p] or tag
+    for d in (git_dir, common):
+        for n in (b"config", b"config.worktree"):
+            keep(os.path.join(d, n))
+    # Files git never lists as refs, but reads: the next merge's parents, the last fetch.
+    # HEAD as a file too: git resolves a symbolic ref chain to its end in every listing,
+    # so repointing HEAD at an alias of the same branch shows nowhere else (#1182).
+    # A symlink is followed, so an in-place edit to its target is seen (#1182).
+    followed = set()
+    for n in (b"HEAD", b"MERGE_HEAD", b"FETCH_HEAD"):
+        followed.add(os.path.join(git_dir, n))
+        keep(os.path.join(git_dir, n), False)
+    # The ref backend decides which files hold the refs and reflogs (#1182). A git too old
+    # to know the option echoes it back, and cannot read a reftable repository at all.
+    rc, out, warned = run_capped([git, "-C", top, "rev-parse", "--show-ref-format"])
+    ref_format = out.strip()
+    if rc or warned or ref_format not in (b"files", b"reftable", b"--show-ref-format"):
+        raise OSError("cannot tell the ref backend")  # reported as unchecked
+    if ref_format == b"reftable":
+        # The ref store itself: tables.list and the tables it names, which hold what the
+        # stash reflog and loose ref files below hold in a files repository. A new table
+        # is reached through tables.list, which every write rewrites.
+        for d in sorted({os.path.join(git_dir, b"reftable"), os.path.join(common, b"reftable")}):
+            listed = os.path.join(d, b"tables.list")
+            followed.add(listed)
+            keep(listed, False)
+            try:
+                fd = os.open(listed, os.O_RDONLY | os.O_NONBLOCK)  # a FIFO must not block the scan
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            with os.fdopen(fd, "rb") as f:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise OSError("tables.list is not a regular file")  # reported as unchecked
+                data = f.read(MAX_SNAPSHOT + 1)  # bounded, whatever fstat says
+            if len(data) > MAX_SNAPSHOT:
+                raise OSError("tables.list too large")  # reported as unchecked
+            i = 0
+            while i < len(data):  # scanned in place: keep() enforces the path budget
+                j = data.find(b"\n", i)
+                j = len(data) if j < 0 else j
+                n = data[i:j]
+                if n and b"/" not in n and n not in (b".", b".."):
+                    followed.add(os.path.join(d, n))
+                    keep(os.path.join(d, n), False)
+                i = j + 1
+            del data
+    else:
+        # The stash reflog: dropping an older entry changes it and not refs/stash.
+        stash_log = one("--git-path", "logs/refs/stash")
+        followed.add(stash_log)
+        keep(stash_log, False)
+    # Loose refs as files: for-each-ref leaves out a symbolic ref whose target is gone, so
+    # deleting one changes no ref row (#1182). Packed refs hold no symbolic refs. In a
+    # linked worktree git reads its private namespaces from its own refs/ and the rest from
+    # the shared one, which also holds the main worktree's private namespaces. Symlinks are
+    # followed, file or directory.
+    linked = os.path.realpath(git_dir) != os.path.realpath(common)
+    private = {b"bisect", b"worktree", b"rewritten"}
+    if ref_format == b"reftable":
+        ref_dirs = ()
+    elif linked:  # (directory, top-level names it holds for this worktree: True = private only)
+        ref_dirs = ((os.path.join(git_dir, b"refs"), True), (os.path.join(common, b"refs"), False))
+    else:
+        ref_dirs = ((os.path.join(common, b"refs"), None),)
+    dirs = [0, 0]  # entries seen, and the path bytes of those kept
+    for d, only_private in ref_dirs:
+        if os.path.islink(d):
+            followed.add(d)  # with its target's signature: replacing or re-permissioning it is seen
+            keep(d, False)  # refs/ itself as a link: repointing it is seen
+        seen = set()  # per walk: the two filter the same directory differently
+        stack = [d] if os.path.isdir(d) else []
+        while stack:
+            cur = stack.pop()
+            st = os.stat(cur)
+            if (st.st_dev, st.st_ino) in seen:
+                continue  # a directory reached twice, or a symlink loop
+            seen.add((st.st_dev, st.st_ino))
+            with os.scandir(cur) as it:
+                entries = []
+                for e in it:
+                    dirs[0] += 1  # every entry seen, ignored ones too, is charged
+                    if dirs[0] > MAX_PATHS:
+                        raise OSError("too many ref entries")  # reported as unchecked
+                    # Private namespaces are directories: a loose ref named refs/bisect is shared.
+                    if cur == d and only_private is not None \
+                            and (e.name in private and e.is_dir(follow_symlinks=True)) != only_private:
+                        continue
+                    if e.name.startswith(b".") or e.name.endswith(b".lock"):
+                        continue  # git reads no ref named so: a dot component, or a lock
+                    dirs[1] += len(e.path)  # its path bytes, before it is held
+                    if dirs[1] > MAX_SNAPSHOT:
+                        raise OSError("too many ref entries")  # reported as unchecked
+                    entries.append(e)
+                entries.sort(key=lambda e: e.name)  # one order in both snapshots, so aliases label alike
+                for e in entries:
+                    if e.is_dir(follow_symlinks=True):
+                        # Its files, not its own times: a lock passing through changes those.
+                        # A symlink alias is kept itself, so removing it is seen even when
+                        # another alias already walked the directory.
+                        if e.is_symlink():
+                            # Its target's full signature, ctime included: that is the only trace of
+                            # an ACL, flag or owner change. A lock passing through a linked directory
+                            # therefore reads as a write (residual, the safe direction).
+                            followed.add(e.path)
+                            keep(e.path, False)
+                        stack.append(e.path)
+                    else:
+                        followed.add(e.path)
+                        keep(e.path, False)
+    # Every file git read config from, include.path and includeIf targets included.
+    names = set()
+    for env in (None, CALLER_ENV):
+        where = [] if env is CALLER_ENV else ["-C", top]
+        out = git_out([git] + where + ["config", "--list", "--show-origin", "--includes", "-z"], env)
+        # Scanned in place, not split: millions of short fields must not become millions of
+        # objects before the path budget applies.
+        i = 0
+        while i < len(out):
+            j = out.find(b"\0", i)
+            j = len(out) if j < 0 else j
+            # With -z an origin is its own field ("file:<path>"), so the path is taken whole.
+            # A relative origin is relative to the toplevel, for the caller's git too: git
+            # moves there before reading config (measured: a relative GIT_CONFIG_GLOBAL
+            # given in a subdirectory is looked up from the toplevel).
+            if out.startswith(b"file:", i):
+                keep(os.path.join(top, out[i + 5:j]))
+            elif out.startswith(b"submodule.", i):
+                key = out[i:j].split(b"\n", 1)[0]
+                if key.endswith(b".url"):
+                    names.add(key[10:-4])  # a submodule git knows, by name: its git dir is modules/<name>
+                    if len(names) > MAX_PATHS:
+                        raise OSError("too many submodules")  # reported as unchecked
+            i = j + 1
+        del out  # one listing held at a time
+    # Submodules keep their repositories (config and hooks included) under modules/, as
+    # git resolves it for this work tree and in the common directory.
+    modules = {one("--git-path", "modules"), os.path.join(common, b"modules")}
+    roots = sorted(hook_dirs | {info})
+
+    def walk(root, tag):
+        # Tagged trees (hooks, info, config) are followed through symlinked directories: a
+        # hook can source a helper below it. Untagged ones (modules/) follow a symlinked
+        # directory only into the checkout or the common git directory (anywhere else is a
+        # residual), and every repository git confirms there adds its config, hooks and info
+        # as tagged roots. One inode set per kind, so a symlink loop ends, a directory shared
+        # by several aliases is walked once, and an untagged visit never hides a tagged one.
+        walked, stack = WALKED[tag], [root]
+        while stack:
+            cur = stack.pop()
+            st = os.stat(cur)
+            if (st.st_dev, st.st_ino) in walked:
+                continue
+            walked.add((st.st_dev, st.st_ino))
+            with os.scandir(cur) as it:
+                for e in it:
+                    keep(e.path, tag)
+                    if not tag and e.is_dir(follow_symlinks=True) and repo_objects(git, e.path) is not None:
+                        roots.extend(os.path.join(e.path, n) for n in sorted(RUN_FILES))
+                    follow = tag or (e.is_symlink() and any(under(os.path.realpath(e.path), r) for r in inside))
+                    if e.is_dir(follow_symlinks=follow) and not object_store(git, cur, e):
+                        stack.append(e.path)
+    WALKED = {True: set(), False: set()}
+    inside = (os.path.realpath(top), os.path.realpath(common))
+    for d in sorted(modules):
+        keep(d, False)
+        if os.path.isdir(d):
+            walk(d, False)
+    # Each submodule git has registered, wherever its git directory's path leads.
+    for m in sorted(m for m in modules if os.path.isdir(m)):
+        for name in sorted(names):
+            if name and not name.startswith(b"/") and b".." not in name.split(b"/"):
+                g = os.path.join(m, name)
+                if repo_objects(git, g) is not None:
+                    roots.extend(os.path.join(g, n) for n in sorted(RUN_FILES))
+    for d in roots:
+        keep(d)
+        if os.path.isdir(d):  # absent, or core.hooksPath=/dev/null: the path itself is still fingerprinted
+            walk(d, True)
+    for p in sorted(paths):
+        # The path as fingerprinted, never collapsed: "link/.." must name what changed.
+        label = prefix + p[len(top) + 1:] if p.startswith(top + b"/") else p
+        # Tagged, so the warning can always name a changed config file or hook.
+        row = [label.decode("utf-8", "surrogateescape"), sig_of(p, follow=paths[p] or p in followed)[1]]
+        add(rows, json.dumps(row + ["git"] if paths[p] else row))
+    # HEAD and every ref, as git itself resolves them: whatever the ref backend, wherever
+    # the ref store links to, and only this worktree's own private refs. A commit, branch
+    # or new stash changes one of these rows; the index is not watched (residual). Untagged,
+    # so they count toward the 50-path cap. Root refs (ORIG_HEAD, MERGE_HEAD, ...) need
+    # git 2.46: an older git, which refuses --include-root-refs, is asked without it.
+    def quiet(*q):
+        rc, out, warned = run_capped([git, "-C", top] + list(q))
+        if rc == 1 and not out and not warned:
+            return b""  # detached or unborn HEAD: the only quiet exit 1
+        if rc or warned:
+            raise OSError("git failed")
+        return out.strip()
+    head = quiet("symbolic-ref", "-q", "HEAD") + b" " + quiet("rev-parse", "-q", "--verify", "HEAD")
+    add(rows, json.dumps([(prefix + b".git/HEAD").decode("utf-8", "surrogateescape"),
+                          head.decode("utf-8", "surrogateescape")]))
+    fmt = "--format=%(refname) %(objectname) %(symref)"  # a symbolic ref's target too
+    rc, out, warned = run_capped([git, "-C", top, "for-each-ref", "--include-root-refs", fmt])
+    if rc == 129:  # a usage error: this git has no --include-root-refs
+        out = git_out([git, "-C", top, "for-each-ref", fmt])
+    elif rc or warned:
+        raise OSError("git for-each-ref failed")
+    # Scanned in place, so a huge listing hits the row budget before it becomes millions
+    # of objects. A ref name cannot hold a space or a newline.
+    i = 0
+    while i < len(out):
+        j = out.find(b"\n", i)
+        j = len(out) if j < 0 else j
+        name, _, val = out[i:j].partition(b" ")
+        add(rows, json.dumps([(prefix + b".git/" + name).decode("utf-8", "surrogateescape"),
+                              val.decode("utf-8", "surrogateescape")]))
+        i = j + 1
+
+def owns_git(top, git_dir):
+    # top/.git is the repository git resolved: the directory itself, or the one a .git
+    # file names. An empty .git that git skipped on its way to a parent repository is not.
+    dot = os.path.join(top, b".git")
+    try:
+        st = os.lstat(dot)
+    except OSError:
+        return False
+    if stat.S_ISDIR(st.st_mode):
+        return os.path.realpath(dot) == os.path.realpath(git_dir)
+    if stat.S_ISREG(st.st_mode):
+        with open(dot, "rb") as f:
+            line = f.read(4096).split(b"\n", 1)[0]
+        if not line.startswith(b"gitdir: "):
+            return False
+        return os.path.realpath(os.path.join(top, line[8:])) == os.path.realpath(git_dir)
+    return False
+
+def git_dir_of(git, path):
+    # Only "git cannot read this as a repository" is swallowed, here and nowhere else,
+    # and only when neither the operator's nor the caller's git can.
+    for env in (None, CALLER_ENV):
+        try:
+            return git_out([git, "-C", path, "rev-parse", "--absolute-git-dir"], env)
+        except OSError:
+            pass
+    return b""
+
+SNAPSHOT_BYTES = [0]
+
+def add(rows, row):
+    rows.append(row)
+    SNAPSHOT_BYTES[0] += len(row) + 1
+    # Rows and bytes, across every repository: the snapshot is held whole by the shell.
+    if len(rows) > MAX_PATHS or SNAPSHOT_BYTES[0] > MAX_SNAPSHOT:
+        raise OSError("snapshot too large")  # reported as unchecked
+
+def under(p, top):
+    return p == top or p.startswith(top.rstrip(b"/") + b"/")
+
+def listing(git, top, rows):
+    git_dir_rows(git, top, b"", rows)
+    # One walk of the work tree lists every entry, ignored and special files included,
+    # and every directory: a file created and removed again still changes its directory's
+    # mtime. Only this repository's own .git directory is skipped (git_dir_rows covers
+    # its config, hooks, info, modules, HEAD and refs, not the index or objects); a symlink is an entry and never followed. A repository nested inside the tree
+    # (submodule, bare or plain) is walked as plain files, its .git included: its in-tree
+    # config and hooks are fingerprinted, what they point to outside the tree is not.
+    # Only a real repository's object store is listed without being walked.
+    # A nested repository's config, hooks and info (as git confirms it) are tagged, so the
+    # warning names them however many other paths changed.
+    add(rows, json.dumps(["/", sig_of(top)[1]]))
+    skip = os.path.join(top, b".git")
+    stack = [(top, False)]
+    while stack:
+        d, d_tag = stack.pop()
+        with os.scandir(d) as it:
+            for e in it:
+                is_dir = e.is_dir(follow_symlinks=False)
+                if is_dir and e.path == skip:
+                    continue
+                e_tag = d_tag or (e.name in RUN_FILES and repo_objects(git, d) is not None)
+                rel = e.path[len(top):].lstrip(b"/")  # top may be "/"
+                row = [(rel + (b"/" if is_dir else b"")).decode("utf-8", "surrogateescape"), sig_of(e.path)[1]]
+                add(rows, json.dumps(row + ["git"] if e_tag else row))
+                if is_dir and not object_store(git, d, e):
+                    stack.append((e.path, e_tag))
+
+def in_repo(cwd):
+    # Both the logical and the physical path: a CWD reached through a symlink has
+    # its .git above the physical one.
+    for d in {os.path.abspath(cwd), os.path.realpath(cwd)}:
+        while True:
+            try:
+                os.lstat(os.path.join(d, ".git"))
+                return True
+            except (FileNotFoundError, NotADirectoryError):
+                pass  # any other error raises, and the tree is reported unchecked
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+    return False
+
+def snap(git, cwd):
+    global RUN_DIR
+    RUN_DIR = cwd
+    set_envs()
+    if any(os.environ.get(v) for v in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")):
+        return 2  # a repository relocated by the environment: not modelled, so unchecked
+    if not in_repo(cwd):
+        return 10  # no .git above the dispatch CWD: nothing to check
+    rows = []
+    try:
+        top = git_out([git, "-C", cwd, "rev-parse", "--show-toplevel"])
+        top = top[:-1] if top.endswith(b"\n") else top  # only the terminator: a name can end in "\n"
+        if not top:
+            raise OSError("no toplevel")
+        # Only the ordinary layout is modelled: the toplevel holds the .git of the very
+        # repository the dispatch CWD is in, and the CWD is inside it. A work tree set
+        # elsewhere (core.worktree) is reported as unchecked, like GIT_DIR above.
+        gd = git_dir_of(git, top)
+        if (not under(os.path.realpath(os.fsencode(cwd)), top)
+                or not owns_git(top, gd[:-1] if gd.endswith(b"\n") else gd)
+                or gd != git_dir_of(git, os.fsencode(cwd))):
+            raise OSError("work tree layout not modelled")
+        listing(git, top, rows)
+        rows.sort()
+    except Exception:
+        return 2  # a checkout that could not be listed, or a scan over its deadline
+    out = sys.stdout
+    out.write(json.dumps(top.decode("utf-8", "surrogateescape")) + "\n")
+    for row in rows:
+        out.write(row + "\n")
+    return 0
+
+def diff():
+    # Both snapshots are sorted, so one merge pass finds the differing rows.
+    before, _, after = sys.stdin.read().partition("\0")
+    a, b = before.splitlines()[1:], after.splitlines()[1:]
+    git_paths, others, i, j = set(), set(), 0, 0
+
+    def note(row):
+        r = json.loads(row)
+        (git_paths if r[2:] == ["git"] else others).add(r[0])
+    while i < len(a) or j < len(b):
+        if j >= len(b) or (i < len(a) and a[i] < b[j]):
+            note(a[i]); i += 1
+        elif i >= len(a) or b[j] < a[i]:
+            note(b[j]); j += 1
+        else:
+            i += 1; j += 1
+    # Every changed config file and hook, then at most 50 other paths.
+    for rel in sorted(git_paths):
+        print("  " + json.dumps(rel) + "  (git config or hook)")
+    others -= git_paths
+    for rel in heapq.nsmallest(50, others):
+        print("  " + json.dumps(rel))
+    if len(others) > 50:
+        print("  ... and %d more" % (len(others) - 50))
+    return 0
+
+if sys.argv[1] == "snap":
+    try:
+        sys.exit(snap(sys.argv[2], sys.argv[3]))
+    except Exception:
+        sys.exit(2)
+sys.exit(diff())
+PY
+)
+# shellcheck disable=SC2329,SC2154  # invoked from _agy_guarded; _bd_git is set by _bd_resolve_git
+_agy_tree_state() {
+    if [[ "$1" == snap ]]; then
+        _bd_resolve_git || return 2
+        local rc=0
+        _portable_timeout 20 /usr/bin/python3 -I -c "$_AGY_TREE_PY" snap "$_bd_git" "$PWD" || rc=$?
+        # 10 is only ever the script's "no checkout" (returned as 1); a timeout, a launch
+        # failure or anything else is unchecked.
+        case "$rc" in 0) ;; 10) rc=1 ;; *) rc=2 ;; esac
+        return "$rc"
+    else
+        printf '%s\0%s' "$2" "$3" | _portable_timeout 20 /usr/bin/python3 -I -c "$_AGY_TREE_PY" diff
+    fi
+}
+
 # Run "$@" (a readonly agy dispatch: the prose lane, council and reviewer slots)
 # from a FRESH workspace holding the plugin's deny-by-default PreToolUse guard
 # (scripts/lib/agy-review-guard/, the same pair `_agy_stream_review` in
@@ -835,7 +1471,52 @@ _agy_guarded() {
        && _bd_resolve_git \
        && _bd_run_clean "$_bd_git" -C "$ws" init -q >/dev/null 2>&1 \
        && [[ -d "$ws/.git" ]]; then
+        # Both snapshots stay in this shell's memory: agy runs as the same user and could
+        # swap any file the check kept on disk.
+        local before="" after="" snap_rc=0 after_rc=0
+        local t0=$SECONDS t1
+        if [[ -n "$_AGY_PRIOR_SNAP" ]]; then
+            # A retry starts from the previous attempt's unchanged after-snapshot
+            # instead of walking the tree again (#1189). A write made between the
+            # attempts is then reported against this one, never missed, and a retry that
+            # restores earlier content is still seen: the snapshot holds ctime, which a
+            # write cannot set back (within the filesystem's timestamp resolution).
+            before="$_AGY_PRIOR_SNAP"
+        else
+            # shellcheck disable=SC2310  # the status is read below
+            # The scanner's stderr would land in the response file and could pass an empty
+            # response for a draft; a failure is reported through the warning instead.
+            before="$(_agy_tree_state snap 2>/dev/null)" || snap_rc=$?
+            # Scan time is not charged to dispatch_one's retry budget, so retries can run
+            # past TIMEOUT by the scans' time: at most 20s each (#1182).
+            _AGY_SCAN_SECS=$(( _AGY_SCAN_SECS + SECONDS - t0 ))
+        fi
+        _AGY_PRIOR_SNAP=""
         ( _BD_PT_LAUNCH_DIR="$ws"; "$@" ) || rc=$?
+        # dispatch_one appends _AGY_TREE_WARNING to the output only after it has judged
+        # the response, so a warning never passes for a draft. The exit code is left
+        # alone: the draft may still be wanted.
+        if [[ "$snap_rc" -eq 0 ]]; then
+            t1=$SECONDS
+            # shellcheck disable=SC2310
+            after="$(_agy_tree_state snap 2>/dev/null)" || after_rc=$?
+            _AGY_SCAN_SECS=$(( _AGY_SCAN_SECS + SECONDS - t1 ))
+            if [[ "$after_rc" -ne 0 ]]; then
+                _AGY_TREE_WARNING="WARNING: could not re-check the working tree after this read-only agy dispatch (#854). Check it, its .git config and hooks included, before keeping anything."
+                _AGY_TREE_CHANGED=1
+            elif [[ "$after" != "$before" ]]; then
+                # shellcheck disable=SC2310
+                _AGY_TREE_WARNING="WARNING: the working tree changed while this read-only agy dispatch ran (#854). The guard workspace is best-effort, and agy or another process wrote:
+$(_agy_tree_state diff "$before" "$after" 2>/dev/null || echo "  (could not list the changed paths)")
+Inspect those paths before running git in this checkout or keeping any of it, and any under .git or a hooks directory first: a changed config or hook runs on the next git command."
+                _AGY_TREE_CHANGED=1
+            else
+                _AGY_PRIOR_SNAP="$after"
+            fi
+        elif [[ "$snap_rc" -ne 1 ]]; then
+            _AGY_TREE_WARNING="WARNING: could not fingerprint the working tree before this read-only agy dispatch, so a write by agy would go unreported (#854). Check it, its .git config and hooks included, before keeping anything."
+            _AGY_TREE_CHANGED=1
+        fi
     else
         echo "Error: cannot stage the agy guard workspace — refusing." >&2
         rc=1
@@ -851,6 +1532,15 @@ dispatch_one() {
     local name="$1" outfile="$2" meta="${2}.meta"
     local start exit_code=0
     start=$(date +%s)
+
+    # Owner-only as well as inside the private OUT_DIR, so a copy that leaves it
+    # (the failure archive, an operator's cp -p) starts out 0600; the chmod also
+    # clears a Linux default ACL's mask. The arms' `>` and `>>` keep the mode
+    # (#1223). No meta file means read_meta reports an error.
+    if ! ( umask 077; : > "$outfile" && /bin/chmod 600 "$outfile" ) 2>/dev/null; then
+        echo "busdriver: could not create a private \$outfile at $outfile — not dispatching ${name}" >&2
+        return 0
+    fi
 
     # ── Primary-CLI retry (council voices flake intermittently) ──────
     # Retry the primary CLI on a transient failure or empty output — a single
@@ -902,6 +1592,9 @@ dispatch_one() {
     # cannot accept --model. Reported by Cursor Bugbot on PR #704.
     local _grok_model_rejected=0
     local _attempt=0
+    # Set by _agy_guarded when a readonly agy dispatch changed the work tree, or the
+    # check could not run (#854). The warning is appended once the response is judged.
+    local _AGY_TREE_CHANGED=0 _AGY_TREE_WARNING="" _AGY_SCAN_SECS=0 _AGY_PRIOR_SNAP=""
     while [[ "$_attempt" -le "$_max_retries" ]]; do
     exit_code=0
     # The whole retry sequence — every attempt PLUS all backoff sleeps — is
@@ -909,7 +1602,9 @@ dispatch_one() {
     # is the REMAINING budget (equals "$TIMEOUT" on the first attempt) and each
     # backoff is capped to the remaining budget, so neither the sleep nor the
     # attempt can overrun. Retries thus can't multiply the wall-clock to
-    # (retries+1)× the timeout.
+    # (retries+1)× the timeout. The one excess is a readonly agy dispatch's tree
+    # scans, refunded to the budget (#1182): each is capped at 20s, and there are two
+    # for the first attempt and one per retry, plus the diff that lists a change.
     local _now _budget _cap
     if [[ "$_attempt" -eq 0 ]]; then
         # The FIRST attempt always runs with the full budget — set it directly
@@ -917,7 +1612,7 @@ dispatch_one() {
         # drop the only attempt. Only RETRIES are budget-gated below.
         _budget="$TIMEOUT"
     else
-        _now=$(date +%s); _budget=$(( TIMEOUT - (_now - start) ))
+        _now=$(date +%s); _budget=$(( TIMEOUT - (_now - start - _AGY_SCAN_SECS) ))
         # A retry needs budget for the backoff PLUS at least a 1s attempt; if the
         # remaining budget can't fund a 1s attempt, fall back now instead of
         # sleeping the rest of the budget away for a retry that can't run.
@@ -934,7 +1629,7 @@ dispatch_one() {
             sleep "$_retry_delay"
         fi
         _retry_delay=$((_retry_delay * 2))
-        _now=$(date +%s); _budget=$(( TIMEOUT - (_now - start) ))
+        _now=$(date +%s); _budget=$(( TIMEOUT - (_now - start - _AGY_SCAN_SECS) ))
         if [[ "$_budget" -le 0 ]]; then
             echo "⟳ ${name}: retry budget (${TIMEOUT}s) spent — falling back instead of retrying" >&2
             [[ "$exit_code" -eq 0 ]] && exit_code=1
@@ -1189,7 +1884,7 @@ dispatch_one() {
             # sandbox profile, not the permission mode. Do not reintroduce a
             # user-config clause here; it never held.
             #
-            #   * --sandbox busdriver-review: a CUSTOM profile, and that word
+            #   * --sandbox busdriver-grok-review: a CUSTOM profile, and that word
             #     is the load-bearing part. Built-in profiles FAIL OPEN — grok
             #     warns and runs unconfined if the kernel policy cannot be
             #     applied — while an explicitly requested custom profile
@@ -1297,7 +1992,7 @@ dispatch_one() {
             # and not into the council report. Suppress with
             # export BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1.
             if [[ "${BUSDRIVER_GROK_QUIET_SANDBOX_WARN:-0}" != "1" ]]; then
-                echo "Warning: grok containment = --sandbox busdriver-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
+                echo "Warning: grok containment = --sandbox busdriver-grok-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, ~/.grok and system paths, with the temp roots, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
             fi
             # `/usr/bin/env` by absolute path, and it re-sets PATH for the
             # child it execs. PATH is inherited, and this repo already treats a
@@ -1361,12 +2056,20 @@ dispatch_one() {
             # exported BASH_FUNC_exit%% turns the bail into a fall-through and
             # grok runs with no verified profile. There is nothing to fall
             # through into here.
+            # #1227: blank what the preflight publishes, so an inherited value
+            # cannot pass for this call's result. The name check below binds the
+            # literal --sandbox flag to the preflight that validated it: an
+            # OLDER resolve-cli.sh (reachable through a repo-settable plugin
+            # root) validates a different block and never sets
+            # _GROK_PREFLIGHT_PROFILE, so this dispatch then refuses.
+            _GROK_PREFLIGHT_PROFILE=''
+            _GROK_TRUSTED_HOME=''
             if [[ "${_grok_refused:-0}" == "1" || "${_grok_model_rejected:-0}" == "1" ]]; then
                 # Already refused above (--model). The reason is in "$outfile"
                 # already; running the preflight now would only overwrite it
                 # with a profile hint that is not why this voice was skipped.
                 :
-            elif grok_sandbox_preflight "" && grok_auth_ready "$_budget"; then   # "" = no fixture override
+            elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget"; then   # "" = no fixture override
             # 64 KB, not 2 KB: a blueprint prompt's rubric alone can fill 2 KB and
             # hide the "Document to review:" line; the prefetch caps the query itself.
             grok_hindsight_prefetch "$(/usr/bin/head -c 65536 "$PROMPT_FILE")"
@@ -1390,10 +2093,11 @@ dispatch_one() {
                 GROK_CURSOR_HOOKS_ENABLED=0 \
                 HINDSIGHT_DISABLED=1 \
                 BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
+                TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions" \
                 grok \
                 --prompt-file /dev/stdin \
                 --max-turns 150 \
-                --sandbox busdriver-review \
+                --sandbox busdriver-grok-review \
                 --deny 'Bash(*)' \
                 --deny 'Edit' \
                 --deny 'MCPTool(*)' \
@@ -1415,13 +2119,28 @@ dispatch_one() {
                 # with a reason" while the reason itself was lost — the batch
                 # banner would print "(no output)" and the refusal cause would
                 # never reach the operator. Reported by CodeRabbit on PR #704.
-                grok_preflight_hint >&2
-                # shellcheck disable=SC2310  # deliberate: the hint's failure IS
-                # the branch condition here, so `set -e` must not preempt it.
-                if grok_preflight_hint > "$outfile" 2>/dev/null; then
-                    _grok_refused=1
+                #
+                # A preflight that SUCCEEDED (it set _GROK_TRUSTED_HOME, blanked
+                # above) without confirming busdriver-grok-review is an older
+                # resolve-cli.sh. Its hint knows nothing of that, so this case
+                # gets its own line, through the same refusal channel.
+                if [[ -n "${_GROK_TRUSTED_HOME:-}" && "${_GROK_PREFLIGHT_PROFILE:-}" != busdriver-grok-review ]]; then
+                    _grok_pairing_msg="Error: grok dispatch refused — the resolve-cli.sh under $_PLUGIN_ROOT did not confirm busdriver-grok-review (an older plugin release); grok skipped. Unset BUSDRIVER_PLUGIN_ROOT, or restart Claude Code so dispatch.sh and resolve-cli.sh load from one plugin root."
+                    printf '%s\n' "$_grok_pairing_msg" >&2
+                    if printf '%s\n' "$_grok_pairing_msg" > "$outfile" 2>/dev/null; then
+                        _grok_refused=1
+                    else
+                        echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    fi
                 else
-                    echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    grok_preflight_hint >&2
+                    # shellcheck disable=SC2310  # deliberate: the hint's failure IS
+                    # the branch condition here, so `set -e` must not preempt it.
+                    if grok_preflight_hint > "$outfile" 2>/dev/null; then
+                        _grok_refused=1
+                    else
+                        echo "busdriver: could not write the grok refusal reason to \$outfile — classifying as error, not skipped" >&2
+                    fi
                 fi
                 exit_code=1
             fi ;;
@@ -1429,6 +2148,9 @@ dispatch_one() {
 
     # Timeout → don't retry; it is reported as a timeout.
     [[ "$exit_code" -eq 124 ]] && break
+    # A readonly dispatch that wrote, or could not be checked, is never retried
+    # (#854): a retry could write again.
+    [[ "$_AGY_TREE_CHANGED" == 1 ]] && break
     # A clean exit with non-empty output is success — UNLESS it is a bare
     # transient notice the CLI wrote while still exiting 0 (a rate-limit/5xx
     # message in place of a review). Those fall through to the retry path;
@@ -1457,6 +2179,13 @@ dispatch_one() {
     if [[ "$exit_code" -eq 0 ]] && { [[ ! -s "$outfile" ]] || _is_bare_transient_notice_file "$outfile"; }; then
         exit_code=1
     fi
+    # An append that fails (a full disk) must not abort the dispatch under set -e,
+    # and the warning must still reach the operator, so it goes to stderr instead.
+    # The run is then an error: the response file lacks the warning.
+    if [[ -n "$_AGY_TREE_WARNING" ]] && ! { printf '\n%s\n' "$_AGY_TREE_WARNING" >> "$outfile"; } 2>/dev/null; then
+        printf '%s\n' "$_AGY_TREE_WARNING" >&2 || true
+        [[ "$exit_code" -ne 0 ]] || exit_code=1
+    fi
 
     local duration=$(( $(date +%s) - start ))
 
@@ -1474,7 +2203,12 @@ dispatch_one() {
 
     # Clean ANSI
     if [[ -f "$outfile" ]]; then
-        strip_ansi < "$outfile" > "${outfile}.clean" && mv "${outfile}.clean" "$outfile"
+        # A failed copy never replaces the draft.
+        # shellcheck disable=SC2310  # strip_ansi's own status is checked here, set -e is not wanted
+        if ! ( umask 077; strip_ansi < "$outfile" > "${outfile}.clean" && /bin/chmod 600 "${outfile}.clean" ) 2>/dev/null \
+           || ! mv "${outfile}.clean" "$outfile" 2>/dev/null; then
+            rm -f -- "${outfile}.clean" 2>/dev/null || true
+        fi
     fi
 
     # Determine status
@@ -1494,7 +2228,9 @@ dispatch_one() {
     # still exits non-zero, because there the refused voice IS the request.
     [[ "${_grok_refused:-0}" == "1" ]] && status="skipped"
 
-    echo "${status}|${duration}|${exit_code}" > "$meta"
+    # A full disk must not abort the dispatch before its draft is printed (#1189):
+    # without a meta file, read_meta reports the run as an error.
+    { echo "${status}|${duration}|${exit_code}" > "$meta"; } 2>/dev/null || rm -f -- "$meta" 2>/dev/null || true
 }
 
 # ── Read meta helper ───────────────────────────
@@ -1504,7 +2240,22 @@ read_meta() {
 
 # ── Execute ────────────────────────────────────
 STAMP="$(date +%s)-$$"
-OUT_DIR="${TMPDIR:-/tmp}"
+# Every lane, before the answer directory is created or any CLI runs (#1228).
+_bd_refuse_tmpdir_in_checkout
+# Answers can quote repository code and the brief, so each run writes into its
+# own fresh mode-0700 directory: other users cannot read it, or pre-create a
+# file at an answer's name (#1223). chmod resets a Linux default ACL's mask,
+# which mktemp's mode does not. Absolute paths, as for PROMPT_FILE: PATH is
+# repo-injectable.
+# keep-simple(UPGRADE: #1250 if a shared, non-sticky $TMPDIR matters): the
+# directory's entry in $TMPDIR is not checked, so where others can rename
+# entries there they could swap the directory.
+# Under the directory the check resolved, not $TMPDIR as written: a link on the
+# way could be pointed somewhere else between the check and this mktemp.
+OUT_DIR="$(/usr/bin/mktemp -d "$_bd_tc_tmp_real/dispatch-XXXXXX")" || OUT_DIR=""
+if [[ -z "$OUT_DIR" || ! -d "$OUT_DIR" ]] || ! /bin/chmod 700 "$OUT_DIR"; then
+    echo "Error: could not create a private output directory under '${TMPDIR:-/tmp}'." >&2; exit 1
+fi
 
 if [[ "$CLI" == "both" ]]; then
     CODEX_OUT="${OUT_DIR}/dispatch-codex-${STAMP}.txt"
@@ -1647,12 +2398,15 @@ else
     # archived files; a small output did not, because it fit in the pipe buffer
     # and `cat` never received the signal. Recording the run first makes the
     # audit trail independent of whether anyone is still reading stdout.
+    # dispatch_one leaves no answer file when it cannot create a private one, so
+    # neither the log nor the summary below may name a path that does not exist.
+    [[ -f "$OUTFILE" ]] || OUTFILE=""
     log_event "$REPORT_NAME" "$STATUS" "$DURATION" "$OUTFILE"
 
     [[ -f "$OUTFILE" ]] && cat "$OUTFILE"
 
     echo "" >&2
-    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s) | saved: ${OUTFILE}" >&2
+    echo "${REPORT_NAME} → ${STATUS} (${DURATION}s)${OUTFILE:+ | saved: ${OUTFILE}}" >&2
 
     exit "${EXIT_CODE}"
 fi

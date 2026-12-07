@@ -40,63 +40,66 @@ uora_run background $UORA_HAPPY
 chk "background success" rc=0 - ""
 uora_only_record && pass "background cleanup also leaves only record.json" || fail "background leftovers"
 grep -q QUALIFY-ONE "$OUT" && pass "background answer published before .rc" || fail "bg answer"
-uora_run blocking ctx nav home find upload attached send id poll '{"download":{"fixture":"answer-cjk.json"}}' get archive close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll '{"download":{"fixture":"answer-cjk.json"}}' get archive close exit0
 chk "CJK and non-BMP answer" ok - ""
 cmp -s <($JQ -j '.text' "$F/answer-cjk.json") "$OUT" && pass "the CJK text is byte-exact" || fail "CJK bytes"
 # ChatGPT's own entity markup (U+E200 name U+E202 json U+E201) is cut from the published text;
 # answer.json, the file the hash binds, is never rewritten.
 $JQ '.text = "Pin it.genui{\"citation\":{\"ref\":\"turn0view0\"}} QUALIFY-CITEciteturn0search1"' \
   "$F/answer-ok.json" > "$F/answer-cite.json"
-uora_run blocking ctx nav home find upload attached send id poll '{"download":{"fixture":"answer-cite.json"}}' get archive close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll '{"download":{"fixture":"answer-cite.json"}}' get archive close exit0
 chk "an answer carrying ChatGPT citation markup" ok - ""
 [ "$(cat "$OUT")" = "Pin it. QUALIFY-CITE" ] && pass "the citation markup is cut from the published answer" \
   || fail "citation markup left: $(od -c "$OUT" | head -3)"
 
 # --- §6 checks after SAVED
 dl() { printf '{"download":%s}' "$1"; }
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".model = \"gpt-6\""}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".model = \"gpt-6\""}')" get close exit0
 chk "non-Pro model in the file -> binding" error binding
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".attachment = \"uora-ffffffffffffffff.txt\""}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".attachment = \"uora-ffffffffffffffff.txt\""}')" get close exit0
 chk "wrong attachment tag in the file -> binding" error binding
-uora_run blocking ctx nav home find upload attached send id 'poll=ERR binding' close exit0
+uora_run blocking ctx nav home find recheck upload attached send id 'poll=ERR binding' close exit0
 chk "J-get-side binding failure finishes fast" error binding
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".end_turn = false"}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".end_turn = false"}')" get close exit0
 chk "a final node without end_turn -> binding" error binding
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".id = \"11111111-2222-4333-8444-555555555555\""}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".id = \"11111111-2222-4333-8444-555555555555\""}')" get close exit0
 chk "a wrong conversation id -> binding" error binding "The consult chat 0f0e0d0c"
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":"del(.text)"}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":"del(.text)"}')" get close exit0
 chk "missing field -> schema" error schema
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".text = 5"}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".text = 5"}')" get close exit0
 chk "malformed field -> schema" error schema
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"saved":"SAVED 99 0000000000000000000000000000000000000000000000000000000000000000"}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"saved":"SAVED 99 0000000000000000000000000000000000000000000000000000000000000000"}')" get close exit0
 chk "SAVED with a missing file -> download-missing" error download-missing "searched:"
 _UORA_SETTLE_MAX=2
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"never":true}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"never":true}')" get close exit0
 chk "a download that never settles -> download-missing" error download-missing
 _UORA_SETTLE_MAX=30
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"late":3}')" get archive close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"late":3}')" get archive close exit0
 chk "a late .crdownload rename settles -> ok" ok - ""
 mkdir -p "$HOME/Library/Application Support/Google/Chrome/Profile 2" "$T/custom"
 printf '{"download":{"default_directory":"%s"}}' "$T/custom" > "$HOME/Library/Application Support/Google/Chrome/Profile 2/Preferences"
-uora_run blocking ctx nav home find upload attached send id poll "$(dl "{\"dir\":\"$T/custom\"}")" get archive close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl "{\"dir\":\"$T/custom\"}")" get archive close exit0
 chk "a non-default profile's download dir -> ok" ok - ""
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"name":"uora-@TAG@ (1).json"}')" get archive close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"name":"uora-@TAG@ (1).json"}')" get archive close exit0
 chk "a ' (1)' copy matching size and hash -> ok" ok - ""
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"mutate":".text = \"I\""}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".text = \"I\""}')" get close exit0
 chk "a degenerate answer -> verdict-floor" error verdict-floor
-uora_run blocking ctx nav home find upload attached send id poll "$(dl '{"badhash":true}')" get close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"badhash":true}')" get close exit0
 chk "a right-sized file with another hash -> hash-mismatch" error hash-mismatch "searched:"
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"badhash":true}')" get archive close exit0
+chk "SAVED + ARCHIVED + hash-mismatch -> the hint says archived (#1192)" error hash-mismatch "was archived in ChatGPT"
+[[ "$HINT" != *unarchived* ]] && pass "...and never says unarchived" || fail "archived run said unarchived: $HINT"
 
 # --- publication: notices on ok, .err/.hint before .rc, stale output
-uora_run blocking ctx nav home find upload attached send id poll dl get 'archive=ERR archive 500' close exit0
+uora_run blocking ctx nav home find recheck upload attached send id poll dl get 'archive=ERR archive 500' close exit0
 chk "archive failure after a clean SAVED -> ok" ok archive "could not be archived"
-uora_run background ctx nav home find upload attached send id poll dl get 'archive=ERR archive 500' close exit0
+uora_run background ctx nav home find recheck upload attached send id poll dl get 'archive=ERR archive 500' close exit0
 chk "background: ok with the archive notice" rc=0 archive "could not be archived"
 # A notice that cannot be written must not hide behind ok: pre-create the next run's
 # .hint.partial as a directory, so the hint write fails after the answer is published.
 for m in blocking background; do
   mkdir -p "$T/out/c$((UORA_N + 1)).md.hint.partial"
-  uora_run "$m" ctx nav home find upload attached send id poll dl get 'archive=ERR archive 500' close exit0 2> "$T/notice.err"
+  uora_run "$m" ctx nav home find recheck upload attached send id poll dl get 'archive=ERR archive 500' close exit0 2> "$T/notice.err"
   rmdir "$OUT.hint.partial" 2>/dev/null
   case "$m" in blocking) want=error ;; *) want=rc=1 ;; esac
   lrd="$(ls -td "$HOME/.cache/busdriver/ultra-oracle"/run-* 2>/dev/null | head -1)"

@@ -1,5 +1,19 @@
 # Managed by busdriver — the grok review lane dispatches with
-# `--sandbox busdriver-review` (see skills/dispatch-cli/scripts/dispatch.sh).
+# `--sandbox busdriver-grok-review` (see skills/dispatch-cli/scripts/dispatch.sh).
+# Plugins released before #1227 dispatch with `--sandbox busdriver-review`, so
+# this file carries BOTH blocks during the mixed-version window. The second,
+# [profiles.busdriver-grok-review], is the first plus the temp-root denies.
+# Delete the old block once no Claude Code session runs an older plugin.
+#
+# ADDING THE NEW BLOCK TO AN EXISTING ~/.grok/sandbox.toml: grok refuses EVERY
+# profile in a file it cannot parse (an unknown key, or a table defined twice),
+# so back up the file and append only the new block, and only after a grok
+# dispatch refused with profile-migrate (see dispatch-cli SKILL.md). Never copy this whole file over an
+# existing one. Any deny entry that covers ~/.grok/sessions (for
+# example "~/.grok" or "~") blinds grok: under the new profile that directory
+# is its TMPDIR, and grok with no reachable temp directory exits 0 having read
+# nothing. The preflight cannot see that (#1229 tracks a runtime check, #1232
+# a live probe).
 #
 # Why a CUSTOM profile and not the built-in `strict`: built-in profiles FAIL
 # OPEN — grok warns and runs unconfined if the kernel policy cannot be applied.
@@ -13,8 +27,8 @@
 # profile has ALL of:
 #   * extends = "strict"
 #   * restrict_network = true
-#   * every one of the ten deny entries below, each spelled exactly as written
-#     — on macOS. On LINUX the five `/**` companions must be DELETED instead:
+#   * every one of the ten relative deny entries below, each spelled exactly as
+#     written, plus (new block only) the six temp-root entries — on macOS. On LINUX the five `/**` companions must be DELETED instead:
 #     a bare directory entry already masks the whole tree there (bwrap
 #     bind-over), and the companion makes grok fail to start whenever the
 #     directory has files. The preflight enforces whichever shape the host
@@ -43,14 +57,22 @@
 # "<home>/.aws/**"). On Linux a bare directory entry already masks the whole
 # tree — the companion instead makes grok's bubblewrap setup fail at startup
 # (#907), so the preflight refuses a Linux profile that still carries them.
-# macOS still requires them.
+# macOS still requires them. In the new block, also replace the six
+# "/private/..." temp entries with "/tmp", plus "/var/tmp" if that directory
+# exists — the /private paths do not exist on Linux, so grok would not start,
+# and the preflight refuses them (and "/tmp/**", "/var/tmp/**") there. A
+# "/var/tmp" entry on a host without that directory also makes grok refuse to
+# start, which fails loudly. A /var/tmp that is a symlink cannot be denied, so
+# the preflight refuses that host.
 #
 # Do NOT delete the remaining relative `**/...` entries: they are
 # workspace-anchored, need not exist anywhere, and the preflight requires
 # every one of them.
 
+# ── OLD BLOCK: for plugins released before #1227. Leave its keys and entries
+# as they are; delete it once no session runs an older plugin. ──────────────
 [profiles.busdriver-review]
-extends = "strict"          # reads confined to CWD + system paths
+extends = "strict"          # reads CWD, ~/.grok and system paths (and, in this old block, the temp roots)
 restrict_network = true     # child-process network (Linux-enforced; no-op on macOS)
 
 # Kernel-denied (read AND write/rename). Two groups:
@@ -89,4 +111,46 @@ deny = [
   "**/.env.*",
   "**/*.pem",
   "**/*.key",
+]
+
+
+# ── NEW BLOCK: what this plugin dispatches with (#1227). ─────────────────────
+[profiles.busdriver-grok-review]
+extends = "strict"          # reads CWD, ~/.grok and system paths; the temp roots are denied below
+restrict_network = true     # child-process network (Linux-enforced; no-op on macOS)
+
+# The same two groups as the old block, plus:
+#
+#   3. The TEMP ROOTS. strict leaves them readable, and they hold Claude
+#      Code's per-user scratch tree (tool output for every project) and, under
+#      the default TMPDIR, every answer dispatch.sh saves (codex and agy answers
+#      quote repository code). An answer saved under a TMPDIR outside them is
+#      not covered by these entries.
+#      MACOS: all six entries below, each root with its `/**` companion; the
+#      /tmp, /var/tmp and /var/folders spellings resolve to these. LINUX:
+#      replace the six with "/tmp", plus "/var/tmp" if it exists (see above).
+#      busdriver points grok's TMPDIR at ~/.grok/sessions, because grok with
+#      no reachable temp directory runs blind.
+deny = [
+  "**/.grok",
+  "**/.grok/**",
+  "**/.claude",
+  "**/.claude/**",
+  "**/.cursor",
+  "**/.cursor/**",
+  "/Users/YOU/.ssh",
+  "/Users/YOU/.ssh/**",
+  "/Users/YOU/.aws",
+  "/Users/YOU/.aws/**",
+  "/Users/YOU/.netrc",
+  "**/.env",
+  "**/.env.*",
+  "**/*.pem",
+  "**/*.key",
+  "/private/tmp",
+  "/private/tmp/**",
+  "/private/var/folders",
+  "/private/var/folders/**",
+  "/private/var/tmp",
+  "/private/var/tmp/**",
 ]

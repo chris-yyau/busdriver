@@ -122,18 +122,6 @@ if echo "$CHANGED_FILES" | grep -qE '^skills/supplements/'; then
   fi
 fi
 
-# --- Rule 6: Script reference docs ---
-# If litmus scripts changed, check script-reference.md
-if echo "$CHANGED_FILES" | grep -qE '^skills/litmus/scripts/'; then
-  REF_DOC="skills/litmus/references/script-reference.md"
-  if [[ -f "$REF_DOC" ]]; then
-    if ! echo "$CHANGED_FILES" | grep -q "^${REF_DOC}$"; then
-      STALE_DOCS+=("$REF_DOC")
-      NOTES+=("Litmus scripts changed — script-reference.md may be stale")
-    fi
-  fi
-fi
-
 # --- Output ---
 if [[ ${#STALE_DOCS[@]} -eq 0 ]]; then
   if [[ "$QUIET" -eq 0 ]]; then

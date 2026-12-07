@@ -943,7 +943,7 @@ is_trusted_review_cli_available() {
 # (including a shell with no BASH_SOURCE, which resolves the child to /dev/null)
 # refuses, so grok reads as unavailable and the route walks on.
 _grok_available() {
-  grok_sandbox_preflight "" && return 0
+  grok_sandbox_preflight "" busdriver-grok-review && return 0
   # #785: a refusal here is otherwise SILENT. The route simply walks on (or
   # resolves to none) and the record names the fallback but never the cause
   # — and `grok_preflight_hint` prints only at
@@ -958,7 +958,7 @@ _grok_available() {
   # in one step — the case that had #785's owner re-running FULL coverage
   # against a machine, not a review. `linux-deny-shape` is the same class
   # (#907): it can only fire once the binary check passed and a
-  # busdriver-review profile exists, so grok is installed and configured on
+  # busdriver-grok-review profile exists, so grok is installed and configured on
   # this Linux host and still cannot run until the `/**` companion lines are
   # deleted — again a one-step operator fix.
   #
@@ -985,9 +985,17 @@ _grok_available() {
   # them. Being told repeatedly is strictly better than the silence this whole
   # issue is about. Do not reintroduce a dedup guard here: an advisory line is
   # not worth process state, and both shapes have now been tried.
-  if [[ "${_GROK_PREFLIGHT_WHY:-}" == runtime-socket || "${_GROK_PREFLIGHT_WHY:-}" == linux-deny-shape ]]; then
-    grok_preflight_hint >&2
-  fi
+  #
+  # #1227 adds three reasons of the same class: profile-migrate (only the old
+  # busdriver-review block exists), profile-grok-review (the new block is there
+  # but broken) and sessions (grok's TMPDIR, ~/.grok/sessions, is unusable),
+  # plus cwd-temp (this working directory is under a temp root grok is denied).
+  # Each means grok was set up here and now needs one operator step. Plain
+  # `profile` stays silent, for hosts that never configured the lane.
+  case "${_GROK_PREFLIGHT_WHY:-}" in
+    runtime-socket|linux-deny-shape|profile-migrate|profile-grok-review|sessions|cwd-temp)
+      grok_preflight_hint >&2 ;;
+  esac
   return 1
 }
 
@@ -1349,8 +1357,9 @@ _BD_AGY_REVIEW_BANK=""
 # check from the real CWD and enters this directory just before launch. Cleared at source time.
 _BD_PT_LAUNCH_DIR=""
 # #839: seconds _portable_timeout waits after TERM before KILL (`timeout -k`). The perl
-# arms reach the same figure as 50 x 0.1s. Budgets that must bound the whole call reserve
-# it. Set at source time so an inherited value never changes it.
+# arm takes it as its first argument (#1155). Budgets that must bound the whole call
+# reserve it. Set at source time so an inherited value never changes it; a caller that
+# needs a shorter grace assigns it inside its own subshell, as the agy version probe does.
 _BD_PT_KILL_AFTER=5
 # #1141: the status `_portable_timeout --review` exits with when it refuses to launch (a trust
 # check failed). Callers run it inside $( … 2>&1), so the status is the only signal that is
@@ -1362,6 +1371,118 @@ _BD_PT_KILL_AFTER=5
 # LD_PRELOAD/LD_AUDIT/LD_LIBRARY_PATH for every descendant (run-review-loop.sh,
 # run-design-review-loop.sh, init-design-review.sh), as for every other helper this lib runs.
 _BD_PT_REFUSED=86
+# The perl arm of _portable_timeout, shared by its three call sites. The child moves into its
+# own process group, so only perl holds a handle to it: perl must reap that group on a
+# cancelling TERM/INT/HUP as well as on the alarm, or the tree is orphaned (#832, the
+# _BS_PERL_TO fix from #823 one file over). Exit statuses are the 128+signo the default
+# disposition would give. Set at source time so an inherited value never replaces it.
+# shellcheck disable=SC2016 # perl body is single-quoted on purpose
+_BD_PT_PERL_TO='
+      use POSIX qw(:sys_wait_h :signal_h);
+      # Loaded guarded: a perl without Time::HiRes still runs, on the tick bound of the grace.
+      BEGIN { eval { require Time::HiRes; 1 } }
+      # The grace after TERM, in whole seconds (#1155): the caller passes $_BD_PT_KILL_AFTER
+      # ahead of the duration. Anything but 1-99 is the default 5.
+      my $grace = shift @ARGV;
+      $grace = 5 unless defined $grace && $grace =~ /\A[1-9][0-9]?\z/;
+      # The child is reaped exactly once, at the very end of whichever path ends the run. While
+      # it is unreaped (running, stopped or a zombie) its pid, and with it the number of the group
+      # it leads, cannot be reissued, so every signal below reaches our own group. Its exit is
+      # learned from SIGCHLD instead, as a hint the main wait confirms before it reaps.
+      our $pid;
+      our $exited = 0;
+      our $reap = sub {
+        # One reap per run: a handler only runs as sigsuspend returns, with every signal blocked
+        # again, so a deadline or a second signal inside the grace stays pending and can neither
+        # re-enter the reap nor change the status. The handlers are installed through sigaction
+        # with the other four (CHLD included) in their mask, so this holds whatever PERL_SIGNALS
+        # the caller exported.
+        return unless $pid;
+        # TERM the group, and the pid only when it is not in that group (it left, or setpgrp
+        # failed), so a child in its group sees TERM once.
+        kill "TERM", -$pid;
+        # -1 (a zombie on Darwin, or a failed lookup) is not "outside": only a real other group is.
+        my $pg = getpgrp($pid);
+        my $outside = $pg > 0 && $pg != $pid;
+        kill "TERM", $pid if $outside;
+        # Grace, at most $grace seconds by the monotonic clock: while the group still has a member, or while
+        # a child outside its group (it left, or setpgrp failed) still exists. A descendant that
+        # handles TERM so keeps its time after the child itself has gone, and no stray SIGCHLD
+        # can cut the grace short. The unreaped child counts too while it is a zombie wherever
+        # kill 0 counts zombies (Linux; macOS does not), so there the grace runs in full.
+        # That is the price of never signalling a group number that may have been reissued, and
+        # it falls where this arm rarely runs: Linux normally takes the coreutils arm.
+        # The clock must not die here, between the TERM and the KILL, and the wall clock is never
+        # used (it can step back). Ticks of 0.1s bound the grace on a perl with no monotonic
+        # clock_gettime; a clock that fails mid-grace ends it early, never late.
+        my $mono = sub { eval { Time::HiRes::clock_gettime(Time::HiRes::CLOCK_MONOTONIC()) } };
+        my $t0 = $mono->();
+        my $end = defined $t0 ? $t0 + $grace : undef;
+        for (1 .. 10 * $grace) {
+          last unless kill(0, -$pid) || ($outside && kill(0, $pid));
+          last if defined $end && ($mono->() // $end) >= $end;
+          select(undef, undef, undef, 0.1);
+        }
+        # KILL what is left: the child if it is still running, and the descendants it leaves in
+        # its group (TERM-ignoring ones included). Then reap.
+        kill "KILL", -$pid; kill "KILL", $pid;
+        waitpid($pid, 0);
+      };
+      # Handlers go in BEFORE fork and every signal stays blocked except inside sigsuspend, so a
+      # handler can only ever run while the child is unreaped. The child restores what it would
+      # have inherited (dispositions and mask) before it execs.
+      my %orig = map { $_ => $SIG{$_} } qw(ALRM TERM INT HUP CHLD);
+      # sigaction, not %SIG: each handler holds the other four blocked while it runs, in the
+      # kernel, so the reap cannot be interrupted whatever PERL_SIGNALS the caller exported.
+      my $on = sub {
+        my ($sig, $code) = @_;
+        POSIX::sigaction($sig, POSIX::SigAction->new($code, POSIX::SigSet->new(SIGALRM, SIGTERM, SIGINT, SIGHUP, SIGCHLD)))
+          or die "sigaction failed: $!";
+      };
+      $on->(SIGALRM, sub { $reap->(); exit 124; });
+      $on->(SIGTERM, sub { $reap->(); exit 143; });
+      $on->(SIGINT,  sub { $reap->(); exit 130; });
+      $on->(SIGHUP,  sub { $reap->(); exit 129; });
+      my $old = POSIX::SigSet->new;
+      sigprocmask(SIG_BLOCK, POSIX::SigSet->new(SIGALRM, SIGTERM, SIGINT, SIGHUP, SIGCHLD), $old);
+      $on->(SIGCHLD, sub { $exited = 1; });
+      $pid = fork();
+      if (!defined $pid) { die "fork failed: $!"; }
+      # Both sides set the group (the usual setpgid race fix), so it exists before any handler
+      # can run and the first group TERM always reaches the child.
+      setpgrp($pid, $pid) if $pid;
+      if ($pid == 0) {
+        alarm 0;
+        $SIG{$_} = defined $orig{$_} ? $orig{$_} : "DEFAULT" for keys %orig;
+        sigprocmask(SIG_SETMASK, $old);
+        setpgrp(0, 0); exec @ARGV[1..$#ARGV]; die "exec failed: $!";
+      }
+      # Wait with the caller mask (every signal it holds, real-time ones included), but always
+      # open to CHLD (the exit) and ALRM (the deadline). A CHLD is only a hint: the child is
+      # reaped without blocking, and any other CHLD (a stop, a continue, a stray kill) sends the
+      # wait back to sleep.
+      $old->delset(SIGCHLD); $old->delset(SIGALRM);
+      alarm $ARGV[0];
+      for (;;) {
+        until ($exited) { sigsuspend($old); }
+        # A cancel that arrived with the exit is still blocked: deliver it while the child is
+        # unreaped, so its handler reaps the group. Loop: a sigsuspend can return on another
+        # signal (a second CHLD) before the cancel runs. Residual, accepted: a cancel landing
+        # after the last sigpending below and before the reap is lost (the run exits with the
+        # child status, and descendants are not signalled). Closing it needs waitid(WNOWAIT),
+        # which perl lacks, and signalling the group after the reap could hit a reissued number.
+        for (;;) {
+          my $pend = POSIX::SigSet->new; sigpending($pend);
+          last unless grep { $pend->ismember($_) && !$old->ismember($_) } SIGTERM, SIGINT, SIGHUP;
+          sigsuspend($old);
+        }
+        last if waitpid($pid, WNOHANG) == $pid;
+        $exited = 0;
+      }
+      alarm 0;
+      if ($? & 127) { exit(128 + ($? & 127)); }
+      exit($? >> 8);
+'
 # Capability marker: _agy_guarded refuses a resolver without it, which would ignore the
 # launch dir and run agy unguarded from the checkout.
 _bd_pt_supports_launch_dir() { return 0; }
@@ -2009,7 +2130,6 @@ _portable_timeout() {
           ${_pt_rev_extra[@]+"${_pt_rev_extra[@]}"} \
           "$_to_bin" -k "$_BD_PT_KILL_AFTER" "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"} || _pt_rc=$?
     else
-      # shellcheck disable=SC2016 # perl -e body is single-quoted on purpose
         LD_PRELOAD='' LD_AUDIT='' LD_LIBRARY_PATH='' \
         DYLD_INSERT_LIBRARIES='' DYLD_LIBRARY_PATH='' DYLD_FRAMEWORK_PATH='' \
         DYLD_FALLBACK_LIBRARY_PATH='' DYLD_FALLBACK_FRAMEWORK_PATH='' \
@@ -2021,28 +2141,7 @@ _portable_timeout() {
           TERM="${TERM:-dumb}" \
           LANG="${LANG:-C}" \
           ${_pt_rev_extra[@]+"${_pt_rev_extra[@]}"} \
-          /usr/bin/perl -e '
-      use POSIX ":sys_wait_h";
-      our $pid = fork();
-      if (!defined $pid) { die "fork failed: $!"; }
-      if ($pid == 0) { alarm 0; setpgrp(0, 0); exec @ARGV[1..$#ARGV]; die "exec failed: $!"; }
-      $SIG{ALRM} = sub {
-        # TERM → grace → KILL+reap process group (-$pid; $pid fallback).
-        if ($pid) {
-          kill "TERM", -$pid; kill "TERM", $pid;
-          for (1 .. 50) { last if waitpid($pid, WNOHANG) > 0; select(undef, undef, undef, 0.1); }
-          # Always KILL the process group: a reaped direct child can leave TERM-ignoring descendants.
-          kill "KILL", -$pid; kill "KILL", $pid;
-          waitpid($pid, 0);
-        }
-        exit 124;
-      };
-      alarm $ARGV[0];
-      waitpid($pid, 0);
-      alarm 0;
-      if ($? & 127) { exit(128 + ($? & 127)); }
-      exit($? >> 8);
-    ' "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"} || _pt_rc=$?
+          /usr/bin/perl -e "$_BD_PT_PERL_TO" -- "$_BD_PT_KILL_AFTER" "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"} || _pt_rc=$?
     fi
     # #1141: only the refusal above may report _BD_PT_REFUSED; a reviewer exiting with it is a failure.
     [[ "$_pt_rc" -ne "$_BD_PT_REFUSED" ]] || _pt_rc=1
@@ -2071,51 +2170,9 @@ _portable_timeout() {
         DYLD_FALLBACK_LIBRARY_PATH='' DYLD_FALLBACK_FRAMEWORK_PATH='' \
         DYLD_VERSIONED_LIBRARY_PATH='' DYLD_VERSIONED_FRAMEWORK_PATH='' \
         PATH="$_pt_launch_path" \
-        PERL5OPT='' PERL5LIB='' PERLLIB='' /usr/bin/perl -e '
-      use POSIX ":sys_wait_h";
-      our $pid = fork();
-      if (!defined $pid) { die "fork failed: $!"; }
-      if ($pid == 0) { alarm 0; setpgrp(0, 0); exec @ARGV[1..$#ARGV]; die "exec failed: $!"; }
-      $SIG{ALRM} = sub {
-        # TERM → grace → KILL+reap process group (-$pid; $pid fallback).
-        if ($pid) {
-          kill "TERM", -$pid; kill "TERM", $pid;
-          for (1 .. 50) { last if waitpid($pid, WNOHANG) > 0; select(undef, undef, undef, 0.1); }
-          # Always KILL the process group: a reaped direct child can leave TERM-ignoring descendants.
-          kill "KILL", -$pid; kill "KILL", $pid;
-          waitpid($pid, 0);
-        }
-        exit 124;
-      };
-      alarm $ARGV[0];
-      waitpid($pid, 0);
-      alarm 0;
-      if ($? & 127) { exit(128 + ($? & 127)); }
-      exit($? >> 8);
-    ' "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"}
+        PERL5OPT='' PERL5LIB='' PERLLIB='' /usr/bin/perl -e "$_BD_PT_PERL_TO" -- "$_BD_PT_KILL_AFTER" "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"}
       else
-        PERL5OPT='' PERL5LIB='' PERLLIB='' /usr/bin/perl -e '
-      use POSIX ":sys_wait_h";
-      our $pid = fork();
-      if (!defined $pid) { die "fork failed: $!"; }
-      if ($pid == 0) { alarm 0; setpgrp(0, 0); exec @ARGV[1..$#ARGV]; die "exec failed: $!"; }
-      $SIG{ALRM} = sub {
-        # TERM → grace → KILL+reap process group (-$pid; $pid fallback).
-        if ($pid) {
-          kill "TERM", -$pid; kill "TERM", $pid;
-          for (1 .. 50) { last if waitpid($pid, WNOHANG) > 0; select(undef, undef, undef, 0.1); }
-          # Always KILL the process group: a reaped direct child can leave TERM-ignoring descendants.
-          kill "KILL", -$pid; kill "KILL", $pid;
-          waitpid($pid, 0);
-        }
-        exit 124;
-      };
-      alarm $ARGV[0];
-      waitpid($pid, 0);
-      alarm 0;
-      if ($? & 127) { exit(128 + ($? & 127)); }
-      exit($? >> 8);
-    ' "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"}
+        PERL5OPT='' PERL5LIB='' PERLLIB='' /usr/bin/perl -e "$_BD_PT_PERL_TO" -- "$_BD_PT_KILL_AFTER" "$_pt_duration" ${_pt_argv[@]+"${_pt_argv[@]}"}
       fi
     fi
   fi
@@ -2159,7 +2216,7 @@ _resolve_from_route_array() {
     elif [[ "$cli" == "auto" ]]; then
       # grok is INTENTIONALLY excluded from the auto-detect cascade. Since
       # 2026-08-19 its containment is enforceable from code (--sandbox
-      # busdriver-review + --deny Bash/Edit/MCPTool + the vendor-hook
+      # busdriver-grok-review + --deny Bash/Edit/MCPTool + the vendor-hook
       # switches), so the
       # exclusion rests on scope, not on an unenforceable model: grok still
       # transmits externally and keeps its web tools, so silently picking it
@@ -2357,11 +2414,18 @@ _resolve_role_cli_impl() {
     # external evidence). No fallback CLI since ADR 0053.
     council.researcher)         is_trusted_review_cli_available grok  && /usr/bin/printf '%s\n' "grok"  && return
                                 /usr/bin/printf '%s\n' "none" && return ;;
+    # Brainstorming Step 2.6 roles: no fallback CLI, like council — a missing default drops the role.
+    brainstorming.prior_art)    is_trusted_review_cli_available grok  && /usr/bin/printf '%s\n' "grok"  && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
+    brainstorming.in_repo)      is_trusted_review_cli_available codex && /usr/bin/printf '%s\n' "codex" && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
+    brainstorming.divergent)    is_trusted_review_cli_available agy   && /usr/bin/printf '%s\n' "agy"   && return
+                                /usr/bin/printf '%s\n' "none" && return ;;
   esac
 
   # Step 5: Auto-detect — grok intentionally excluded. Not because its
   # containment is unenforceable (since 2026-08-19 it is: --sandbox
-  # busdriver-review + --deny Bash/Edit/MCPTool + the vendor-hook switches),
+  # busdriver-grok-review + --deny Bash/Edit/MCPTool + the vendor-hook switches),
   # but because grok
   # still transmits externally
   # and keeps its web tools, so it must be explicitly named via
@@ -3924,8 +3988,8 @@ _agy_wants_argv_prompt() {
     # BOUNDED at 2s: a stalled `agy --version` must not hang the caller before its
     # own bounded invocation begins — that would defeat the outer timeout contract.
     # This probe runs OUTSIDE the caller's review budget (#423), so its cap is added
-    # to total wall-clock; capping it keeps that overshoot small (+2s worst case, was
-    # +5s). 2s (not 1s) leaves headroom for a working-but-slow CLI cold-starting under
+    # to total wall-clock; capping it keeps that overshoot small (+2s, plus a 1s kill
+    # grace rather than the default 5s, #1155; was +5s). 2s (not 1s) leaves headroom for a working-but-slow CLI cold-starting under
     # CPU/IO contention: a false timeout returns an empty version and routes to
     # "modern" (argv), which MIS-delivers the prompt to a legacy 1.0.x agy — 2s makes
     # that only fire when the CLI is genuinely broken, not merely momentarily slow.
@@ -3948,11 +4012,11 @@ _agy_wants_argv_prompt() {
           if [[ -z "$_AWAP_DISP" ]]; then
             _AWAP_V=""
           else
-            _AWAP_V="$(NODE_OPTIONS='' LD_PRELOAD='' LD_AUDIT='' LD_LIBRARY_PATH='' DYLD_INSERT_LIBRARIES='' DYLD_LIBRARY_PATH='' DYLD_FRAMEWORK_PATH='' DYLD_FALLBACK_LIBRARY_PATH='' DYLD_FALLBACK_FRAMEWORK_PATH='' DYLD_VERSIONED_LIBRARY_PATH='' DYLD_VERSIONED_FRAMEWORK_PATH='' PATH="$_AWAP_DISP" _portable_timeout 2 "$_AWAP_PROBE" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+' | /usr/bin/head -1)"
+            _AWAP_V="$(_BD_PT_KILL_AFTER=1; NODE_OPTIONS='' LD_PRELOAD='' LD_AUDIT='' LD_LIBRARY_PATH='' DYLD_INSERT_LIBRARIES='' DYLD_LIBRARY_PATH='' DYLD_FRAMEWORK_PATH='' DYLD_FALLBACK_LIBRARY_PATH='' DYLD_FALLBACK_FRAMEWORK_PATH='' DYLD_VERSIONED_LIBRARY_PATH='' DYLD_VERSIONED_FRAMEWORK_PATH='' PATH="$_AWAP_DISP" _portable_timeout 2 "$_AWAP_PROBE" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+' | /usr/bin/head -1)"
           fi
         fi
       else
-        _AWAP_V="$(_portable_timeout 2 "$_AWAP_PROBE" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+' | /usr/bin/head -1)"
+        _AWAP_V="$(_BD_PT_KILL_AFTER=1; _portable_timeout 2 "$_AWAP_PROBE" --version 2>/dev/null | /usr/bin/grep -oE '[0-9]+\.[0-9]+' | /usr/bin/head -1)"
       fi
       if [[ -z "$_AWAP_V" ]]; then
         _AGY_PROBE_CONCLUSIVE=0; _AGY_ARGV_PROMPT=1; _AGY_PROBED_BIN="$_AWAP_PROBE"; /usr/bin/true
@@ -4190,7 +4254,8 @@ _agy_prompt_oversize() {
 }
 
 # -- grok sandbox preflight -------------------------------------------------
-# The grok lane runs under the CUSTOM sandbox profile `busdriver-review`, not a
+# The grok lane runs under the CUSTOM sandbox profile `busdriver-grok-review`
+# (`busdriver-review` before #1227), not a
 # built-in one, because built-in profiles FAIL OPEN (grok warns and runs
 # unconfined when the kernel policy cannot be applied) while an explicitly
 # requested custom profile refuses to start. Verified 2026-08-19: naming a
@@ -4237,7 +4302,7 @@ _agy_prompt_oversize() {
 # the #595 silent fail-open this repo has already been bitten by once.
 #
 # WHAT IT DEFENDS. The grok lane runs under the CUSTOM profile
-# `busdriver-review` because built-in profiles FAIL OPEN — grok warns and runs
+# `busdriver-grok-review` because built-in profiles FAIL OPEN — grok warns and runs
 # unconfined when the kernel policy cannot be applied — while an explicitly
 # requested custom profile refuses to start ("Refusing to start with its
 # protections missing", verified 2026-08-19). Custom profiles resolve from the
@@ -4296,6 +4361,7 @@ grok_sandbox_preflight() {
   _GROK_TRUSTED_HOME=''
   _GROK_PINNED_PATH=''
   _GROK_PREFLIGHT_WHY=''
+  _GROK_PREFLIGHT_PROFILE=''
   # shellcheck disable=SC2034  # not unused: inherited EXPORTED vars, and
   # assigning to one keeps it exported with the new (empty) value
   LD_PRELOAD=''
@@ -4316,8 +4382,17 @@ grok_sandbox_preflight() {
   # trust as this file rather than the checkout's.
   _GSP_CHILD="${_bd_self_dir:+$_bd_self_dir/grok-preflight.sh}"
   [[ -f "$_GSP_CHILD" && ! -L "$_GSP_CHILD" ]] || _GSP_CHILD=/dev/null
+  # #1227: $2 names the profile the CALLER will run, and this release validates
+  # only busdriver-grok-review. A caller naming nothing — an older dispatch.sh
+  # paired with this library through a repo-settable plugin root — is refused
+  # before the child runs, so a profile it never checked is never launched. The
+  # name is NOT forwarded: the child's $2 is the runtime-socket seam. Written as
+  # a keyword test plus assignments, not an early return (parent-side rule).
+  _GSP_OUT='WHY=plugin-mismatch'
   # shellcheck disable=SC2269
-  _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || _GSP_OUT="${_GSP_OUT}"
+  # A child that exits non-zero has not confirmed anything, whatever it printed:
+  # keep its WHY= reason, and refuse any other (truncated) output as profile.
+  [[ "${2:-}" == busdriver-grok-review ]] && { _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || { [[ "$_GSP_OUT" == WHY=* ]] || _GSP_OUT='WHY=profile'; }; }
 
   # Publish what the child derived. Both are consumed on the `env` line of the
   # grok invocation, so the file that was checked and the file that is loaded
@@ -4326,10 +4401,23 @@ grok_sandbox_preflight() {
   # the function's exit status.
   _GROK_PREFLIGHT_WHY="${_GSP_OUT#WHY=}"
   [[ "$_GROK_PREFLIGHT_WHY" == "$_GSP_OUT" ]] && _GROK_PREFLIGHT_WHY="profile"
+  # The child prints HOME=, PROFILE=, PATH= in that order; PATH= is last because
+  # everything after it is taken as the pinned PATH. Success also requires the
+  # PROFILE= line to name the profile the call sites run, so a child that never
+  # validated it cannot authorise the dispatch; dispatch.sh re-checks the
+  # published value, because an OLDER copy of this function never sets it.
+  # The output must be exactly those three lines, in that order, with HOME and
+  # PATH non-empty (a blank one would launch grok with it blank): a reordered,
+  # partial or trailing line refuses rather than leaking into the pinned PATH.
   [[ "$_GSP_OUT" == HOME=* ]] && {
     _GROK_TRUSTED_HOME="${_GSP_OUT#HOME=}"
     _GROK_TRUSTED_HOME="${_GROK_TRUSTED_HOME%%$'\n'*}"
-    _GROK_PINNED_PATH="${_GSP_OUT#*$'\n'PATH=}"
+    _GROK_PINNED_PATH="${_GSP_OUT#"HOME=$_GROK_TRUSTED_HOME"$'\n'PROFILE=busdriver-grok-review$'\n'PATH=}"
+    [[ "$_GSP_OUT" == "HOME=$_GROK_TRUSTED_HOME"$'\n'PROFILE=busdriver-grok-review$'\n'PATH=* \
+      && "$_GROK_PINNED_PATH" != *$'\n'* && -n "$_GROK_TRUSTED_HOME" && -n "$_GROK_PINNED_PATH" ]] \
+      && _GROK_PREFLIGHT_PROFILE=busdriver-grok-review
+    [[ -n "$_GROK_PREFLIGHT_PROFILE" ]] || { _GROK_TRUSTED_HOME=''; _GROK_PINNED_PATH=''; }
+    [[ -n "$_GROK_PREFLIGHT_PROFILE" ]]
   }
 }
 
@@ -4365,16 +4453,21 @@ grok_preflight_hint() {
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == auth-expiring ]] && printf '%s\n' "Error: grok dispatch refused — grok's access token expires before this dispatch's time budget ends, and the review sandbox cannot renew it mid-run because it denies ~/.grok (#882), so grok would stall on 401s until the timeout. Retry once it has expired: the next dispatch renews it outside the sandbox first. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == identity ]] && printf '%s\n' "Error: grok dispatch refused — could not establish the operator identity or home directory from the password database (dscl/getent). Nothing to fix in the repo; use --cli codex/agy for this dispatch." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == runtime-socket ]] && printf '%s\n' "Error: grok dispatch refused — /var/run/docker.sock is a SYMLINK, and grok's built-in 'strict' base (which this profile extends) refuses to start when it cannot resolve that runtime-socket deny path (#785). Nothing in the sandbox profile can fix it. Remove the symlink, or turn off Docker Desktop's default-socket option that creates it, and retry. Use --cli codex/agy for this dispatch in the meantime." && return 0
-  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == linux-deny-shape ]] && printf '%s\n' "Error: grok dispatch refused — on Linux the '<dir>/**' companion deny entries make grok's bubblewrap setup fail (Read-only file system) whenever the directory has files, because a bare directory entry is already bind-mounted over the whole tree (#907). Delete the '**/.grok/**', '**/.claude/**', '**/.cursor/**', '<home>/.ssh/**' and '<home>/.aws/**' lines from ~/.grok/sandbox.toml and keep the bare entries. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == linux-deny-shape ]] && printf '%s\n' "Error: grok dispatch refused — on Linux the '<dir>/**' companion deny entries make grok's bubblewrap setup fail (Read-only file system) whenever the directory has files, because a bare directory entry is already bind-mounted over the whole tree (#907). In the [profiles.busdriver-grok-review] block of ~/.grok/sandbox.toml, delete the '**/.grok/**', '**/.claude/**', '**/.cursor/**', '<home>/.ssh/**', '<home>/.aws/**', '/tmp/**' and '/var/tmp/**' lines and keep the bare entries. Replace any '/private/...' temp entries (macOS paths, which do not exist here) with \"/tmp\", plus \"/var/tmp\" if that directory exists, and delete a \"/var/tmp\" entry if it does not. If /var/tmp is a symlink, grok cannot deny it: make it a real directory. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-migrate ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sandbox.toml has the old [profiles.busdriver-review] block but no [profiles.busdriver-grok-review] block, which this plugin runs under (it also denies the temp roots, #1227). Back up ~/.grok/sandbox.toml, then append ONLY the [profiles.busdriver-grok-review] block from docs/examples/grok-sandbox.toml (never copy the whole example over your file: grok refuses every profile in a file it cannot parse), with /Users/YOU replaced by your home. Keep the old block for older plugin sessions. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-grok-review ]] && printf '%s\n' "Error: grok dispatch refused — the [profiles.busdriver-grok-review] block in ~/.grok/sandbox.toml does not meet the contract: an entry is missing or malformed, or the name busdriver-grok-review appears anywhere else outside a comment (a path value counts) or in another spelling (only the bare header is accepted). Back up the file, repair the block in place against docs/examples/grok-sandbox.toml, and keep the old block. With no such block yet, the cause is elsewhere in the file (the name inside a value such as a deny path, a multiline string, or a unicode escape in a quoted string), so the preflight cannot prove the block absent and appending is not safe: back the file up and rebuild it from the example, carrying over every entry of your other profiles. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == sessions ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sessions, which grok uses as its temp directory under the review profile, must be a real directory you own with mode 700. If it is missing: install -d -m 700 ~/.grok/sessions. If it is a link or a file, inspect it and move it aside first. If the mode is wrong: chmod 700 ~/.grok/sessions. If all of that holds, the cause is an ACL on it (remove it), a home under a temp root the profile denies, or, on Linux, a missing or failing /usr/bin/python3, which reads the ACLs. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == cwd-temp ]] && printf '%s\n' "Error: grok dispatch refused — the working directory is under a temp root (/tmp, /var/tmp, or /var/folders on macOS), which the busdriver-grok-review profile denies, and grok will not start there (#1227). Run the review from a checkout outside the temp roots. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == plugin-mismatch ]] && printf '%s\n' "Error: grok dispatch refused — dispatch.sh and resolve-cli.sh come from different busdriver releases, so the profile the caller runs was not the one validated. Unset BUSDRIVER_PLUGIN_ROOT, or restart Claude Code so both load from one plugin root. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == configdir ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok is missing, or is a symlink. A symlinked config directory can be pointed into the reviewed tree, which would hand the branch both the sandbox profile and the grok binary. Replace it with a real directory." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == containment ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok or ~/.local/bin sits INSIDE the checkout being reviewed, so the branch controls the profile and the binary. Run the review from a checkout that does not contain your home config." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == binary ]] && printf '%s\n' "Error: grok dispatch refused — no grok executable on the pinned PATH (~/.grok/bin, ~/.local/bin, /opt/homebrew/bin, /usr/local/bin, /usr/bin, /bin), or the first one found resolves into the reviewed tree. Install grok in one of those, or remove the shadowing entry." && return 0
-  printf '%s\n' "Error: grok dispatch refused — the operator sandbox profile is missing or does not meet the contract. This lane runs under the CUSTOM profile 'busdriver-review' because built-in profiles fail OPEN, and it must be defined in YOUR ~/.grok/sandbox.toml (a repo-local .grok/sandbox.toml would let the reviewed branch define its own containment). Copy docs/examples/grok-sandbox.toml there, then retry. Use --cli codex/agy for this dispatch in the meantime."
+  printf '%s\n' "Error: grok dispatch refused — ~/.grok/sandbox.toml is missing, is not a regular file, or could not be checked. This lane runs under the CUSTOM profile 'busdriver-grok-review' because built-in profiles fail OPEN, and it must be defined in YOUR ~/.grok/sandbox.toml (a repo-local .grok/sandbox.toml would let the reviewed branch define its own containment). With no file yet, copy docs/examples/grok-sandbox.toml there, taken from the installed busdriver plugin, never from a checkout under review. A link is refused: replace it with a regular file built from that installed example plus the profiles you use, never a blind copy of the link's target (it may sit in a checkout under review), and retry. Do not append to an existing file on this message: that is safe only on a profile-migrate refusal. An existing file without the old [profiles.busdriver-review] block is outside that migration: back it up and rebuild it from the example. Use --cli codex/agy for this dispatch in the meantime."
 }
 
 # ── grok Hindsight prefetch ───────────────────────────────────────────────
 # grok shows the model no SessionStart or UserPromptSubmit hook context
-# (vectorize-io/hindsight#5467), and the busdriver-review sandbox can neither
+# (vectorize-io/hindsight#5467), and the busdriver-grok-review sandbox can neither
 # run node nor read the Hindsight token. So the prompt-matched pages are
 # fetched HERE, outside the sandbox, and passed on the grok `env` line as
 # BUSDRIVER_GROK_HINDSIGHT; the operator's global PostToolUse hook
@@ -4608,8 +4701,11 @@ execute_review() {
              # explicitly here says so at the call site, and keeps shellcheck
              # from reading a parameter no caller ever supplies (SC2119/SC2120)
              # as a sign the argument was forgotten.
-             if grok_sandbox_preflight "" && grok_auth_ready "$_ER_DURATION"; then
-             /usr/bin/printf '%s\n' "Note: grok blueprint-review dispatch — containment is --sandbox busdriver-review (custom kernel profile; refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (dispatcher-side; the grok user-config is NOT part of the boundary). Residual: network egress is not blocked on macOS. See scripts/lib/resolve-cli.sh and skills/dispatch-cli/scripts/dispatch.sh grok-case comments for the full threat model." >&2
+             # The profile name is a literal, here and on the grok line, never a
+             # variable (#1227). The wrapper lives in this file, so this call
+             # site cannot be paired with an older one and needs no echo-back.
+             if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION"; then
+             /usr/bin/printf '%s\n' "Note: grok blueprint-review dispatch — containment is --sandbox busdriver-grok-review (custom kernel profile; refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (dispatcher-side; the grok user-config is NOT part of the boundary). Residual: network egress is not blocked on macOS. See scripts/lib/resolve-cli.sh and skills/dispatch-cli/scripts/dispatch.sh grok-case comments for the full threat model." >&2
              # The loader blanks are an assignment PREFIX on the helper call,
              # not argv words: the helper execs "$@", where `LD_PRELOAD=` would
              # be taken as the command name. They must be in the environment
@@ -4625,7 +4721,8 @@ execute_review() {
                HOME="$_GROK_TRUSTED_HOME" GROK_HOME="$_GROK_TRUSTED_HOME/.grok" \
                GROK_CLAUDE_HOOKS_ENABLED=0 GROK_CURSOR_HOOKS_ENABLED=0 HINDSIGHT_DISABLED=1 \
                BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
-               grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)'
+               TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions" \
+               grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-grok-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)'
              else
                grok_preflight_hint >&2
                # `[[ -n "" ]]` and not `false` or `return 1`: a keyword cannot be

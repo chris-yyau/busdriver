@@ -27,7 +27,7 @@ trap 'rm -rf "$SCRATCH"' EXIT
 
 out="$(cd "$SCRATCH" && HINDSIGHT_DISABLED=1 zsh -fc '
   source "$1" 2>/dev/null
-  grok_sandbox_preflight "" >/dev/null 2>&1
+  grok_sandbox_preflight "" busdriver-grok-review >/dev/null 2>&1
   grok_hindsight_prefetch "" >/dev/null 2>&1
   print -r -- "GSP=$_GSP_CHILD"
   print -r -- "GHP=$_GHP_CHILD"
@@ -47,7 +47,7 @@ mkdir -p "$SCRATCH/scripts/lib" && : >"$SCRATCH/scripts/lib/grok-preflight.sh" \
 out="$(cd "$ROOT" && HINDSIGHT_DISABLED=1 zsh -fc '
   source scripts/lib/resolve-cli.sh 2>/dev/null
   cd "$1" || exit 1
-  grok_sandbox_preflight "" >/dev/null 2>&1
+  grok_sandbox_preflight "" busdriver-grok-review >/dev/null 2>&1
   grok_hindsight_prefetch "" >/dev/null 2>&1
   print -r -- "GSP=$_GSP_CHILD"
   print -r -- "GHP=$_GHP_CHILD"
@@ -60,7 +60,7 @@ else fail "zsh: relative source + cd — want '$want_ghp', got: $(grep '^GHP=' <
 # bash must be unchanged: BASH_SOURCE still wins.
 out="$(cd "$SCRATCH" && HINDSIGHT_DISABLED=1 bash -c '
   source "$1" 2>/dev/null
-  grok_sandbox_preflight "" >/dev/null 2>&1
+  grok_sandbox_preflight "" busdriver-grok-review >/dev/null 2>&1
   printf "GSP=%s\n" "$_GSP_CHILD"
 ' _ "$LIB")"
 if grep -qxF "$want_gsp" <<<"$out"; then pass "bash: preflight child unchanged"
@@ -75,7 +75,7 @@ else fail "bash + exported ZSH_VERSION: sourcing aborted — $out"; fi
 # ...and zsh that inherited an exported BASH_VERSION must still find the children.
 out="$(cd "$SCRATCH" && BASH_VERSION=5.2 zsh -fc '
   source "$1" 2>/dev/null
-  grok_sandbox_preflight "" >/dev/null 2>&1
+  grok_sandbox_preflight "" busdriver-grok-review >/dev/null 2>&1
   print -r -- "GSP=$_GSP_CHILD"
 ' _ "$LIB")"
 if grep -qxF "$want_gsp" <<<"$out"; then pass "zsh + exported BASH_VERSION: preflight child resolves beside the library"

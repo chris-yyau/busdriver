@@ -16,7 +16,7 @@ SIX="select:${C}tabs_context_mcp,${C}tabs_close_mcp,${C}navigate,${C}find,${C}fi
 newrun() {
   RD="$(mktemp -d "$T/run-XXXXXX")"; RD="$(cd "$RD" && pwd -P)"; mkdir -m 700 "$RD/oob"; N=0
   $JQ -n --arg t "$TAG" --arg st "$RD/uora-$TAG.txt" --arg q "$QUERY" '{tag:$t, staged:$st, url:"https://chatgpt.com/", query:$q,
-    snippets:{"j-home":"/*home*/","j-attached":"/*att*/","j-send":"/*send*/","j-id":"/*id*/","j-poll":"/*poll*/","j-get":"/*get*/","j-archive":"/*arch*/"}}' > "$RD/guard.json"
+    snippets:{"j-home":"/*home*/","j-recheck":"/*recheck*/","j-attached":"/*att*/","j-send":"/*send*/","j-id":"/*id*/","j-poll":"/*poll*/","j-get":"/*get*/","j-archive":"/*arch*/"}}' > "$RD/guard.json"
   chmod 600 "$RD/guard.json"; printf '{}\n' > "$RD/guard-state.json"; printf 'setup\n' > "$RD/phase"
 }
 hook() { # <pre|post> <tool> <input-json> [result-text]  -> OUT, RC
@@ -40,12 +40,13 @@ to_tab()      { newrun; allow ToolSearch "{\"query\":\"$SIX\",\"max_results\":6}
 to_nav()      { to_tab; allow "${C}navigate" "$NAV"; hook post "${C}navigate" "$NAV" ok; }
 to_ready()    { to_nav; allow "${C}javascript_tool" "$(js j-home)"; hook post "${C}javascript_tool" "$(js j-home)" READY; }
 to_found()    { to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" "$(cat "$FX/find-result.txt")"; }
-to_uploaded() { to_found; allow "${C}file_upload" "$(UP)"; hook post "${C}file_upload" "$(UP)" 'Uploaded 1 file(s)'; }
+to_rechecked() { to_found; allow "${C}javascript_tool" "$(js j-recheck)"; hook post "${C}javascript_tool" "$(js j-recheck)" READY; }
+to_uploaded() { to_rechecked; allow "${C}file_upload" "$(UP)"; hook post "${C}file_upload" "$(UP)" 'Uploaded 1 file(s)'; }
 to_attached() { to_uploaded; allow "${C}javascript_tool" "$(js j-attached)"; hook post "${C}javascript_tool" "$(js j-attached)" ATTACHED; }
 to_sent()     { to_attached; allow "${C}javascript_tool" "$(js j-send)"; hook post "${C}javascript_tool" "$(js j-send)" SENT; }
 
 # --- recorder: exact tokens only (§4)
-to_sent; allow "${C}javascript_tool" "$(js j-get)"
+to_sent; allow "${C}javascript_tool" "$(js j-id)"; hook post "${C}javascript_tool" "$(js j-id)" 'UORA_ID 0f0e0d0c-0b0a-4908-8706-050403020100'; allow "${C}javascript_tool" "$(js j-poll)"; hook post "${C}javascript_tool" "$(js j-poll)" DONE; allow "${C}javascript_tool" "$(js j-get)"
 for bad in 'SAVED' 'SAVED 12' "SAVED 12 $(printf '%063d' 0)" "x SAVED 12 $(printf '%064d' 0)"; do
   hook post "${C}javascript_tool" "$(js j-get)" "$bad"
   [ "$(state .saved)" = false ] && pass "no latch on '$bad'" || fail "latched on '$bad'"
@@ -149,7 +150,7 @@ cmp -s "$G" "$T/guard-nofence.sh" && fail "control copy still has the under-lock
 [ "$(fence_case "$G" mv)" = clean ] && pass "fence: nothing written after the rename" || fail "fence leaked a write (mv)"
 
 # --- replay: clean on a real log, byte-identical files, mismatch detected
-to_sent; allow "${C}javascript_tool" "$(js j-get)"; hook post "${C}javascript_tool" "$(js j-get)" "SAVED 1 $(printf '%064d' 0)"
+to_sent; allow "${C}javascript_tool" "$(js j-id)"; hook post "${C}javascript_tool" "$(js j-id)" 'UORA_ID 0f0e0d0c-0b0a-4908-8706-050403020100'; allow "${C}javascript_tool" "$(js j-poll)"; hook post "${C}javascript_tool" "$(js j-poll)" DONE; allow "${C}javascript_tool" "$(js j-get)"; hook post "${C}javascript_tool" "$(js j-get)" "SAVED 1 $(printf '%064d' 0)"
 mkdir -m 700 "$T/scratch"; cp "$RD/guard.json" "$T/scratch/guard.json"; chmod 600 "$T/scratch/guard.json"
 snap() { for f in "$RD/phase" "$RD/guard-state.json" "$RD/decisions.jsonl" "$T/scratch/guard.json"; do cksum < "$f"; done; ls -A "$RD" "$T/scratch"; }
 h1="$(snap)"
@@ -184,8 +185,15 @@ done
 newrun
 st="$($JQ -r 'select(.tool == "mcp__claude-in-chrome__file_upload" and .d == "allow") | .input.paths[0]' "$FX/decisions-ok.jsonl")"
 mkdir -m 700 "$T/live"; $JQ --arg st "$st" '.staged = $st' "$RD/guard.json" > "$T/live/guard.json"; chmod 600 "$T/live/guard.json"
+# The r1 log predates revision 16: splice in the synthesized J-recheck pair (never observed live) after find's record.
+awk -v f="$FX/recheck-synth-decisions.jsonl" '{ print } !d && index($0, "\"id\":\"toolu_011NXS5DwXGBbHsxBgLVrRMu\",\"half\":\"post\"") { while ((getline l < f) > 0) print l; d = 1 }' \
+  "$FX/decisions-ok.jsonl" > "$T/decisions-r16.jsonl"
+[ "$(wc -l < "$T/decisions-r16.jsonl" | tr -dc 0-9)" = "$(( $(wc -l < "$FX/decisions-ok.jsonl" | tr -dc 0-9) + 2 ))" ] || fail "J-recheck pair not spliced"
+res="$(env -i PATH=/usr/bin:/bin UORA_RUN_DIR="$T/live" /bin/bash "$G" replay < "$T/decisions-r16.jsonl")"
+[ "$res" = "[]" ] && pass "the live r1 log, with the synthesized J-recheck, replays clean" || fail "live replay: $res"
 res="$(env -i PATH=/usr/bin:/bin UORA_RUN_DIR="$T/live" /bin/bash "$G" replay < "$FX/decisions-ok.jsonl")"
-[ "$res" = "[]" ] && pass "the live r1 log replays clean" || fail "live replay: $res"
+[ "$($JQ -c '.' <<<"$res" 2>/dev/null)" = '[{"id":"toolu_01LyiJjgQymGrAvDc48YRkRM","why":"mismatch"}]' ] \
+  && pass "the unmodified r1 log fails only on its upload, which lacks the re-check" || fail "pre-revision-16 replay: $res"
 # --- the r1 PostToolUse payloads record what they carry. Each is re-keyed to the harness's own pre id.
 live_post() { # <label>
   $JQ -c --arg l "$1" --arg id "toolu_$N" 'select(.label == $l) | .payload | .tool_use_id = $id' "$FX/payloads-b.jsonl" | head -1 \
@@ -198,5 +206,19 @@ allow "${C}navigate" "$NAV"; hook post "${C}navigate" "$NAV" ok
 allow "${C}javascript_tool" "$(js j-home)"; hook post "${C}javascript_tool" "$(js j-home)" READY
 allow "${C}find" "$FIND"; live_post post-find
 [ "$(state .find_count)/$(state .ref)" = "1/ref_7" ] && pass "r1 find payload records the ref" || fail "r1 find: $(state .find_count)/$(state .ref)"
+
+# --- the 2026-11 find result form ("ref_N file-input \"Attach files\" (hidden)") records the ref too
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" "$(cat "$FX/find-result-v2.txt")"
+[ "$(state .find_count)/$(state .ref)" = "1/ref_188" ] && pass "v2 find result records the ref" || fail "v2 find: $(state .find_count)/$(state .ref)"
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" "$(cat "$FX/find-result-v2.txt"; printf 'ref_200 file-input "Attach files"\n')"
+[ "$(state .find_count)/$(state .ref)" = "many/null" ] && pass "two v2 Attach files lines -> many, no ref" || fail "v2 many: $(state .find_count)/$(state .ref)"
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" "$(cat "$FX/find-result.txt" "$FX/find-result-v2.txt")"
+[ "$(state .find_count)/$(state .ref)" = "many/null" ] && pass "one legacy + one v2 Attach files line -> many, no ref" || fail "mixed: $(state .find_count)/$(state .ref)"
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" 'ref_9 file-input ""Attach files"" (hidden)'
+[ "$(state .find_count)/$(state .ref)" = "1/ref_9" ] && pass "a v2 line with doubled quotes records the ref" || fail "v2 doubled: $(state .find_count)/$(state .ref)"
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" 'ref_9 file-input ""Attach files" (hidden)'
+[ "$(state .find_count)" = 0 ] && pass "a v2 line with unbalanced quotes does not match" || fail "v2 unbalanced: $(state .find_count)"
+to_ready; allow "${C}find" "$FIND"; hook post "${C}find" "$FIND" 'ref_9 file-input "Attach files" (hidden) x'
+[ "$(state .find_count)" = 0 ] && pass "a v2 line with trailing text does not match" || fail "v2 trailing: $(state .find_count)"
 
 [ "$FAIL" = 0 ] && echo "PASS test-ultra-oracle-guard-record" || exit 1

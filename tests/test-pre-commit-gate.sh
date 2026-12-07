@@ -162,13 +162,16 @@ echo "── pre-commit-gate --amend bypass ────────────
 # 1. The fix: --amend with empty staged diff → allow.
 #    This is the case that deadlocked PR #96. After the gate fix, the
 #    commit-message-only amend passes without needing a litmus marker.
-run_amend_test "allows git commit --amend with empty staged" \
+#    Anchored on cwd: a `cd <dir> &&` prefix is no longer the literal
+#    one-command shape the auto-pass accepts (#1175).
+run_cwd_test "allows git commit --amend with empty staged" \
     "allow" "git commit --amend --no-edit" "0"
 
 # 2. --amend WITH staged changes is NOT bypassed — staged content IS
 #    new and must be reviewed. With no marker present, the gate blocks.
-run_amend_test "blocks git commit --amend with staged changes (no marker)" \
-    "block" "git commit --amend" "1"
+#    Same literal shape as test 1, so only the staged diff can make it block.
+run_cwd_test "blocks git commit --amend with staged changes (no marker)" \
+    "block" "git commit --amend --no-edit" "1"
 
 # 3. Plain git commit (no amend) without marker → block (normal flow,
 #    unchanged by the item 4 fix).
@@ -179,7 +182,7 @@ run_amend_test "blocks plain git commit without marker" \
 #    The python3 parser scans the option portion (tokens before any --
 #    pathspec separator) for the --amend flag, so positions like
 #    `-m 'msg' --amend` (--amend after -m) all hit.
-run_amend_test "allows --amend regardless of flag order (-m before --amend)" \
+run_cwd_test "allows --amend regardless of flag order (-m before --amend)" \
     "allow" "git commit -m 'rewritten msg' --amend" "0"
 
 # 5. Pathspec scoping: --amend after `--` is a FILENAME, not a flag.
@@ -230,11 +233,71 @@ run_cwd_test 'blocks cd -- <path> commit, no marker (end-of-options form)' \
 run_cwd_test 'blocks plain commit anchored on cwd, no marker' \
     "block" "git commit -m msg" "1"
 
-# Guard against over-blocking: the recognized toplevel idiom resolves, so the
-# --amend empty-staged bypass (no marker needed) is reached → allow.
+# The toplevel idiom still resolves the repo, but a chained amend is not the
+# literal one-command shape the auto-pass accepts (#1175), so it is reviewed.
 # shellcheck disable=SC2016  # the $(...) is an intentional literal fed to the gate
-run_cwd_test 'allows --amend empty-staged via toplevel idiom (no over-block)' \
-    "allow" 'cd "$(git rev-parse --show-toplevel)" && git commit --amend --no-edit' "0"
+run_cwd_test 'blocks chained --amend via toplevel idiom, no marker (#1175)' \
+    "block" 'cd "$(git rev-parse --show-toplevel)" && git commit --amend --no-edit' "0"
+
+# ── #1175: the amend auto-pass needs one literal message-only amend ──────
+echo ""
+echo "── pre-commit-gate --amend auto-pass shape (#1175) ─────────"
+# Every row has an EMPTY staged diff and no marker, so the only thing that
+# can allow it is the auto-pass. Each one commits content, or uses an index,
+# the empty-diff check never saw.
+# shellcheck disable=SC2016  # $MSG is an intentional literal fed to the gate
+for _c in \
+    'git --shallow-file --amend commit -m x' \
+    'git --git-dir /o/.git commit --amend --no-edit' \
+    'GIT_INDEX_FILE=/x git commit --amend --no-edit' \
+    'git commit -m --amend' \
+    'git commit -am --amend' \
+    'git commit --mess x --amend' \
+    'git commit --amend --no-amend --no-edit' \
+    'git commit --amend --no-edit file.txt' \
+    'git commit --amend --no-edit -- file.txt' \
+    'git commit --amend -a --no-edit' \
+    'git commit --amend' \
+    'git --work-tree=/tmp commit --amend --no-edit' \
+    'git -c core.indexfile=/x commit --amend --no-edit' \
+    'git -C . commit --amend --no-edit' \
+    'env GIT_DIR=/x git commit --amend --no-edit' \
+    'env -C /tmp git commit --amend --no-edit' \
+    'git commit --amend -m $MSG' \
+    'export GIT_INDEX_FILE=/x; git commit --amend --no-edit' \
+    'true && git commit --amend --no-edit' \
+    'git commit --amend -m "cost $5"' \
+    "git commit --amend -m 'a'\$X" \
+    'git commit --amend -m `id`' \
+    "git commit --amend -m \$'x'" \
+    'git commit -m --amend --no-edit' \
+    $'git commit --amend --no-edit\ngit add file.txt' \
+    $'git commit --amend -m "a\n$(id)"' \
+    $'git commit --amend -m #\'\ngit add file.txt #\'' \
+    'git commit --amend -m x #note' \
+    $'git commit --amend -m x \\\n#\'\ngit add file.txt #\'' \
+    $'git commit --amend "-m\\\n" --message file.txt' \
+    'git commit --amend -m "Use $ for end of line"' \
+    $'git commit --amend -m "subject\n\nbody"' \
+    'git commit --amend -m \$x' \
+    'git commit --amend -m "\$x"'; do
+    run_cwd_test "blocks non-literal amend: $_c" "block" "$_c" "0"
+done
+for _c in \
+    'git commit --amend --message=fix -q' \
+    'git commit --amend -mfix' \
+    "git commit --amend -m 'fix: message only'" \
+    "git commit --amend -m 'fix price at \$5 and \`x\`'" \
+    'git commit --amend -m --amend' \
+    'git commit -m --no-edit --amend' \
+    $'git commit --amend -m \'subject\n\nbody\'' \
+    "git commit --amend -m 'Use $ for end of line'" \
+    "git commit --amend -m 'it'\\''s'" \
+    "git commit --amend -m 'fix #12'" \
+    'git commit --amend -m fix#12' \
+    'git commit --amend -m fix\ #12'; do
+    run_cwd_test "allows literal message-only amend: $_c" "allow" "$_c" "0"
+done
 
 # ── Matcher hardening: wrapper/prefix bypass regression (Task 1) ──────
 echo ""

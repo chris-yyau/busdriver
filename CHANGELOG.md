@@ -1,3 +1,255 @@
+## [6.4.7](https://github.com/chris-yyau/busdriver/compare/v6.4.6...v6.4.7) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gate:** read quoted substitutions and quoted redirect targets correctly ([#1101](https://github.com/chris-yyau/busdriver/issues/1101)) ([#1262](https://github.com/chris-yyau/busdriver/issues/1262)) ([8a28d70](https://github.com/chris-yyau/busdriver/commit/8a28d701142701e45ae523016d8d22c48765a170))
+
+## [6.4.6](https://github.com/chris-yyau/busdriver/compare/v6.4.5...v6.4.6) (2026-12-07)
+
+
+### Bug Fixes
+
+* **gate:** fold case in cmdword program names for APFS ([#1247](https://github.com/chris-yyau/busdriver/issues/1247)) ([#1268](https://github.com/chris-yyau/busdriver/issues/1268)) ([83a43fd](https://github.com/chris-yyau/busdriver/commit/83a43fd25d30cc8b436bfbc1bc7221987d373072)), closes [#1196](https://github.com/chris-yyau/busdriver/issues/1196)
+
+## [6.4.5](https://github.com/chris-yyau/busdriver/compare/v6.4.4...v6.4.5) (2026-12-07)
+
+
+### Bug Fixes
+
+* **dispatch:** refuse a TMPDIR inside the checkout on every lane ([#1228](https://github.com/chris-yyau/busdriver/issues/1228)) ([#1271](https://github.com/chris-yyau/busdriver/issues/1271)) ([32e8910](https://github.com/chris-yyau/busdriver/commit/32e8910755f5c85f4325056044f53c98ac3e3d07)), closes [#1223](https://github.com/chris-yyau/busdriver/issues/1223)
+
+## [6.4.4](https://github.com/chris-yyau/busdriver/compare/v6.4.3...v6.4.4) (2026-12-06)
+
+
+### Bug Fixes
+
+* **grok:** count an escaped spelling of the review profile name ([#1234](https://github.com/chris-yyau/busdriver/issues/1234)) ([#1263](https://github.com/chris-yyau/busdriver/issues/1263)) ([758a3cf](https://github.com/chris-yyau/busdriver/commit/758a3cfccd0522470926143e6af61f088c63b230))
+
+## [6.4.3](https://github.com/chris-yyau/busdriver/compare/v6.4.2...v6.4.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **dispatch:** keep saved answers private to the operator ([#1223](https://github.com/chris-yyau/busdriver/issues/1223)) ([#1256](https://github.com/chris-yyau/busdriver/issues/1256)) ([8ea5d57](https://github.com/chris-yyau/busdriver/commit/8ea5d5748c10f696f8753e7b6aa91b9d98d0bfa1)), closes [#1250](https://github.com/chris-yyau/busdriver/issues/1250) [#1250](https://github.com/chris-yyau/busdriver/issues/1250)
+
+## [6.4.2](https://github.com/chris-yyau/busdriver/compare/v6.4.1...v6.4.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **gate:** fold executable and script names as APFS looks them up ([#1196](https://github.com/chris-yyau/busdriver/issues/1196)) ([#1246](https://github.com/chris-yyau/busdriver/issues/1246)) ([7d37738](https://github.com/chris-yyau/busdriver/commit/7d3773809b86249419fc7a1939bd3b0aa62df072)), closes [#1219](https://github.com/chris-yyau/busdriver/issues/1219) [#1239](https://github.com/chris-yyau/busdriver/issues/1239) [#1219](https://github.com/chris-yyau/busdriver/issues/1219)
+
+## [6.4.1](https://github.com/chris-yyau/busdriver/compare/v6.4.0...v6.4.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **pr-grind:** keep completion fences clear of the careful-guard truncate prompt ([#1236](https://github.com/chris-yyau/busdriver/issues/1236)) ([#1244](https://github.com/chris-yyau/busdriver/issues/1244)) ([2dfb2c0](https://github.com/chris-yyau/busdriver/commit/2dfb2c0d82f9ce270d2b65374707100f956309bc))
+
+# [6.4.0](https://github.com/chris-yyau/busdriver/compare/v6.3.1...v6.4.0) (2026-12-05)
+
+
+### Features
+
+* **brainstorming:** dispatch grok, codex and agy in three roles on every run ([#1238](https://github.com/chris-yyau/busdriver/issues/1238)) ([006a595](https://github.com/chris-yyau/busdriver/commit/006a5958bfdb92a88fadaf0cb4da5ec0f39eceec)), closes [#1221](https://github.com/chris-yyau/busdriver/issues/1221) [#1222](https://github.com/chris-yyau/busdriver/issues/1222) [#854](https://github.com/chris-yyau/busdriver/issues/854) [#1221](https://github.com/chris-yyau/busdriver/issues/1221) [#1227](https://github.com/chris-yyau/busdriver/issues/1227)
+
+## [6.3.1](https://github.com/chris-yyau/busdriver/compare/v6.3.0...v6.3.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **grok:** deny the temp roots to the review sandbox ([#1235](https://github.com/chris-yyau/busdriver/issues/1235)) ([ba214ac](https://github.com/chris-yyau/busdriver/commit/ba214ac84dd3242c3e12d5ce8e95b09687ea49bb)), closes [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1232](https://github.com/chris-yyau/busdriver/issues/1232) [#1229](https://github.com/chris-yyau/busdriver/issues/1229) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1233](https://github.com/chris-yyau/busdriver/issues/1233) [#1227](https://github.com/chris-yyau/busdriver/issues/1227) [#1227](https://github.com/chris-yyau/busdriver/issues/1227)
+
+# [6.3.0](https://github.com/chris-yyau/busdriver/compare/v6.2.0...v6.3.0) (2026-12-03)
+
+
+### Features
+
+* **orchestrator:** route design work by page type ([#1230](https://github.com/chris-yyau/busdriver/issues/1230)) ([2739796](https://github.com/chris-yyau/busdriver/commit/2739796d2215890a42110dab8c7142f63b8fa85b))
+
+# [6.2.0](https://github.com/chris-yyau/busdriver/compare/v6.1.45...v6.2.0) (2026-12-01)
+
+
+### Features
+
+* **blueprint-review:** give each reviewer slot its own emphasis ([#1220](https://github.com/chris-yyau/busdriver/issues/1220)) ([79780ed](https://github.com/chris-yyau/busdriver/commit/79780edc2e336f7d5606fc882ecb9ae898429e87))
+
+## [6.1.45](https://github.com/chris-yyau/busdriver/compare/v6.1.44...v6.1.45) (2026-12-01)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** watch the HEAD file in the agy write check ([#1182](https://github.com/chris-yyau/busdriver/issues/1182)) ([#1218](https://github.com/chris-yyau/busdriver/issues/1218)) ([9f3fed8](https://github.com/chris-yyau/busdriver/commit/9f3fed8cbe1a5e27ce209a3b359ccc71f4289aec))
+
+## [6.1.44](https://github.com/chris-yyau/busdriver/compare/v6.1.43...v6.1.44) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** pre-merge gate reads required-checks.lock from the PR base commit ([#1210](https://github.com/chris-yyau/busdriver/issues/1210)) ([#1214](https://github.com/chris-yyau/busdriver/issues/1214)) ([69f3bbf](https://github.com/chris-yyau/busdriver/commit/69f3bbf18c986386b4e11bb85cada3e3328740d0))
+
+## [6.1.43](https://github.com/chris-yyau/busdriver/compare/v6.1.42...v6.1.43) (2026-11-30)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** close ref-fingerprint gaps in the agy write check ([#1182](https://github.com/chris-yyau/busdriver/issues/1182)) ([#1216](https://github.com/chris-yyau/busdriver/issues/1216)) ([9f31525](https://github.com/chris-yyau/busdriver/commit/9f315258fb49b54d42c7fe99e98be3ba728bb255)), closes [#854](https://github.com/chris-yyau/busdriver/issues/854)
+
+## [6.1.42](https://github.com/chris-yyau/busdriver/compare/v6.1.41...v6.1.42) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** limit the amend auto-pass to one literal message-only amend ([#1175](https://github.com/chris-yyau/busdriver/issues/1175)) ([#1212](https://github.com/chris-yyau/busdriver/issues/1212)) ([8a5909e](https://github.com/chris-yyau/busdriver/commit/8a5909e6ae3be02570741de58b2d8a61bb3a6e46))
+
+## [6.1.41](https://github.com/chris-yyau/busdriver/compare/v6.1.40...v6.1.41) (2026-11-30)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** reuse the agy tree snapshot on retry and survive a full disk ([#1189](https://github.com/chris-yyau/busdriver/issues/1189)) ([#1211](https://github.com/chris-yyau/busdriver/issues/1211)) ([84357d5](https://github.com/chris-yyau/busdriver/commit/84357d5ab95eb6cf00c7de87de1c20fa5176e2d3))
+
+## [6.1.40](https://github.com/chris-yyau/busdriver/compare/v6.1.39...v6.1.40) (2026-11-30)
+
+
+### Bug Fixes
+
+* **gate:** make pr-grind-clean.local writable only by a trusted writer ([#1167](https://github.com/chris-yyau/busdriver/issues/1167)) ([#1206](https://github.com/chris-yyau/busdriver/issues/1206)) ([c17e668](https://github.com/chris-yyau/busdriver/commit/c17e6689f892604096a5e3f2a1e4e947c9f8c0eb)), closes [#1185](https://github.com/chris-yyau/busdriver/issues/1185) [release#2](https://github.com/release/issues/2)
+
+## [6.1.39](https://github.com/chris-yyau/busdriver/compare/v6.1.38...v6.1.39) (2026-11-30)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** re-check the home page and refuse foreign drafts before the upload ([#1192](https://github.com/chris-yyau/busdriver/issues/1192)) ([#1205](https://github.com/chris-yyau/busdriver/issues/1205)) ([8125c3a](https://github.com/chris-yyau/busdriver/commit/8125c3a0e57d9a519b1ded12b36eb9d65ebefe40)), closes [#1202](https://github.com/chris-yyau/busdriver/issues/1202)
+
+## [6.1.38](https://github.com/chris-yyau/busdriver/compare/v6.1.37...v6.1.38) (2026-11-28)
+
+
+### Bug Fixes
+
+* **gate:** stop a python-named wrapper operand hiding the interpreter ([#1184](https://github.com/chris-yyau/busdriver/issues/1184)) ([#1199](https://github.com/chris-yyau/busdriver/issues/1199)) ([482da8a](https://github.com/chris-yyau/busdriver/commit/482da8a5305637bc2ebd3ccd1625e91c1a23ce40)), closes [#553](https://github.com/chris-yyau/busdriver/issues/553)
+
+## [6.1.37](https://github.com/chris-yyau/busdriver/compare/v6.1.36...v6.1.37) (2026-11-28)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** batched Chrome-child steps wait on records instead of being forbidden ([#1192](https://github.com/chris-yyau/busdriver/issues/1192)) ([#1197](https://github.com/chris-yyau/busdriver/issues/1197)) ([a159ee9](https://github.com/chris-yyau/busdriver/commit/a159ee9d6251fb3425c13599e738243cc9445b0e))
+
+## [6.1.36](https://github.com/chris-yyau/busdriver/compare/v6.1.35...v6.1.36) (2026-11-28)
+
+
+### Bug Fixes
+
+* **gate:** match marker names case-insensitively, as APFS resolves them ([#1185](https://github.com/chris-yyau/busdriver/issues/1185)) ([#1195](https://github.com/chris-yyau/busdriver/issues/1195)) ([0782c86](https://github.com/chris-yyau/busdriver/commit/0782c86f8e40953f878fdbecfadcf67c004bceb7))
+
+## [6.1.35](https://github.com/chris-yyau/busdriver/compare/v6.1.34...v6.1.35) (2026-11-28)
+
+
+### Bug Fixes
+
+* **dispatch-cli:** report a read-only agy dispatch that changes the checkout ([#854](https://github.com/chris-yyau/busdriver/issues/854)) ([#1177](https://github.com/chris-yyau/busdriver/issues/1177)) ([0cd1a7b](https://github.com/chris-yyau/busdriver/commit/0cd1a7baa470eaeddbfc05209702c5461c03ac67)), closes [#1182](https://github.com/chris-yyau/busdriver/issues/1182)
+
+## [6.1.34](https://github.com/chris-yyau/busdriver/compare/v6.1.33...v6.1.34) (2026-11-27)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** accept the new find result form and ToolSearch's default max_results ([#1188](https://github.com/chris-yyau/busdriver/issues/1188)) ([7c87dd4](https://github.com/chris-yyau/busdriver/commit/7c87dd4c368e24fd448c241a2453ae20df4c4e0f))
+
+## [6.1.33](https://github.com/chris-yyau/busdriver/compare/v6.1.32...v6.1.33) (2026-11-27)
+
+
+### Bug Fixes
+
+* **hooks:** read git value options as shell words in the JS hooks ([#1173](https://github.com/chris-yyau/busdriver/issues/1173)) ([#1186](https://github.com/chris-yyau/busdriver/issues/1186)) ([28488bd](https://github.com/chris-yyau/busdriver/commit/28488bdf54102560916e5acd9d104b4a1c8c16e4))
+
+## [6.1.32](https://github.com/chris-yyau/busdriver/compare/v6.1.31...v6.1.32) (2026-11-27)
+
+
+### Bug Fixes
+
+* **gate:** forge-guard two merge-path opt-ins and name their real escape ([#1180](https://github.com/chris-yyau/busdriver/issues/1180)) ([#1187](https://github.com/chris-yyau/busdriver/issues/1187)) ([9bf3b7f](https://github.com/chris-yyau/busdriver/commit/9bf3b7fdf239d6da72d0880572d76bd33b3e65bf)), closes [#1183](https://github.com/chris-yyau/busdriver/issues/1183)
+
+## [6.1.31](https://github.com/chris-yyau/busdriver/compare/v6.1.30...v6.1.31) (2026-11-27)
+
+
+### Bug Fixes
+
+* **gate:** forge-guard the pre-merge skip file and its pending claim (CHR-40) ([#1178](https://github.com/chris-yyau/busdriver/issues/1178)) ([09f6f69](https://github.com/chris-yyau/busdriver/commit/09f6f698bc0b95e0f878bdd90b7d6acf732b9c30)), closes [#1167](https://github.com/chris-yyau/busdriver/issues/1167)
+
+## [6.1.30](https://github.com/chris-yyau/busdriver/compare/v6.1.29...v6.1.30) (2026-11-27)
+
+
+### Bug Fixes
+
+* **gate:** keep busdriver state out of repos no hook has seen ([#1158](https://github.com/chris-yyau/busdriver/issues/1158)) ([#1170](https://github.com/chris-yyau/busdriver/issues/1170)) ([fc9d18c](https://github.com/chris-yyau/busdriver/commit/fc9d18cf074988a265e2fb750778e3e41cd2d391)), closes [#1147](https://github.com/chris-yyau/busdriver/issues/1147) [#1147](https://github.com/chris-yyau/busdriver/issues/1147)
+
+## [6.1.29](https://github.com/chris-yyau/busdriver/compare/v6.1.28...v6.1.29) (2026-11-27)
+
+
+### Bug Fixes
+
+* **gate:** skip --attr-source and --shallow-file values in the git walk ([#1169](https://github.com/chris-yyau/busdriver/issues/1169)) ([#1172](https://github.com/chris-yyau/busdriver/issues/1172)) ([6840e0b](https://github.com/chris-yyau/busdriver/commit/6840e0b998f61de3347b2216dc3606b83aa531c1)), closes [#1164](https://github.com/chris-yyau/busdriver/issues/1164)
+
+## [6.1.28](https://github.com/chris-yyau/busdriver/compare/v6.1.27...v6.1.28) (2026-11-26)
+
+
+### Bug Fixes
+
+* **gate:** anchor cross-repo Bash writes and lease per repository ([#1081](https://github.com/chris-yyau/busdriver/issues/1081)) ([#1164](https://github.com/chris-yyau/busdriver/issues/1164)) ([9f683ef](https://github.com/chris-yyau/busdriver/commit/9f683ef0c64fdf31eff2a074f21fe53f18c84f47))
+
+## [6.1.27](https://github.com/chris-yyau/busdriver/compare/v6.1.26...v6.1.27) (2026-11-24)
+
+
+### Bug Fixes
+
+* **gate:** read a double-quoted program the way the outer shell builds it ([#1094](https://github.com/chris-yyau/busdriver/issues/1094)) ([#1163](https://github.com/chris-yyau/busdriver/issues/1163)) ([6a23ea3](https://github.com/chris-yyau/busdriver/commit/6a23ea3c78d65815e2592703446dc34f360b6ec6))
+
+## [6.1.26](https://github.com/chris-yyau/busdriver/compare/v6.1.25...v6.1.26) (2026-11-24)
+
+
+### Bug Fixes
+
+* **pr-grind:** report a signal-killed litmus as env and keep its output ([#831](https://github.com/chris-yyau/busdriver/issues/831)) ([#1161](https://github.com/chris-yyau/busdriver/issues/1161)) ([b6256b2](https://github.com/chris-yyau/busdriver/commit/b6256b2fc746275f77461599d8c3bc47818784b7))
+
+## [6.1.25](https://github.com/chris-yyau/busdriver/compare/v6.1.24...v6.1.25) (2026-11-24)
+
+
+### Bug Fixes
+
+* **gate:** read arithmetic by span end as a second heredoc-free cut ([#1113](https://github.com/chris-yyau/busdriver/issues/1113)) ([#1159](https://github.com/chris-yyau/busdriver/issues/1159)) ([43953af](https://github.com/chris-yyau/busdriver/commit/43953af9ed4e0fc702deec0b086ac37915cc6bb7)), closes [#1144](https://github.com/chris-yyau/busdriver/issues/1144)
+
+## [6.1.24](https://github.com/chris-yyau/busdriver/compare/v6.1.23...v6.1.24) (2026-11-24)
+
+
+### Bug Fixes
+
+* **gates:** keep busdriver state out of user commits via info/exclude ([#1147](https://github.com/chris-yyau/busdriver/issues/1147)) ([#1157](https://github.com/chris-yyau/busdriver/issues/1157)) ([3a140b7](https://github.com/chris-yyau/busdriver/commit/3a140b7632a3e0f026ed35d1814d98164e7f203e))
+
+## [6.1.23](https://github.com/chris-yyau/busdriver/compare/v6.1.22...v6.1.23) (2026-11-23)
+
+
+### Bug Fixes
+
+* **resolve-cli:** bound the agy version probe with a 1s kill grace ([#1155](https://github.com/chris-yyau/busdriver/issues/1155)) ([#1156](https://github.com/chris-yyau/busdriver/issues/1156)) ([c28e74d](https://github.com/chris-yyau/busdriver/commit/c28e74ddfea272c93c8b10c7ed9797f5748dd7f1))
+
+## [6.1.22](https://github.com/chris-yyau/busdriver/compare/v6.1.21...v6.1.22) (2026-11-23)
+
+
+### Bug Fixes
+
+* **resolve-cli:** reap the perl timeout's child group on cancellation ([#832](https://github.com/chris-yyau/busdriver/issues/832)) ([#1154](https://github.com/chris-yyau/busdriver/issues/1154)) ([99644ae](https://github.com/chris-yyau/busdriver/commit/99644ae14a539c58d150b189267807d1f61c60ee))
+
+## [6.1.21](https://github.com/chris-yyau/busdriver/compare/v6.1.20...v6.1.21) (2026-11-23)
+
+
+### Bug Fixes
+
+* **hooks:** bind the post-commit reviewed stamp to the gate's per-call claim ([#1153](https://github.com/chris-yyau/busdriver/issues/1153)) ([a25782e](https://github.com/chris-yyau/busdriver/commit/a25782e2f92aacb851baf9d93ab24f585634cf2c)), closes [#1148](https://github.com/chris-yyau/busdriver/issues/1148) [#1148](https://github.com/chris-yyau/busdriver/issues/1148) [#1148](https://github.com/chris-yyau/busdriver/issues/1148) [#1148](https://github.com/chris-yyau/busdriver/issues/1148) [#1148](https://github.com/chris-yyau/busdriver/issues/1148) [#1148](https://github.com/chris-yyau/busdriver/issues/1148)
+
 ## [6.1.20](https://github.com/chris-yyau/busdriver/compare/v6.1.19...v6.1.20) (2026-11-22)
 
 

@@ -40,6 +40,7 @@ a duplication that currently costs nothing. Unify if they ever need to change to
 """
 
 import fnmatch
+import io
 import re
 import shlex
 import os
@@ -2483,6 +2484,7 @@ def _defuse_comments(s):
     the real separator that followed.
     """
     out, in_s, in_d, esc = [], False, False, False
+    dq_failed = False                     # an unclosed opener in "…": stop rescanning (#1101)
     word = True                           # a `#` HERE would open a comment
     group = []                            # one bit per open paren: subshell or substitution
     pending = []                          # third reading: heredocs whose bodies start at the next newline
@@ -2496,6 +2498,9 @@ def _defuse_comments(s):
             out.append(s[i:i + 2])
             i += 2
             continue
+        # One delimiter decode per unquoted `<`, for the heredoc branch below.
+        hd = (shell_lex._heredoc_delim(s, i)
+              if _lex_reading[0] and ch == "<" and not (esc or in_s or in_d) else None)
         if esc:
             out.append(ch)
             esc = False
@@ -2516,6 +2521,33 @@ def _defuse_comments(s):
             i += 2
             word = False
             continue
+        elif in_d and _lex_reading[0] and s.startswith("$$", i):
+            out.append("$$")              # the PID: its second `$` opens nothing (`"$${"`)
+            i += 2
+            word = False
+            continue
+        elif in_d and _lex_reading[0] and not dq_failed and (ch == chr(96) or ch == "$" and (
+                _brace_after(s, i + 1) >= 0 or s.startswith("(", i + 1))):
+            # `${`, `$(` and a backtick open FRESH quoting inside "…", so a `"` in them closes
+            # nothing outside: `"${v:-" #"}"` and `"$(echo " #")"` hold no comment, and reading
+            # their inner `"` as the close made the ` #` one and hid the write after it (#1101).
+            # Copied whole and unread, as outside quotes; a `$( )` body is read at the next depth.
+            j = _dq_nested_end(s, i)
+            if j is not None:
+                # Newlines as the `elif in_d` arm emits them: a placeholder, except one a
+                # backslash escapes, which its `esc` arm keeps for _join_continuations.
+                out.append(re.sub(r"\\(.)|\n", lambda m: m.group(0) if m.group(1) is not None else chr(0),
+                                  s[i:j], flags=re.S))
+                i = j
+                word = False
+                continue
+            # No end found: the raw whole-command scan. Stated over-block (#1101): a line
+            # continuation splitting a token the scan reads (`;\<nl>;`, a heredoc terminator,
+            # `)\<nl>)`) lands here too, so a quoted `>` elsewhere then blocks a read-only command.
+            _paren_hash_ambiguous[0] = True
+            dq_failed = True                  # each failed scan runs to the end: once is enough
+            out.append(ch)
+            word = False
         elif in_d:
             out.append(chr(0) if _lex_reading[0] and ch == chr(10) else ch)
             if ch == chr(92):
@@ -2577,13 +2609,15 @@ def _defuse_comments(s):
                 k = e
             i, pending, word = k, [], True
             continue
-        elif _lex_reading[0] and s.startswith("<<<", i):
-            out.append("<<<")                     # a herestring, not a heredoc
-            i += 3
+        elif _lex_reading[0] and ch == "<" and s.startswith("<", shell_lex._past_cont(s, i + 1)) \
+                and s.startswith("<", shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1)):
+            # a herestring, not a heredoc: `<<<`, or `<\<nl><<` (as in shell_lex._subst_body_end)
+            k = shell_lex._past_cont(s, shell_lex._past_cont(s, i + 1) + 1) + 1
+            out.append(s[i:k])
+            i = k
             word = True
             continue
-        elif _lex_reading[0] and s.startswith("<<", i) and shell_lex._heredoc_delim(s, i):
-            hd = shell_lex._heredoc_delim(s, i)  # continuations joined: see shell_lex._past_cont
+        elif hd:   # `<<E`, or `<\<nl><E`: continuations joined, see shell_lex._past_cont
             pending.append(hd[0])
             out.append(s[i:hd[1]])
             i = hd[1]
@@ -2593,6 +2627,14 @@ def _defuse_comments(s):
             e = shell_lex._paren_matches[1][i + 1] + 1   # `$((1<<2))` holds no heredoc
             out.append(s[i:e])
             i, word = e, False
+            continue
+        elif _lex_reading[0] and word and s.startswith("((", i) and _plain_arith_end(s, i):
+            # An arithmetic COMMAND holds no heredoc either: `(( 1 << 2 ))` read `<< 2` as one,
+            # and its pending body swallowed the rest of the program (#1101). It is a whole
+            # command, so a `#` right after it opens a comment (`((1))# x`).
+            e = _plain_arith_end(s, i)
+            out.append(s[i:e])
+            i, word = e, True
             continue
         elif ch == "#" and out and out[-1] == ")":
             # AMBIGUOUS, and deliberately not guessed at. Whether this `)` delimited a
@@ -2651,6 +2693,27 @@ _lex_reading = [False]
 # or `$` block instead: see is_file_mod. A 38,492-command local corpus peaked at 18,755.
 # KEEP IN STEP WITH marker_check._HELPER_SCAN_MAX (#1109).
 _LEX_READING_MAX = 32768
+
+
+def _dq_nested_end(s, i):
+    """Index past the `${…}`, `$(…)`, `$((…))` or backtick at s[i] inside double quotes, or
+    None when its end is not found. KEEP IN STEP WITH shell_lex._subst_body_end's in_d arm."""
+    if s[i] == chr(96):
+        return shell_lex._backtick_span(s, i)
+    if s.startswith("$((", i) and _plain_arith_end(s, i + 1):
+        return _plain_arith_end(s, i + 1)
+    if s.startswith("$(", i):
+        e = shell_lex._subst_body_end(s, i + 1, continued_words=True)
+        return None if e < 0 else e + 1
+    return shell_lex._param_span(s, _brace_after(s, i + 1) - 1, True, continued_words=True)
+
+
+def _plain_arith_end(s, i):
+    """Index past the `((…))` at s[i], or None when it is not arithmetic or shell_lex._arith_reliable
+    finds a construct its quote-blind match does not model inside: such a span is read as
+    before (#1101 reads only what it is sure of), and a `$((` in "…" is left to the quote-aware
+    substitution reading."""
+    return shell_lex._arith_end(s, i) if shell_lex._arith_reliable(s, i) else None
 
 
 def _brace_after(s, k):
@@ -2884,7 +2947,11 @@ def _normalize(cmd, strip_headers=True):
 
 
 def _basename(tok):
-    return tok.rsplit("/", 1)[-1]
+    # Folded as APFS looks the program up (`RM` runs rm), by the rule the forge guard uses
+    # (#1247). An option is not a program name and is matched as written: find's
+    # `-DELETE` is no `-delete`, nor is a pattern ending in one (`*/-DELETE`).
+    b = tok.rsplit("/", 1)[-1]
+    return b if b.startswith("-") else shell_lex._bn(tok)
 
 
 def _subst_end(s, start):
@@ -3601,8 +3668,11 @@ def _procsub_producers(pairs, whole, subs):
     # they are `bash.log` and `python3.12.log`, which the boundary correctly refuses -- while
     # the shapes this scan exists for (`b\a\s\h`, a name behind the quote pads) squeeze down
     # to the bare name and still match.
-    if any(_STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
-           for v in _squeezed_variants(whole)):
+    # Folded as well as raw: `B"A"SH` is bash on APFS, and the raw text keeps a boundary
+    # a fold can erase (U+0345 folds to a word character) (#1247).
+    _sq = _squeezed_variants(whole)
+    _interp = lambda v: _STDIN_SHELL_RE.search(v) or _VERSIONED_INTERP_SCAN_RE.search(v)
+    if any(_interp(v) for v in _sq) or any(_interp(f) for v in _sq for f in shell_lex._folds(v)):
         return [whole]
     # ...and the command-position walk over EVERY variant, squeezed and not. The name half
     # of it wants the squeezed text for the same reason the scan above does; the EXPANSION
@@ -4195,7 +4265,7 @@ def _runs_mod_verb(toks):
         # one (`sudo git clean -fd status` looked safe) and writeflags never applied
         # (`sudo git diff --output=src/x`). Locating `git` by basename and reading
         # forward needs no wrapper-flag arity, so it works under a preamble too.
-        applies, writes = _dispatcher_verdict(toks)
+        applies, writes = _dispatcher_verdict(toks, wrapped=True)
         return applies and writes
     word = _effective_command_word(toks)
     # The RAW token, because a resolved name cannot show a glob in a directory component.
@@ -4218,46 +4288,75 @@ def _runs_mod_verb(toks):
     # wrapper, a `git` token elsewhere is an operand (`echo git clean`), and judging it
     # would resurrect the mention-as-invocation false positive.
     if _basename(word or "") in _DISPATCHERS:
-        applies, writes = _dispatcher_verdict(toks)
+        applies, writes = _dispatcher_verdict(
+            toks, wrapped=False, at=_effective_command_word(toks, want_index=True))
         return applies and writes
     return False
 
 
-def _dispatcher_verdict(toks):
+# Behind a wrapper every `git` is judged as the program; past this many the command is
+# called a write without judging them, so the work stays linear (#1247).
+_MAX_DISPATCHER_HITS = 16
+
+
+def _dispatcher_verdict(toks, wrapped, at=None):
     """(is a dispatcher command, does it write) for the first dispatcher named in toks.
 
     The subcommand is located POSITIONALLY -- the first operand after the dispatcher that
     is neither a global option nor the operand of one -- so a pathspec that happens to
     share a subcommand name cannot vouch for the command.
+
+    Names fold (#1247), so which hit is the dispatcher needs care; any judged write wins.
+    Behind a WRAPPER every hit is judged: a re-cased wrapper OPERAND (`sudo -u GIT ...
+    Git checkout .`) can come first, and telling it from the program is the arity table
+    this module refuses to keep -- the wrapped regime's stated trade, so `env git grep
+    git f` blocks the way `sudo grep -n rm f` does. Unwrapped, every hit up to and including
+    the command word (`at`) is judged: the same positions in any spelling, and they hold
+    the first exact hit the pre-fold code judged, so no verdict weakens and `< Git git
+    status` blocks as `< git git status` does. A hit after the command word is data, so
+    the second `git` in `GIT grep git f` is not judged as a dispatcher.
     """
     for name, spec in _DISPATCHERS.items():
-        i = next((k for k, t in enumerate(toks)
-                  if not _ASSIGN_RE.match(t) and _basename(t) == name), None)
-        if i is None:
+        end = len(toks) if wrapped or at is None else at + 1   # unwrapped: up to the word
+        hits = (k for k in range(end)
+                if not _ASSIGN_RE.match(toks[k]) and _basename(toks[k]) == name)
+        first = next(hits, None)
+        if first is None:
             continue
-        # An ASSIGNMENT PREFIX is a second config channel with the same reach as `-c`:
-        # `GIT_EXTERNAL_DIFF="rm -rf src" git diff` runs it. Naming the dangerous
-        # variables would be an allowlist of safe ones, so any assignment counts.
-        if any(_ASSIGN_RE.match(t) for t in toks[:i]):
-            return True, True
-        regions = _dispatch_regions(toks, name, i)   # kept whole: a mode sees `--` unstripped
-        sub, gopts, sargs = regions
-        # Everything after a bare `--` is a pathspec, however option-shaped it looks.
-        if "--" in sargs:
-            sargs = sargs[:sargs.index("--")]
-        # Options are cleared in THEIR OWN REGION, and only if they are recognised as
-        # inert. One list scanned over every token conflated the global `-c key=val`
-        # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.
-        if not _all_inert(gopts, spec["globalopts"]):
-            return True, True
-        if not sub:
-            return True, False        # bare `git` prints usage
-        if sub not in spec["reads"]:
-            if _readmode_clears(spec["readmodes"], toks, i, regions):
-                return True, False
-            return True, True         # unknown/aliased/writing subcommand -> fail closed
-        return True, not _all_inert(sargs, spec["subopts"])
+        judge = dict.fromkeys([first] if at is None else [at, first])
+        if not wrapped and at is None:
+            hits = ()               # unwrapped, no command word: the first hit alone
+        for k in hits:              # lazily: the first hit past the cap decides
+            judge[k] = None
+            if len(judge) > _MAX_DISPATCHER_HITS:
+                return True, True
+        return True, any(_dispatcher_writes(toks, name, spec, i) for i in judge)
     return False, False
+
+
+def _dispatcher_writes(toks, name, spec, i):
+    """Does the dispatcher `name` at `toks[i]` write (see _dispatcher_verdict)."""
+    # An ASSIGNMENT PREFIX is a second config channel with the same reach as `-c`:
+    # `GIT_EXTERNAL_DIFF="rm -rf src" git diff` runs it. Naming the dangerous
+    # variables would be an allowlist of safe ones, so any assignment counts.
+    if any(_ASSIGN_RE.match(t) for t in toks[:i]):
+        return True
+    regions = _dispatch_regions(toks, name, i)   # kept whole: a mode sees `--` unstripped
+    sub, gopts, sargs = regions
+    # Everything after a bare `--` is a pathspec, however option-shaped it looks.
+    if "--" in sargs:
+        sargs = sargs[:sargs.index("--")]
+    # Options are cleared in THEIR OWN REGION, and only if they are recognised as
+    # inert. One list scanned over every token conflated the global `-c key=val`
+    # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.
+    if not _all_inert(gopts, spec["globalopts"]):
+        return True
+    if not sub:
+        return False              # bare `git` prints usage
+    if sub not in spec["reads"]:
+        # unknown/aliased/writing subcommand -> fail closed, unless a read-only mode
+        return not _readmode_clears(spec["readmodes"], toks, i, regions)
+    return not _all_inert(sargs, spec["subopts"])
 
 
 def _readmode_clears(readmodes, toks, i, regions):
@@ -4322,7 +4421,9 @@ def _dispatch_regions(toks, name, i):
         if t.startswith("-"):
             gopts.append(t)           # a bare switch, or the attached `--git-dir=repo`
             continue
-        return _basename(t), gopts, list(toks[j + 1:])
+        # The subcommand is matched as written: git looks it up case-sensitively, so
+        # `git LOG` is not `git log` and folding it would vouch for a read (#1247).
+        return t.rsplit("/", 1)[-1], gopts, list(toks[j + 1:])
     return "", gopts, []
 
 
@@ -5107,13 +5208,307 @@ def _heredoc_frees(cmd):
     """The distinct heredoc-free texts that differ from cmd: of cmd itself and, where a
     `#…\\<nl>` line is present, of the copy that ends that comment at the newline. Both,
     as _lex_bodies reads both: a regex cannot tell a comment from text, and one of the two
-    is always the one bash runs (#1093)."""
+    is always the one bash runs (#1093). Where a `((` is present, each is also cut under the
+    span reading of arithmetic (#1113): the counter takes `((true);` as arithmetic it never
+    leaves and a `))` inside `$(( ( (1)) << 2 ))` as its end. Additive, like the copy."""
     out = []
     for c in (cmd, _comment_cont_copy(cmd)):
-        hf = _heredoc_free(c) if c is not None else None
-        if hf is not None and hf != cmd and hf not in out:
-            out.append(hf)
+        # Unjoined: the lexer reads the joined text, where `(\<nl>(` is `((`.
+        for span in (False, True) if c is not None and "((" in _unjoined(c) else (False,):
+            prev, shell_lex._arith_span[0] = shell_lex._arith_span[0], span
+            try:
+                hf = _heredoc_free(c) if c is not None else None
+            finally:
+                shell_lex._arith_span[0] = prev
+            if hf is not None and hf != cmd and hf not in out:
+                out.append(hf)
     return out
+
+
+def _redirect_view(cmd):
+    """The command as the gate's raw redirect check should read its quotes (#1101).
+
+    The check strips `'…'` with a regex before it looks for `>`. A regex cannot tell a quote
+    from an apostrophe inside double quotes, an escaped one or one in a comment, and it
+    deletes a quoted TARGET with its quotes. So `echo x > 'src/f'` left a `>` with nothing
+    after it, and `echo "a'b"; echo x > src/f; echo "c'd"` or `# it's`, newline,
+    `echo x > src/f`, newline, `echo 'y'` paired two apostrophes across the redirect.
+
+    This view turns what bash reads as single-quoted (`'…'`, `$'…'`) into `_`, so a quoted
+    `>` is gone while a quoted target is still a target; turns every apostrophe bash reads as
+    data (escaped, or in double quotes) into `_` too, so the regex has nothing left to pair;
+    and blanks comments. A WORD whose unquoted value is `/dev/null` or empty loses its quotes
+    instead, so `> '/dev/null'` keeps its exemption and `> ''` stays the no-target error bash
+    gives it; a part-by-part rule let `> '&1'` or `> ' /dev/null'` read as exempt. Inside
+    double quotes a `$(…)` ends where the gate's lexer says (_dq_nested_end), not at the
+    first unmatched `)`, which a `case` pattern supplies. Everything else stays in place.
+    The gate checks this IN ADDITION to the raw text, so it can only add a block; where it is
+    unsure (an unclosed quote or substitution) it leaves the rest as written.
+    """
+    out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
+    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX * len(cmd), 4096]
+    wstart = 0                            # where the current word began, quotes read as bash does
+    kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
+    redir_at = -2                         # index of the last unescaped redirect `<` or `>`
+    groups = []                           # open top-level `(`: True for a process substitution
+    while i < n:
+        if ends and i == ends[-1]:        # the lexer's end of a `$(` in double quotes
+            while stack.pop() != ["sub", i, "end"]:
+                pass
+            ends.pop()
+            i, word = i + 1, False
+            continue
+        ch, top = cmd[i], stack[-1]
+        kind = top[0]
+        if kind == "arith" and top[1] is not None and i >= top[1]:
+            stack.pop()                   # past the end the lexer found
+            continue
+        if kind == "arith" and top[1] is None and ch in "()[]":
+            # No lexer end (a quoted operand): count, quote-aware, to its `))` or `]`.
+            if ch in "([":
+                top[2] += 1
+            elif top[2]:
+                top[2] -= 1
+            elif cmd.startswith(top[3], i):
+                stack.pop()
+                i, word = i + len(top[3]), False
+                continue
+            i, word = i + 1, False
+            continue
+        if ch == chr(92):
+            if cmd[i + 1:i + 2] in (_SQ, "<", ">"):
+                out[i + 1] = "_"          # escaped: data, not a quote or a redirect (`"'\>x'"`)
+            # bash drops a line continuation, keeping the boundary before it: `ok \<nl># x`
+            if cmd[i + 1:i + 2] == chr(10) and redir_at == i - 1:
+                redir_at = i + 1          # `>\<nl>|` is still one operator
+            if cmd[i + 1:i + 2] == chr(10) and kw0 == i and word:   # at a boundary, not mid-word
+                kw0 = i + 2               # `if \<nl>[[`; wstart stays, so _quoted_word drops the continuation
+            i, word = i + 2, word and cmd[i + 1:i + 2] == chr(10)
+            continue
+        if kind == "dq":
+            if ch == chr(34):
+                stack.pop()
+            elif ch == _SQ:
+                out[i] = "_"              # literal inside double quotes: the regex must not pair it
+            elif ch in "<>":
+                out[i] = "_"              # data inside double quotes, never a redirect
+            else:
+                depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
+                if j is None:
+                    break                 # no end found: the rest stays as written
+                if j:
+                    i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                    if word:              # a command starts there; `$$` or `${` stays in the word
+                        cmdpos, kw0 = True, j
+                    continue
+            i, word = i + 1, False
+            continue
+        if ch == "}" and kind == "param":
+            stack.pop()
+            i, word = i + 1, False
+            continue
+        if ch in "<>" and kind in ("param", "cond", "arith"):
+            out[i] = "_"                  # `${v#'>'}`, `[[ a > b ]]`, `(( 4 > 3 ))`: never a redirect
+            i, word = i + 1, False
+            continue
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("((", i) \
+                and shell_lex._arith_closes(cmd, i - 1):   # `(( 1 );` is no arithmetic: never masked
+            stack.append(["arith", _plain_arith_end(cmd, i), 0, "))"])   # an arithmetic command
+            i += 2
+            continue
+        if kind == "cond" and ch == ";":
+            stack.pop()                   # no `;` inside [[ ]]: never mask past one
+        if cmdpos and kw0 == i and kind in ("cmd", "sub", "bt") and cmd.startswith("[[", i) \
+                and cmd[i + 2:i + 3] in (" ", "\t", chr(10), "("):
+            stack.append(["cond"])        # a `[[ … ]]` command: its `<` and `>` compare strings
+            i += 2
+            continue
+        if (word or cmd[i - 1] == ")") and kind == "cond" and cmd.startswith("]]", i) and cmd[i + 2:i + 3] in ("", " ", "\t", chr(10), ";", "&", "|", ")", "<", ">"):
+            stack.pop()
+            i, word = i + 2, False
+            continue
+        # A `'` inside `${…}` within double quotes is literal (shell_lex._param_span), as zsh
+        # reads it; bash quotes with it, and the dq arm's `>` mask covers what that exposes.
+        literal_sq = kind == "param" and top[1]
+        if ch == "$" and cmd.startswith("$" + _SQ, i) and not literal_sq:
+            j = shell_lex._ansi_c_span(cmd, i)
+        elif ch == _SQ and not literal_sq:
+            j = cmd.find(_SQ, i + 1)
+            j = None if j < 0 else j + 1
+        else:
+            j = -1
+        if literal_sq and ch == _SQ:
+            out[i] = "_"
+        if j is None:
+            break                         # an unclosed quote: the rest stays as written
+        if j >= 0:
+            if i > plain_to:
+                w0, w1, value = _quoted_word(cmd, i, min(wstart, i))
+                dup = w0 >= 2 and cmd[w0 - 1] == "&" and cmd[w0 - 2] in "<>"   # `2>&1''`
+                if value in ("", "/dev/null") or dup and value is not None and re.fullmatch(r"[0-9]*-?", value):
+                    for k in range(w0, w1):
+                        if cmd[k] in (_SQ, chr(34), "$") or cmd[k - 1:k + 1] == chr(92) + chr(10) \
+                                or cmd[k:k + 2] == chr(92) + chr(10):
+                            out[k] = ""   # bash removes the quotes and continuations; the path is left
+                    i, word = max(w1, j), False
+                    continue
+                plain_to = w1             # one look per word, however many quoted parts
+                out[w0:i] = "_" * (i - w0)   # `/dev/null'.log'`: no exempt prefix may remain
+            out[i:j] = "_" * (j - i)
+            i, word, wstart = j, False, max(wstart, j)   # masked up to j: never rescanned (linear)
+            continue
+        if ch == "#" and word and kind != "param":
+            e = cmd.find(chr(10), i)
+            e = n if e < 0 else e
+            out[i:e] = " " * (e - i)
+            i = e
+            continue
+        if ch == chr(96) and kind == "bt":
+            stack.pop()
+        elif ch == ")" and kind == "sub" and len(top) == 2:
+            if top[1] == 0:
+                stack.pop()
+            else:
+                top[1] -= 1
+        elif ch == "(" and kind == "sub" and len(top) == 2:
+            top[1] += 1
+        elif ch == chr(34) or (ch == "$" and cmd.startswith("$" + chr(34), i)):
+            stack.append(["dq", 0])
+            i += 1 if ch == chr(34) else 2
+            word = False
+            continue
+        else:
+            depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
+            if j is None:
+                break
+            if j:
+                i, word = j, len(stack) > depth and stack[-1][0] in ("sub", "bt")
+                if word:
+                    cmdpos, kw0 = True, j
+                continue
+        word = ch in " \t\n;&|(" and kind != "param"
+        if ch in _WORD_BREAK:            # in `${…}` too: the scan below must start in this word
+            if ch in "<>":
+                cmdpos, redir_at = False, i   # `< [[ echo x > f`, `< if [[`: no keyword after a redirect
+            elif ch == ")" and kind == "cmd":
+                # A group's, a function's or a case pattern's `)`: a command follows. A process
+                # substitution's is mid-word: `cat <(true)[[ x > f` writes.
+                cmdpos = not (groups and groups.pop())
+            elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`; `<(` is
+                cmdpos = True
+                if ch == "(" and kind == "cmd":
+                    groups.append(redir_at == i - 1)
+            elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
+                cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
+            kw0 = wstart = i + 1
+        i += 1
+    return "".join(out)
+
+
+_VIEW_LEX_MAX = 256   # characters the lexer may scan per view, in command lengths: more raises (blocks)
+_WORD_BREAK = " \t\n;&|()<>"
+_KEEP_CMDPOS = {"if", "elif", "while", "until", "then", "do", "else", "!", "time", "{", "for"}   # a command follows
+
+
+def _quoted_word(cmd, i, w0):
+    """The word holding the quote at cmd[i] and starting at w0 (redirect_view tracks it, since
+    a backward scan cannot tell a quoted space from a break): its start, its end, and its value
+    with the quotes removed, or None when it holds anything but plain characters, `'…'`,
+    `$'…'` without escapes and plain `"…"` (a `$` expansion, a backslash): only a plain path
+    can be exempt."""
+    k, value = w0, []
+    while k < len(cmd) and cmd[k] not in _WORD_BREAK:
+        c = cmd[k]
+        if c == _SQ or cmd.startswith("$" + _SQ, k):
+            # `$'it\'s'`: an escaped apostrophe closes nothing (shell_lex._ansi_c_span)
+            e = shell_lex._ansi_c_span(cmd, k) if c == "$" else cmd.find(_SQ, k + 1) + 1 or None
+            if e is None:
+                return w0, len(cmd), None
+            part = cmd[k + 1 + (c == "$"):e - 1]
+            if c == "$" and chr(92) in part:
+                value = None
+            elif value is not None:
+                value.append(part)
+            k = e
+            continue
+        if c == chr(34):                  # `"it's"`: its apostrophe opens nothing
+            e = _dq_close(cmd, k + 1)
+            part = cmd[k + 1:e - 1].replace(chr(92) + chr(10), "")   # `"\<nl>"` is empty
+            if any(x in part for x in ("$", chr(92), chr(96))) or not cmd.startswith(chr(34), e - 1):
+                value = None
+            elif value is not None:
+                value.append(part)        # `/dev/null""` is /dev/null
+            k = e
+            continue
+        if c == chr(92):
+            if cmd[k + 1:k + 2] != chr(10):   # a continuation is removed; it changes no value
+                value = None              # `it\'s`: the escaped apostrophe is data
+            k += 2
+            continue
+        if c in ("$", chr(96)):
+            value = None
+        elif value is not None:
+            value.append(c)
+        k += 1
+    return w0, k, None if value is None else "".join(value)
+
+
+def _dq_close(cmd, k):
+    """Index past the `"` closing the double quotes whose body starts at cmd[k], or len(cmd)."""
+    while k < len(cmd) and cmd[k] != chr(34):
+        k += 2 if cmd[k] == chr(92) else 1
+    return min(k + 1, len(cmd))
+
+
+def _redirect_view_open(cmd, i, stack, ends, budget):
+    """Push the context a `$(`, `${` or backtick at cmd[i] opens; the index after its opener,
+    0 when there is none, or None when a `$(` in double quotes has no end. A `sub` frame in
+    double quotes holds the index of its `)` (also on `ends`); any other counts its open
+    parens, where reading a `)` wrong changes nothing, since it reads text as the command
+    around it does. A `param` frame records whether it sits in double quotes, where its `'`
+    is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
+    if cmd.startswith("$$", i):
+        return i + 2                     # the PID: its second `$` opens nothing (`"$${"`)
+    if cmd.startswith("$((", i) and _plain_arith_end(cmd, i + 1):
+        stack.append(["arith", _plain_arith_end(cmd, i + 1), 0, "))"])   # `$(( 4 > 3 ))`
+        return i + 3
+    if cmd.startswith("$[", i):
+        stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
+        return i + 2
+    if cmd.startswith("$(", i):
+        if stack[-1][0] != "dq":
+            stack.append(["sub", 0])
+            return i + 2
+        e = _dq_nested_end(cmd, i)
+        # Charged by the span read, so short disjoint spans cost little; a pattern regex may
+        # also look past the span (C speed), so the call count is capped too. The gate blocks
+        # commands over 65,536 chars first: at most 4,096 calls x 65,536 chars, 0.11s measured.
+        budget[0] -= (e or len(cmd)) - i
+        budget[1] -= 1
+        if budget[0] < 0 or budget[1] < 0:
+            raise ValueError("redirect_view: substitutions in double quotes scanned too much")
+        if e is None:
+            return None
+        stack.append(["sub", e - 1, "end"])
+        ends.append(e - 1)
+        return i + 2
+    if cmd.startswith("${", i):
+        top = stack[-1]
+        stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
+        return i + 2
+    if cmd[i] == chr(96):
+        stack.append(["bt", 0])
+        return i + 1
+    return 0
+
+
+def redirect_view(cmd):
+    # _redirect_view as cmdword reads it: _dq_nested_end joins continuations only then (#1101).
+    prev, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True
+    try:
+        return _redirect_view(cmd)
+    finally:
+        shell_lex._cmdword_on[0] = prev
 
 
 def heredoc_frees(cmd):
@@ -5396,10 +5791,111 @@ def _is_file_mod_text(cmd, _depth=0, _fresh=True, _program=False):
         # check already runs -- and it carries exemptions this one does not know about.
         if _depth and _writes_via_redirect(toks):
             return True
-        for prog in _executed_operands(toks):
+        progs = _executed_operands(toks)
+        for prog in progs:
             if is_file_mod(prog, _depth + 1, _program=True):
                 return True
+        # #1094: the program a shell receives is the word AFTER the outer shell removes the
+        # backslash from `\``, `\$` and `\<newline>` inside double quotes. shlex keeps it, so
+        # `bash -c "echo \`rm -rf src\`"` read as an inert escaped backtick. Additive. Read
+        # only when an escape can change what runs, so `"\$HOME"` in data costs nothing.
+        built = _dq_built(segtext)
+        if built is not None:
+            btoks = _lex(built)
+            if btoks is None:
+                return True               # fail CLOSED: unreadable twin of a readable segment
+            # Charged like any segment walk; a >2,000-token segment holding such an escape
+            # therefore blocks (stated over-block, the fail-CLOSED direction).
+            _scan_budget[0] -= len(btoks)
+            if _scan_budget[0] < 0:
+                return True               # fail CLOSED -- see _MAX_SCAN_TOKENS
+            if _segment_is_mod(btoks, _depth, built):
+                return True
+            seen = set(progs)
+            for prog in _executed_operands(btoks):
+                if prog not in seen and is_file_mod(prog, _depth + 1, _program=True):
+                    return True
     return False
+
+
+def _dq_escapes(text):
+    """Yield the index of each backslash inside double quotes that bash drops (before a
+    backtick, `$` or newline), walking shlex's own quote states. Allocates nothing."""
+    i, n, q = 0, len(text), None
+    while i < n:
+        c = text[i]
+        if q == "'":
+            q = None if c == "'" else q
+        elif c == "\\":
+            if q == '"' and text[i + 1:i + 2] in ("`", "$", "\n"):
+                yield i
+            i += 2
+            continue
+        elif c == '"':
+            q = None if q == '"' else '"'
+        elif c == "'" and q is None:
+            q = "'"
+        i += 1
+
+
+def _dq_next(text, k):
+    r"""The next character of the word at `k`, which is INSIDE double quotes, once bash has
+    removed the quotes: a closing quote hands over to what follows it, where empty `""`/`''`
+    fragments are skipped and a quote yields the first character inside it; `\"` `\\` `\$`
+    `\`` yield the escaped character and `\<newline>` is skipped. One loop, no recursion:
+    a word may hold any number of empty fragments."""
+    n, inside = len(text), True
+    while k < n:
+        c = text[k]
+        if inside:
+            if c == '"':
+                inside, k = False, k + 1
+            elif c == "\\" and text[k + 1:k + 2] == "\n":
+                k += 2
+            elif c == "\\" and text[k + 1:k + 2] in ('"', "\\", "$", "`"):
+                return text[k + 1]
+            else:
+                return c
+        elif c in ('"', "'") and text[k + 1:k + 2] == c:
+            k += 2                        # an empty fragment adds nothing
+        elif c == '"':
+            inside, k = True, k + 1
+        else:
+            return text[k + 1:k + 2] if c in ("'", "\\") else c
+    return ""
+
+
+def _dq_built(text):
+    r"""`text` as the outer shell hands it on, or None when that cannot change what runs.
+
+    Inside double quotes bash drops the backslash of `\``, `\$` and `\<newline>`; shlex
+    keeps it. `text` is a NORMALIZED segment -- `_normalize` has already dropped the `$` of
+    every `$'…'`, and a real `$'…'` word is read decoded by the `_ansi_c` pass -- so this
+    walks shlex's own quote states (comments off), never bash's, and the result lexes into
+    the same words. Only a backtick, a joined line, or a `$` whose next character in the
+    WORD opens an expansion or a quoting form (`(`, `{`, `[`, `'`, `"`) counts, across
+    fragment ends too (`"\$"'(x)'` is `$(x)`, `"a\$""b"` is `a$b`). `$"…"` counts because
+    it decodes (`$"-i"` is `-i`); a literal `\$\"` in a long data argument therefore pays a
+    second walk (stated over-block, the fail-CLOSED direction). A bare `\$name` does not:
+    in command position the program blocks either way (an unresolved command word), and in
+    data position it runs nothing. The first pass decides that without allocating; only a
+    live segment is copied."""
+    if "\\`" not in text and "\\$" not in text and "\\\n" not in text:
+        return None                       # the common case: nothing to resolve, no walk
+    for i in _dq_escapes(text):
+        nxt = text[i + 1]
+        if nxt != "$":
+            break
+        if _dq_next(text, i + 2) in ("(", "{", "[", "'", '"'):
+            break
+    else:
+        return None
+    out, start = io.StringIO(), 0         # one buffer, no slice kept per escape
+    for i in _dq_escapes(text):
+        out.write(text[start:i])
+        start = i + 2 if text[i + 1] == "\n" else i + 1
+    out.write(text[start:])
+    return out.getvalue()
 
 
 def _writes_via_redirect(toks):
@@ -5440,8 +5936,19 @@ def _regex_fallback(cmd):
     before it resolves the command word, so removing them here reproduces what bash will
     run. It can only make more text match, so it adds blocks and never removes one.
     """
-    return any(any(re.search(p, v) for v in _shell_variants(cmd))
-               for p in FILE_MOD_PATTERNS)
+    # Every pattern runs on the text as written; the name patterns run on the folded text
+    # too, the way the classifier folds program names (`RM` and `inﬆall` run rm and
+    # install on APFS), so this list stays the wider of the two. An option pattern is not
+    # folded (find's `-DELETE` is no `-delete`), as in _basename. Raw as well as folded,
+    # because a fold can erase a boundary (U+0345 folds to a word character) (#1247).
+    # ASCII-folded as well: it folds the verb but keeps a boundary casefold() can erase,
+    # so U+0345 then `RM` or `inﬆall` matches as U+0345 then `rm` or `install` does.
+    # Raw text first, folding only when that misses; ASCII text folds once (both folds agree).
+    variants = list(_shell_variants(cmd))
+    if any(re.search(p, v) for v in variants for p in FILE_MOD_PATTERNS):
+        return True
+    names = [p for p in FILE_MOD_PATTERNS if not p.startswith("-")]
+    return any(re.search(p, f) for v in variants for f in shell_lex._folds(v) for p in names)
 
 
 _ESC_RE = re.compile(

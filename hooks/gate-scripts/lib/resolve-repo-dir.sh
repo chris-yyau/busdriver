@@ -280,41 +280,123 @@ gate_repo_dir_lenient() {
 # prevents an accidental `git add`, but NOT `git add -f`, so a malicious PR can
 # commit a skip file that (after checkout, past the 30s age window) would bypass
 # the gate. This is the same committable-content injection class as issue #325.
-# FAIL-CLOSED: any git error returns 0 (reject the skip). Mirrors the vetted
-# `_repo_controlled` resolver in scripts/advisory-downgrade-optin.sh.
+# FAIL-CLOSED: any git error returns 0 (reject the skip). scripts/advisory-downgrade-optin.sh
+# uses it too, for the ADR 0012 opt-in.
 # shellcheck disable=SC2034  # consumed by the sourcing gate scripts
 gate_skip_file_repo_controlled() {   # <repo_root> <repo_relative_path>
-    local root="$1" rel="$2" dir_rel stage tracked
+    local root="$1" rel="$2" rc
     [ -z "$root" ] && return 0
-    dir_rel=$(dirname "$rel")
-    stage=$(git -C "$root" ls-files --stage -- "$dir_rel" 2>/dev/null) || return 0
-    grep -q '^160000 ' <<<"$stage" && return 0          # gitlink/submodule state dir
-    # Parent dir tracked as a symlink (mode 120000): git resolves `.claude/skip-*.local`
-    # behind an attacker-committed `.claude` symlink that the leaf-path ls-files/cat-file
-    # checks below never see. Reject — same committable-injection class as #325.
-    awk -v p="$dir_rel" '$1=="120000" && $4==p {f=1} END{exit !f}' <<<"$stage" && return 0
-    tracked=$(git -C "$root" ls-files -- "$rel" 2>/dev/null) || return 0
-    [ -n "$tracked" ] && return 0                        # in the index
-    # Is <rel> in HEAD's tree? `ls-tree` (pathspec relative to the -C dir, matching the
-    # ls-files check above) distinguishes the three outcomes `cat-file -e` conflates:
-    #   rc==0, entry set   → present in HEAD's tree                       → reject
-    #   rc==0, entry empty → every tree on the path readable, file absent → honor
-    #   rc!=0              → a tree/subtree needed to resolve <rel> is unreadable (root OR
-    #                        nested corruption) — OR the repo is unborn. Discriminate below.
-    # This is why `cat-file -e "HEAD:<rel>"` / `HEAD^{tree}` are insufficient: the former
-    # can't tell "absent" from "unreadable", and the latter only proves the ROOT tree
-    # exists, missing corruption of a nested subtree (e.g. `.claude/`) on the path.
-    local head_entry rc
-    head_entry=$(git -C "$root" ls-tree HEAD -- "$rel" 2>/dev/null); rc=$?
-    if [ "$rc" -eq 0 ]; then
-        [ -n "$head_entry" ] && return 0                 # in HEAD's tree → reject
-        return 1                                         # readable trees, file absent → honor
-    fi
-    # ls-tree errored: corrupt/unreadable tree object, or unborn HEAD. `rev-parse --verify
-    # HEAD` is 0 for a dangling/corrupt ref (sha resolves syntactically) but 1 for unborn —
-    # so it cleanly splits "corrupt → fail CLOSED" from "unborn → honor".
-    git -C "$root" rev-parse -q --verify HEAD >/dev/null 2>&1 && return 0   # corrupt tree → fail CLOSED
-    return 1                                                                # unborn repo → honor
+    # One Python pass, so every comparison folds case: a case-insensitive checkout (APFS, NTFS)
+    # opens a tracked `.Claude/Skip-X.local` under the lowercase name, and casefold() also maps
+    # the non-ASCII letters APFS folds (marker_check._fold, #1185). Exit 10 is the ONLY honor;
+    # anything else, a traceback or a missing python3 included, is repo-controlled (fail CLOSED).
+    #   index: <rel> itself, a symlink or gitlink at any parent, or a gitlink under <rel>'s dir;
+    #   HEAD:  walked one tree at a time (ls-tree takes no icase pathspec, and an icase
+    #          --with-tree lookup reads unrelated trees), so a symlink or gitlink parent that
+    #          only HEAD still holds rejects too. Any unreadable tree fails CLOSED (root OR
+    #          nested corruption); only an unborn HEAD skips the walk.
+    python3 -I -c '
+import os, re, subprocess, sys, unicodedata
+root, rel = sys.argv[1], sys.argv[2]
+env = {k: v for k, v in os.environ.items() if not re.fullmatch(r"GIT_[A-Z]+_PATHSPECS", k)}
+def git(*a):
+    return subprocess.run(["git", "-C", root, *a], capture_output=True, env=env)
+def nf(s):
+    # APFS is normalization-insensitive too: compare decomposed, case-folded text.
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", s).casefold())
+def fold(b):
+    return nf(b.decode("utf-8", "surrogateescape"))
+def records(*a):
+    # Stream NUL-terminated records in chunks: a wide listing is never held whole.
+    # A failed git, or a final record with no terminator, fails CLOSED.
+    proc = subprocess.Popen(["git", "-C", root, *a], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env)
+    buf, eof = b"", False
+    try:
+        while True:
+            chunk = proc.stdout.read(65536)
+            buf += chunk
+            *ents, buf = buf.split(b"\0")
+            yield from ents
+            if not chunk:
+                eof = True
+                break
+    finally:
+        # Kill only a git abandoned mid-listing: after EOF it may still be exiting normally.
+        if not eof and proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        rc = proc.wait()
+    if rc or buf:
+        sys.exit(0)
+def line(*a):
+    # One value per call, minus exactly its trailing newline (a name may contain newlines).
+    r = git(*a)
+    if r.returncode or not r.stdout.endswith(b"\n"):
+        sys.exit(0)
+    return r.stdout[:-1].decode("utf-8", "surrogateescape")
+def norm(p):
+    parts = [c for c in p.split("/") if c not in ("", ".")]
+    if ".." in parts:
+        sys.exit(0)                                # never resolve upward: fail CLOSED
+    return parts
+try:
+    # Anchor at the top level: a root inside a subdirectory makes git prefix every lookup.
+    top, prefix = line("rev-parse", "--show-toplevel"), line("rev-parse", "--show-prefix")
+    root = top
+    comps = [nf(c) for c in norm(prefix) + norm(rel)]
+    if not comps:
+        sys.exit(0)
+    want = "/".join(comps)
+    parents = {"/".join(comps[:i]) for i in range(1, len(comps))}
+    dirp = "/".join(comps[:-1])
+    # Every non-ASCII letter APFS folds lands on s, k or f (long s, Kelvin, sharp s, the
+    # ff/fi/fl/st ligatures): a plain ASCII first component without them is fully matched by
+    # an icase pathspec, so the index listing stays small. Anything else lists the index.
+    # A marker at the top level (no parent dir) checks every gitlink, so it lists everything.
+    ps = (["--", comps[0]] if dirp and re.fullmatch(r"[a-zA-Z0-9._-]+", comps[0])
+          and not re.search("[skf]", comps[0]) else [])
+    for ent in records("--icase-pathspecs", "ls-files", "--stage", "-z", *ps):
+        meta, _, path = ent.partition(b"\t")
+        mode, p = meta.split(b" ")[0], fold(path)
+        if (p == want or (mode in (b"120000", b"160000") and p in parents)
+                or (mode == b"160000" and (not dirp or p.startswith(dirp + "/")))):
+            sys.exit(0)
+    v = git("rev-parse", "-q", "--verify", "HEAD")
+    if v.returncode:
+        # Only a PROVEN unborn HEAD honors: verify says absent (exit 1, not a crash or signal),
+        # HEAD is a symbolic ref, and that branch does not exist. Anything else fails CLOSED.
+        s = git("symbolic-ref", "-q", "HEAD")
+        ref = s.stdout.strip().decode("utf-8", "surrogateescape")
+        if (v.returncode == 1 and s.returncode == 0 and ref
+                and git("show-ref", "--verify", "-q", ref).returncode == 1):
+            sys.exit(10)                           # unborn: no tree to hold it
+        sys.exit(0)
+    trees = ["HEAD^{tree}"]
+    for i, c in enumerate(comps):
+        last, nxt = i == len(comps) - 1, {}
+        for t in trees:
+            for ent in records("ls-tree", "--full-tree", "-z", t):   # corrupt tree: fail CLOSED
+                meta, _, name = ent.partition(b"\t")
+                if fold(name) != c:
+                    continue
+                mode, typ, sha = meta.split(b" ")
+                if last or mode in (b"120000", b"160000"):
+                    sys.exit(0)
+                if typ == b"tree":
+                    nxt[sha.decode()] = None   # case-equivalent names can share one tree
+        trees = list(nxt)
+        if not trees:
+            break
+    sys.exit(10)
+except SystemExit:
+    raise
+except BaseException:
+    sys.exit(0)
+' "$root" "$rel" 2>/dev/null
+    rc=$?
+    [ "$rc" -eq 10 ] && return 1
+    return 0
 }
 
 # Print <file>'s mtime in epoch seconds; non-zero when neither stat form yields
@@ -426,7 +508,10 @@ gate_marker_dir() {
     local anchor="${1:-.}" inwt common
     inwt="$(git -C "$anchor" rev-parse --is-inside-work-tree 2>/dev/null || true)"
     [ "$inwt" = "true" ] || return 3
-    common="$(cd "$anchor" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || return 1
+    # A failed lookup prints nothing, and /bin/bash 3.2 takes `cd ""` as success (it
+    # stays put): an empty answer is a failure, never the work tree itself.
+    common="$(cd "$anchor" 2>/dev/null && g="$(git rev-parse --git-common-dir 2>/dev/null)" \
+        && [ -n "$g" ] && cd "$g" 2>/dev/null && pwd -P)" || return 1
     [ -n "$common" ] || return 1
     printf '%s/busdriver/design-review-needed.local.d\n' "$common"
 }
@@ -483,7 +568,9 @@ gate_marker_pending_pureshell() {
     local anchor="${1:-.}" inwt common tokdir sd root line wt _e
     inwt="$(git -C "$anchor" rev-parse --is-inside-work-tree 2>/dev/null || true)"
     [ "$inwt" = "true" ] || return 0   # ENOREPO → allow (matches today)
-    common="$(cd "$anchor" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || common=""
+    # Empty answer = failure (see gate_marker_dir: /bin/bash 3.2 takes `cd ""` as success).
+    common="$(cd "$anchor" 2>/dev/null && g="$(git rev-parse --git-common-dir 2>/dev/null)" \
+        && [ -n "$g" ] && cd "$g" 2>/dev/null && pwd -P)" || common=""
     [ -n "$common" ] || return 1       # in a repo, common-dir unresolvable → uncertain
     tokdir="$common/busdriver/design-review-needed.local.d"
     # CONTRACT: return 0 ONLY when definitively clean. Any error/ambiguity → return

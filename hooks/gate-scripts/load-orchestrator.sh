@@ -56,6 +56,32 @@ HOOK_LIB_DIR="$(cd "$(dirname "$0")" && pwd)/lib"
 # which resolves the marker dir itself.
 DESIGN_CLEANUP_MSG=$(python3 "$HOOK_LIB_DIR/design_cleanup.py" 2>/dev/null || true)
 
+# #1147: hide busdriver's state files in this session's repo from `git add`.
+# Hygiene only: a missing lib must not abort this hook under `set -e`.
+# The contained gates run with a wiped env, so they always write to .claude, and
+# some write CWD-relative, so a session started in a subdirectory gets its own rules
+# (taken literally: a directory name is not a state dir, so no gate fallback).
+_GX_WARN=""
+# shellcheck source=lib/exclude-state.sh disable=SC1091
+if source "$HOOK_LIB_DIR/exclude-state.sh" && declare -F gate_exclude_state >/dev/null; then
+    gate_exclude_state . .claude || true
+    # #1158: repos this session never enters. Its report also goes into the context,
+    # so Claude knows other repos' state files stay stageable.
+    _GX_WARN=$(gate_exclude_state_global 2>&1 >/dev/null) || true
+    if [[ -n "$_GX_WARN" ]]; then printf '%s\n' "$_GX_WARN" >&2; fi
+    # The helper ignores a state dir that is not dot-named (this can be repo-set).
+    if [[ -n "${BUSDRIVER_STATE_DIR:-}" ]]; then
+        gate_exclude_state . "$BUSDRIVER_STATE_DIR" || true
+    fi
+    _GX_PREFIX=$(env -u GIT_DIR -u GIT_COMMON_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+        git rev-parse --show-prefix 2>/dev/null) || _GX_PREFIX=""
+    if [[ -n "$_GX_PREFIX" ]]; then
+        gate_exclude_state . "${_GX_PREFIX}.claude" literal || true
+    fi
+else
+    echo "busdriver: exclude-state.sh unavailable; .local state files here stay stageable (#1147)" >&2
+fi
+
 # Resolve orchestrator SKILL.md — prefer plugin location, fall back to legacy
 if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && [ -f "${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/SKILL.md" ]; then
     SKILL_FILE="${CLAUDE_PLUGIN_ROOT}/skills/orchestrator/SKILL.md"
@@ -81,6 +107,13 @@ if [ -n "$DESIGN_CLEANUP_MSG" ]; then
 ## Design Review State (SessionStart)
 ${DESIGN_CLEANUP_MSG}
 <!-- END DESIGN REVIEW CLEANUP -->"
+fi
+
+if [ -n "${_GX_WARN:-}" ]; then
+    content="${content}
+
+## Git State Exclusion (SessionStart)
+${_GX_WARN}"
 fi
 
 # Append gate health warnings if any dependencies are missing

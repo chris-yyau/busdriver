@@ -38,8 +38,9 @@ expect_rc 2 "approver-gap-admin.sh: settle non-numeric PR" bash "$ROOT/scripts/a
 
 # A plugin root holding the real approver-gap-admin.sh beside stub siblings, and a stub gh.
 P="$T/plugin"
-mkdir -p "$P/scripts" "$T/bin"
+mkdir -p "$P/scripts" "$P/hooks/gate-scripts/lib" "$T/bin"
 cp "$ROOT/scripts/approver-gap-admin.sh" "$P/scripts/"
+cp "$ROOT/hooks/gate-scripts/lib/resolve-repo-dir.sh" "$P/hooks/gate-scripts/lib/"   # its tracked-marker check (#1167)
 cat >"$P/scripts/approver-gap-compose.sh" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$FAKE_DECISION"
@@ -47,6 +48,8 @@ EOF
 cat >"$P/scripts/design-clear.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "design-clear $*" >>"$CALLS"
+# Like the real drain: --skip <name> removes the cwd checkout's marker (#1167).
+[ "$1" = --skip ] && rm -f ".claude/$2"
 EOF
 cat >"$P/scripts/codex-retrigger-gc.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -58,7 +61,7 @@ case "$*" in
   *"--json baseRefName"*) echo "$*" >>"${GHREPO_LOG:-/dev/null}"; echo main ;;
   *"/reviews --paginate") echo '[]' ;;
   *"--json author"*) [ -n "${FAKE_NO_AUTHOR:-}" ] && exit 1; echo alice ;;
-  *"--json state"*) echo "$FAKE_STATE" ;;
+  *"--json state"*) [ -z "${GH_REPO:-}" ] || { echo "GH_REPO leaked" >&2; exit 9; }; echo "$FAKE_STATE" ;;
   *"repo view"*) [ -n "${FAKE_REPO_VIEW_FAIL:-}" ] && { echo "HTTP 502: bad gateway" >&2; exit 1; }
     if [ -n "${FAKE_WT_REPO:-}" ] && [ "$PWD" = "${FAKE_WT_DIR:-}" ]; then echo "$FAKE_WT_REPO"; else echo "${FAKE_REPO:-o/r}"; fi ;;
   *) exit 1 ;;
@@ -159,13 +162,24 @@ echo "== settle (at the session checkout): MERGED drains and GCs; anything else 
 MARKER="$W/.claude/pr-grind-clean.local"
 echo "12 abc" >"$MARKER"; : >"$CALLS"
 FAKE_STATE=MERGED expect_rc 0 "MERGED exits 0" bash -c 'cd "$1" && bash "$2" settle 12 "$3"' _ "$W" "$ADMIN" "$LW"
+FAKE_STATE=MERGED GH_REPO=evil/evil expect_rc 0 "an inherited GH_REPO does not steer the settle query (#1167)" bash -c 'cd "$1" && bash "$2" settle 12 "$3"' _ "$W" "$ADMIN" "$LW"
 grep -q '^design-clear --skip pr-grind-clean.local --yes$' "$CALLS" && ok "  ...drains the spent marker" || no "  ...drains the spent marker" "$(cat "$CALLS")"
 grep -q '^gc 12$' "$CALLS" && ok "  ...GCs the codex-retrigger markers" || no "  ...GCs the codex-retrigger markers" "$(cat "$CALLS")"
 echo "12 abc" >"$MARKER"; : >"$CALLS"
 FAKE_STATE=OPEN expect_rc 1 "not MERGED exits 1" bash -c 'cd "$1" && bash "$2" settle 12 "$3"' _ "$W" "$ADMIN" "$LW"
 [ ! -e "$MARKER" ] && ok "  ...and removes the session checkout's clean marker (not the worktree's)" \
   || no "  ...and removes the session checkout's clean marker (not the worktree's)" "marker kept"
-[ ! -s "$CALLS" ] && ok "  ...and drains nothing" || no "  ...and drains nothing" "$(cat "$CALLS")"
+[ "$(cat "$CALLS")" = "design-clear --skip pr-grind-clean.local --yes" ] && ok "  ...through one audited drain, not an rm (#1167)" || no "  ...through one audited drain, not an rm (#1167)" "$(cat "$CALLS")"
+echo "99 abc" >"$MARKER"; : >"$CALLS"
+FAKE_STATE=OPEN expect_rc 1 "not MERGED with another PR's marker exits 1" bash -c 'cd "$1" && bash "$2" settle 12 "$3"' _ "$W" "$ADMIN" "$LW"
+[ "$(cat "$MARKER" 2>/dev/null)" = "99 abc" ] && [ ! -s "$CALLS" ] && ok "  ...and leaves another PR's marker undrained" \
+  || no "  ...and leaves another PR's marker undrained" "marker=$(cat "$MARKER" 2>/dev/null) calls=$(cat "$CALLS")"
+echo "12 abc" >"$MARKER"; : >"$CALLS"; git -C "$W" add -f .claude/pr-grind-clean.local
+_out=$(cd "$W" && FAKE_STATE=OPEN bash "$ADMIN" settle 12 "$LW" 2>&1)
+[ -f "$MARKER" ] && [ ! -s "$CALLS" ] && [[ "$_out" == *"tracked by the repository"* ]] && [[ "$_out" != *"run: design-clear.sh"* ]] \
+  && ok "not MERGED with a tracked marker leaves it and says to remove it from the repository, not to drain it" \
+  || no "not MERGED with a tracked marker" "calls=$(cat "$CALLS") out=$_out"
+git -C "$W" rm -q --cached .claude/pr-grind-clean.local
 echo "12 abc" >"$MARKER"
 FAKE_STATE=OPEN expect_rc 1 "not MERGED with the worktree gone still exits 1" bash -c 'cd "$1" && bash "$2" settle 12 "$3"' _ "$W" "$ADMIN" "$T/no-such-worktree"
 [ ! -e "$MARKER" ] && ok "  ...and still removes the clean marker (#427)" || no "  ...and still removes the clean marker (#427)" "marker kept"

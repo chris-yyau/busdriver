@@ -34,6 +34,13 @@ WORKTREE_DIR="$4"
 # ADR 0012: comma-separated logins released by the bounded stale-ack downgrade
 # (empty on the normal clean path).
 DOWNGRADED_BOTS="${5:-}"
+# Every ack-ledger read here compares bare SHAs: an inherited ACK_EMIT_TIER=1 would suffix a real
+# HEAD ack with ":<tier>", which the Codex contract and the Kody allow-list both block (#1167).
+unset ACK_EMIT_TIER
+# Every lookup here resolves from WORKTREE_DIR, as the writer's do: no inherited repository or
+# checkout override may redirect one, and GH_HOST is github.com as in the writer (#1167).
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+export GH_HOST=github.com
 case "$PR" in ''|*[!0-9]*) echo "completion-ack-requery: PR must be a number: '$PR'" >&2; exit 2 ;; esac
 case "$WORKTREE_DIR" in /*) ;; *) echo "completion-ack-requery: WORKTREE_DIR must be absolute: '$WORKTREE_DIR'" >&2; exit 2 ;; esac
 # The plugin this script ships in, so every sibling script it calls is the same version.
@@ -55,7 +62,11 @@ if [ "$(printf '%s' "$_WORKTREE_REPO" | tr '[:upper:]' '[:lower:]')" != "$(print
   echo "completion-ack-requery: WORKTREE_DIR '$WORKTREE_DIR' resolves to '${_WORKTREE_REPO:-<none>}', not '$OWNER/$REPO'" >&2
   exit 2
 fi
-HEAD_SHA=$(git rev-parse HEAD | cut -c1-8)
+# #1167: HEAD is read ONCE. Every fetch below and the final HEAD_FULL_SHA line derive from this
+# value, so the acks and the reported SHA cannot describe two different commits if the checkout
+# moves mid-run (scripts/pr-grind-clean-marker.sh compares that line to the reviewed head).
+HEAD_FULL_SHA=$(git rev-parse HEAD) || { echo "completion-ack-requery: cannot read HEAD in '$WORKTREE_DIR'" >&2; exit 1; }
+HEAD_SHA=$(printf '%s' "$HEAD_FULL_SHA" | cut -c1-8)
 
 # One-shot fetches — same four sources as worker's Step 6.5.
 # FETCH_OK tracks failure; fail-CLOSED to `stale` on any source failure.
@@ -99,7 +110,6 @@ HEAD_COMMITTED_DATE=$(gh api "repos/$OWNER/$REPO/commits/$HEAD_SHA" --jq '.commi
 # Bounded to one events page (#624); PushEvent not in window → empty → Tier F fails
 # CLOSED to stale (no committer fallback — the committer date is backdatable, #189).
 # HEAD_COMMITTED_DATE is fetched best-effort and NOT gated on FETCH_OK (nothing reads it).
-HEAD_FULL_SHA=$(git rev-parse HEAD)
 # ONE gh pr view for both fields — this runs on a hot polling path.
 # Fork PRs: $OWNER/$REPO is the BASE repo, whose events feed can never witness a branch
 # living in the fork, so the #624 CreateEvent gate is not applicable there — without this
@@ -155,8 +165,8 @@ fi
 # Tier D carry-forward across message-only force-pushes: widen the HEAD-scoped
 # check-runs with any content-identical predecessor's check-runs before the ledger
 # runs (additive, best-effort, git-proven; no-op under ACK_CONTENT_IDENTITY=0; Tier E
-# statuses are NOT widened). Keep in sync with scripts/fetch-pr-state.sh,
-# agents/pr-grinder.md, and the worker mirror above.
+# statuses are NOT widened). Keep in sync with scripts/fetch-pr-state.sh (which
+# agents/pr-grinder.md sources) and the worker mirror above.
 # shellcheck disable=SC2034  # PR_NUMBER is read by the sourced augment-equiv-acks.sh
 PR_NUMBER="$PR"; AUGMENT_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/augment-equiv-acks.sh"
 # shellcheck source=scripts/augment-equiv-acks.sh disable=SC1091
@@ -168,7 +178,22 @@ ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
 # (still reviewing, or hasn't re-acked HEAD after the last push) must block the
 # merge exactly like a stale registered bot. It is NOT in RESULT_REVIEWER_ACKS
 # (the registered bots feeding Invariant 3) — only in this final gate scan.
-FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)"
+# A ledger that fails is no verdict at all: malformed, never a releasable stale (#1167).
+CODEX_ACK=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed
+# The grace path's Codex contract, applied to the first read too: none, stale or this HEAD;
+# anything else becomes malformed, which the verdict blocks and no ADR 0012 release can lift
+# (a release lifts only a stale) (#1167).
+case "$CODEX_ACK" in
+  none | stale | "$HEAD_SHA") : ;;
+  *) CODEX_ACK=malformed ;;
+esac
+# Kody likewise: a failed read, or one outside the ledger's contract (none, stale, the ADR 0064 token
+# or this HEAD), is malformed, which exits below as the script's own failure (#1167). The read is
+# assigned first: a fallback appended inside $( ) would join whatever the ledger printed before failing.
+KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed
+[[ $KODY_ACK == none || $KODY_ACK == stale || $KODY_ACK == skipped-unlicensed || -n $HEAD_SHA && $KODY_ACK == "$HEAD_SHA" ]] || KODY_ACK=malformed
+FRESH_ACKS="kody-ai=$KODY_ACK,chatgpt-codex-connector=$CODEX_ACK"
+KODY_REGRACE=""   # set only by the post-wait re-read below, never inherited
 # Codex first-engagement grace. If Codex resolved to `none` — zero reaction/
 # review on the PR — it may simply not have posted its initial 👀 on a just-
 # pushed HEAD yet; without this a Codex-ONLY repo (no registered bots forcing
@@ -410,7 +435,7 @@ if [ "$CODEX_DONE" = "none" ]; then
   # comment from this snapshot, so it must be no older than the stamp (#1059).
   ALL_COMMENTS=$(gh pr view "$PR" --json comments 2>/dev/null) || FETCH_OK=0
   export ALL_REACTIONS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES ALL_THREADS FETCH_OK
-  CODEX_REGRACE=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo stale)
+  CODEX_REGRACE=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null) || CODEX_REGRACE=malformed
     # Codex engaged → stop polling immediately (a fast Codex costs one interval).
     # Otherwise loop; the top-of-loop deadline test ends it and falls through to
     # the missing-Codex warning + merge (non-gating, exactly as before).
@@ -454,7 +479,7 @@ if [ "$CODEX_DONE" = "none" ]; then
   # while FRESH_ACKS still carries its stale-but-passing SHA — authorizing the merge
   # on data known to be out of date. Recomputing all six closes it: any bot that
   # re-engaged now reads `stale` and blocks below, exactly as on the normal path.
-  # Same fail-CLOSED `|| echo stale` as the original computation.
+  # Kody is read and normalized exactly as in the original computation.
   # Normalize the Codex verdict before it is folded in. CODEX_REGRACE is already
   # seeded from CODEX_DONE above, so it cannot currently be empty — this is
   # belt-and-braces against a future edit that moves or drops that seed: an EMPTY
@@ -475,9 +500,11 @@ if [ "$CODEX_DONE" = "none" ]; then
   # Equality with $HEAD_SHA is both, correctly: nothing else can pass.
   case "$CODEX_REGRACE" in
     none | stale | "$HEAD_SHA") : ;;
-    *) CODEX_REGRACE=stale ;;
+    *) CODEX_REGRACE=malformed ;;   # blocked by the verdict, never released as a stale (#1167)
   esac
-  FRESH_ACKS="kody-ai=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null || echo stale),chatgpt-codex-connector=${CODEX_REGRACE}"
+  KODY_REGRACE=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_REGRACE=malformed
+  [[ $KODY_REGRACE == none || $KODY_REGRACE == stale || $KODY_REGRACE == skipped-unlicensed || -n $HEAD_SHA && $KODY_REGRACE == "$HEAD_SHA" ]] || KODY_REGRACE=malformed
+  FRESH_ACKS="kody-ai=${KODY_REGRACE},chatgpt-codex-connector=${CODEX_REGRACE}"
   # HEAD-MOVED GUARD (fail-CLOSED). Everything above classifies acks against
   # HEAD_SHA captured BEFORE the wait, but the later `gh pr merge` targets whatever
   # the PR points at NOW. A push landing during the window would therefore carry
@@ -495,6 +522,8 @@ if [ "$CODEX_DONE" = "none" ]; then
   # touches the merge invocations in several blocks and is tracked separately in
   # #427; do NOT read this guard as making the merge atomic.
   CODEX_HEAD_NOW=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid' 2>/dev/null || echo "")
+  # A lookup that failed is no evidence the head moved: the script's own failure, routed to env (#1167).
+  [[ $CODEX_HEAD_NOW =~ ^[0-9a-fA-F]{40}$ ]] || exit "$(echo "completion-ack-requery: cannot read the PR head after the Codex grace" >&2; echo 1)"
   if [ -z "$CODEX_HEAD_NOW" ] || [ "$CODEX_HEAD_NOW" != "$HEAD_FULL_SHA" ]; then
     _CODEX_HEAD_DISPLAY="${CODEX_HEAD_NOW:0:8}"
     [ -z "$CODEX_HEAD_NOW" ] && _CODEX_HEAD_DISPLAY="<lookup failed>"
@@ -564,15 +593,39 @@ fi
 # else — stale, none, empty, a stray SHA, an extra `=` field — blocks, and a
 # downgrade never releases it. Two fields and string compares only ("x" $2), so
 # awk's numeric coercion cannot equate `012345678` with `12345678`.
-STALE_BOTS=$(echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v downgraded="$REVALIDATED_DOWNGRADE" -v head="$HEAD_SHA" '
+# #1167: the verdict fails CLOSED. Under pipefail a stage that cannot run (a child that cannot
+# start, e.g. on an oversized exported environment) exits 1 here instead of yielding an empty
+# stale list, and a ledger with no kody-ai field at all blocks.
+STALE_BOTS=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= -v downgraded="$REVALIDATED_DOWNGRADE" -v head="$HEAD_SHA" '
   BEGIN { n = split(downgraded, arr, ","); for (i = 1; i <= n; i++) if (arr[i] != "") skip[arr[i]] = 1 }
+  # Only the two bots this verdict reads, each exactly once as bot=value. A ledger that printed a value and
+  # then more lines (its `|| echo stale`, or a diagnostic like detail=partial) leaves records of
+  # its own, which must block rather than be skipped (#1167).
+  NF < 2 || ($1 != "kody-ai" && $1 != "chatgpt-codex-connector") || ++count[$1] > 1 { print "malformed-ack-record"; next }
   $1 == "kody-ai" {
+    seen = 1
     ok = (NF == 2 && ((head != "" && ("x" $2) == ("x" head)) || ("x" $2) == "xskipped-unlicensed"))
     if (!ok) print $1
     next
   }
+  # Codex: present, and none, stale or this HEAD, as its two reads already normalize it.
+  $1 == "chatgpt-codex-connector" {
+    cseen = 1
+    if (NF != 2 || !(("x" $2) == "xnone" || ("x" $2) == "xstale" || (head != "" && ("x" $2) == ("x" head)))) { print $1; next }
+  }
   $2 == "stale" && !($1 in skip) { print $1 }
-')
+  END { if (!seen) print "kody-ai"; if (!cseen) print "chatgpt-codex-connector" }
+') || { echo "completion-ack-requery: cannot classify the acks (the verdict pipeline failed)" >&2; exit 1; }
+# A Codex read with no verdict (either read), or a Kody read with none on the read the verdict uses (a
+# later successful read supersedes it), is the script's own failure, not a reviewer to wait for: exit
+# as one, so the writer and Completion route it to env, not another round (#1167). The reads' own
+# values are checked too, since the post-wait head guard may have rewritten FRESH_ACKS as all stale.
+# A broken ledger takes precedence over a moved head: another review round cannot repair it.
+if [ "${KODY_REGRACE:-$KODY_ACK}" = malformed ] || [ "${CODEX_REGRACE:-$CODEX_ACK}" = malformed ] \
+   || printf '%s\n' "$FRESH_ACKS" | tr ',' '\n' | grep -qxE '(kody-ai|chatgpt-codex-connector)=malformed'; then
+  echo "completion-ack-requery: the Kody or Codex ack ledger gave no verdict" >&2
+  exit 1
+fi
 if [ -n "$STALE_BOTS" ]; then
   echo "❌ BLOCKED: AI reviewer(s) with stale ack at merge time: $STALE_BOTS"
   echo "   Re-run the loop or wait for the bot(s) to ack HEAD ($HEAD_SHA)."
@@ -588,10 +641,15 @@ if [ -n "$DOWNGRADED_BOTS" ]; then
 fi
 # ADR 0064: a skipped-unlicensed Kody run is not a review. This fence decides
 # nothing more; the waiver step below grants it only for a documentation-only PR.
-case ",$FRESH_ACKS," in
-  *,kody-ai=skipped-unlicensed,*)
-    echo "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker." ;;
-esac
+# Tokenized exactly as the verdict above (tr then awk -F=), so the two never disagree on Kody (#1167).
+KODY_SKIP=$(set -o pipefail; echo "$FRESH_ACKS" | tr ',' '\n' | awk -F= '$1 == "kody-ai" && NF == 2 && ("x" $2) == "xskipped-unlicensed" { print "yes"; exit }') \
+  || { echo "completion-ack-requery: cannot classify the Kody disposition" >&2; exit 1; }
+if [ "$KODY_SKIP" = yes ]; then
+  echo "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker."
+fi
 # The SHA every ack above was classified against: the dispatcher carries this line forward
 # as REVIEWED_HEAD (--match-head-commit and the clean marker), never re-deriving it.
+# Printed only here, after every block check passed: the writer requires it, so exit 0 alone
+# is never the only evidence the acks are clean.
+echo "ACK_VERDICT=clean"
 echo "HEAD_FULL_SHA=$HEAD_FULL_SHA"

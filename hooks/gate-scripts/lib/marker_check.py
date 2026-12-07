@@ -26,13 +26,24 @@ from shell_lex import (  # noqa: E402
     _ansi_c_span, _arith_closes, _backtick_span, _decode_escapes, _heredoc_body_end,
     _heredoc_delim, _join_continuations, _param_span, _paren_closes, _paren_matches,
     _subst_bodies, _subst_body_end, _UNPAIRED_CLOSE,
+    _CASE_ONLY_WORDS, _SHELL_KEYWORDS, _bn, _fold,
 )
 
 _SQ = chr(39)
 _DQ = chr(34)
 
 
-def _bn(t):
+# _bn folds a program name as APFS looks it up; it lives in shell_lex, shared with cmdword
+# (#1247). Here it does not reach further than names: an argument of an unwrapped command
+# is matched as written (`grep -F RM <marker>` reads), a trusted module needs its exact
+# name (_bn_exact), and the marker writer's allowlist is the pre-#1196 regex, unchanged.
+# The over-blocks of the every-word scans of a wrapped or piped command follow the
+# lowercase spelling (`env grep -F rm <marker>`). tests/test-marker-exec-casefold-1196.sh.
+
+
+def _bn_exact(t):
+    # The basename as written: a Python module name (imports are case-sensitive) or a
+    # glob, both matched case-sensitively (#1196).
     return t.rsplit("/", 1)[-1]
 
 
@@ -50,13 +61,14 @@ def _match_marker(tok, markers, simple_vars):
     # dangerous positions (a redirect target, or a word in an rm/tee segment),
     # so a marker merely mentioned in an unrelated quoted argument or read
     # command is still allowed.
+    folded = _fold(tok)
     for mf in markers:
-        if _bn(mf) in tok:
+        if _bn_exact(mf) in folded:
             return mf
     for name in _refs(tok):
-        val = simple_vars.get(name, "")
+        val = _fold(simple_vars.get(name, ""))
         for mf in markers:
-            if _bn(mf) in val:
+            if _bn_exact(mf) in val:
                 return mf
     return None
 
@@ -1638,7 +1650,8 @@ def _scan_segment(segtext, markers, simple_vars, flags=None):
         # riskier diff than an out-param for a message-only distinction.
         if flags is not None:
             flags["unparseable"] = True
-        return next((mf for mf in markers if _bn(mf) in segtext), None)
+        folded = _fold(segtext)
+        return next((mf for mf in markers if _bn_exact(mf) in folded), None)
     # A loop binding a plain NAME=VALUE walk cannot see (#638), recorded before the token
     # walk so the body segment that follows resolves "$NAME" through simple_vars.
     _bind_loop_vars(toks, simple_vars)
@@ -1700,8 +1713,20 @@ def _scan_segment(segtext, markers, simple_vars, flags=None):
     # A bare rm/tee co-occurring with a marker operand in THIS simple command is a
     # delete / tee-write of the marker. Scanning ALL words (not a pinned command
     # position) means wrapper preambles (sudo/env/nohup/timeout, with flags or
-    # leading assignments) cannot hide the rm/tee.
-    if any(_bn(w) in ("rm", "tee") for w in seg):
+    # leading assignments) cannot hide the rm/tee. #1196: the word that RUNS -- the
+    # command word once wrappers are peeled -- is a program name and folds (`sudo RM`);
+    # every other word is matched as written, as at HEAD, so `grep -F RM <marker>` reads.
+    _peeled = _peel_wrappers(seg_words)
+    _runs = _peeled if _peeled is not None else seg_cmd_word
+    # Where the program is hidden (a wrapper, coproc/function, find; see below) every word
+    # may be the one that runs, so every word folds: a wrapped read of a re-cased verb
+    # over-blocks exactly as its lowercase spelling already does at HEAD.
+    _conservative = (_starts_with_wrapper(seg_words)
+                     or _first_word(seg_words) in ("coproc", "function")
+                     or _bn(_peeled or "") in ("coproc", "function", "find"))
+    _name = _bn if _conservative else _bn_exact
+    if (any(_name(w) in ("rm", "tee") for w in seg)
+            or (_runs is not None and _bn(_runs) in ("rm", "tee"))):
         for w in seg:
             m = _match_marker(w, markers, simple_vars)
             if m:
@@ -1757,18 +1782,15 @@ def _scan_segment(segtext, markers, simple_vars, flags=None):
     # as an ARGUMENT to a read (grep touch <marker>, echo find -delete <marker>) stays
     # allowed. That read-only contract is the whole point of the position check.
     _INDIRECT = _INDIRECT_CMDS
-    _peeled = _peel_wrappers(seg_words)
     # Tested on the PEELED word as well as the first: a reserved word can sit in front
     # of the definition (`if true; then function f { touch <marker>; }; f; fi`), and
     # _first_word then reports `then`, which is neither a wrapper nor a definition.
     # _peel_wrappers already skips reserved words, so it reaches the real introducer.
-    _conservative = (_starts_with_wrapper(seg_words)
-                     or _first_word(seg_words) in ("coproc", "function")
-                     or _bn(_peeled or "") in ("coproc", "function", "find"))
     if _conservative:
+        # #1196: every word folds here, as every word is checked (see _conservative).
         verb_present = (any(_bn(w) in _INDIRECT for w in seg_words)
-                        or any(_INDIRECT_EMBEDDED.search(_dequote(w))
-                               or _INDIRECT_ATTACHED.match(_dequote(w))
+                        or any(_INDIRECT_EMBEDDED.search(_fold(_dequote(w)))
+                               or _INDIRECT_ATTACHED.match(_fold(_dequote(w)))
                                for w in seg_words)
                         or any(w == "-delete" for w in seg_words))
     else:
@@ -2110,7 +2132,7 @@ def _readonly_module_trusted(mod, words):
     which costs a false block on a genuine read. That is recoverable through the skip
     lease; the alternative is not.
     """
-    if _bn(mod).split(".")[0] not in _READONLY_MODULES:
+    if _bn_exact(mod).split(".")[0] not in _READONLY_MODULES:
         return False
     return any(_ISOLATED_RE.match(t) for t in words)
 
@@ -2141,6 +2163,7 @@ def _helper_substring(text):
     The module stems subsume the file names (`lease_slot` is a substring of
     `lease_slot.py`), so one pass over the stems answers both spellings.
     """
+    text = _fold(text)      # #1196: a re-cased helper FILE is the helper on APFS
     return next((m + ".py" for m in _MUTATING_MODULES if m in text), None)
 
 
@@ -2149,7 +2172,7 @@ def _module_helper(mod):
     their last component, since `-m gate.lib.audit_append` runs the same file."""
     if not mod:
         return None
-    stem = _bn(mod).split(".")[-1]
+    stem = _bn_exact(mod).split(".")[-1]
     return stem + ".py" if stem in _MUTATING_MODULES else None
 
 
@@ -2860,9 +2883,9 @@ def _exact_singleton_name(word):
     """
     if "[" not in word or any(c in word for c in "'\"\\{}()"):
         return None
-    if not _resolved_exactly(_bn(word)):
+    if not _resolved_exactly(_bn_exact(word)):
         return None
-    return _bn(_SINGLETON_CLASS_RE.sub(r"\1", word))
+    return _bn_exact(_SINGLETON_CLASS_RE.sub(r"\1", word))
 
 
 # What may follow a `$` that expands: an ASCII name or digit (bash names are ASCII --
@@ -3034,7 +3057,9 @@ def _glob_helper(word, deep=None, structured=True, raw=None):
                     else _class_variants(_unquoted_proj, False if _multi else deep))
     else:
         variants = _class_variants(_match_word, False if _multi else deep)
-    for cand in [_bn(_match_word)] + [_bn(v) for v in variants]:
+    # The word itself folds unless it is a glob (_bn); a class-expanded variant is a glob's
+    # reading and keeps its case, as bash matches it (#1196).
+    for cand in [_bn(_match_word)] + [_bn_exact(v) for v in variants]:
         if cand in seen:
             continue
         seen.add(cand)
@@ -3051,7 +3076,7 @@ def _glob_helper(word, deep=None, structured=True, raw=None):
     _stemless_lead = "*?[$" + chr(0) + chr(96)
     _helper_slots = min(len(h) for h in _MUTATING_HELPERS)
     def _stemless_threat(w, raw=None):
-        bn = _bn(w)
+        bn = _bn_exact(w)
         if not bn or bn[:1] not in _stemless_lead:
             return False
         try:
@@ -4218,6 +4243,8 @@ _SHELL_NAMES = ("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "csh", "tcsh"
 _VERSIONED_INTERP_RE = re.compile(
     r"(?:python[0-9]+(?:\.[0-9]+)*t?"
     r"|(?:perl|ruby|node|tclsh|wish|lua|php)[0-9]+(?:\.[0-9]+)*)$")
+# A python interpreter name, bare or versioned (#1184). Same python spellings as above.
+_PY_INTERP_NAME_RE = re.compile(r"python(?:[0-9]+(?:\.[0-9]+)*t?)?")
 
 # The same names for the ATTACHED-bundle question -- does a dash-word END WITH an
 # interpreter (`env -iSpython3.12`) -- which is a SEARCH, not a whole-name match. The
@@ -4306,6 +4333,14 @@ def _env_names_split_string(w):
 
 
 
+
+
+def _attached_interp(w):
+    # An option word ending in a shell or interpreter name (`-cbash`), folded once (#1196).
+    if not w.startswith("-"):
+        return False
+    f = _fold(w)
+    return any(f.endswith(n) for n in _SHELL_NAMES) or bool(_ATTACHED_INTERP_RE.search(f))
 
 
 def _is_shell_name(name):
@@ -5252,8 +5287,7 @@ def _piped_shell_producers(pairs, case_ok=False):
             if _helper_budget[0] < 0:
                 break
             if toks is None or any(_is_shell_name(_bn(w)) for w in _sw) \
-               or any(w.startswith("-") and (any(w.endswith(n) for n in _SHELL_NAMES) or _ATTACHED_INTERP_RE.search(w))
-                      for w in _sw) \
+               or any(_attached_interp(w) for w in _sw) \
                or (any(_bn(w) in _ENV_NAMES for w in _sw)
                    and any(_env_names_split_string(w) for w in _sw)):
                 last = i
@@ -5459,8 +5493,9 @@ def _names_helper(text):
             return _bn(hit)
     except ValueError:
         pass
+    folded_variants = [_fold(v) for v in _shell_variants(text)]   # folded once each
     hit = next((h for h in _MUTATING_HELPERS
-                for v in _shell_variants(text) if h in v), None)
+                for v in folded_variants if h in v), None)
     if hit:
         return hit
     # SQUEEZED backstop: the shell joins a name across ANSI-C quoting
@@ -6588,15 +6623,13 @@ def _helper_invoked(cmd, _depth=0, _full=None, _split=True):
             # below from running. Measured against HEAD, the reported command already
             # blocked through another path, so this changes no verdict on it -- it
             # removes the mechanism rather than a live bypass.
-            # RESIDUAL, present at HEAD and left there: a wrapper's own operand can be
-            # python-prefixed (`flock /tmp/python-lock python3 -I <helper>`), and the
-            # first candidate is then the operand rather than the interpreter. Three
-            # repairs were tried and all three broke the execution-versus-mention
-            # contract instead -- rightmost candidate (a trailing decoy suppresses it),
-            # whole-suffix search (quadratic), per-candidate script (`python3 -c x` and
-            # an interpreter named as another script's ARGUMENT both block). It needs
-            # per-flag arity, which this file does not carry, and it involves no
-            # expansion, so it is not #553's to close (codex, #553).
+            # A wrapper's own operand can be python-prefixed (`flock /tmp/python-lock
+            # python3 -I <helper>`), and the first candidate is then the operand rather
+            # than the interpreter. Three repairs that CHOSE a candidate broke the
+            # execution-versus-mention contract -- rightmost candidate (a trailing decoy
+            # suppresses it), whole-suffix search (quadratic), per-candidate script
+            # (`python3 -c x` and an interpreter named as another script's ARGUMENT both
+            # block). #1184 closes it below without choosing one.
             # ...and this search is origin/main's, UNFILTERED, which is a decision rather
             # than an omission. Excluding assignment-shaped words looked free -- an
             # assignment is not an interpreter -- but only a wrapper that READS
@@ -6659,6 +6692,33 @@ def _helper_invoked(cmd, _depth=0, _full=None, _split=True):
                 _alt = " ".join(_requote(_t) for _i, _t in enumerate(words)
                                 if _i != pyi)
                 _hit = _helper_invoked(_alt, _depth + 1, _full=_whole)
+                if _hit:
+                    return _hit
+            # A wrapper's OPERAND can look like the interpreter too (#1184): `env -u python3
+            # python3 <helper>`, `timeout -s python3 5 python3 <helper>`, `flock -w 1
+            # /tmp/python-lock python3 <helper>`. The first candidate is then the operand and
+            # the real interpreter is read as its script. Telling them apart needs per-flag
+            # arity, which this file does not carry, and walking every later interpreter
+            # name was tried and withdrawn: each walk inherited the option, isolation,
+            # comment and stdin rules of the first, and ten review rounds kept finding a
+            # rule that did not carry. So the ambiguous SHAPE is answered like an
+            # unresolved command word (#553): a flag or an operand-taking wrapper at or
+            # before the first candidate, a real interpreter name (`python`, `python3`,
+            # `python3.13t`) after it, and a helper NAMED anywhere in the segment block.
+            # ACCEPTED OVER-BLOCK: a read of that shape that names a helper, e.g.
+            # `env -i python3 safe.py python3 <helper>` or `env grep -e python -e python3
+            # <helper>`. This guard is unconditional and no skip lease lifts it, so the
+            # operator runs such a read in their own terminal.
+            # The same reading as the unresolved command word costs the same two things:
+            # `list_lease_slots.py` blocks (the probe matches the stem, as `${P}
+            # list_lease_slots.py` does), and so does `<helper> --self-check` behind the
+            # shape. No in-tree caller runs a self-check that way. Narrowing either was
+            # tried in review and each narrowing reopened a spelling of the helper.
+            if (pyi is not None
+                    and any(_t.startswith("-") or _bn(_t) in _OPERAND_WRAPPERS
+                            for _t in words[:pyi + 1])
+                    and any(_PY_INTERP_NAME_RE.fullmatch(_bn(_t)) for _t in words[pyi + 1:])):
+                _hit = _abandoned_scan_probe(segtext)
                 if _hit:
                     return _hit
         else:
@@ -7153,7 +7213,8 @@ def _writes_marker(cmd, markers):
     segs, ok = _split_simple_commands(norm)
     if not ok:
         # Unterminated quote / dangling escape: fail CLOSED via raw substring.
-        return (next((mf for mf in markers if _bn(mf) in cmd), None), True)
+        folded = _fold(cmd)
+        return (next((mf for mf in markers if _bn_exact(mf) in folded), None), True)
     # simple_vars persists across segments so a cross-segment assignment
     # (m=.../marker ; rm "$m") resolves; updated in order, so a write sees the
     # value assigned BEFORE it and a later reassignment cannot mask it.
@@ -7201,6 +7262,30 @@ try:
         "pr-backstop-verdict.local.json",
         "skip-litmus.local",
         "skip-design-review.local",
+        # CHR-40 — the pre-merge escape hatch and the claim that decides whether it is
+        # spent. The skip file is the same class as the two above: written, it lifts
+        # the pre-merge block after the 30s age floor. The pending claim is what
+        # post-merge-confirm-bypass.sh reads to consume that skip file once the merge
+        # lands; deleted or rewritten, the bypass stays armed for the rest of its hour.
+        # Both are written and consumed in gate script code, never through a tool call.
+        "skip-pr-grind.local",
+        ".merge-bypass-pending.local",
+        # CHR-40 — two of the operator's merge-path opt-ins. Each is consent only the
+        # operator gives, in their own terminal: a non-trunk PR base (pr-grind Step 0)
+        # and an implicit --admin-on-approver-gap on a solo-admin repo. Written by an
+        # agent, each loosens the merge path it guards. The scripts only read them, so
+        # listing them disarms nothing. Residual: Step 0 also honours
+        # PR_GRIND_ALLOW_NON_MAIN_BASE=1, which an inline assignment on the Bash call
+        # running it sets. pr-grind-advisory-downgrade.local is not listed: its shipped
+        # bulk enroller writes it without naming it, so listing it needs a defence in
+        # the enroller first. Matched as a substring, like every entry here.
+        "skip-baseref-check.local",
+        "pr-grind-auto-admin-solo.local",
+        # #1167 — the pre-merge gate's proof that pr-grind's Completion ran. Written only by
+        # scripts/pr-grind-clean-marker.sh, which re-derives the ack ledger and the ADR 0064
+        # waiver before it writes; removed only through design-clear.sh --skip. A typed write
+        # would skip those checks, and a typed delete is the drain without its audit event.
+        "pr-grind-clean.local",
         # #779 — the ref fast-forward gate's authorization token. It AUTHORIZES a
         # ref move (one branch, one oid, single use), which puts it in the same
         # class as the review markers above, not with the inert state below: an
@@ -7240,8 +7325,13 @@ try:
         "design-review-needed.local",
     ]
 
+    # Every entry is matched against folded text (_fold), so an entry that is not already
+    # folded could never match: fail CLOSED (the handler below) rather than go blind.
+    if any(mf != _fold(mf) or not mf.isascii() for mf in MARKER_FILES):
+        raise ValueError("MARKER_FILES entry not lowercase ASCII")
+
     if tool in ("Write", "Edit", "MultiEdit"):
-        fp = inp.get("file_path", inp.get("filePath", ""))
+        fp = _fold(inp.get("file_path", inp.get("filePath", "")))
         for mf in MARKER_FILES:
             if mf in fp:
                 print("BLOCK_MARKER|" + mf)
@@ -7288,12 +7378,22 @@ try:
         # a builtin review was actually triggered (checks handoff file existence).
         # Without this allowlist, builtin fallback (exit 3) creates a catch-22:
         # SKILL.md tells Claude to call the script, but the gate blocks it.
-        if "write-review-marker" in cmd:
-            if re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
-                print("OK|")
-            else:
+        # #1196: named in any case it is still the writer (APFS runs it), so the trigger reads
+        # the command folded; the allowlist is HEAD's, on the exact spelling. One call
+        # vouching for another in the same line is HEAD behaviour in any case (#1219).
+        # A name split by quotes (`write-'review'-marker.sh`) is not seen, in any case, as
+        # at HEAD: that needs the scan's tokenizer, not a text pass (#1219).
+        if "write-review-marker" in _fold(cmd):
+            # HEAD's allowlist, unchanged: a path substring, anchored neither at the end of the
+            # script operand nor to one file, so it allows exactly what it allowed before (a
+            # re-cased `Bash` or `.SH` on the canonical path among them). An exact-suffix rule
+            # was tried here and every quoting of the path (`marker".sh"`, `marker\.sh`,
+            # `$'sh'`) over-blocked in turn. Tightening the allowlist is #1219.
+            if not re.search(r"(?:ba)?sh\s+.*litmus/scripts/write-review-marker", cmd):
                 print("BLOCK_MARKER_SCRIPT|write-review-marker.sh")
-            sys.exit(0)
+                sys.exit(0)
+            # #1167: an allowed invocation does not clear the REST of the command; the
+            # marker-write scan below still runs, so a compound line cannot ride on it.
         # Block shell redirects / tee / rm TARGETING marker files. ALWAYS
         # tokenizes (see _writes_marker) rather than pre-filtering on the raw
         # command, because shell quote concatenation can assemble a marker

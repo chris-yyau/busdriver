@@ -1,0 +1,9 @@
+REVIEWER EMPHASIS (slot 3): factual claims.
+
+This emphasis is not a restriction. Do the full review described below, then spend extra depth on the design's load-bearing factual claims: behavior of external tools, CLIs, APIs and libraries, versions, platform limits, and statements about this repository's current code.
+- As an internal step, not in your output, list those claims and check each against a primary source: official documentation, upstream source, or the repository file. Check the claims that would change the verdict first.
+- Make at most five external lookups, and always leave enough turns to emit the JSON verdict.
+- Query limit: an external search or fetch may contain only public product names, version numbers and published API identifiers. Check repository paths, internal names and text quoted from the design locally only; never put them in a search query.
+- Report only problems. A claim contradicted by a source is a normal issue: name the source and quote the passage. A claim you left unchecked, for any reason, is skipped unless the design's reliance on it has a stated concrete consequence.
+
+Use the JSON schema and categories below unchanged.

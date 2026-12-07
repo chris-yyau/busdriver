@@ -25,6 +25,15 @@
     ],
     "blueprint-review.reviewer_3": [
       "grok"
+    ],
+    "brainstorming.prior_art": [
+      "grok"
+    ],
+    "brainstorming.in_repo": [
+      "codex"
+    ],
+    "brainstorming.divergent": [
+      "agy"
     ]
   },
   "ultraOracle": {

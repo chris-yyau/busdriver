@@ -40,13 +40,14 @@ trap 'rm -f "$SKILL" "$SKILL_COMPLETION" "$MERGE_VIEW"' EXIT
 # scripts/completion-ack-requery.sh. The assertions below read it where it runs, so the
 # view expands the doc's ONE call line into the script body after its argument preamble
 # (everything after the CLAUDE_PLUGIN_ROOT line), inside the same bash fence.
-_calls=$(grep -c '^bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" ' "$SKILL_COMPLETION_DOC" || true)
+# #1167: run with self-resolve off, so the installed ledger classifies, as in the writer.
+_calls=$(grep -c '^BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" ' "$SKILL_COMPLETION_DOC" || true)
 if [ "$_calls" != 1 ]; then
   fail "completion.md must call scripts/completion-ack-requery.sh exactly once (found ${_calls:-0})"
   echo "Results: $passed passed, $failed failed"; exit 1
 fi
 awk -v body="$ACK_REQUERY" '
-  /^bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/completion-ack-requery\.sh" / {
+  /^BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "\$\{CLAUDE_PLUGIN_ROOT\}\/scripts\/completion-ack-requery\.sh" / {
     while ((getline l < body) > 0) { if (on) print l; else if (l ~ /^CLAUDE_PLUGIN_ROOT=\$\(cd /) on = 1 }
     next
   }
@@ -245,7 +246,9 @@ TMPL_ADMIN=$(grep -c -- '--admin --match-head-commit <REVIEWED_HEAD>' "$SKILL" |
 # pr-grind-clean.local marker must be invalidated in BOTH merge blocks — else a
 # subsequent plain `gh pr merge` (no head guard) can sail through pre-merge-gate.sh
 # on the stale marker and merge an unclassified head.
-MARKER_RM_COUNT=$(grep -c 'rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local"' "$MERGE_VIEW" || true)
+# Since #1167 the invalidation is the audited drain (a typed rm of the name is forge-guarded),
+# probed first because design-clear.sh --skip exits 1 on an absent marker.
+MARKER_RM_COUNT=$(grep -c '( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || true' "$MERGE_VIEW" || true)
 [ "$MARKER_RM_COUNT" -eq 2 ] && ok "clean marker invalidated on merge-state mismatch in both blocks" \
   || fail "expected 2 marker-invalidation sites, found $MARKER_RM_COUNT (#427 P1 gap)"
 # ordering: every marker-invalidation must be preceded (in the same failure branch)
@@ -253,7 +256,7 @@ MARKER_RM_COUNT=$(grep -c 'rm -f "$MARKER_REPO_ROOT/.claude/pr-grind-clean.local
 # actually fires on the guard-rejection path rather than unconditionally.
 MARKER_ORDER_OK=$(awk '
   /MERGE_STATE" != "MERGED"/ { in_branch=1 }
-  in_branch && /rm -f "\$MARKER_REPO_ROOT\/\.claude\/pr-grind-clean\.local"/ { seen_rm=1 }
+  in_branch && /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \|\| true$/ { seen_rm=1 }
   in_branch && /exit 1/ {
     if (!seen_rm) { found_bad=1; exit }
     in_branch=0; seen_rm=0
@@ -265,7 +268,8 @@ MARKER_ORDER_OK=$(awk '
 # through the audited design-clear.sh path. Pin the count and that each drain sits
 # AFTER its MERGE_STATE guard's failure branch closes (so it runs only on success),
 # inside the `[ "$MARKER_PR" = ... ]` scope so another PR's marker is never drained.
-DRAIN_COUNT=$(grep -c 'design-clear.sh" --skip pr-grind-clean.local --yes' "$MERGE_VIEW" || true)
+# The success drains are the ones continued by `|| echo`; the removal drains (#1167) are counted in (i).
+DRAIN_COUNT=$(grep -c 'design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) \\$' "$MERGE_VIEW" || true)
 if [[ "$DRAIN_COUNT" -eq 2 ]]; then ok "spent clean marker drained post-merge in both blocks"
 else fail "expected 2 post-merge marker drains, found $DRAIN_COUNT (#842 regression)"; fi
 # The guard branch is closed by the `fi` AFTER its `exit 1`; a drain between the
@@ -279,11 +283,13 @@ drain_order() {
     # line directly above, its `|| echo` continuation below, then that `fi`.
     want == 2 { want=1; if ($0 !~ /^    \|\| echo /) { bad=1; exit }; next }
     want == 1 { want=0; if ($0 !~ /^fi$/) { bad=1; exit }; next }
-    /design-clear\.sh" --skip pr-grind-clean\.local --yes/ {
-      if (!(guard && closed) || prev !~ /^if \[ "\$MARKER_PR" = /) { bad=1; exit }
+    /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \\$/ {
+      # The drain sits under its PR check and the provenance check (#1167) that continues it.
+      if (!(guard && closed) || prev3 !~ /^if \[ "\$MARKER_PR" = / \
+          || prev !~ /\{ gate_skip_file_repo_controlled "\$MARKER_REPO_ROOT" \.claude\/pr-grind-clean\.local; \[ \$\? -eq 1 \]; \} \); then$/) { bad=1; exit }
       guard=0; n++; want=2
     }
-    { prev=$0 }
+    { prev3=prev2; prev2=prev; prev=$0 }
     END { print ((bad || want || n != 2) ? "BAD" : "OK") }' "$1"
 }
 DRAIN_ORDER_OK=$(drain_order "$MERGE_VIEW")
@@ -294,9 +300,9 @@ else fail "marker drain missing or not after its MERGE_STATE guard (#842)"; fi
 DRAIN_MUT="$(mktemp -t pr-grind-drain-mut.XXXXXX)"
 awk '
   /MERGE_STATE" != "MERGED"/ && !g { g=1 }
-  /design-clear\.sh" --skip pr-grind-clean\.local --yes/ && !moved_src { moved_src=1; next }
+  /design-clear\.sh" --skip pr-grind-clean\.local --yes >\/dev\/null \) \\$/ && !moved_src { moved_src=1; next }
   { print }
-  g && !moved && /exit 1/ { print "  ( cd x && bash \"y/design-clear.sh\" --skip pr-grind-clean.local --yes )"; moved=1 }
+  g && !moved && /exit 1/ { print "  ( cd x && bash \"y/design-clear.sh\" --skip pr-grind-clean.local --yes >/dev/null ) \\"; moved=1 }
 ' "$MERGE_VIEW" >"$DRAIN_MUT"
 DRAIN_MUT_RESULT=$(drain_order "$DRAIN_MUT")
 rm -f "$DRAIN_MUT"
@@ -357,22 +363,21 @@ fi
 # bot that posts CHANGES_REQUESTED during it would still read as passing.
 # #606: the discriminator is `${CODEX_REGRACE}` — the pre-wait line ends
 # `chatgpt-codex-connector=$(bash "$ACK_SCRIPT" ...)` and can never satisfy a pattern
-# that requires that token. Requiring EVERY non-Codex bot to show
-# `$(bash "$ACK_SCRIPT" ...)` on the SAME line also blocks partial re-folds (e.g.
-# a single bot only): every registered bot must be re-derived from ack-ledger,
-# not carried forward as literals, or a mid-wait CHANGES_REQUESTED still reads as passing.
-# Each ACK_SCRIPT argument is an EXACT shell field token, not a prefix: the
-# whitespace after every bot login is the shell argument terminator, so shadowed
-# args (`cubic-dev-ai-shadow`, `cubic-dev-ai,shadow`) are rejected. Each ledger
-# FIELD is comma-delimited with its exact fail-CLOSED `2>/dev/null || echo stale`
-# fallback (a `|| true` fallback would let an ack-ledger failure yield an empty
-# field that the literal-`stale` STALE_BOTS filter cannot block), and a prefixed
-# field name (`x-coderabbitai=`) cannot satisfy it. The `^[[:space:]]*` start
+# that requires that token. Kody is re-derived from ack-ledger on the two lines directly
+# above (#1167: an assigned read with a `|| KODY_REGRACE=malformed` fallback, then its
+# normalization), pinned by adjacency below, so it is never carried forward as a literal and a
+# mid-wait CHANGES_REQUESTED cannot still read as passing. The ACK_SCRIPT argument is an EXACT
+# shell field token, not a prefix (`kody-ai-shadow` is rejected), and a prefixed field name
+# (`x-kody-ai=`) cannot satisfy the ledger pattern. The `^[[:space:]]*` start
 # anchor requires an EXECUTABLE assignment — a commented-out `# FRESH_ACKS=...`
 # line cannot match — and the closing `"$` anchors the complete assignment to the
 # end of the line (CodeRabbit + litmus + cubic, PR #609).
 # shellcheck disable=SC2016  # POSTWAIT_LEDGER is a single-quoted grep -E regex; the literal backslashes are the point
-POSTWAIT_LEDGER='^[[:space:]]*FRESH_ACKS="kody-ai=\$\(bash "\$ACK_SCRIPT" kody-ai 2>/dev/null \|\| echo stale\),chatgpt-codex-connector=\$\{CODEX_REGRACE\}"$' 
+POSTWAIT_LEDGER='^[[:space:]]*FRESH_ACKS="kody-ai=\$\{KODY_REGRACE\},chatgpt-codex-connector=\$\{CODEX_REGRACE\}"$'
+# shellcheck disable=SC2016  # single-quoted grep -E regexes
+POSTWAIT_KODY_READ='^[[:space:]]*KODY_REGRACE=\$\(bash "\$ACK_SCRIPT" kody-ai 2>/dev/null\) \|\| KODY_REGRACE=malformed$'
+# shellcheck disable=SC2016
+POSTWAIT_KODY_NORM='^[[:space:]]*\[\[ \$KODY_REGRACE == none \|\| \$KODY_REGRACE == stale \|\| \$KODY_REGRACE == skipped-unlicensed \|\| -n \$HEAD_SHA && \$KODY_REGRACE == "\$HEAD_SHA" \]\] \|\| KODY_REGRACE=malformed$'
 # shellcheck disable=SC2310  # hasre returns status by design; the harness counts failures instead of exiting
 if hasre "$POSTWAIT_LEDGER"; then
   ok "full ledger (kody-ai + Codex) recomputed after the wait (post-wait line)"
@@ -387,6 +392,15 @@ if [[ "$POSTWAIT_LEDGER_COUNT" -eq 1 ]]; then
   ok "post-wait ledger pattern matches exactly one line"
 else
   fail "post-wait ledger pattern matches $POSTWAIT_LEDGER_COUNT lines — expected exactly 1 (pre-wait line must not satisfy it)"
+fi
+# #1167: the Kody read and its normalization are the two lines directly above the post-wait ledger.
+_pm=$(grep -nE "$POSTWAIT_LEDGER" "$SKILL" | head -1 | cut -d: -f1 || true)
+_pr=$(grep -nE "$POSTWAIT_KODY_READ" "$SKILL" | cut -d: -f1 || true)
+_pn=$(grep -nE "$POSTWAIT_KODY_NORM" "$SKILL" | cut -d: -f1 || true)
+if [[ -n "$_pm" && "$_pr" == "$((_pm - 2))" && "$_pn" == "$((_pm - 1))" ]]; then
+  ok "post-wait Kody read and normalization sit directly above the post-wait ledger (#1167)"
+else
+  fail "post-wait Kody read/normalization not adjacent to the ledger: ledger=[$_pm] read=[$_pr] norm=[$_pn]"
 fi
 # Positional tie (Codex + cubic + CodeRabbit, PR #609): the discriminator
 # `${CODEX_REGRACE}` could be carried by ANOTHER assignment — e.g. the pre-wait
@@ -415,7 +429,7 @@ POSTWAIT_GRACE_IF_FI_LINE=$(awk -v h="$POSTWAIT_GRACE_IF_LINE" '
   /^[[:space:]]*if / { depth++ }
   /^[[:space:]]*fi([[:space:]]|;|$)/ { depth--; if (depth == 0) { print NR; exit } }' "$SKILL" || true)
 POSTWAIT_HEAD_GUARD_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*# HEAD-MOVED GUARD/ { print NR; exit }' "$SKILL" || true)
-POSTWAIT_CONSUMER_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*STALE_BOTS=\$\(echo "\$FRESH_ACKS"/ { print NR; exit }' "$SKILL" || true)
+POSTWAIT_CONSUMER_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_FENCE_CLOSE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^```$/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_MATCH_LINE=$(grep -nE "$POSTWAIT_LEDGER" "$SKILL" | head -1 | cut -d: -f1 || true)
 POSTWAIT_HEAD_IF_LINE=$(awk -v a="$POSTWAIT_ANCHOR_LINE" 'NR > a && /^[[:space:]]*if \[ -z "\$CODEX_HEAD_NOW" \] \|\| \[ "\$CODEX_HEAD_NOW" != "\$HEAD_FULL_SHA" \]; then$/ { print NR; exit }' "$SKILL" || true)
@@ -655,7 +669,7 @@ rm -f "$POSTWAIT_GONE"
 # `kody-ai` arg to `kody-ai-shadow`; the boundary class must reject it.
 BOT_SHADOW=$(mktemp)
 sed 's/kody-ai 2>\/dev\/null/kody-ai-shadow 2>\/dev\/null/' "$SKILL" > "$BOT_SHADOW"
-if grep -qE "$POSTWAIT_LEDGER" "$BOT_SHADOW"; then
+if grep -qE "$POSTWAIT_KODY_READ" "$BOT_SHADOW"; then
   fail "post-wait ledger pattern accepts a shadowed bot arg (kody-ai-shadow) — ACK_SCRIPT args must be exact field tokens"
 else
   ok "post-wait ledger pattern rejects shadowed bot args (exact field tokens)"
@@ -666,7 +680,8 @@ rm -f "$BOT_SHADOW"
 # ledger — the field boundary is part of the pattern. Mutation: prefix the
 # kody-ai field name on the post-wait line.
 PREFIX_FIELD=$(mktemp)
-sed 's/FRESH_ACKS="kody-ai=\$(bash/FRESH_ACKS="x-kody-ai=\$(bash/' "$SKILL" > "$PREFIX_FIELD"
+sed 's/FRESH_ACKS="kody-ai=\${KODY_REGRACE}/FRESH_ACKS="x-kody-ai=\${KODY_REGRACE}/' "$SKILL" > "$PREFIX_FIELD"
+grep -q 'FRESH_ACKS="x-kody-ai=' "$PREFIX_FIELD" || fail "prefix mutation did not apply (the post-wait ledger changed shape)"
 if grep -qE "$POSTWAIT_LEDGER" "$PREFIX_FIELD"; then
   fail "post-wait ledger pattern accepts a prefixed field name (x-kody-ai=) — ledger fields must be exact"
 else
@@ -850,7 +865,7 @@ while IFS= read -r _f; do
   K1_SITES=$((K1_SITES + ${_bad##*|}))
   K1_BAD="$K1_BAD${_bad%|*}"
 done < <(grep -rlE '(ALL_THREADS|_tmp)=\$\(gh api graphql' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills")
-if [[ "$K1_SITES" -ge 4 && -z "$K1_BAD" ]]; then
+if [[ "$K1_SITES" -ge 3 && -z "$K1_BAD" ]]; then
   ok "every ALL_THREADS fetch ($K1_SITES sites) is stamped with THREADS_FETCHED_AT just before it"
 else
   fail "ALL_THREADS fetch without a THREADS_FETCHED_AT stamp right before it (sites=$K1_SITES; bad: ${K1_BAD:-none})"
@@ -873,15 +888,15 @@ done < <(grep -rlE '(ALL_THREADS|_tmp)=\$\(gh api graphql' "$SCRIPT_DIR/scripts"
 # D11: the inline fragment pushed completion's first fence past marker_check's budget.
 K1C_FRAG=$(grep -rlF 'on Bot{databaseId}' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills" || true)
 [[ -z "$K1C_FRAG" ]] || K1C_BAD="$K1C_BAD fragment-in:$(printf '%s' "$K1C_FRAG" | tr '\n' ' ')"
-if [[ "$K1C_BLOCKS" -eq 4 && -z "$K1C_BAD" ]]; then
-  ok "every ALL_THREADS fetch (4 blocks) selects pullRequest number+author for the ADR 0064 waiver"
+if [[ "$K1C_BLOCKS" -eq 3 && -z "$K1C_BAD" ]]; then
+  ok "every ALL_THREADS fetch (3 blocks) selects pullRequest number+author for the ADR 0064 waiver"
 else
   fail "ALL_THREADS fetch missing 'number author{__typename login resourcePath}', a leftover Bot fragment, or unexpected block count (blocks=$K1C_BLOCKS; bad: ${K1C_BAD:-none})"
 fi
 # (k1d) ADR 0064: the waiver needs HEAD_FULL_SHA, so every `export FETCH_OK
 # ALL_THREADS ...` statement (continuation-folded; three are indented) names it.
 K1D_BAD=""
-for _spec in "agents/pr-grinder.md:1" "scripts/completion-ack-requery.sh:1" \
+for _spec in "scripts/completion-ack-requery.sh:1" \
              "scripts/fetch-pr-state.sh:1" "scripts/dispatcher-commit-block.sh:2"; do
   _file="${_spec%:*}"; _want="${_spec##*:}"
   _stmts=$(awk '/\\$/ { sub(/\\$/, ""); printf "%s", $0; next } { print }' "$SCRIPT_DIR/$_file" \
@@ -894,6 +909,27 @@ if [[ -z "$K1D_BAD" ]]; then
   ok "every ledger export statement carries HEAD_FULL_SHA (ADR 0064)"
 else
   fail "ledger export statement without HEAD_FULL_SHA or unexpected count:$K1D_BAD"
+fi
+# (k1e) #1242: the worker fetches the ack sources through scripts/fetch-pr-state.sh
+# (the dispatcher's post-push fetch), never an inline copy that could drift from it.
+# It runs under bash (a quoted heredoc), never the Bash tool's shell, which can be
+# zsh, where the helper would resolve its own directory to the checkout under review.
+# The source line must start the line (a commented-out copy does not count).
+# shellcheck disable=SC2016  # ${CLAUDE_PLUGIN_ROOT} is the literal text searched for
+if awk '/^bash -s <<\047STEP_6_5\047$/ { inb = 1; seen = 0; head = 0; repo = 0; reject = 0; early = 0; after = 0; next }
+           inb && /^STEP_6_5$/ { inb = 0; if (seen && early && head && after && repo && reject) found = 1; next }
+           inb && /^[[:space:]]*#/ { next }
+           inb && index($0, "\"${HEAD_FULL_SHA:-}\" != \"$_reviewed_head\"") { head = 1 }
+           inb && $0 == "  FETCH_OK=0; export FETCH_OK" { reject = 1 }
+           inb && !seen && index($0, "_reviewed_head=$(git rev-parse HEAD)") == 1 { early = 1 }
+           inb && index($0, "\"$(git rev-parse HEAD)\" != \"$_reviewed_head\"") { after = 1 }
+           inb && index($0, "\"$_got\" != \"$_want\"") { repo = 1 }
+           inb && index($0, ". \"${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh\" <PR_NUMBER>") == 1 { seen = 1 }
+           END { exit !found }' "$GRINDER" \
+   && ! grep -qE '^[[:space:]]*(ALL_THREADS|ALL_REVIEWS|ALL_COMMENTS|ALL_CHECK_RUNS|ALL_STATUSES|ALL_REACTIONS)=\$\(gh ' "$GRINDER"; then
+  ok "pr-grinder Step 6.5 sources fetch-pr-state.sh and keeps no inline ack fetch"
+else
+  fail "pr-grinder Step 6.5 must source fetch-pr-state.sh and keep no inline ack fetch"
 fi
 # (k1b) busdriver#1059: Tier K reads Kody's unposted-findings comment from
 # ALL_COMMENTS and trusts it as of THREADS_FETCHED_AT, so every comments fetch
@@ -911,7 +947,7 @@ while IFS= read -r _f; do
   K1B_SITES=$((K1B_SITES + ${_bad##*|}))
   K1B_BAD="$K1B_BAD${_bad%|*}"
 done < <(grep -rlE '(ALL_COMMENTS|_tmp)=\$\(gh pr view .*--json comments' "$SCRIPT_DIR/scripts" "$SCRIPT_DIR/agents" "$SCRIPT_DIR/skills")
-if [[ "$K1B_SITES" -ge 4 && -z "$K1B_BAD" ]]; then
+if [[ "$K1B_SITES" -ge 3 && -z "$K1B_BAD" ]]; then
   ok "every ALL_COMMENTS fetch ($K1B_SITES sites) follows a THREADS_FETCHED_AT stamp"
 else
   fail "ALL_COMMENTS fetch not preceded by a fresh THREADS_FETCHED_AT stamp (sites=$K1B_SITES; bad: ${K1B_BAD:-none})"
@@ -946,15 +982,31 @@ if grep -qF 'kody-ai stale: if HEAD is a merge-only commit,' "$SKILL_CORE" \
 else
   fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
 fi
+# #1167: every Completion fence that runs `gh pr merge` must not look like a repo/host override to
+# the pre-merge gate (gitcmd_detect.gh_pr_repo_override), or the gate blocks the merge it guards.
+_ovr=$(python3 -I - "$SCRIPT_DIR/hooks/gate-scripts/lib" "$SKILL_COMPLETION_DOC" <<'PY'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+from gitcmd_detect import gh_pr_repo_override
+src = open(sys.argv[2]).read()
+bad = [str(i) for i, f in enumerate(re.findall(r"^```bash\n(.*?)^```$", src, re.S | re.M))
+       if "gh pr merge" in f and gh_pr_repo_override(re.sub(r"<[A-Za-z0-9][^<>]*>", "42", f), "merge")]
+print(" ".join(bad) if bad else "none")
+PY
+)
+[ "$_ovr" = none ] && ok "Completion's merge fences do not read as a repo override to the pre-merge gate" \
+  || fail "Completion merge fences read as a repo override (fence index: $_ovr)"
 # (k5) STALE_BOTS blocks kody-ai=none (ADR 0058 Decision 7) — run the real awk.
-K5_PROG=$(awk '/^STALE_BOTS=\$\(echo "\$FRESH_ACKS"/ {on=1; next} on && /^'"'"'\)$/ {exit} on {print}' "$SKILL_COMPLETION")
+# Since #1167 the verdict runs under pipefail and its failure exits 1: the program ends at
+# `') || {`, and the awk blocks a ledger with no kody-ai field at all.
+K5_PROG=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1; next} on && /^'"'"'\) \|\| \{/ {exit} on {print}' "$SKILL_COMPLETION")
 k5_run() { printf '%s' "$1" | tr ',' '\n' | awk -F= -v downgraded="$2" -v head="${3-abc12345}" "$K5_PROG"; }
 if [[ -n "$K5_PROG" ]] \
    && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=abc12345' '')" == "kody-ai" ]] \
    && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=stale' '')" == $'kody-ai\nchatgpt-codex-connector' ]] \
    && [[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=none' '')" ]] \
-   && [[ "$(k5_run 'kody-ai=stale' 'kody-ai')" == "kody-ai" ]] \
-   && [[ "$(k5_run 'kody-ai=none' 'kody-ai')" == "kody-ai" ]]; then
+   && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]] \
+   && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]]; then
   ok "STALE_BOTS blocks kody-ai=none and stale (even if listed as downgraded), passes a Codex none"
 else
   fail "STALE_BOTS awk does not block kody-ai=none (prog found: ${K5_PROG:+yes})"
@@ -962,17 +1014,34 @@ fi
 # (k5a) ADR 0064: kody-ai is an exact allow-list — the current HEAD or the
 # waiver token, nothing else (two fields, string compares only).
 K5A_BAD=""
-for _row in 'kody-ai=skipped-unlicensed|abc12345|' 'kody-ai=abc12345|abc12345|' \
-            'kody-ai=deadbeef|abc12345|kody-ai' 'kody-ai=garbage|abc12345|kody-ai' \
-            'kody-ai=|abc12345|kody-ai' 'kody-ai=skipped-unlicensed=x|abc12345|kody-ai' \
-            'kody-ai=012345678|12345678|kody-ai' 'kody-ai=none|abc12345|kody-ai' \
-            'kody-ai=stale|abc12345|kody-ai' 'kody-ai=abc12345||kody-ai' \
-            'kody-ai=SKIPPED-UNLICENSED|abc12345|kody-ai' \
-            'chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector'; do
+_cn=',chatgpt-codex-connector=none'
+for _row in "kody-ai=skipped-unlicensed$_cn|abc12345|" "kody-ai=abc12345$_cn|abc12345|" \
+            "kody-ai=deadbeef$_cn|abc12345|kody-ai" "kody-ai=garbage$_cn|abc12345|kody-ai" \
+            "kody-ai=$_cn|abc12345|kody-ai" "kody-ai=skipped-unlicensed=x$_cn|abc12345|kody-ai" \
+            "kody-ai=012345678$_cn|12345678|kody-ai" "kody-ai=none$_cn|abc12345|kody-ai" \
+            "kody-ai=stale$_cn|abc12345|kody-ai" "kody-ai=abc12345$_cn||kody-ai" \
+            "kody-ai=SKIPPED-UNLICENSED$_cn|abc12345|kody-ai" \
+            'kody-ai=abc12345|abc12345|chatgpt-codex-connector' \
+            'kody-ai=abc12345,chatgpt-codex-connector=deadbeef|abc12345|chatgpt-codex-connector' \
+            'kody-ai=abc12345,chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector' \
+            'chatgpt-codex-connector=none|abc12345|kody-ai'; do
   IFS='|' read -r _acks _head _want <<<"$_row"
   [[ "$(k5_run "$_acks" '' "$_head")" == "$_want" ]] || K5A_BAD="$K5A_BAD [$_row]"
 done
-[[ -z "$(k5_run 'chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
+[[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
+grep -q '^echo "ACK_VERDICT=clean"$' "$ACK_REQUERY" || K5A_BAD="$K5A_BAD [no ACK_VERDICT=clean line]"
+# The clean-marker writer reads this exact phrase as the stale-ack verdict (#1167): keep them in step.
+grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$ACK_REQUERY" && grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$SCRIPT_DIR/scripts/pr-grind-clean-marker.sh" \
+  || K5A_BAD="$K5A_BAD [stale-ack phrase differs between the re-query and the writer]"
+# (k5b) #1167: a verdict stage that cannot run fails CLOSED (exit 1), never an empty stale list.
+K5B_BLOCK=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
+K5B_BIN=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' >"$K5B_BIN/tr"; chmod +x "$K5B_BIN/tr"
+_rc=0; _err=$(FRESH_ACKS='kody-ai=abc12345' PATH="$K5B_BIN:$PATH" bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo reached' 2>&1) || _rc=$?
+[[ -n "$K5B_BLOCK" && "$_rc" -eq 1 && "$_err" == *"cannot classify the acks"* && "$_err" != *reached* ]] \
+  || K5A_BAD="$K5A_BAD [failing verdict stage: rc=$_rc]"
+_out=$(FRESH_ACKS='kody-ai=abc12345,chatgpt-codex-connector=none' bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
+[[ "$_out" == "reached:" ]] || K5A_BAD="$K5A_BAD [working verdict stage: $_out]"
+rm -rf "$K5B_BIN"
 if [[ -n "$K5_PROG" && -z "$K5A_BAD" ]]; then
   ok "STALE_BOTS allow-lists kody-ai to HEAD or skipped-unlicensed exactly (ADR 0064)"
 else
@@ -1021,13 +1090,123 @@ grep -qE '^- \*\*anything else\*\* \(exit 1 `error: <reason>`.*run the same Ship
 _bad=$(awk '
   /^```bash$/ {on=1; armed=0; next} /^```$/ {on=0; next}
   on && index($0, "[ \"$KODY_WAIVER_REQUIRED\" = 0 ] || [ \"$WAIVER_GRANTED\" = 1 ]") {armed=1; pre++}
-  on && (/> "\$REPO_ROOT\/\.claude\/pr-grind-clean\.local"$/ || /^ *cp \.claude\/pr-grind-clean\.local /) {w++; if (!armed) printf "%d ", NR}
+  on && /scripts\/pr-grind-clean-marker\.sh"/ {w++; if (!armed) printf "%d ", NR}
+  on && (/> *"[^"]*pr-grind-clean\.local"/ || /^ *cp .*pr-grind-clean\.local/) {typed++; printf "typed:%d ", NR}
   END {printf "|%d|%d", pre, w}' "$SKILL_COMPLETION")
-[[ "$_bad" == "|2|3" ]] || K5C_BAD="$K5C_BAD [marker writes without the waiver precondition: $_bad]"
+# Since #1167 the marker is written only by the writer: the marker block, and the --no-merge
+# block's second root. A typed write would be forge-guarded, so none may remain.
+[[ "$_bad" == "|2|2" ]] || K5C_BAD="$K5C_BAD [marker writes without the waiver precondition: $_bad]"
 if [[ -z "$K5C_BAD" ]]; then
   ok "ADR 0064 waiver step passes the helper guard; first fence scannable; markers gated on waived; both failures run Shipping"
 else
   fail "ADR 0064 completion wiring:$K5C_BAD"
+fi
+# (k5d) #1167: the ADR 0064 line comes from the verdict's own tokenization (tr then awk -F=), so a
+# value the verdict reads as skipped-unlicensed always asks for the waiver. The old case over
+# ",$FRESH_ACKS," missed a value followed by a newline.
+K5D_SRC=$(awk '/^KODY_SKIP=/ {on=1} on {print} on && /^fi$/ {exit}' "$ACK_REQUERY")
+K5D_ON=$(FRESH_ACKS=$'kody-ai=skipped-unlicensed\nx' bash -c "$K5D_SRC" 2>&1)
+K5D_OFF=$(FRESH_ACKS='kody-ai=abc,chatgpt-codex-connector=skipped-unlicensed' bash -c "$K5D_SRC" 2>&1)
+if [ -n "$K5D_SRC" ] && [ "$K5D_ON" = "ADR 0064: kody-ai skipped for licensing; run the waiver step before any clean marker." ] && [ -z "$K5D_OFF" ]; then
+  ok "the ADR 0064 line is derived from the verdict's tokenization (#1167)"
+else
+  fail "ADR 0064 line tokenization: src=[$K5D_SRC] on=[$K5D_ON] off=[$K5D_OFF]"
+fi
+# (k5f) #1167: a record with no bot=value split blocks. A ledger that prints a value and
+# then fails leaves `|| echo stale` on its own line, which the verdict used to skip.
+K5F_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
+K5F_BAD=""
+_k5f() { FRESH_ACKS=$1 HEAD_SHA=abcd1234 REVALIDATED_DOWNGRADE="" bash -c "$K5F_SRC"$'\n''printf %s "$STALE_BOTS"' 2>&1; }
+[ -n "$(_k5f $'kody-ai=abcd1234\nstale,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a bare stale line passed]"
+[ -n "$(_k5f $'kody-ai=abcd1234\ndetail=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a stray bot=value line passed]"
+[ -n "$(_k5f $'kody-ai=abcd1234\nchatgpt-codex-connector=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a second record for one bot passed]"
+[ -z "$(_k5f 'kody-ai=abcd1234,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a clean ledger blocked]"
+if [ -n "$K5F_SRC" ] && [ -z "$K5F_BAD" ]; then
+  ok "the verdict blocks a record with no bot=value split (#1167)"
+else
+  fail "verdict record shape: src=[$K5F_SRC]$K5F_BAD"
+fi
+# (k5e) #1167: the first Codex read keeps the grace path's contract (none, stale or this HEAD).
+K5E_SRC=$(awk '/^case "\$CODEX_ACK" in$/ {on=1} on {print} on && /^esac$/ {exit}' "$ACK_REQUERY")
+K5E_BAD=""
+for _p in 'none:none' 'stale:stale' 'abcd1234:abcd1234' ':malformed' 'deadbeef:malformed' 'abcd1234:tier:malformed'; do
+  _in=${_p%:*}; _want=${_p##*:}
+  _got=$(CODEX_ACK=$_in HEAD_SHA=abcd1234 bash -c "$K5E_SRC"$'\n''printf %s "$CODEX_ACK"')
+  [ "$_got" = "$_want" ] || K5E_BAD="$K5E_BAD [$_in -> $_got, want $_want]"
+done
+_u=$(grep -n '^unset ACK_EMIT_TIER$' "$ACK_REQUERY" | head -1 | cut -d: -f1)
+_a=$(grep -n 'bash "$ACK_SCRIPT"' "$ACK_REQUERY" | head -1 | cut -d: -f1)
+{ [ -n "$_u" ] && [ -n "$_a" ] && [ "$_u" -lt "$_a" ]; } || K5E_BAD="$K5E_BAD [ACK_EMIT_TIER not unset before the first ack-ledger read]"
+grep -q '^unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY$' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [the re-query keeps an inherited GH_REPO or GIT_* override]"
+grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_ACK=malformed' "$ACK_REQUERY" \
+  && grep -qF 'chatgpt-codex-connector 2>/dev/null) || CODEX_REGRACE=malformed' "$ACK_REQUERY" \
+  && ! grep -qE 'chatgpt-codex-connector 2>/dev/null.*(echo stale|=stale)' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a failed Codex ledger read is not malformed on both reads]"
+grep -qxF 'KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed' "$ACK_REQUERY" \
+  && [ "$(grep -c 'kody-ai 2>/dev/null' "$ACK_REQUERY")" = 2 ] \
+  && ! grep -qE 'kody-ai 2>/dev/null \|\| echo' "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a failed Kody ledger read is not malformed on both reads]"
+grep -q '^export GH_HOST=github.com$' "$ACK_REQUERY" || K5E_BAD="$K5E_BAD [GH_HOST not pinned to github.com]"
+# One exit, at the verdict, covers both Codex reads (the positional pins keep the post-wait block intact).
+[ "$(grep -c 'completion-ack-requery: the Kody or Codex ack ledger gave no verdict' "$ACK_REQUERY")" = 1 ] \
+  && grep -qF "grep -qxE '(kody-ai|chatgpt-codex-connector)=malformed'" "$ACK_REQUERY" \
+  || K5E_BAD="$K5E_BAD [a malformed Kody or Codex read does not exit as the script's own failure]"
+if [ -n "$K5E_SRC" ] && [ -z "$K5E_BAD" ]; then
+  ok "the first Codex read becomes malformed unless it is none, stale or this HEAD (#1167)"
+else
+  fail "first Codex read normalization: src=[$K5E_SRC]$K5E_BAD"
+fi
+# (k5g) #1167: the first Kody read is assigned, then normalized: a failed read (whatever it printed)
+# or an off-contract value becomes malformed; none, stale, the ADR 0064 token and this HEAD pass.
+K5G_SRC=$(grep -A1 -xF 'KODY_ACK=$(bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || KODY_ACK=malformed' "$ACK_REQUERY" || true)
+K5G_BAD=""
+K5G_FAKE=$(mktemp)
+printf '%s\n' '#!/bin/bash' 'printf "%s" "$FAKE_OUT"; exit "$FAKE_RC"' > "$K5G_FAKE"
+for _p in 'abcd1234|0|abcd1234' 'none|0|none' 'stale|0|stale' 'skipped-unlicensed|0|skipped-unlicensed' \
+          'partial|0|malformed' 'deadbeef|0|malformed' 'stale|1|malformed' 'partial|1|malformed' '|1|malformed' '|0|malformed'; do
+  IFS='|' read -r _o _c _w <<< "$_p"
+  _got=$(FAKE_OUT=$_o FAKE_RC=$_c ACK_SCRIPT=$K5G_FAKE HEAD_SHA=abcd1234 bash -c "$K5G_SRC"$'\n''printf %s "$KODY_ACK"')
+  [ "$_got" = "$_w" ] || K5G_BAD="$K5G_BAD [$_o/rc$_c -> $_got, want $_w]"
+done
+rm -f "$K5G_FAKE"
+if [ -n "$K5G_SRC" ] && [ -z "$K5G_BAD" ]; then
+  ok "a failed or off-contract Kody read becomes malformed (#1167)"
+else
+  fail "first Kody read normalization: src=[$K5G_SRC]$K5G_BAD"
+fi
+# (k5h) #1167: a malformed read exits as the script's own failure even after a failed post-wait head
+# lookup has rewritten FRESH_ACKS as all stale (a moved head too: a broken ledger takes precedence),
+# and a later successful Kody read supersedes the first.
+K5H_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /ack ledger gave no verdict/ {getline; print; getline; print; exit}' "$ACK_REQUERY")
+K5H_BAD=""
+_k5h() { env "$@" HEAD_SHA=abcd1234 HEAD_FULL_SHA=abcd1234abcd1234abcd1234abcd1234abcd1234 REVALIDATED_DOWNGRADE= bash -c "$K5H_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
+_K5H_EXIT=$'completion-ack-requery: the Kody or Codex ack ledger gave no verdict\nrc=1'
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 KODY_REGRACE=malformed CODEX_REGRACE=none)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [post-wait Kody failure after a failed head lookup]"
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 CODEX_ACK=none CODEX_REGRACE=malformed)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [post-wait Codex failure after a failed head lookup]"
+[ "$(_k5h FRESH_ACKS=kody-ai=abcd1234,chatgpt-codex-connector=none KODY_ACK=malformed KODY_REGRACE=abcd1234 CODEX_REGRACE=none)" = $'reached\nrc=0' ] \
+  || K5H_BAD="$K5H_BAD [a successful post-wait Kody read did not supersede the first]"
+[ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 KODY_REGRACE=malformed CODEX_REGRACE=none CODEX_HEAD_NOW=ffffffffffffffffffffffffffffffffffffffff)" = "$_K5H_EXIT" ] \
+  || K5H_BAD="$K5H_BAD [a moved head hid a malformed read]"
+if [ -n "$K5H_SRC" ] && [ -z "$K5H_BAD" ]; then
+  ok "a malformed read exits as the re-query's own failure, a moved head included (#1167)"
+else
+  fail "malformed exit on the reads' own values: src=[$K5H_SRC]$K5H_BAD"
+fi
+# (k5i) #1167: a post-wait head lookup that failed exits as the script's own failure, on the line
+# right after the lookup, before the head guard reports a move; a readable head falls through.
+K5I_SRC=$(grep -A2 -F "CODEX_HEAD_NOW=\$(gh pr view" "$ACK_REQUERY" | tail -1 || true)
+K5I_BAD=""
+_k5i() { env CODEX_HEAD_NOW="$1" bash -c "$K5I_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
+[ "$(_k5i '')" = $'completion-ack-requery: cannot read the PR head after the Codex grace\nrc=1' ] || K5I_BAD="$K5I_BAD [an empty lookup passed]"
+[ "$(_k5i 'not json')" = $'completion-ack-requery: cannot read the PR head after the Codex grace\nrc=1' ] || K5I_BAD="$K5I_BAD [a garbled lookup passed]"
+[ "$(_k5i ffffffffffffffffffffffffffffffffffffffff)" = $'reached\nrc=0' ] || K5I_BAD="$K5I_BAD [a readable head stopped]"
+if [[ $K5I_SRC == *'CODEX_HEAD_NOW =~'* ]] && [ -z "$K5I_BAD" ]; then
+  ok "a failed post-wait head lookup exits as the re-query's own failure (#1167)"
+else
+  fail "post-wait head lookup failure: src=[$K5I_SRC]$K5I_BAD"
 fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then

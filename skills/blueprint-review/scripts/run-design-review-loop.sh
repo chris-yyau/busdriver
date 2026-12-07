@@ -390,11 +390,18 @@ _bp_new_canary() { python3 -c 'import secrets; print(secrets.token_hex(16))'; }
 # scripts/lib/resolve-cli.sh). That rung sends a prompt already naming the checkout
 # verbatim, so the head canary stays the first line agy receives and the receipt's byte
 # count is the exact payload. The argv rung passes the same path as --add-dir.
-_bp_canary_prompt() {  # <head nonce> <tail nonce> [cli]
-  local route=""
+# The slot's emphasis (prompts/slot_emphasis_N.txt, loaded by the parent shell before any
+# dispatch) sits between that checkout line and the shared FULL_PROMPT, so the head canary
+# stays line 1 and the checkout line stays line 2.
+# Compatibility: on agy 1.1.x (argv rung, no stream rung) the emphasis (~0.9-1.2 KB) counts
+# against the argv ceiling, so a design that fit just under it before now exceeds it. That
+# case is refused loudly, not worked around: execute_review names the ceiling, the receipt
+# carries `argv_refused` and PASS is withheld. Use agy >=1.2 or route that slot to codex.
+_bp_canary_prompt() {  # <head nonce> <tail nonce> <cli> <slot emphasis text>
+  local route="" emphasis="${4:?_bp_canary_prompt: slot emphasis text required}"
   [[ "${3##*/}" == "agy" ]] && route="Reviewed checkout (absolute path; resolve relative file references against it, read-only): $PWD"$'\n\n'
-  printf 'INPUT CANARY (start): %s (copy this exact value into metadata.input_canary_head of your JSON verdict)\n%s%s\nINPUT CANARY (end): %s (copy this exact value into metadata.input_canary of your JSON verdict)' \
-    "$1" "$route" "$FULL_PROMPT" "$2"
+  printf 'INPUT CANARY (start): %s (copy this exact value into metadata.input_canary_head of your JSON verdict)\n%s%s\n\n%s\nINPUT CANARY (end): %s (copy this exact value into metadata.input_canary of your JSON verdict)' \
+    "$1" "$route" "$emphasis" "$FULL_PROMPT" "$2"
 }
 
 # Dispatch record (#840): written BEFORE a lens runs, as a receipt for this run that is
@@ -757,8 +764,9 @@ else
     # running set. Edge case: if all three slots resolve to the same CLI (e.g. a
     # BUSDRIVER_REVIEW_CLI=codex pin), DUPLICATE_MODE skips reviewer_2 and
     # REVIEWER_3_DUPLICATE skips reviewer_3, leaving only reviewer_1's run. This
-    # is the conservative behavior (avoid running near-identical CLI+prompt twice
-    # under different role labels). If non-deterministic LLM voice multiplication
+    # is the conservative behavior (avoid running the same CLI twice under different
+    # role labels). A skipped slot's emphasis (prompts/slot_emphasis_N.txt) is lost
+    # with it: a collapsed slot contributes no emphasis. If non-deterministic LLM voice multiplication
     # ever becomes desired here, lift this restriction and let DUPLICATE_MODE-
     # skipped slots be backfilled by reviewer_3.
     if [[ "$REVIEWER_3_CLI" == "$REVIEWER_1_CLI" || "$REVIEWER_3_CLI" == "$REVIEWER_2_CLI" ]]; then
@@ -927,6 +935,27 @@ while true; do
     REVIEW_START=$(millis)
   else
 
+  # ── Slot emphasis: load all three before anything is cleaned or dispatched ──
+  # docs/specs/2026-12-01-blueprint-review-slot-emphasis-design.md. A bad file stops the
+  # round here, with the previous round's artifacts and the iteration counter untouched.
+  # Every step is checked explicitly: bash 3.2 applies set -e neither inside a command
+  # substitution nor to a failed [[ ]].
+  for _se_n in 1 2 3; do
+    _se_f="$SCRIPT_DIR/../prompts/slot_emphasis_${_se_n}.txt"
+    _se_v=""
+    if [[ ! -f "$_se_f" ]]; then _se_why="missing"
+    elif [[ ! -r "$_se_f" ]]; then _se_why="unreadable"
+    elif ! _se_v=$(<"$_se_f"); then _se_why="unreadable"
+    elif [[ "$_se_v" != *[![:space:]]* ]]; then _se_why="empty or whitespace-only"
+    else _se_why=""
+    fi
+    if [[ -n "$_se_why" ]]; then
+      log_error "Slot emphasis $_se_f: $_se_why — no reviewer dispatched, nothing cleaned"
+      exit 1
+    fi
+    printf -v "SLOT_EMPHASIS_${_se_n}" '%s' "$_se_v"
+  done
+
   # ── Critic #1: Clean stale outputs from previous iteration ────────
   # Decision 7 (ADR 0003): claude.json is NOT preserved across full iterations.
   # The reviewer artifacts are deleted and re-rolled below, so any existing
@@ -1010,7 +1039,7 @@ $DESIGN_CONTENT
   # Suppressible via BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1.
   if [[ "${BUSDRIVER_GROK_QUIET_SANDBOX_WARN:-0}" != "1" ]] && \
      [[ "$REVIEWER_1_CLI" == "grok" || "$REVIEWER_2_CLI" == "grok" || "$REVIEWER_3_CLI" == "grok" ]]; then
-    log_warning "  grok dispatch in blueprint-review: containment is --sandbox busdriver-review, a custom kernel profile that refuses to start if it cannot be enforced (reads confined to CWD) + --deny Bash/Edit/MCPTool (shell, writes and MCP denied) — all dispatcher-side; the grok user-config is NOT part of the boundary. RESIDUAL: network egress is not blocked on macOS and grok's web tools stay open, so CWD-readable content can still leave. Design-document content flows through this path — review the dispatch.sh grok-case comment for the full threat model. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress."
+    log_warning "  grok dispatch in blueprint-review: containment is --sandbox busdriver-grok-review, a custom kernel profile that refuses to start if it cannot be enforced (reads confined to CWD, ~/.grok and system paths, with the temp roots denied) + --deny Bash/Edit/MCPTool (shell, writes and MCP denied) — all dispatcher-side; the grok user-config is NOT part of the boundary. RESIDUAL: network egress is not blocked on macOS and grok's web tools stay open, so CWD-readable content can still leave. Design-document content flows through this path — review the dispatch.sh grok-case comment for the full threat model. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress."
   fi
 
   # ── Phase 1: Launch Agy + Codex + Grok in PARALLEL ────────────
@@ -1098,7 +1127,7 @@ $DESIGN_CONTENT
       REVIEWER_EXIT=0
       AGY_CANARY_HEAD=$(_bp_new_canary)
       AGY_CANARY=$(_bp_new_canary)
-      AGY_PROMPT=$(_bp_canary_prompt "$AGY_CANARY_HEAD" "$AGY_CANARY" "$REVIEWER_1_CLI")
+      AGY_PROMPT=$(_bp_canary_prompt "$AGY_CANARY_HEAD" "$AGY_CANARY" "$REVIEWER_1_CLI" "$SLOT_EMPHASIS_1")
       if _bp_mark_dispatched agy; then
         execute_review "$REVIEWER_1_CLI" "$AGY_PROMPT" "$_REV_TIMEOUT" > "$AGY_RAW_FILE" 2>&1 || REVIEWER_EXIT=$?
         _bp_write_receipt agy "$REVIEWER_1_CLI" "$AGY_PROMPT" "$AGY_RAW_FILE" "$AGY_CANARY_HEAD" "$AGY_CANARY" || true
@@ -1180,7 +1209,7 @@ with open(pending, "w") as f:
       REVIEWER_EXIT=0
       CODEX_CANARY_HEAD=$(_bp_new_canary)
       CODEX_CANARY=$(_bp_new_canary)
-      CODEX_PROMPT=$(_bp_canary_prompt "$CODEX_CANARY_HEAD" "$CODEX_CANARY" "$REVIEWER_2_CLI")
+      CODEX_PROMPT=$(_bp_canary_prompt "$CODEX_CANARY_HEAD" "$CODEX_CANARY" "$REVIEWER_2_CLI" "$SLOT_EMPHASIS_2")
       if _bp_mark_dispatched codex; then
         execute_review "$REVIEWER_2_CLI" "$CODEX_PROMPT" "$_REV_TIMEOUT" > "$CODEX_RAW_FILE" 2>&1 || REVIEWER_EXIT=$?
         _bp_write_receipt codex "$REVIEWER_2_CLI" "$CODEX_PROMPT" "$CODEX_RAW_FILE" "$CODEX_CANARY_HEAD" "$CODEX_CANARY" || true
@@ -1264,7 +1293,7 @@ with open(pending, "w") as f:
       REVIEWER_EXIT=0
       GROK_CANARY_HEAD=$(_bp_new_canary)
       GROK_CANARY=$(_bp_new_canary)
-      GROK_PROMPT=$(_bp_canary_prompt "$GROK_CANARY_HEAD" "$GROK_CANARY" "$REVIEWER_3_CLI")
+      GROK_PROMPT=$(_bp_canary_prompt "$GROK_CANARY_HEAD" "$GROK_CANARY" "$REVIEWER_3_CLI" "$SLOT_EMPHASIS_3")
       if _bp_mark_dispatched grok; then
         execute_review "$REVIEWER_3_CLI" "$GROK_PROMPT" "$_REV_TIMEOUT" > "$GROK_RAW_FILE" 2>&1 || REVIEWER_EXIT=$?
         _bp_write_receipt grok "$REVIEWER_3_CLI" "$GROK_PROMPT" "$GROK_RAW_FILE" "$GROK_CANARY_HEAD" "$GROK_CANARY" || true

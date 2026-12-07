@@ -168,6 +168,10 @@ def _bash_ansi_c(body):
             return m.group(0)
     return _BASH_ESC_RE.sub(_sub, body).split(chr(0))[0]
 _cmdword_on = [False]   # True while cmdword.is_file_mod runs: bash-exact reads marker_check skips
+# #1113: _subst_bodies reads arithmetic by span end, not by counting `((` and `))`. Only the
+# heredoc-free cut sets it, as a second reading beside the counter's: a cut text can only add
+# a block, so this reading's own misreads (quotes are not modelled) cannot loosen main's.
+_arith_span = [False]
 
 
 def _past_cont(s, j):
@@ -191,9 +195,10 @@ def _heredoc_delim(s, i):
     character is required. Two `<<`s are not heredocs and the caller consumes both:
     `<<<` is a herestring, and inside `$(( ))` a `<<` is an arithmetic shift.
     """
-    if not s.startswith('<<', i) or s.startswith('<<<', i):
+    k = _past_cont(s, i + 1)           # `<\<nl><E` is `<<E` too while cmdword classifies
+    if not s.startswith('<', i) or not s.startswith('<', k) or s.startswith('<', _past_cont(s, k + 1)):
         return None
-    j = _past_cont(s, i + 2)
+    j = _past_cont(s, k + 1)
     strip = j < len(s) and s[j] == '-'
     if strip:
         j = _past_cont(s, j + 1)
@@ -401,11 +406,20 @@ def _heredoc_substs_scan(b, out):
 
 # A reserved word at command position. Only `case`/`esac` change the paren reading; the
 # rest keep the position a command one (`then case …`, `! case …`).
-_RESERVED_AT_CMD_RE = re.compile(
-    r"(case|esac|then|do|else|elif|if|while|until|time|!|\{)(?=[\s;&|()<>]|$)")
-
-
+_CMD_WORDS = ("case", "esac", "then", "do", "else", "elif", "if", "while", "until", "time", "!", "{")
 _RESERVED_END_RE = re.compile(r"(?=[\s;&|()<>]|$)")
+
+
+def _keyword_re(words, join=""):
+    tokens = (join.join(map(re.escape, word)) for word in words)
+    return re.compile("(" + "|".join(tokens) + ")" + join + _RESERVED_END_RE.pattern)
+
+
+_RESERVED_AT_CMD_RE = _keyword_re(_CMD_WORDS)
+_TOKENS = _CMD_WORDS + ("in", "[[", "]]")
+_TOKEN_RE = _keyword_re(_TOKENS)
+# Only the raw double-quoted span reader needs joins, and only at keyword positions.
+_CONTINUED_TOKEN_RE = _keyword_re(_TOKENS, r"(?:\\\n)*")
 
 
 _PARAM_PATTERN_OP_RE = re.compile(
@@ -418,7 +432,7 @@ _PARAM_PATTERN_OP_RE = re.compile(
 _SPAN_MAX_DEPTH = 200
 
 
-def _param_span(s, i, dq=False, _depth=0):
+def _param_span(s, i, dq=False, _depth=0, continued_words=False):
     """Index past the `${...}` at `s[i]`, or None. Its parens are DATA -- `${X:-(}`
     prints `(` -- so a body scan counting them lost the body's `)`; quotes, escapes and
     substitutions inside are still syntax, so a quoted `}` closes nothing. Inside double
@@ -436,17 +450,17 @@ def _param_span(s, i, dq=False, _depth=0):
             continue
         q = in_d or (dq and not pat_op)   # a local `"` quotes `'` even in a pattern
         if c == "$" and s.startswith("{", j + 1):
-            e = _param_span(s, j, dq or in_d, _depth + 1)
+            e = _param_span(s, j, dq or in_d, _depth + 1, continued_words)
         elif s.startswith("$((", j) and _arith_closes(s, j):
             e = _paren_matches[1][j + 1] + 1
         elif c == "$" and s.startswith("(", j + 1):
-            e = _subst_body_end(s, j + 1, _depth + 1)
+            e = _subst_body_end(s, j + 1, _depth + 1, continued_words)
             e = None if e < 0 else e + 1
         elif c in "<>" and _cmdword_on[0] and not (in_d or dq) and s.startswith("(", j + 1):
             # `${v:-<(# })}`: a process substitution runs inside `${…}` and its `}` is its own
             # (#1085). Inside double quotes `<(` is plain text, as in _subst_bodies. cmdword
             # only: for marker_check this arm turned a give-up block into OK (Deviation 7).
-            e = _subst_body_end(s, j + 1, _depth + 1)
+            e = _subst_body_end(s, j + 1, _depth + 1, continued_words)
             e = None if e < 0 else e + 1
         elif c == chr(96):
             e = _backtick_span(s, j)
@@ -468,7 +482,7 @@ def _param_span(s, i, dq=False, _depth=0):
     return None
 
 
-def _subst_body_end(s, start, _depth=0):
+def _subst_body_end(s, start, _depth=0, continued_words=False):
     # Index of the `)` closing the `$(` whose `(` is at s[start], or -1. KEEP IN STEP WITH
     # cmdword._subst_end for the quote rules -- plus three it lacks, because this body is
     # scanned as a COMMAND and a `)` the shell does not read as the closer ended it early,
@@ -501,7 +515,7 @@ def _subst_body_end(s, start, _depth=0):
             elif ch == chr(34):
                 in_d = False
             elif ch == "$" and s.startswith("{", i + 1):
-                j = _param_span(s, i, True, _depth + 1)   # `"${X:-"}"}"`: its inner `"` is no close
+                j = _param_span(s, i, True, _depth + 1, continued_words)   # `"${X:-"}"}"`: its inner `"` is no close
                 if j is None:
                     return -1
                 i = j - 1
@@ -514,7 +528,7 @@ def _subst_body_end(s, start, _depth=0):
                     s.startswith("$((", i) and _arith_closes(s, i)):
                 # A nested `$(` opens fresh quoting: `"$(echo '"')"` has no closing `"` at
                 # its `'"'`, and running on to it lost this body's end.
-                j = _subst_body_end(s, i + 1, _depth + 1)
+                j = _subst_body_end(s, i + 1, _depth + 1, continued_words)
                 if j < 0:
                     return -1
                 i = j
@@ -544,12 +558,16 @@ def _subst_body_end(s, start, _depth=0):
         if arith and s.startswith("))", i):
             arith -= 1
             depth -= 2
+            if depth == 0 and continued_words:
+                return i + 1             # `$((1 + ${v:-2}))`: this `))` closes the `$(` too
             i += 2
             ws = cmd = False
             continue
-        if not arith and s.startswith("<<", i):
-            if s.startswith("<<<", i):
-                i += 3
+        if not arith and (s.startswith("<<", i) or continued_words and s.startswith("<", i)
+                          and s.startswith("<", _past_cont(s, i + 1))):
+            k = _past_cont(s, _past_cont(s, i + 1) + 1)
+            if s.startswith("<", k):     # `<<<`, or `<\<nl><<` when continued
+                i = k + 1
                 ws, cmd = True, False
                 continue
             hd = _heredoc_delim(s, i)
@@ -559,45 +577,48 @@ def _subst_body_end(s, start, _depth=0):
                 ws, cmd = True, False
                 continue
         top = cases[-1] if cases and depth == cases[-1][0] else None
+        token, end = "", i
+        if ws and (cond or not arith and (cmd or top)):
+            match = (_CONTINUED_TOKEN_RE if continued_words else _TOKEN_RE).match(s, i)
+            if match:
+                token, end = match.group().replace(chr(92) + chr(10), ""), match.end()
         if top and top[1] != "cmd" and ws and not arith and ch not in " \t\n":
             if top[1] == "subj":
                 top[1] = "in"            # scanned on as an ordinary word
             elif top[1] == "in":
-                if not s.startswith("in", i) or not _RESERVED_END_RE.match(s, i + 2):
+                if token != "in":
                     return -1
                 top[1] = "start"
-                i += 2
+                i = end
                 ws = False
                 continue
             elif top[1] == "start":
-                m = _RESERVED_AT_CMD_RE.match(s, i)
-                if m and m.group(1) == "esac":
+                if token == "esac":
                     cases.pop()
-                    i, ws, cmd = m.end(), False, False
+                    i, ws, cmd = end, False, False
                     continue
                 top[1] = "word"          # `x|case)`: an alternative, no command
                 if ch == "(":
                     i += 1               # a pattern's optional leading paren
                     continue
-        elif cond and ws and s.startswith("]]", i) and _RESERVED_END_RE.match(s, i + 2):
+        elif cond and token == "]]":
             cond = False
-            i, ws, cmd = i + 2, False, False
+            i, ws, cmd = end, False, False
             continue
         elif ws and cmd and not arith:
-            if s.startswith("[[", i) and _RESERVED_END_RE.match(s, i + 2):
+            if token == "[[":
                 cond = True
-                i, ws, cmd = i + 2, False, False
+                i, ws, cmd = end, False, False
                 continue
-            m = _RESERVED_AT_CMD_RE.match(s, i)
-            if m:
-                if m.group(1) == "case":
+            if token and token not in ("in", "]]"):
+                if token == "case":
                     cases.append([depth, "subj"])
                     cmd = False
-                elif m.group(1) == "esac":
+                elif token == "esac":
                     if cases:
                         cases.pop()
                     cmd = False
-                i = m.end()
+                i = end
                 ws = False
                 continue
         if top and top[1] == "cmd" and s.startswith((";;", ";&"), i):
@@ -606,7 +627,7 @@ def _subst_body_end(s, start, _depth=0):
             ws, cmd = True, False
             continue
         if ch == "$" and s.startswith("{", i + 1):
-            e = _param_span(s, i, False, _depth + 1)   # `${X:-)}`: its parens are data
+            e = _param_span(s, i, False, _depth + 1, continued_words)   # `${X:-)}`: its parens are data
             if e is None:
                 return -1
             i, ws, cmd = e, False, False
@@ -670,6 +691,47 @@ def _arith_closes(s, i):
     return close is not None and s.startswith(")", close + 1)
 
 
+def _arith_end(s, j):
+    # The index just past the `))` that closes arithmetic opened by the `((` at s[j], else
+    # None: bash reads `((` as arithmetic only when the inner `(` closes right before the outer
+    # one's `)`; otherwise it is `(` + a subshell (`((true); cat …)`, O3). Quote-blind, like
+    # _arith_closes, which is why this is a second reading, never the only one.
+    return _paren_matches[1].get(j + 1) + 2 if _arith_closes(s, j - 1) else None
+
+
+_bad_prefix = [None, []]       # (string, running count of the starts _arith_reliable refuses)
+_UNMODELLED = ("'", '"', "`", chr(92), "$(", "${")
+
+
+def _comment_start(s, k):
+    # A `#` that can start a comment: at a word start. `16#f` and `$#` are arithmetic, not one.
+    return s.startswith("#", k) and (k == 0 or s[k - 1] in " \t\n;&|()<>")
+
+
+def _case_word(s, k):
+    # `case` as the keyword at s[k]: a word of its own, so a name like `lowercase` is not one.
+    return (s.startswith("case", k) and (k == 0 or not (s[k - 1].isalnum() or s[k - 1] == "_"))
+            and s[k + 4:k + 5] in (" ", "\t", "\n"))
+
+
+def _arith_reliable(s, j):
+    # Whether the quote-blind match for the `((` at s[j] reads as bash does: nothing it does not
+    # model -- a quote, backtick, comment, backslash, `$(`, `${` or `case` -- between its inner `(`
+    # and that paren's close (the rest of s when it has none). Where one is, the span reading
+    # reads that construct with the counter, as on main, and goes on: a quoted `)` or a case pattern's
+    # `)` misread there cut a read-only `(( x = $(: ")") << 2 ))` as a heredoc and exposed a
+    # quoted body to the redirect check. A running count keeps it O(1) per `((`.
+    if _bad_prefix[0] is not s:
+        run, acc = [0], 0
+        for k in range(len(s)):
+            acc += s.startswith(_UNMODELLED, k) or _comment_start(s, k) or _case_word(s, k)
+            run.append(acc)
+        _bad_prefix[0], _bad_prefix[1] = s, run
+    _arith_closes(s, j - 1)              # builds the match table for s
+    c = _paren_matches[1].get(j + 1, len(s))
+    return _bad_prefix[1][c] == _bad_prefix[1][j + 1]
+
+
 def _at_body_start(in_d, i, param_end):
     # Whether a newline starts the pending heredoc bodies: only outside "…" and outside `${…}`
     # -- bash reads a body only after the word ends (#1113). In both modes: marker_check would
@@ -706,6 +768,9 @@ def _subst_bodies(s, spans=None):
     ws = True                    # at a shell WORD start, where an unquoted `#` comments
     heredocs, expands, joined = [], [], []
     arith = 0                    # inside `(( ))`, where `<<` is a shift, not a heredoc
+    span = _arith_span[0]        # #1113: arithmetic is everything before arith_end instead
+    arith_end = 0
+    carith = 0                   # a `((` the span reading cannot read: the counter's, for it alone
     param_end = 0                # inside `${…}` before this index: its `<<` and `#` are data
     pid_at = -1                  # the second `$` of a `$$` (the PID): `$${` opens no `${…}`
     while i < n:
@@ -720,7 +785,9 @@ def _subst_bodies(s, spans=None):
                 if e is None:
                     return out, False
                 param_end = e
-        if heredocs and ch == chr(10) and _at_body_start(in_d, i, param_end):
+        if span:
+            arith = carith > 0 or i < arith_end
+        if heredocs and ch == chr(10) and _at_body_start(in_d, i, param_end) and not (span and i < arith_end):
             k = i + 1
             for delim, exp, joins in zip(heredocs, expands, joined):
                 body_end, nxt = _heredoc_terminator(s, k, delim, detect=joins)
@@ -737,13 +804,36 @@ def _subst_bodies(s, spans=None):
             nl = s.find(chr(10), i)
             i = n if nl < 0 else nl
             continue
-        if not in_d and s.startswith("((", i):
-            arith += 1
+        if not in_d and s.startswith("((", i) and (not span or carith):
+            if span:
+                carith += 1
+            else:
+                arith += 1
             i += 2
             ws = True
             continue
+        if span and not in_d and not arith and i >= param_end and s.startswith("((", i):
+            # Outside `${…}` only: a `((` in `${v:-((}` is text, and its span hid a body (#1113).
+            if not _arith_reliable(s, i):
+                carith = 1               # read as on main, and the scan goes on (#1113)
+                i += 2
+                ws = True
+                continue
+            e = _arith_end(s, i)
+            if e is not None:            # otherwise `(` + a subshell: read on as one `(`
+                arith_end = e
+                i += 2
+                ws = True
+                continue
+        if span and i < arith_end and s.startswith("))", i):
+            i += 2                       # inside the span: its `))` ends nothing early (O4)
+            ws = False
+            continue
         if arith and s.startswith("))", i):
-            arith -= 1
+            if span:
+                carith -= 1
+            else:
+                arith -= 1
             i += 2
             ws = False                   # `$((1))#$(…)` is one word: its `#` comments nothing
             continue
@@ -793,8 +883,13 @@ def _subst_bodies(s, spans=None):
             continue
         if s.startswith("$((", i) and _arith_closes(s, i):
             # Arithmetic, not a command: walked on, so a `$( )` nested in it is still found.
+            if not span:
+                arith += 1
+            elif carith or (i >= arith_end and not _arith_reliable(s, i + 1)):
+                carith += 1              # read as on main, and the scan goes on (#1113)
+            elif i >= arith_end:
+                arith_end = _arith_end(s, i + 1)
             i += 3
-            arith += 1
             continue
         # Otherwise bash falls back to `$(` + a subshell, which RUNS: `"$((( 1 < 2 )) &&
         # sh -c '…')"` ran its sh while this read it as arithmetic.
@@ -1001,3 +1096,72 @@ def _case_seg_step(st, op, seg, pend):
     if w[j + 1:j + 2] == ["esac"]:
         st.pop()
     return False
+
+
+def _bn(t):
+    """The basename as the filesystem looks it up (#1196, #1247). APFS looks names up
+    case-insensitively, so `TOUCH`, `ENV` and `Python3` run touch, env and python3, and
+    `LEASE_SLOT.PY` is lease_slot.py: the name is folded (_fold) wherever a program,
+    interpreter or helper is recognised. Two kinds are NOT looked up on disk, so they
+    keep their spelling: a name holding a glob character, which bash matches
+    case-sensitively, and a bash builtin or keyword with no program of that name
+    (_CASE_ONLY_WORDS: `EXEC` is not `exec`).
+
+    One copy for both classifiers, so the marker forge guard (marker_check) and the
+    design gate (cmdword) cannot disagree about which program a word runs. The contract:
+    a re-cased program, interpreter or helper name gets the verdict its lowercase
+    spelling gets wherever a classifier compares it as one, that spelling's over-blocks
+    included, and folding never widens an allow. tests/test-marker-exec-casefold-1196.sh
+    and tests/test-cmdword-casefold-1247.sh pin it."""
+    b = t.rsplit("/", 1)[-1]
+    if any(c in b for c in "*?["):
+        return b
+    f = _fold(b)
+    # A path is looked up on disk even when it spells a builtin (/tmp/EXEC is /tmp/exec), but
+    # a path spelling a keyword stays exact: bash never reads /opt/tools/IF as `if`.
+    return b if f in _CASE_ONLY_WORDS and ("/" not in t or f in _SHELL_KEYWORDS) else f
+
+
+
+# Bash builtins and keywords that macOS has no program for: re-cased, they are an unknown
+# command, not the builtin (#1196). `command` and `time` are absent on purpose:
+# /usr/bin/command and /usr/bin/time run what the builtins would.
+_CASE_ONLY_WORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
+    "do", "done", "in", "function", "coproc", "exec", "eval", "builtin", "source", "export",
+    "declare", "typeset", "local", "readonly", "set", "shift", "trap", "unset", "let",
+    "enable", "shopt", "return", "exit", "break", "continue"))
+_SHELL_KEYWORDS = frozenset((
+    "if", "then", "else", "elif", "fi", "case", "esac", "for", "select", "while", "until",
+    "do", "done", "in", "function", "coproc"))
+
+
+def _fold_ascii(text):
+    # Only the folds that land on ASCII (case, the st/ff/fi ligatures, long s), one
+    # character at a time, so a character whose own fold is a letter (U+0345) still
+    # bounds a word: a regex scan needs both this and _fold to stay wider (#1247).
+    out = []
+    for c in text:
+        f = c.casefold()
+        out.append(f if f.isascii() else c)
+    return "".join(out)
+
+
+def _folds(text):
+    # The folded readings of text that differ from it; ASCII text has one, both folds agree.
+    folds = {text.lower()} if text.isascii() else {_fold_ascii(text), _fold(text)}
+    folds.discard(text)
+    return folds
+
+
+def _fold(text):
+    # #1185: macOS APFS looks names up case-insensitively, so .claude/SKIP-LITMUS.local IS
+    # skip-litmus.local there. Beyond ASCII case it folds 11 more characters to ASCII,
+    # some to two or three letters (long s and Kelvin sign; sharp s to ss; the ff/fi/fl/st
+    # ligatures). Measured on APFS over every code point whose case or normal form is
+    # ASCII: casefold() maps all 11 and misses none. Markers are lowercase ASCII, so a
+    # name is matched against the FOLDED text, folded once per lookup. Folding on every
+    # volume is deliberate: on a case-sensitive one it only over-blocks a name no gate
+    # reads (the trade the substring match already makes), and probing the volume would
+    # read state the gated command itself can change. Fail closed.
+    return text.casefold()

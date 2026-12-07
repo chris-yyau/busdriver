@@ -77,7 +77,7 @@ DO NOT skip phases after your entry point. Only exception: small specific tasks 
 
 ### Phase 1: Discovery → `busdriver:brainstorming`
 
-Use Skill tool, not EnterPlanMode. Load `architect` agent for complex design. UI/UX: `impeccable:impeccable` (separately installed plugin) owns design end-to-end; load `.impeccable.md` if present. Consider `council` if 2+ viable approaches. Consider `busdriver:grill-me` if the chosen approach has stakes (auth/payments/migration/irreversible/PII/prod) or ≥3 unresolved sub-decisions or spans ≥3 subsystems — brainstorming offers this automatically at Step 5.5.
+Use Skill tool, not EnterPlanMode. Load `architect` agent for complex design. UI/UX: Read `tasks-catalog.md` and route by page type (landing page, other public pages, everything else); read `DESIGN.md` (or a legacy `.impeccable.md`) if present. Consider `council` if 2+ viable approaches. Consider `busdriver:grill-me` if the chosen approach has stakes (auth/payments/migration/irreversible/PII/prod) or ≥3 unresolved sub-decisions or spans ≥3 subsystems — brainstorming offers this automatically at Step 5.5.
 **NEXT:** Phase 2. INVOKE `busdriver:writing-plans`. Do NOT start coding.
 
 ### Phase 2: Planning → `busdriver:writing-plans`
@@ -154,7 +154,7 @@ Gates (pre-commit, pre-PR, pre-implementation, pre-merge, freeze) + formatting +
 
 | Interface | Syntax | Example |
 |-----------|--------|---------|
-| **Skill** | `busdriver:name` via Skill tool | `busdriver:litmus` |
+| **Skill** | `busdriver:<name>` via Skill tool | `busdriver:litmus` |
 | **Command** | `/name` via Skill tool | `/tdd`, `/verify`, `/santa-loop` |
 | **Agent** | DISPATCH via Agent tool with `subagent_type` | `code-reviewer`, `security-reviewer` |
 

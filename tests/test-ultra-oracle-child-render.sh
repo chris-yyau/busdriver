@@ -18,8 +18,12 @@ _uora_render_guard "$RD" "$TAG" && _uora_render_settings "$RD" && _uora_render_i
 [ "$($JQ -r .staged "$RD/guard.json")" = "$RD/uora-$TAG.txt" ] && pass "staged path" || fail "staged path"
 $JQ -e --arg t "$TAG" '.snippets["j-get"] | contains("'"'"'" + $t + "'"'"'") and (contains("__UORA_TAG__") | not)' "$RD/guard.json" >/dev/null \
   && pass "J-get rendered with the tag" || fail "J-get not rendered"
-[ "$($JQ -r '.snippets | keys | join(",")' "$RD/guard.json")" = "j-archive,j-attached,j-get,j-home,j-id,j-poll,j-send" ] \
-  && pass "all seven snippets" || fail "snippet set"
+[ "$($JQ -r '.snippets | keys | join(",")' "$RD/guard.json")" = "j-archive,j-attached,j-get,j-home,j-id,j-poll,j-recheck,j-send" ] \
+  && pass "all eight snippets" || fail "snippet set"
+# J-recheck (revision 16) is J-home with one comment line at its top, so the recorder can tell their results apart.
+$JQ -e --rawfile h "$DIR/scripts/hooks/ultra-oracle-child/j-home.js" \
+  '.snippets["j-recheck"] == "await (\n// j-recheck — J-home'"'"'s check, run again right before the upload (revision 16)\n" + $h + "\n)" and .snippets["j-recheck"] != .snippets["j-home"]' "$RD/guard.json" >/dev/null \
+  && pass "J-recheck is J-home plus one comment line" || fail "J-recheck rendering"
 # javascript_tool returns a bare async IIFE's Promise unawaited ("{}", live r1), so each is delivered awaited.
 $JQ -e --rawfile h "$DIR/scripts/hooks/ultra-oracle-child/j-home.js" \
   '.snippets | all(.[]; startswith("await (\n") and endswith("\n)")) and .["j-home"] == "await (\n" + $h + "\n)"' "$RD/guard.json" >/dev/null \
@@ -61,10 +65,21 @@ _UORA_CHILD_DIR="$_UORA_CHILD_DIR_SAVE"; _uora_render_settings "$RD"
 
 grep -qF "$RD/uora-$TAG.txt" "$RD/instructions.txt" && pass "instructions carry the staged path" || fail "staged path missing from instructions"
 grep -qE '=>|fetch\(|document\.|location\.' "$RD/instructions.txt" && fail "instructions contain JavaScript" || pass "instructions carry no JS"
-for w in j-home j-attached j-send j-id j-poll j-get j-archive "$_UORA_QUERY" '"createIfEmpty": true'; do
+for w in j-home j-recheck j-attached j-send j-id j-poll j-get j-archive "$_UORA_QUERY" '"createIfEmpty": true'; do
   grep -qF -- "$w" "$RD/instructions.txt" || fail "instructions missing: $w"
 done
 grep -q '__UORA_' "$RD/instructions.txt" && fail "unrendered placeholder" || pass "no placeholder left"
+# The batching retry rules (spec §4, revision 15) reach the rendered instructions.
+for w in 'issue it again with that ref from step 3' 'other result in that turn, apart from such a denial, is not what its step' \
+         'go on from the earliest step that has not yet returned what it must return' 'at most three times for that call' \
+         "Never put a call that needs an earlier call's" 'Once you go to step 12, never go back to an earlier step' 'issue it again, at most three times; after that, or on any other denial' \
+         'that is the file input labeled "Attach files"' 'denial is not a result, and the rule for it follows' \
+         "If step 3's result has no such line, or more than one, go to step 12" 'Otherwise call javascript_tool with text "j-recheck", once. It must return READY.'; do
+  grep -qF -- "$w" "$RD/instructions.txt" && pass "instructions: $w" || fail "instructions missing: $w"
+done
+# Each of steps 0-12 starts its own line, so no two steps run together.
+[ "$(grep -oE '^[0-9]+\. ' "$RD/instructions.txt" | tr -d '. ' | paste -sd, -)" = "0,1,2,3,4,5,6,7,8,9,10,11,12" ] \
+  && pass "instructions: steps 0-12 each start a line" || fail "instructions: step lines run together"
 
 # Run the REAL rendered argv through the launcher. ENVX holds optional `env` assignments.
 ENVX=()

@@ -27,7 +27,7 @@ source "$1" 2>/dev/null
 if ! type grok_sandbox_preflight >/dev/null 2>&1; then
   grok_sandbox_preflight() { :; }
 fi
-grok_sandbox_preflight "" >/dev/null 2>&1
+grok_sandbox_preflight "" busdriver-grok-review >/dev/null 2>&1
 printf 'GSP=%s\n' "$_GSP_CHILD"
 CALLER
 want="GSP=$ROOT/scripts/lib/grok-preflight.sh"

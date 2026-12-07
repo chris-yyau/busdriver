@@ -13,7 +13,7 @@
 # together.
 #
 # The invariant, measured 2026-08-19 on macOS:
-#   --sandbox busdriver-review
+#   --sandbox busdriver-grok-review   (busdriver-review before #1227)
 #                      a CUSTOM profile: built-in profiles FAIL OPEN (grok warns
 #                      and runs unconfined when the kernel policy cannot be
 #                      applied), a custom one refuses to start. It extends
@@ -100,8 +100,21 @@ has_match() {
 # $1/$2 (#907). The fixtures below were built for the macOS companion rules, so
 # cases whose expectation depends on them pin `darwin` and keep their meaning
 # when the suite runs on a Linux host (CI).
-_pf_darwin() { /usr/bin/env -i /bin/bash -p "$CHILD" "$1" "${2:-}" darwin; }
-_pf_linux()  { /usr/bin/env -i /bin/bash -p "$CHILD" "$1" "${2:-}" linux; }
+# A refusal is WHY=<reason> AND exit 1; a pass is HOME=... AND exit 0. A
+# mismatch prints BAD STATUS and returns 1, so it satisfies neither a test of
+# the printed output nor one of the exit status.
+_pf_child() {
+  local o r
+  o="$(/usr/bin/env -i /bin/bash -p "$CHILD" "$@")"; r=$?
+  if [[ ( "$o" == WHY=* && "$r" -ne 1 ) || ( "$o" != WHY=* && "$r" -ne 0 ) ]]; then
+    printf 'BAD STATUS: exit %s, output: %s\n' "$r" "$o"
+    return 1
+  fi
+  printf '%s\n' "$o"
+  return "$r"
+}
+_pf_darwin() { _pf_child "$1" "${2:-}" darwin; }
+_pf_linux()  { _pf_child "$1" "${2:-}" linux; }
 
 # Slice each file down to the grok COMMAND ITSELF — not the whole case arm.
 # Two ways an arm-wide slice lies about the argv, both of them found the hard
@@ -110,7 +123,7 @@ _pf_linux()  { /usr/bin/env -i /bin/bash -p "$CHILD" "$1" "${2:-}" linux; }
 # would satisfy a `--sandbox strict` assertion on an arm whose actual command
 # had lost the flag. So: start at the command word, stop at the end of the
 # invocation, and assert only on that.
-dispatch_arm="$(awk '/if grok_sandbox_preflight "" && grok_auth_ready "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
+dispatch_arm="$(awk '/elif grok_sandbox_preflight "" busdriver-grok-review && .*grok_auth_ready "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
 resolve_arm="$(awk '/^    grok\)    # The explicit "" is the no-override/,/^             fi ;;$/' "$RESOLVE")"
 # The invocation alone — starting AFTER the operator-facing warning, which
 # quotes every flag name back and would satisfy any argv assertion on its own.
@@ -143,14 +156,30 @@ fi
 
 for site in dispatch resolve; do
   case "$site" in
-    dispatch) arm="$dispatch_cmd"; whole="$dispatch_arm"; where="dispatch.sh" ;;
-    resolve)  arm="$resolve_cmd";  whole="$resolve_arm";  where="resolve-cli.sh" ;;
+    dispatch) arm="$dispatch_cmd"; whole="$dispatch_arm"; where="dispatch.sh"
+              _gate='elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget"; then' ;;
+    resolve)  arm="$resolve_cmd";  whole="$resolve_arm";  where="resolve-cli.sh"
+              _gate='if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION"; then' ;;
   esac
 
-  if [[ "$arm" == *"--sandbox busdriver-review"* ]]; then
-    pass "$where: grok runs under the custom busdriver-review profile"
+  # #1227: the profile is named by a LITERAL, never a variable — a variable a
+  # repo-level environment can set would pick the profile grok runs.
+  if [[ "$arm" == *"--sandbox busdriver-grok-review"* ]]; then
+    pass "$where: grok runs under the custom busdriver-grok-review profile"
   else
-    fail "$where: grok arm lost --sandbox busdriver-review (custom = fail-closed; built-ins fail open)"
+    fail "$where: grok arm lost --sandbox busdriver-grok-review (custom = fail-closed; built-ins fail open)"
+  fi
+  if [[ "$arm" == *"--sandbox busdriver-review"* || "$arm" == *'--sandbox $'* || "$arm" == *'--sandbox "$'* ]]; then
+    fail "$where: grok arm still names the old profile, or takes the profile from a variable"
+  else
+    pass "$where: no old profile name and no variable after --sandbox"
+  fi
+  # The temp roots are denied under the new profile, so grok needs a temp
+  # directory it can write; without one it runs blind (probe 1, #1227).
+  if [[ "$arm" == *'TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions"'* ]]; then
+    pass "$where: grok's TMPDIR is ~/.grok/sessions under the verified home"
+  else
+    fail "$where: grok arm does not set TMPDIR=\"\$_GROK_TRUSTED_HOME/.grok/sessions\" — with the temp roots denied, grok would read nothing"
   fi
 
   # Assert the BUILT-IN profiles are gone, not merely that the custom one is
@@ -174,10 +203,12 @@ for site in dispatch resolve; do
   # bail falls through into it. `if preflight; then dispatch; else …; fi` has
   # nowhere to fall through to. The auth check (#882) joins the same condition,
   # so an expired login refuses through the same branch.
-  if [[ "$whole" == *'if grok_sandbox_preflight "" && grok_auth_ready "$'*'"; then'* ]]; then
+  # dispatch.sh adds the #1227 name check between the two; execute_review lives
+  # beside the wrapper, so its pairing cannot be mixed and it has none.
+  if [[ "$whole" == *"$_gate"* ]]; then
     pass "$where: the dispatch sits in the preflight + auth check's positive branch"
   else
-    fail "$where: the dispatch is not gated by 'if grok_sandbox_preflight \"\" && grok_auth_ready \"\$<budget>\"; then' — a shadowed return/exit in a bail branch would fall through into it"
+    fail "$where: the dispatch is not gated by '$_gate' — a shadowed return/exit in a bail branch would fall through into it"
   fi
   if [[ "$whole" == *"if ! grok_sandbox_preflight"* ]]; then
     fail "$where: still uses the bail-then-fall-through shape"
@@ -344,14 +375,23 @@ else
     done
     [[ -e "$ACCT_HOME/.netrc" ]] && _HOME_DENY="$_HOME_DENY, \"$ACCT_HOME/.netrc\""
   fi
+  # #1227 temp-root denies, one variable per platform. Every darwin fixture
+  # carries the darwin set and every linux fixture the linux set, so each
+  # negative is refused only for the reason it is named for.
+  _TMP_DARWIN=('"/private/tmp"' '"/private/tmp/**"' '"/private/var/folders"' '"/private/var/folders/**"'
+               '"/private/var/tmp"' '"/private/var/tmp/**"')
+  _TMP_DENY_DARWIN=""
+  for _t in "${_TMP_DARWIN[@]}"; do _TMP_DENY_DARWIN="$_TMP_DENY_DARWIN, $_t"; done
+  _TMP_DENY_LINUX=', "/tmp"'
+  [[ -d /var/tmp ]] && _TMP_DENY_LINUX="$_TMP_DENY_LINUX, \"/var/tmp\""
 
   _profile() {  # $1 = which line to replace, $2 = its replacement ('' drops it)
     local drop="${1:-}" repl="${2:-}"
     local -a lines=(
-      '[profiles.busdriver-review]'
+      '[profiles.busdriver-grok-review]'
       'extends = "strict"'
       'restrict_network = true'
-      "deny = [${_REL_DENY}${_HOME_DENY}]"
+      "deny = [${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}]"
     )
     local l
     for l in "${lines[@]}"; do
@@ -370,7 +410,7 @@ else
   # one deviation each
   _profile 'extends' > "$tmp/no-extends.toml"
   _profile 'restrict_network' > "$tmp/no-restrict.toml"
-  _profile 'deny' 'deny = ["**/.grok", "**/.grok/**", "**/.claude", "**/.cursor", "**/.cursor/**", "**/.env", "**/.env.*", "**/*.pem", "**/*.key"]' > "$tmp/half-deny.toml"
+  _profile 'deny' "deny = [\"**/.grok\", \"**/.grok/**\", \"**/.claude\", \"**/.cursor\", \"**/.cursor/**\", \"**/.env\", \"**/.env.*\", \"**/*.pem\", \"**/*.key\"${_HOME_DENY}${_TMP_DENY_DARWIN}]" > "$tmp/half-deny.toml"
   # one fixture per required glob: a fixture dropping four at once would keep
   # passing after validation for three of them was deleted
   _GLOBS=('"**/.grok"' '"**/.grok/**"' '"**/.claude"' '"**/.claude/**"'
@@ -390,7 +430,7 @@ else
       [[ -n "$_rest" ]] && _rest="$_rest, "
       _rest="$_rest${_GLOBS[$_j]}"
     done
-    _profile 'deny' "deny = [$_rest]" > "$tmp/missing-$(_slug "${_GLOBS[$_i]}" "$_i").toml"
+    _profile 'deny' "deny = [$_rest${_HOME_DENY}${_TMP_DENY_DARWIN}]" > "$tmp/missing-$(_slug "${_GLOBS[$_i]}" "$_i").toml"
   done
 
   # required globs present only as a COMMENT, with an empty deny array
@@ -402,7 +442,7 @@ deny = []' > "$tmp/commented.toml"
   # glob is still present and correctly spelled, so only the escape rule can
   # reject it — TOML decodes escapes, which is how a source that reads like the
   # required entry becomes a value that denies something else.
-  _profile 'deny' 'deny = ["**/.grok", "**/.grok/**", "**/.claude", "**/.claude/**", "**/.cursor", "**/.cursor/**", "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "a\\tb"]' > "$tmp/escaped-quotes.toml"
+  _profile 'deny' "deny = [${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}, \"a\\\\tb\"]" > "$tmp/escaped-quotes.toml"
   _profile 'deny' "deny = ['\"**/.grok\"', '\"**/.grok/**\"', '\"**/.claude\"', '\"**/.claude/**\"', '\"**/.cursor\"', '\"**/.cursor/**\"', '\"**/.env\"', '\"**/.env.*\"', '\"**/*.pem\"', '\"**/*.key\"']" > "$tmp/literal-quotes.toml"
 
   { _profile; echo 'read_write = ["/"]'; }            > "$tmp/widened.toml"
@@ -412,16 +452,16 @@ deny = []' > "$tmp/commented.toml"
   { _profile; echo '"read\u005fwrite" = ["/"]'; }     > "$tmp/unicode-key.toml"
   { _profile; echo '"read\U0000005fwrite" = ["/"]'; } > "$tmp/unicode-key-upper.toml"
   { _profile; printf 'note = """\n"**/.grok"\n"""\n'; } > "$tmp/multiline.toml"
-  printf '%s\n' '[profiles.busdriver-review]' '[decoy]' > "$tmp/decoy-head.toml"
+  printf '%s\n' '[profiles.busdriver-grok-review]' '[decoy]' > "$tmp/decoy-head.toml"
   _profile | tail -n +2 >> "$tmp/decoy-head.toml"
-  printf '%s\n' '[profiles.busdriver-review]' > "$tmp/header-only.toml"
+  printf '%s\n' '[profiles.busdriver-grok-review]' > "$tmp/header-only.toml"
   # A profile carrying ONLY the relative globs -- i.e. exactly what this fixture
   # set looked like before the P1 fix, and what an operator gets by deleting the
   # home lines. Denies nothing for real credentials.
-  _profile 'deny' "deny = [${_REL_DENY}]" > "$tmp/no-home-secrets.toml"
+  _profile 'deny' "deny = [${_REL_DENY}${_TMP_DENY_DARWIN}]" > "$tmp/no-home-secrets.toml"
   # ...and the shipped placeholder left un-edited, which is the likelier mistake:
   # it LOOKS like the entries are there.
-  _profile 'deny' "deny = [${_REL_DENY}, \"/Users/YOU/.ssh\", \"/Users/YOU/.ssh/**\", \"/Users/YOU/.aws\", \"/Users/YOU/.aws/**\", \"/Users/YOU/.netrc\"]" > "$tmp/placeholder-home.toml"
+  _profile 'deny' "deny = [${_REL_DENY}, \"/Users/YOU/.ssh\", \"/Users/YOU/.ssh/**\", \"/Users/YOU/.aws\", \"/Users/YOU/.aws/**\", \"/Users/YOU/.netrc\"${_TMP_DENY_DARWIN}]" > "$tmp/placeholder-home.toml"
 
   # #907 linux fixtures: the bare-entry form Linux requires — the same profile
   # minus the five `/**` companions — plus one deviation each for the
@@ -434,13 +474,13 @@ deny = []' > "$tmp/commented.toml"
     done
     [[ -e "$ACCT_HOME/.netrc" ]] && _HOME_BARE="$_HOME_BARE, \"$ACCT_HOME/.netrc\""
   fi
-  _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}]" > "$tmp/linux-good.toml"
-  _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}, \"**/.claude/**\"]" > "$tmp/linux-one-companion.toml"
-  _profile 'deny' "deny = [\"**/.grok\", \"**/.cursor\", \"**/.env\", \"**/.env.*\", \"**/*.pem\", \"**/*.key\"${_HOME_BARE}]" > "$tmp/linux-missing-claude.toml"
+  _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX}]" > "$tmp/linux-good.toml"
+  _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX}, \"**/.claude/**\"]" > "$tmp/linux-one-companion.toml"
+  _profile 'deny' "deny = [\"**/.grok\", \"**/.cursor\", \"**/.env\", \"**/.env.*\", \"**/*.pem\", \"**/*.key\"${_HOME_BARE}${_TMP_DENY_LINUX}]" > "$tmp/linux-missing-claude.toml"
   # Refused on Linux whether or not the directory exists, so the fixture does
   # not depend on this host actually having ~/.ssh — only on ACCT_HOME.
   if [[ -n "$ACCT_HOME" ]]; then
-    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}, \"$ACCT_HOME/.ssh/**\"]" > "$tmp/linux-ssh-companion.toml"
+    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX}, \"$ACCT_HOME/.ssh/**\"]" > "$tmp/linux-ssh-companion.toml"
   fi
 
   # The two decoy shapes the end-anchored extends/restrict_network greps exist
@@ -465,10 +505,10 @@ deny = []' > "$tmp/commented.toml"
   # `extends = "strict" ` and the anchor's trailing [[:space:]]* absorbs it.
   # Without this case, "tighten the anchor" could start refusing every
   # commented profile and no test would notice.
-  { printf '%s\n' '[profiles.busdriver-review]' \
+  { printf '%s\n' '[profiles.busdriver-grok-review]' \
                   'extends = "strict" # required by the review lane' \
                   'restrict_network = true # no egress' \
-                  "deny = [${_REL_DENY}${_HOME_DENY}]" ; } > "$tmp/inline-comment.toml"
+                  "deny = [${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}]" ; } > "$tmp/inline-comment.toml"
 
   # The `#`-truncation variant of the same decoy. The comment stripper tracks
   # DOUBLE quotes only, so a `#` inside a SINGLE-quoted TOML literal string
@@ -503,7 +543,7 @@ deny = []' > "$tmp/commented.toml"
   # and THIS test is what fails. Probed on PR #704.
   { _profile 'deny' 'deny = []'
     printf '%s\n' 'notes = [' \
-                  "'deny = [${_REL_DENY}${_HOME_DENY}]'," \
+                  "'deny = [${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}]'," \
                   ']' ; } > "$tmp/decoy-deny.toml"
 
   # ...and the SAME decoy without the apostrophe. This is the one that mattered:
@@ -514,22 +554,22 @@ deny = []' > "$tmp/commented.toml"
   # objects — no apostrophe, no backslash, no multiline delimiter. With an
   # unbalanced-quote key match this profile is ACCEPTED while grok gets an empty
   # deny list. Codex P1, PR #704.
-  { printf '%s\n' '[profiles.busdriver-review]' \
+  { printf '%s\n' '[profiles.busdriver-grok-review]' \
                   'extends = "strict"' \
                   'restrict_network = true' \
                   'notes = [' \
                   '"deny = [",' \
-                  "${_REL_DENY}${_HOME_DENY}" \
+                  "${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}" \
                   ']' \
                   'deny = []' ; } > "$tmp/decoy-deny-clean.toml"
 
   # ...and the balanced alternation must still accept the quoted-key spellings
   # TOML allows, or "close the unbalanced-quote hole" would silently start
   # refusing every profile that quotes its keys.
-  { printf '%s\n' '[profiles.busdriver-review]' \
+  { printf '%s\n' '[profiles.busdriver-grok-review]' \
                   '"extends" = "strict"' \
                   "'restrict_network' = true" \
-                  "deny = [${_REL_DENY}${_HOME_DENY}]" ; } > "$tmp/quoted-keys.toml"
+                  "deny = [${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}]" ; } > "$tmp/quoted-keys.toml"
 
   # These fixtures carry the `/**` companions, so they are only valid under the
   # macOS rules — pin `darwin` or a Linux host refuses them as linux-deny-shape.
@@ -596,7 +636,7 @@ deny = []' > "$tmp/commented.toml"
   # The outputs must be cleared at entry: they are globals, so an inherited or
   # left-over value would be trusted if any path returned success without
   # setting them.
-  for _v in _GROK_TRUSTED_HOME _GROK_PINNED_PATH _GROK_PREFLIGHT_WHY; do
+  for _v in _GROK_TRUSTED_HOME _GROK_PINNED_PATH _GROK_PREFLIGHT_WHY _GROK_PREFLIGHT_PROFILE; do
     /usr/bin/grep -qE "^  $_v=''$" "$RESOLVE" || fail "grok_sandbox_preflight does not clear $_v at entry — an inherited value could be used as verified containment"
   done
   pass "the preflight clears its output globals at entry"
@@ -958,12 +998,21 @@ deny = []' > "$tmp/commented.toml"
   # These fixtures all carry the macOS-form companions and expect refusal for
   # a NAMED reason — pin `darwin` so a Linux host does not refuse them
   # earlier as linux-deny-shape instead.
+  # The EXPECTED reason, not any refusal: a fixture refused early for some
+  # other reason would otherwise pass while testing nothing. Once the new header
+  # is found, a body failure is profile-grok-review; the fixtures without that
+  # header (wrong, link, missing) stop before it, at plain profile.
   for _case in "${_cases[@]}"; do
     _f="${_case%%|*}"; _why="${_case#*|}"
-    if _pf_darwin "$tmp/$_f"; then
-      fail "preflight accepted $_f — $_why"
-    else
+    case "$_f" in
+      wrong.toml|link.toml|missing.toml) _want="WHY=profile" ;;
+      *) _want="WHY=profile-grok-review" ;;
+    esac
+    _pf_out="$(_pf_darwin "$tmp/$_f")"
+    if [[ "$_pf_out" == "$_want" ]]; then
       pass "preflight refuses $_f ($_why)"
+    else
+      fail "$_f produced '${_pf_out:-<empty>}' instead of $_want — $_why"
     fi
   done
 
@@ -972,12 +1021,21 @@ deny = []' > "$tmp/commented.toml"
     _f="$tmp/missing-$(_slug "$_g" "$_i").toml"
     # the fixture must still carry the other nine, or it would be refused for a
     # reason that has nothing to do with the glob it is named for
-    if [[ ! -s "$_f" ]] || [[ "$(/usr/bin/grep -o '\*\*' "$_f" | wc -l)" -lt 9 ]]; then
+    _built=1
+    [[ -s "$_f" ]] || _built=0
+    for _j in "${!_GLOBS[@]}"; do
+      [[ "$_j" == "$_i" ]] && continue
+      /usr/bin/grep -qF -- "${_GLOBS[$_j]}" "$_f" || _built=0
+    done
+    if [[ "$_built" != 1 ]]; then
       fail "fixture for a missing $_g deny was not built correctly"
-    elif _pf_darwin "$_f"; then
-      fail "preflight accepted a deny list missing $_g"
     else
-      pass "preflight refuses a deny list missing $_g"
+      _pf_out="$(_pf_darwin "$_f")"
+      if [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
+        pass "preflight refuses a deny list missing $_g"
+      else
+        fail "a deny list missing $_g produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review"
+      fi
     fi
   done
 
@@ -1014,28 +1072,303 @@ deny = []' > "$tmp/commented.toml"
     echo "  SKIP  linux home-companion case: the account home could not be derived"
   fi
   _pf_out="$(_pf_linux "$tmp/linux-missing-claude.toml")"
-  if [[ "$_pf_out" == "WHY=profile" ]]; then
-    pass "linux: a missing bare entry still refuses as WHY=profile"
+  if [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
+    pass "linux: a missing bare entry still refuses as WHY=profile-grok-review"
   else
-    fail "linux: a deny list missing '**/.claude' produced '${_pf_out:-<empty>}' instead of WHY=profile"
+    fail "linux: a deny list missing '**/.claude' produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review"
   fi
   _pf_out="$(_pf_darwin "$tmp/linux-good.toml")"
-  if [[ "$_pf_out" == "WHY=profile" ]]; then
+  if [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
     pass "darwin: a bare-entries-only profile refuses — companions are still required on macOS"
   else
-    fail "darwin: bare-entries-only profile produced '${_pf_out:-<empty>}' instead of WHY=profile"
+    fail "darwin: bare-entries-only profile produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review"
   fi
   # The parent forwards only $1, so through it the child always runs the
-  # host's real platform — keep one end-to-end accept on whichever fixture
-  # is valid HERE, or the forwarding itself could silently break.
-  if [[ "$(/usr/bin/uname -s)" == "Linux" ]]; then _host_fixture=linux-good.toml; else _host_fixture=good.toml; fi
-  if grok_sandbox_preflight "$tmp/$_host_fixture"; then
-    pass "grok_sandbox_preflight accepts the host platform's valid profile ($_host_fixture)"
+  # host's real platform. A fixture valid HERE reaches the end of the child,
+  # which pins no PATH under a fixture, so the wrapper refuses it as
+  # `profile`: a fixture can never authorise a dispatch. One invalid here
+  # must keep its own reason, or the forwarding itself could silently break.
+  if [[ "$(/usr/bin/uname -s)" == "Linux" ]]; then
+    _host_good=linux-good.toml; _host_bad=good.toml; _bad_why=linux-deny-shape
   else
-    fail "grok_sandbox_preflight refused the host platform's valid profile ($_host_fixture) — the parent's forwarding broke"
+    _host_good=good.toml; _host_bad=linux-good.toml; _bad_why=profile-grok-review
+  fi
+  if grok_sandbox_preflight "$tmp/$_host_good" busdriver-grok-review; then _rc=0; else _rc=$?; fi
+  if [[ "$_rc" != 0 && "$_GROK_PREFLIGHT_WHY" == profile && -z "$_GROK_TRUSTED_HOME$_GROK_PINNED_PATH$_GROK_PREFLIGHT_PROFILE" ]]; then
+    pass "a valid fixture through the parent ($_host_good) is refused for its empty PATH, publishing nothing"
+  else
+    fail "a valid fixture through the parent ($_host_good) gave rc=$_rc WHY=${_GROK_PREFLIGHT_WHY:-} home=${_GROK_TRUSTED_HOME:-} path=${_GROK_PINNED_PATH:-}"
+  fi
+  if grok_sandbox_preflight "$tmp/$_host_bad" busdriver-grok-review; then _rc=0; else _rc=$?; fi
+  if [[ "$_rc" != 0 && "$_GROK_PREFLIGHT_WHY" == "$_bad_why" ]]; then
+    pass "the parent forwards the fixture: $_host_bad keeps WHY=$_bad_why"
+  else
+    fail "the parent did not forward the fixture: $_host_bad gave rc=$_rc WHY=${_GROK_PREFLIGHT_WHY:-}, expected $_bad_why"
   fi
 
-  unset -f _profile _slug
+  # A real run (no fixture) from a cwd under a temp root refuses as cwd-temp
+  # before anything else is read; from the checkout it never does.
+  # The check sits after the config-directory one, so a host with no ~/.grok
+  # (CI) refuses as configdir first. /tmp explicitly: $TMPDIR may be anywhere.
+  if [[ -n "${ACCT_HOME:-}" ]] && _cw_dir="$(/usr/bin/mktemp -d /tmp/bd-cwdtemp.XXXXXX)" && [[ -d "$_cw_dir" ]]; then
+    if [[ -d "$ACCT_HOME/.grok" && ! -L "$ACCT_HOME/.grok" ]]; then _cw_want=cwd-temp; else _cw_want=configdir; fi
+    _cw_out="$(cd "$_cw_dir" && /usr/bin/env -i /bin/bash -p "$CHILD" 2>&1)"; _cw_rc=$?
+    /bin/rmdir "$_cw_dir"
+    if [[ "$_cw_rc" == 1 && "$_cw_out" == "WHY=$_cw_want" ]]; then
+      pass "a real run from a /tmp cwd refuses as WHY=$_cw_want"
+    else
+      fail "a real run from a /tmp cwd gave rc=$_cw_rc '${_cw_out:-<empty>}', expected WHY=$_cw_want"
+    fi
+    _cw_root="$(cd -P "$REPO_ROOT" && pwd -P)"
+    case "$_cw_root/" in
+      /tmp/*|/var/tmp/*|/private/tmp/*|/private/var/*) echo "  SKIP  checkout-cwd case: this checkout is itself under a temp root" ;;
+      *)
+        _cw_out="$(cd "$REPO_ROOT" && /usr/bin/env -i /bin/bash -p "$CHILD" 2>&1)"
+        if [[ "$_cw_out" != "WHY=cwd-temp" ]]; then
+          pass "a real run from the checkout does not refuse as cwd-temp"
+        else
+          fail "a real run from the checkout ($REPO_ROOT) refused as cwd-temp"
+        fi ;;
+    esac
+  else
+    echo "  SKIP  cwd-temp cases: the account home could not be derived"
+  fi
+
+  # ── #1227: temp-root denies, header rules, the sessions directory ──────
+  # One fixture per missing darwin temp entry, each keeping the other five.
+  for _i in "${!_TMP_DARWIN[@]}"; do
+    _rest=""
+    for _j in "${!_TMP_DARWIN[@]}"; do
+      [[ "$_i" == "$_j" ]] && continue
+      _rest="$_rest, ${_TMP_DARWIN[$_j]}"
+    done
+    _profile 'deny' "deny = [${_REL_DENY}${_HOME_DENY}$_rest]" > "$tmp/tmp-missing-$_i.toml"
+    _pf_out="$(_pf_darwin "$tmp/tmp-missing-$_i.toml")"
+    if [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
+      pass "darwin: a deny list missing ${_TMP_DARWIN[$_i]} is refused"
+    else
+      fail "darwin: a deny list missing ${_TMP_DARWIN[$_i]} produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review — that temp root would stay readable"
+    fi
+  done
+  _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX//, \"\/tmp\"/}]" > "$tmp/linux-no-tmp.toml"
+  _pf_out="$(_pf_linux "$tmp/linux-no-tmp.toml")"
+  if /usr/bin/grep -qF '"/tmp"' "$tmp/linux-no-tmp.toml"; then
+    fail "the linux missing-/tmp fixture still carries \"/tmp\""
+  elif [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
+    pass "linux: a deny list missing \"/tmp\" is refused"
+  else
+    fail "linux: a deny list missing \"/tmp\" produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review"
+  fi
+  if [[ -d /var/tmp ]]; then
+    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}, \"/tmp\"]" > "$tmp/linux-no-vartmp.toml"
+    _pf_out="$(_pf_linux "$tmp/linux-no-vartmp.toml")"
+    if [[ "$_pf_out" == "WHY=profile-grok-review" ]]; then
+      pass "linux: a deny list missing \"/var/tmp\" is refused where /var/tmp exists"
+    else
+      fail "linux: a deny list missing \"/var/tmp\" produced '${_pf_out:-<empty>}' instead of WHY=profile-grok-review"
+    fi
+  fi
+  # Linux shapes grok cannot start with: temp companions and every /private spelling.
+  for _bad in '"/tmp/**"' '"/var/tmp/**"' '"/private/tmp"' '"/private/var/tmp/**"'; do
+    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX}, $_bad]" > "$tmp/linux-bad-shape.toml"
+    _pf_out="$(_pf_linux "$tmp/linux-bad-shape.toml")"
+    if [[ "$_pf_out" == "WHY=linux-deny-shape" ]]; then
+      pass "linux: $_bad refuses as WHY=linux-deny-shape"
+    else
+      fail "linux: $_bad produced '${_pf_out:-<empty>}' instead of WHY=linux-deny-shape"
+    fi
+  done
+  # The deny array ends at the first `]` OUTSIDE a string. An entry holding a
+  # bracket expression, on an earlier line of a multi-line array, must not end
+  # the extract and hide what follows it.
+  { printf '%s\n' '[profiles.busdriver-grok-review]' 'extends = "strict"' 'restrict_network = true' 'deny = [' '  "/Users/YOU/.ssh/[a-z]*",' '  "/tmp/**",'
+    printf '%s\n' "  ${_REL_BARE}${_HOME_BARE}${_TMP_DENY_LINUX}" ']'; } > "$tmp/linux-bracket.toml"
+  _pf_out="$(_pf_linux "$tmp/linux-bracket.toml")"
+  if [[ "$_pf_out" == "WHY=linux-deny-shape" ]]; then
+    pass "linux: an entry after a quoted [a-z] is still checked (\"/tmp/**\" refused)"
+  else
+    fail "linux: a quoted [a-z] ended the deny extract early — \"/tmp/**\" after it produced '${_pf_out:-<empty>}'"
+  fi
+  { printf '%s\n' '[profiles.busdriver-grok-review]' 'extends = "strict"' 'restrict_network = true' 'deny = [' '  "/Users/YOU/.ssh/[a-z]*",'
+    printf '%s\n' "  ${_REL_DENY}${_HOME_DENY}${_TMP_DENY_DARWIN}" ']'; } > "$tmp/darwin-bracket.toml"
+  if _pf_out="$(_pf_darwin "$tmp/darwin-bracket.toml")" && [[ "$_pf_out" == HOME=* ]]; then
+    pass "darwin: required entries after a quoted [a-z] are still counted"
+  else
+    fail "darwin: required entries after a quoted [a-z] were lost ('${_pf_out:-<empty>}')"
+  fi
+
+  # grok on Linux cannot bind a "/var/tmp" entry where that path is missing or a
+  # link, and refuses to start. A test cannot change the host's /var/tmp, so a copy
+  # of the preflight runs in $tmp with that path replaced by the relative "vartmp".
+  /usr/bin/sed 's|/var/tmp|vartmp|g' "$CHILD" > "$tmp/preflight-vartmp.sh"
+  _vt_case() {  # $1 = extra deny entries, $2 = expected output (pattern), $3 = label
+    local out CHILD="$tmp/preflight-vartmp.sh"
+    _profile 'deny' "deny = [${_REL_BARE}${_HOME_BARE}, \"/tmp\"$1]" > "$tmp/linux-vartmp.toml"
+    out="$(cd "$tmp" && _pf_child "$tmp/linux-vartmp.toml" "" linux "" check-vartmp)"
+    # shellcheck disable=SC2053  # $2 is a pattern
+    if [[ "$out" == $2 ]]; then pass "linux: $3"; else fail "linux: $3 — got '${out:-<empty>}' instead of $2"; fi
+  }
+  _vt_case ', "vartmp"' WHY=linux-deny-shape "a /var/tmp entry where /var/tmp does not exist is refused"
+  _vt_case "" 'HOME=*' "no /var/tmp entry is needed where /var/tmp does not exist"
+  /bin/ln -s /usr/share "$tmp/vartmp"
+  _vt_case "" WHY=linux-deny-shape "a linked /var/tmp is refused without a /var/tmp entry"
+  _vt_case ', "vartmp"' WHY=linux-deny-shape "a linked /var/tmp is refused with a /var/tmp entry"
+  /bin/rm -f "$tmp/vartmp"
+
+  # Header combinations, and one bare header only.
+  _old_block="$(_profile | /usr/bin/sed '1s/.*/[profiles.busdriver-review]/')"
+  printf '%s\n' "$_old_block" > "$tmp/old-only.toml"
+  { printf '%s\n' "$_old_block"; _profile; } > "$tmp/both.toml"
+  { printf '%s\n' "$_old_block"; _profile 'deny' "deny = [${_REL_DENY}${_HOME_DENY}, \"/private/tmp\"]"; } > "$tmp/both-broken.toml"
+  { _profile; printf '%s\n' '[profiles.busdriver-grok-review]' 'extends = "strict"'; } > "$tmp/dup-bare.toml"
+  { _profile; printf '%s\n' '[profiles."busdriver-grok-review"]' 'extends = "strict"'; } > "$tmp/dup-quoted.toml"
+  _profile | /usr/bin/sed '1s/.*/[profiles."busdriver-grok-review"]/' > "$tmp/quoted-only.toml"
+  { _profile; printf '%s\n' 'profiles."busdriver-grok-review".restrict_network = false'; } > "$tmp/dotted.toml"
+  { printf '%s\n' '# busdriver-grok-review is the review profile (#1227)'; _profile 'restrict_network' 'restrict_network = true # required by busdriver-grok-review'; } > "$tmp/comment-names.toml"
+  # A profile whose name only starts with busdriver-grok-review is another table.
+  # The name spelled with a unicode escape beside the old block: not provably absent.
+  { printf '%s\n' "$_old_block"; printf '%s\n' '[profiles."busdriver-grok-r\u0065view"]' 'extends = "strict"'; } > "$tmp/escaped-name.toml"
+  # The old header only inside a multiline string: not the old block, no append.
+  printf '%s\n' '[profiles.other]' 'deny = """' '[profiles.busdriver-review]' '"""' > "$tmp/old-in-multiline.toml"
+  # An escape even in a value: absence is not provable, so no append hint.
+  { printf '%s\n' "$_old_block" '[profiles.other]' 'note = "a\u0022b"'; } > "$tmp/escaped-value.toml"
+  # #1234: the bare header plus the name spelled again with an escape, as a
+  # header or a top-level dotted key; and an escape in another profile's value,
+  # which is fine.
+  { _profile; printf '%s\n' '[profiles."busdriver-grok-r\u0065view"]' 'extends = "strict"'; } > "$tmp/dup-escaped.toml"
+  { printf '%s\n' 'profiles . "busdriver-grok-r\u0065view" . restrict_network = false'; _profile; } > "$tmp/dup-escaped-dotted.toml"
+  # A decoded name next to another escape stays apart; a malformed escape does
+  # not swallow the name after it.
+  { printf '%s\n' 'note = "busdriver-grok-r\u0065\\view"'; _profile; } > "$tmp/escape-beside-ok.toml"
+  { printf '%s\n' 'note = "\ubusdriver-grok-review"'; _profile; } > "$tmp/bad-escape-name.toml"
+  { _profile; printf '%s\n' '[profiles.other]' 'note = "a\u0022b"' 'deny = [' '  ["x\u0065"],' ']' '[profiles."\u0065xtra"]' 'extends = "strict"'; } > "$tmp/escaped-value-ok.toml"
+  { _profile; printf '%s\n' '[profiles.busdriver-grok-review-backup]' 'extends = "strict"' 'profiles.busdriver-grok-review2.restrict_network = false'; } > "$tmp/longer-name.toml"
+  # A multiline string in ANOTHER profile, holding a header-shaped line.
+  { _profile; printf '%s\n' '[profiles.other]' 'extends = """' '[profiles.x]' '"""'; } > "$tmp/multiline-elsewhere.toml"
+  { _profile; printf '%s\n' '[profiles.other]' "extends = '''" "x'''"; } > "$tmp/multiline-sq-elsewhere.toml"
+  # ...but three quotes in a comment, or inside an ordinary string, are no multiline string.
+  { printf '%s\n' '# never use """ or '"'''"' in this file'; _profile; printf '%s\n' '[profiles.other]' "deny = ['\"\"\"', \"'''\"]"; } > "$tmp/triple-quote-text.toml"
+  for _hc in "old-only.toml|WHY=profile-migrate" "both-broken.toml|WHY=profile-grok-review" \
+             "dup-bare.toml|WHY=profile-grok-review" "dup-quoted.toml|WHY=profile-grok-review" \
+             "quoted-only.toml|WHY=profile-grok-review" "dotted.toml|WHY=profile-grok-review" \
+             "multiline-elsewhere.toml|WHY=profile-grok-review" "multiline-sq-elsewhere.toml|WHY=profile-grok-review" \
+             "escaped-name.toml|WHY=profile-grok-review" "escaped-value.toml|WHY=profile-grok-review" \
+             "old-in-multiline.toml|WHY=profile-grok-review" "dup-escaped.toml|WHY=profile-grok-review" \
+             "dup-escaped-dotted.toml|WHY=profile-grok-review" "bad-escape-name.toml|WHY=profile-grok-review"; do
+    _f="${_hc%%|*}"; _want="${_hc#*|}"
+    _pf_out="$(_pf_darwin "$tmp/$_f")"
+    if [[ "$_pf_out" == "$_want" ]]; then
+      pass "header rule: $_f refuses as $_want"
+    else
+      fail "header rule: $_f produced '${_pf_out:-<empty>}' instead of $_want"
+    fi
+  done
+  for _f in both.toml comment-names.toml triple-quote-text.toml longer-name.toml escaped-value-ok.toml escape-beside-ok.toml; do
+    # shellcheck disable=SC2310  # a refusal is the result under test, not an error
+    if _pf_out="$(_pf_darwin "$tmp/$_f")" && [[ "$_pf_out" == HOME=* ]]; then
+      pass "header rule: $_f is accepted"
+    else
+      fail "header rule: $_f was refused ('${_pf_out:-<empty>}')"
+    fi
+  done
+  # #1234: an escape changes nothing but the spelling. A quoted name, written
+  # literally and with every e as an escape, gets the same verdict (refused for
+  # the review profile's own name, accepted otherwise), as a
+  # header, a dotted key and a value. Each goes before the review block: inside
+  # it any escape refuses (the body rules), whatever it spells.
+  _ESC_E="$(printf '%s' '\u0065')"
+  for _nm in busdriver-grok-review busdriver-grok-review-backup other; do
+    for _tpl in '[profiles."@"]' 'profiles."@".extends = "strict"' 'note = "@"'; do
+      { printf '%s\n' "${_tpl/@/$_nm}"; _profile; } > "$tmp/eq-lit.toml"
+      { printf '%s\n' "${_tpl/@/${_nm//e/$_ESC_E}}"; _profile; } > "$tmp/eq-esc.toml"
+      _eq_lit="$(_pf_darwin "$tmp/eq-lit.toml")"; _eq_esc="$(_pf_darwin "$tmp/eq-esc.toml")"
+      _eq_want='HOME=*'; [[ "$_nm" == busdriver-grok-review ]] && _eq_want=WHY=profile-grok-review
+      # shellcheck disable=SC2053  # _eq_want is a pattern
+      if [[ "${_eq_lit%%$'\n'*}" == $_eq_want && "${_eq_esc%%$'\n'*}" == $_eq_want ]]; then
+        pass "header rule: ${_tpl/@/$_nm} gets the same verdict spelled with escapes"
+      else
+        fail "header rule: ${_tpl/@/$_nm} got '${_eq_lit%%$'\n'*}' literally and '${_eq_esc%%$'\n'*}' with escapes, want $_eq_want"
+      fi
+    done
+  done
+
+  # The child's success output: exactly HOME=, PROFILE=, PATH=, in that order.
+  _pf_out="$(_pf_darwin "$tmp/good.toml")"
+  _order="$(printf '%s\n' "$_pf_out" | /usr/bin/cut -d= -f1 | /usr/bin/tr '\n' ' ')"
+  if [[ "$_order" == "HOME PROFILE PATH " && "$_pf_out" == *$'\nPROFILE=busdriver-grok-review\n'* ]]; then
+    pass "the child prints HOME=, PROFILE=busdriver-grok-review, PATH=, in that order"
+  else
+    fail "the child's success output is '$_order' — the wrapper reads HOME= first and takes everything after PATH= as the pinned PATH"
+  fi
+
+  # ~/.grok/sessions, through the test-only $4 (good.toml, so a refusal can
+  # only be the directory). The cwd holds files named like stat formats.
+  _pf_sess() { (cd "$_sx/cwd" && _pf_child "$tmp/good.toml" "" darwin "$1"); }
+  _sx="$tmp/sess"
+  /bin/mkdir -p "$_sx/cwd" "$_sx/d700" "$_sx/d755" "$_sx/d770" "$_sx/d1700" "$_sx/d300" "$_sx/d500"
+  : > "$_sx/cwd/%Lp"; : > "$_sx/cwd/%OMp%03OLp"; : > "$_sx/file"
+  /bin/chmod 700 "$_sx/d700"; /bin/chmod 755 "$_sx/d755"; /bin/chmod 770 "$_sx/d770"
+  /bin/chmod 1700 "$_sx/d1700"; /bin/chmod 300 "$_sx/d300"; /bin/chmod 500 "$_sx/d500"
+  /bin/ln -s "$_sx/d700" "$_sx/link"
+  _sess_cases=(missing link file d755 d770 d1700)
+  [[ "$(/usr/bin/id -u)" != 0 ]] && _sess_cases+=(d300 d500)
+  for _c in "${_sess_cases[@]}"; do
+    _pf_out="$(_pf_sess "$_sx/$_c")"
+    if [[ "$_pf_out" == "WHY=sessions" ]]; then
+      pass "sessions: $_c is refused"
+    else
+      fail "sessions: $_c produced '${_pf_out:-<empty>}' instead of WHY=sessions"
+    fi
+  done
+  if _pf_out="$(_pf_sess "$_sx/d700")" && [[ "$_pf_out" == HOME=* ]]; then
+    pass "sessions: a mode-700 directory you own is accepted, with stat-format file names in the cwd"
+  else
+    fail "sessions: a mode-700 directory was refused ('${_pf_out:-<empty>}')"
+  fi
+  # In a real run, ~/.grok/sessions under a temp root (a home under /var/tmp)
+  # refuses: grok's TMPDIR would be denied and grok would run blind.
+  # A sessions directory under /tmp (explicitly: mktemp honours TMPDIR) must
+  # refuse with the location check on, under the host's own platform rules.
+  if [[ "$(/usr/bin/uname -s)" == Linux ]]; then _loc=(linux "$tmp/linux-good.toml"); else _loc=(darwin "$tmp/good.toml"); fi
+  _locd="$(/usr/bin/mktemp -d /tmp/bd-sessloc.XXXXXX)" && /bin/chmod 700 "$_locd"
+  _loc_out="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" "${_loc[0]}" "$_locd" check-location 2>&1)"
+  _loc_ok="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" "${_loc[0]}" "$_locd" 2>&1)"
+  if [[ "$_loc_out" == "WHY=sessions" && "$_loc_ok" == HOME=* ]]; then
+    pass "sessions: a sessions directory under a temp root refuses when the location is checked"
+  else
+    fail "sessions: location check gave '${_loc_out:-<empty>}' (want WHY=sessions), without it '${_loc_ok%%$'\n'*}' (want HOME=...)"
+  fi
+  if [[ "${_loc[0]}" == darwin ]]; then
+    _up="$(cd -P "$_locd" && pwd -P)"; _up="/PRIVATE${_up#/private}"
+    _loc_out="$(/usr/bin/env -i /bin/bash -p "$CHILD" "${_loc[1]}" "" darwin "$_up" check-location 2>&1)"
+    if [[ ! -d "$_up" ]]; then
+      echo "  SKIP  /PRIVATE spelling case: this volume is case-sensitive"
+    elif [[ "$_loc_out" == "WHY=sessions" ]]; then
+      pass "sessions: an upper-case /PRIVATE spelling of a temp root is still refused on macOS"
+    else
+      fail "sessions: the /PRIVATE spelling ($_up) gave '${_loc_out:-<empty>}' instead of WHY=sessions"
+    fi
+  fi
+  [[ -n "${_locd:-}" ]] && /bin/rmdir "$_locd"
+  # A mode-700 directory with an ACL granting another account access.
+  /bin/mkdir -p "$_sx/dacl"; /bin/chmod 700 "$_sx/dacl"
+  # A DEFAULT ACL on Linux leaves the mode at 700, so the refusal below is the
+  # ACL check's, not the mode check's (asserted, not assumed).
+  if /bin/chmod +a "everyone allow list,search" "$_sx/dacl" 2>/dev/null \
+      || /usr/bin/setfacl -d -m u:nobody:rx "$_sx/dacl" 2>/dev/null; then
+    _acl_mode="$(/usr/bin/stat -c '%a' "$_sx/dacl" 2>/dev/null || /usr/bin/stat -f '%Lp' "$_sx/dacl")"
+    _pf_out="$(_pf_sess "$_sx/dacl")"
+    if [[ "$_acl_mode" == 700 && "$_pf_out" == "WHY=sessions" ]]; then
+      pass "sessions: a 700 directory with an ACL is refused"
+    else
+      fail "sessions: a directory with an ACL (mode $_acl_mode, want 700) produced '${_pf_out:-<empty>}' instead of WHY=sessions"
+    fi
+  else
+    echo "  SKIP  sessions ACL case: no ACL tool on this host"
+  fi
+  /bin/chmod 700 "$_sx/d300" "$_sx/d500" 2>/dev/null
+
+  unset -f _profile _slug _pf_sess
   fi
 
   [[ -n "$tmp" ]] && rm -rf "$tmp"
@@ -1072,7 +1405,34 @@ if declare -F grok_preflight_hint >/dev/null; then
   _h_socket="$(grok_preflight_hint)"
   _GROK_PREFLIGHT_WHY=linux-deny-shape
   _h_linux="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=sessions
+  _h_sessions="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=profile-migrate
+  _h_migrate="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=profile-grok-review
+  _h_grokreview="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=plugin-mismatch
+  _h_mismatch="$(grok_preflight_hint)"
+  _GROK_PREFLIGHT_WHY=cwd-temp
+  _h_cwdtemp="$(grok_preflight_hint)"
   unset _GROK_PREFLIGHT_WHY
+
+  # #1227's reasons each name their own fix, and the default no longer tells an
+  # operator with an existing file to copy the example over it.
+  if [[ "$_h_sessions" == *"~/.grok/sessions"* && "$_h_sessions" == *"700"* \
+        && "$_h_migrate" == *"busdriver-grok-review"* && "$_h_migrate" == *"Keep the old block"* \
+        && "$_h_grokreview" == *"repair the block in place"* \
+        && "$_h_mismatch" == *"different busdriver releases"* \
+        && "$_h_cwdtemp" == *"working directory is under a temp root"* ]]; then
+    pass "the sessions, profile-migrate, profile-grok-review, plugin-mismatch and cwd-temp refusals each explain themselves"
+  else
+    fail "a #1227 refusal reason falls back to the generic profile message"
+  fi
+  if [[ "$_h_profile" == *"busdriver-grok-review"* && "$_h_profile" != *"Copy docs/examples/grok-sandbox.toml there, then retry"* ]]; then
+    pass "the default profile hint names busdriver-grok-review and does not say to copy the example over an existing file"
+  else
+    fail "the default profile hint still names the old profile, or tells the operator to overwrite their sandbox.toml with the example"
+  fi
 
   if [[ "$_h_containment" == *"INSIDE the checkout"* ]]; then
     pass "the containment refusal explains the checkout overlap, not the profile"
@@ -1153,6 +1513,18 @@ if declare -F _grok_available >/dev/null; then
   # The other half. A host with no grok at all refuses `binary`, and must say
   # nothing — this is the scoping decision that keeps the lane quiet for every
   # operator who never had grok.
+  # #1227: three more reasons of the same class — grok was set up here and
+  # needs one operator step.
+  for _why in profile-migrate profile-grok-review sessions; do
+    _warn_out="$(WHY_FIXTURE="$_why" /bin/bash -c "$_warn_prog" 2>&1 >/dev/null)"
+    _warn_n="$(printf '%s\n' "$_warn_out" | /usr/bin/grep -c 'SOCKET-HINT-FIXTURE')"
+    if [[ "$_warn_n" -ge 1 ]]; then
+      pass "a $_why refusal warns at route time"
+    else
+      fail "a $_why refusal emitted no hint at route time — grok would drop out of the route without saying why"
+    fi
+  done
+
   for _why in binary configdir containment identity profile; do
     _warn_out="$(WHY_FIXTURE="$_why" /bin/bash -c "$_warn_prog" 2>&1 >/dev/null)"
     _warn_n="$(printf '%s\n' "$_warn_out" | /usr/bin/grep -c 'SOCKET-HINT-FIXTURE')"
@@ -1218,10 +1590,15 @@ else
   # unedited example is legitimately valid, and asserting refusal would assert a
   # bug. Skip loudly rather than fail on a clean account.
   if [[ "$HOME_SECRET_PRESENT" -eq 1 ]]; then
-    if grok_sandbox_preflight "$EXAMPLE"; then
-      fail "docs/examples/grok-sandbox.toml passes UNEDITED — the /Users/YOU placeholder denies nothing, so an operator who copied it without editing would be told their secrets are kernel-denied when they are not"
-    else
+    # The child directly, not the parent: through the parent a fixture is
+    # always refused (it pins no PATH), which would pass whatever the body
+    # rules did. The edited copy passes above, so this refusal is the
+    # placeholder's.
+    _ex_out="$(_pf_darwin "$EXAMPLE")"
+    if [[ "$_ex_out" == "WHY=profile-grok-review" ]]; then
       pass "the unedited example is refused, so the /Users/YOU placeholder cannot be mistaken for protection"
+    else
+      fail "docs/examples/grok-sandbox.toml UNEDITED produced '${_ex_out:-<empty>}' instead of WHY=profile-grok-review — the /Users/YOU placeholder denies nothing, so an operator who copied it without editing would be told their secrets are kernel-denied when they are not"
     fi
   else
     echo "  SKIP  unedited-example refusal: this account has none of ~/.ssh ~/.aws ~/.netrc, so no absolute entry is required"
@@ -1235,15 +1612,30 @@ fi
 # Both forms per directory: the bare glob matches only the directory path, the
 # `/**` companion its contents. Missing either one leaves a hook file readable,
 # and grok loads what it can read.
+# The example carries two blocks (#1227), so the greps read the NEW block only.
+_ex_new="$(/usr/bin/awk '/^\[profiles\.busdriver-grok-review\]/ { f = 1; print; next } /^\[/ { f = 0 } f' "$EXAMPLE")"
+if [[ -n "$_ex_new" ]]; then
+  pass "example profile carries a [profiles.busdriver-grok-review] block"
+else
+  fail "example profile has no [profiles.busdriver-grok-review] block — the profile-migrate hint sends the operator to it"
+fi
+if /usr/bin/grep -q '^\[profiles\.busdriver-review\]' "$EXAMPLE"; then
+  pass "example profile keeps the old block for plugins released before #1227"
+else
+  fail "example profile dropped [profiles.busdriver-review] — older plugin sessions would refuse"
+fi
+for _t in '/private/tmp' '/private/tmp/**' '/private/var/folders' '/private/var/folders/**' '/private/var/tmp' '/private/var/tmp/**'; do
+  printf '%s\n' "$_ex_new" | grep -qF "\"$_t\"" || fail "example's new block does not deny $_t"
+done
 for _src in '.grok' '.grok/**' '.claude' '.claude/**' '.cursor' '.cursor/**' '.env' '.env.*'; do
-  if grep -qF "\"**/$_src\"" "$EXAMPLE" 2>/dev/null; then
+  if printf '%s\n' "$_ex_new" | grep -qF "\"**/$_src\""; then
     pass "example profile kernel-denies **/$_src"
   else
     fail "example profile does not deny **/$_src — a branch-planted hook, plugin, LSP command or plugin-path redirect there could load and write the CWD"
   fi
 done
 
-if grep -qE '^[[:space:]]*extends[[:space:]]*=[[:space:]]*"strict"' "$EXAMPLE" 2>/dev/null; then
+if printf '%s\n' "$_ex_new" | grep -qE '^[[:space:]]*extends[[:space:]]*=[[:space:]]*"strict"'; then
   pass "example profile extends strict (reads confined to CWD)"
 else
   fail "example profile does not extend strict — reads would not be confined"
@@ -1462,8 +1854,14 @@ fi
 
 # ── grok memory hook + Hindsight prefetch (behaviour, not source text) ─────
 MEM_HOOK="$REPO_ROOT/skills/dispatch-cli/grok-hooks/busdriver-memory.py"
-_mh_tmp="$(/usr/bin/mktemp -d)"
-_mh() { /usr/bin/env -i PATH=/usr/bin:/bin GROK_SESSION_ID="$1" "${@:3}" /usr/bin/python3 -I "$MEM_HOOK" "$2" </dev/null; }
+if ! _mh_tmp="$(/usr/bin/mktemp -d)" || [[ -z "$_mh_tmp" || ! -d "$_mh_tmp" ]]; then
+  echo "FAIL — could not create a temp dir for the memory-hook cases"; exit 1
+fi
+# Every run gets a private absolute TMPDIR by default, so no case writes or
+# prunes the shared /tmp. A case may override it after the default.
+_mh_dir="$_mh_tmp/m"
+/bin/mkdir -p "$_mh_dir"
+_mh() { /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR="$_mh_dir" GROK_SESSION_ID="$1" "${@:3}" /usr/bin/python3 -I "$MEM_HOOK" "$2" </dev/null; }
 _mh_len() { /usr/bin/python3 -I -c 'import json,sys; c=json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]; print(c.split("BEGIN UNTRUSTED MEMORY -----\n", 1)[-1].count("h"), len(c) < 10000, "untrusted reference data" in c and c.endswith("----- END UNTRUSTED MEMORY -----"))'; }
 
 _big="$(/usr/bin/python3 -I -c 'print("h" * 20000)')"
@@ -1473,7 +1871,13 @@ if [[ "$(printf '%s' "$_out" | _mh_len)" == "9500 True True" ]]; then
 else
   fail "memory hook: oversized Hindsight text was not capped to 9500, framed as untrusted, and kept under 10k"
 fi
-if [[ -z "$(_mh "t$$-a" hindsight BUSDRIVER_GROK_HINDSIGHT=x)" ]]; then
+if [[ -f "$_mh_dir/busdriver-grok-mem-hindsight-t$$-a" ]]; then
+  pass "memory hook: the marker lands in the absolute TMPDIR grok was given"
+else
+  fail "memory hook: no marker in the TMPDIR grok was given — it would fall back to the denied /tmp"
+fi
+_out="$(_mh "t$$-a" hindsight BUSDRIVER_GROK_HINDSIGHT=x)"
+if [[ -z "$_out" ]]; then
   pass "memory hook: emits once per session per source"
 else
   fail "memory hook: re-emitted on a second tool call in the same session"
@@ -1520,7 +1924,7 @@ _port="$(/bin/cat "$_mh_tmp/port")"
 _out="unset"
 [[ -n "$_port" ]] && _out="$(_mh "t$$-f" claude-mem CLAUDE_MEM_WORKER_PORT="$_port" GROK_WORKSPACE_ROOT=/x)"
 wait "$_stub_pid" 2>/dev/null
-if [[ -z "$_out" && ! -e "/tmp/busdriver-grok-mem-claude-mem-t$$-f" ]]; then
+if [[ -z "$_out" && ! -e "$_mh_dir/busdriver-grok-mem-claude-mem-t$$-f" ]]; then
   pass "memory hook: a work-state-only Claude Mem response sends nothing and leaves no marker"
 else
   fail "memory hook: a work-state-only response was forwarded or left its marker ($_out)"
@@ -1531,12 +1935,54 @@ if [[ $_rc -eq 0 && "$_err" == *"claude-mem skipped"* ]]; then
 else
   fail "memory hook: an unreachable worker did not exit 0 with a skip line (rc=$_rc)"
 fi
-if [[ ! -e "/tmp/busdriver-grok-mem-claude-mem-t$$-e" ]]; then
+if [[ ! -e "$_mh_dir/busdriver-grok-mem-claude-mem-t$$-e" ]]; then
   pass "memory hook: a failed fetch leaves no marker, so the next tool call retries"
 else
   fail "memory hook: a failed fetch left its marker, suppressing Claude Mem for the rest of the session"
 fi
-/bin/rm -f /tmp/busdriver-grok-mem-*-t$$-*
+
+# The marker directory: TMPDIR only when it is absolute, else /tmp — never
+# tempfile.gettempdir(), whose last resort is the cwd (the reviewed checkout).
+# The __main__ guard lets the module load without running the hook.
+_md="$(/usr/bin/python3 -I -B -c '
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("bdmem", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+print(" ".join(mod._marker_dir(e) for e in ({}, {"TMPDIR": ""}, {"TMPDIR": "rel/dir"}, {"TMPDIR": "/abs/dir"})))
+' "$MEM_HOOK" </dev/null 2>&1)"
+if [[ "$_md" == "/tmp /tmp /tmp /abs/dir" ]]; then
+  pass "memory hook: unset, empty and relative TMPDIR fall back to /tmp; an absolute one is used"
+else
+  fail "memory hook: _marker_dir returned [$_md], expected [/tmp /tmp /tmp /abs/dir]"
+fi
+
+# An unusable TMPDIR (grok's sessions dir missing): silent, exit 0, and nothing
+# written into the working directory — this holds even as root.
+/bin/mkdir -p "$_mh_tmp/cwd"
+_out="$(cd "$_mh_tmp/cwd" && _mh "t$$-g" hindsight TMPDIR="$_mh_tmp/missing" BUSDRIVER_GROK_HINDSIGHT=x)"; _rc=$?
+_ls="$(/bin/ls -A "$_mh_tmp/cwd")"
+if [[ $_rc -eq 0 && -z "$_out" && -z "$_ls" ]]; then
+  pass "memory hook: a missing TMPDIR emits nothing, exits 0 and writes nothing in the cwd"
+else
+  fail "memory hook: a missing TMPDIR gave rc=$_rc, output [$_out], or wrote into the cwd"
+fi
+# A drop-box TMPDIR (write and search, no read): delivered once, then deduplicated.
+# It needs a search-only open (O_SEARCH on macOS, O_PATH on Linux).
+if /usr/bin/python3 -I -c 'import os, sys; sys.exit(not (hasattr(os, "O_SEARCH") or hasattr(os, "O_PATH")))'; then
+_db="$_mh_tmp/dropbox"; /bin/mkdir -p "$_db"; /bin/chmod 300 "$_db"
+_out="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
+_out2="$(_mh "t$$-o" hindsight TMPDIR="$_db" BUSDRIVER_GROK_HINDSIGHT=x)"
+_dbm=0; [[ -f "$_db/busdriver-grok-mem-hindsight-t$$-o" ]] && _dbm=1
+/bin/chmod 700 "$_db"
+if [[ -n "$_out" && -z "$_out2" && $_dbm == 1 ]]; then
+  pass "memory hook: a TMPDIR it can write but not list still delivers once per session"
+else
+  fail "memory hook: a write-and-search-only TMPDIR gave [$_out] then [$_out2], marker=$_dbm"
+fi
+else
+  pass "memory hook: SKIP write-and-search-only TMPDIR (this Python has neither O_SEARCH nor O_PATH)"
+fi
 
 # The prefetch must leave the value empty, and never trip `set -e`, when
 # Hindsight is not installed under the trusted home.
@@ -1625,7 +2071,7 @@ if [[ -n "$_node" ]]; then
   # A node that resolves into the reviewed checkout must never run unsandboxed,
   # even when the review starts from a subdirectory of that checkout.
   /bin/mkdir -p "$_mh_tmp/co/.git" "$_mh_tmp/co/bin" "$_mh_tmp/co/sub"
-  /usr/bin/printf '#!/bin/sh\n/usr/bin/touch "%s/ran"\n' "$_mh_tmp" > "$_mh_tmp/co/bin/node"
+  printf '#!/bin/bash\n/usr/bin/touch %q/ran\n' "$_mh_tmp" > "$_mh_tmp/co/bin/node"  # builtin %q
   /bin/chmod +x "$_mh_tmp/co/bin/node"
   # shellcheck source=/dev/null
   _pf_out="$( cd "$_mh_tmp/co/sub" && set -e; source "$RESOLVE"; _GROK_TRUSTED_HOME="$_mh_tmp" _GROK_PINNED_PATH="$_mh_tmp/co/bin:/usr/bin:/bin"
@@ -1651,6 +2097,121 @@ else
   pass "prefetch: node not installed, stand-in hook case skipped"
 fi
 /bin/rm -rf "$_mh_tmp"
+
+# ── #1227: the profile name binds each call site to the preflight that checked it ──
+_n_r="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review' "$RESOLVE")"
+_n_d="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review' "$DISPATCH")"
+_bare_calls="$(/usr/bin/grep -nE 'grok_sandbox_preflight ""[[:space:]]*(&&|;|$)' "$RESOLVE" "$DISPATCH")"
+if [[ "$_n_r" -eq 2 && "$_n_d" -eq 1 && -z "$_bare_calls" ]]; then
+  pass "all three preflight callers name busdriver-grok-review"
+else
+  fail "a preflight caller does not name the profile (resolve-cli.sh: $_n_r of 2, dispatch.sh: $_n_d of 1; unnamed: $_bare_calls)"
+fi
+if /usr/bin/grep -q "^            _GROK_PREFLIGHT_PROFILE=''$" "$DISPATCH" && /usr/bin/grep -q "^            _GROK_TRUSTED_HOME=''$" "$DISPATCH"; then
+  pass "dispatch.sh blanks the preflight's published values before the call"
+else
+  fail "dispatch.sh does not blank _GROK_PREFLIGHT_PROFILE and _GROK_TRUSTED_HOME before the preflight — an inherited value would pass for this call's result"
+fi
+
+# The wrapper, against stand-in children beside a scratch "library dir".
+# set -e is off in this file: an unchecked mktemp would leave the directory
+# empty and point every fixture write below at the filesystem root.
+if ! _wx="$(/usr/bin/mktemp -d)" || [[ -z "$_wx" || ! -d "$_wx" ]]; then
+  fail "could not create a temp dir for the wrapper fixtures"; _wx=""
+fi
+if [[ -n "$_wx" ]]; then
+# builtin printf %q: the temp path is quoted for the generated script, whatever TMPDIR holds
+_w_child() { printf '#!/bin/bash\n: > %q/child-ran\nprintf "%s"\nexit %s\n' "$_wx" "$1" "${2:-0}" > "$_wx/grok-preflight.sh"; /bin/rm -f "$_wx/child-ran"; }
+_w_call() { ( _bd_self_dir="$_wx"; grok_sandbox_preflight "" "$@"; /usr/bin/printf 'rc=%s why=%s profile=%s home=%s path=%s' "$?" "$_GROK_PREFLIGHT_WHY" "$_GROK_PREFLIGHT_PROFILE" "$_GROK_TRUSTED_HOME" "$_GROK_PINNED_PATH" ); }
+_w_child 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n'
+for _args in "" "busdriver-review"; do
+  _w_out="$(_w_call $_args)"
+  if [[ "$_w_out" == "rc=1 why=plugin-mismatch profile= home= path=" && ! -e "$_wx/child-ran" ]]; then
+    pass "the wrapper refuses a caller naming '${_args:-nothing}' as plugin-mismatch, without running the child"
+  else
+    fail "the wrapper given '${_args:-nothing}' produced [$_w_out] (child ran: $([[ -e "$_wx/child-ran" ]] && echo yes || echo no))"
+  fi
+done
+_w_out="$(_w_call busdriver-grok-review)"
+if [[ "$_w_out" == "rc=0 why=profile profile=busdriver-grok-review home=/h path=/p" ]]; then
+  pass "the wrapper publishes HOME, PROFILE and a newline-free PATH from a confirming child"
+else
+  fail "the wrapper given a confirming child produced [$_w_out]"
+fi
+for _partial in 'HOME=/h\\nPATH=/p\\n' 'HOME=/h\\nPROFILE=busdriver-grok-review\\n' \
+    'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=' 'HOME=\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n' \
+    'HOME=/h\\nPATH=/p\\nPROFILE=busdriver-grok-review\\n' 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\nNOTE=x\\n'; do
+  _w_child "$_partial"
+  _w_out="$(_w_call busdriver-grok-review)"
+  if [[ "$_w_out" == "rc=1 "*" profile= home= path=" ]]; then
+    pass "the wrapper refuses a malformed child output ($_partial), and publishes nothing"
+  else
+    fail "the wrapper accepted a malformed child output ($_partial): [$_w_out]"
+  fi
+done
+_w_child 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n' 3
+_w_out="$(_w_call busdriver-grok-review)"
+if [[ "$_w_out" == "rc=1 why=profile profile= home= path=" ]]; then
+  pass "the wrapper refuses a confirming output from a child that exited non-zero"
+else
+  fail "the wrapper accepted a child that exited 3: [$_w_out]"
+fi
+_w_child 'WHY=sessions\\n' 1
+_w_out="$(_w_call busdriver-grok-review)"
+if [[ "$_w_out" == "rc=1 why=sessions"* ]]; then
+  pass "the wrapper keeps a failing child's WHY= reason"
+else
+  fail "the wrapper lost a failing child's WHY= reason: [$_w_out]"
+fi
+/bin/rm -rf "$_wx"
+fi
+
+# Release pairing: this dispatch.sh against a plugin root whose resolve-cli.sh
+# models an OLDER release — its preflight succeeds and sets HOME and PATH only.
+# The stub grok records its argv; the dispatch must never reach it.
+if ! _rp="$(/usr/bin/mktemp -d)" || [[ -z "$_rp" || ! -d "$_rp" ]]; then
+  fail "could not create a temp dir for the release-pairing fixtures"; _rp=""
+fi
+if [[ -n "$_rp" ]]; then
+/bin/mkdir -p "$_rp/bin" "$_rp/home/.grok/sessions"
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > %q/grok-argv\necho STUB-REVIEW\n' "$_rp" > "$_rp/bin/grok"  # builtin %q
+/bin/chmod +x "$_rp/bin/grok"
+_rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile
+  /bin/mkdir -p "$_rp/$1/scripts/lib" "$_rp/cwd-$1" "$_rp/tmp-$1"
+  local confirm=""
+  [[ "$2" == 1 ]] && confirm=" _GROK_PREFLIGHT_PROFILE=busdriver-grok-review;"
+  {
+    # builtin printf: /usr/bin/printf has no %q
+    printf 'grok_sandbox_preflight() { /usr/bin/printf x >> %q; _GROK_TRUSTED_HOME=%q; _GROK_PINNED_PATH=%q;%s [[ -n x ]]; }\n' \
+      "$_rp/$1/calls" "$_rp/home" "$_rp/bin:/usr/bin:/bin" "$confirm"
+    /usr/bin/printf '%s\n' '_portable_timeout() { shift; "$@"; }'
+  } > "$_rp/$1/scripts/lib/resolve-cli.sh"
+}
+_rp_run() {
+  ( cd "$_rp/cwd-$1" && HOME="$_rp/home" TMPDIR="$_rp/tmp-$1" BUSDRIVER_PLUGIN_ROOT="$_rp/$1" \
+      BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 _GROK_PREFLIGHT_PROFILE=busdriver-grok-review \
+      /bin/bash "$DISPATCH" --cli grok --prompt p 2>&1 )
+}
+_rp_root older 0
+_rp_out="$(_rp_run older)"
+_rp_saved=""
+for _rp_f in "$_rp"/tmp-older/dispatch-*/dispatch-grok-*.txt; do [[ -f "$_rp_f" ]] && _rp_saved="$(<"$_rp_f")"; done
+# shellcheck disable=SC2312  # a missing calls file reads as empty, which the comparison rejects
+if [[ ! -e "$_rp/grok-argv" && "$(/bin/cat "$_rp/older/calls" 2>/dev/null)" == "x" \
+      && "$_rp_saved" == *"did not confirm busdriver-grok-review"* && "$_rp_out" == *"grok → skipped"* ]]; then
+  pass "release pairing: an older resolve-cli.sh is refused once, as skipped, even with _GROK_PREFLIGHT_PROFILE exported"
+else
+  fail "release pairing: an older resolve-cli.sh was not refused cleanly (grok ran: $([[ -e "$_rp/grok-argv" ]] && echo yes || echo no), calls: $(/bin/cat "$_rp/older/calls" 2>/dev/null), saved: [${_rp_saved:0:160}], out: [${_rp_out: -200}])"
+fi
+_rp_root confirming 1
+_rp_out="$(_rp_run confirming)"
+if [[ -e "$_rp/grok-argv" ]] && /usr/bin/grep -A1 -x -- '--sandbox' "$_rp/grok-argv" | /usr/bin/grep -qx 'busdriver-grok-review'; then
+  pass "release pairing: a preflight that confirms the profile dispatches grok with --sandbox busdriver-grok-review"
+else
+  fail "release pairing positive control: grok did not run with --sandbox busdriver-grok-review (out: [${_rp_out: -300}])"
+fi
+/bin/rm -rf "$_rp"
+fi
 
 if [[ "$FAILED" -eq 0 ]]; then echo "PASS: test-grok-sandbox-arm"; else echo "FAIL: test-grok-sandbox-arm"; fi
 exit "$FAILED"

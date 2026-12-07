@@ -44,7 +44,7 @@ export BUSDRIVER_PLUGIN_ROOT="$DIR" CLAUDE_PLUGIN_ROOT="$DIR" BUSDRIVER_STATE_DI
 printf '{"ultraOracle":{"blueprintReview":{"enabled":true},"timeoutCapSeconds":120}}\n' > "$HOME/.claude/busdriver.json"
 
 stub_oracle() {  # <seconds before the advisory lands>
-  uora_scenario ctx nav home find upload attached send id poll "{\"sleep\":$1}" dl get archive close exit0
+  uora_scenario ctx nav home find recheck upload attached send id poll "{\"sleep\":$1}" dl get archive close exit0
 }
 
 new_repo() {  # <name> -> cd into a fresh repo with an initialised review of plan.md

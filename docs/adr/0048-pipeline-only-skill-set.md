@@ -22,6 +22,8 @@ split directory was actually covering. All four own skills are now real
 directories under `~/.agents/skills`, mounted for Claude as dir symlinks like every
 other skill.
 
+**Amended 2026-12-04 — design routing by page type.** `impeccable` no longer covers design alone. Landing pages use `landing-page-design` *(personal)* for strategy and copy, then `taste-skill` for visuals. Other public pages use `taste-skill`. `impeccable` keeps dashboards, app UI and design documents. Both plugins stay separately installed; nothing is re-vendored.
+
 ## Context
 
 An audit on 2026-08-26 measured the plugin's skill surface against every retained Claude Code transcript (103 project directories), OMP session logs, and Cursor state:

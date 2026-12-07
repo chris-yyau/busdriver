@@ -12,7 +12,7 @@ Domain routing is loaded as context during execution. Entries are **additive** �
 **Detection:** `*.tsx`, `*.jsx`, `*.ts`, React components, Next.js, TypeScript
 - Review: `code-reviewer` agent (see Phase 4 DISPATCH rules), React included
 - Build issues: `busdriver:systematic-debugging`
-- **UI/UX Design** (load when design/styling work detected): `impeccable:impeccable` (separately installed plugin) owns design end-to-end — landing pages, dashboards, app UI, forms. Context: `.impeccable.md` if present (created via `impeccable:shape`). Refinement/enhancement/structure commands: see `tasks-catalog.md` → Design Refinement. Generic fallback: `document-skills:frontend-design`.
+- **UI/UX Design** (load when design/styling work detected): route by page type per `tasks-catalog.md` (Landing page, Other public pages, UI/UX Design). Context: `PRODUCT.md` and `DESIGN.md` (or a legacy `.impeccable.md`) if present; the palette and type in `DESIGN.md` win over every design skill. Refinement/enhancement/structure commands: see `tasks-catalog.md` → Design Refinement. Generic fallback: `document-skills:frontend-design`.
 
 ### Backend (Node.js / Express / Next.js API)
 **Detection:** `*.js`, `*.ts` in API routes, Express/Node.js context

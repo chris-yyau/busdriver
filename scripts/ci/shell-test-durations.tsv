@@ -38,6 +38,7 @@ test-pre-merge-gate	8
 test-marker-flatten-quotes-889	7
 test-codex-retrigger	6
 test-design-marker-cd-prearm	6
+test-pr-grind-clean-marker	4
 test-pr-grind-codex-wiring	6
 test-required-checks-lock-classification	6
 test-review-boundaries	6
@@ -152,3 +153,4 @@ test-ultraoracle-retrieval-review	1
 test-ultraoracle-retrieve	1
 test-unreviewed-commit-suppress	1
 test-upstream-manifest	1
+test-premerge-state-forge	2

@@ -174,7 +174,7 @@ You MUST complete each phase before proceeding to the next.
 1. **Add a Regression Check**
    - For nontrivial fixes: confirm with a reproducible check — automated test, one-off script, or minimal reproduction
    - **Ordering is not mandated** (ADR 0038). A failing test before the fix is advisory, not required, unless TDD was explicitly requested (`/tdd` or direct ask)
-   - **When doing TDD:** use `superpowers:test-driven-development` for RED → GREEN → REFACTOR
+   - **When doing TDD:** use `busdriver:test-driven-development` for RED → GREEN → REFACTOR
 
 2. **Implement Single Fix**
    - Address the root cause identified
@@ -282,8 +282,8 @@ These techniques are part of systematic debugging and available in this director
 - **`condition-based-waiting.md`** - Replace arbitrary timeouts with condition polling
 
 **Related skills:**
-- **superpowers:test-driven-development** - When TDD was explicitly requested (`/tdd`); not a default for bug fixes (ADR 0038)
-- **superpowers:verification-before-completion** - Verify fix worked before claiming success
+- **busdriver:test-driven-development** - When TDD was explicitly requested (`/tdd`); not a default for bug fixes (ADR 0038)
+- **busdriver:verification-before-completion** - Verify fix worked before claiming success
 
 ## Real-World Impact
 

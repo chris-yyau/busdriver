@@ -36,7 +36,7 @@ trap 'pkill -f "$tmp/" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM   # queued cons
 # shellcheck disable=SC2034  # T is read by uora_inproc
 T="$tmp"; export HOME="$tmp"; uora_fake_home; uora_shims "$tmp/bin"
 export PATH="$tmp/bin:$PATH"
-uora_scenario ctx nav home find upload attached send id poll "{\"sleep\":$SLOW}" dl get archive close exit0
+uora_scenario ctx nav home find recheck upload attached send id poll "{\"sleep\":$SLOW}" dl get archive close exit0
 # shellcheck source=/dev/null
 source "$DIR/scripts/lib/ultra-oracle.sh"
 uora_inproc

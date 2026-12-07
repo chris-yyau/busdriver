@@ -97,6 +97,74 @@ rm -f "$TMP4/.git/objects/${SUBTREE:0:2}/${SUBTREE:2}"    # delete the .claude s
 gate_skip_file_repo_controlled "$TMP4" "$REL"; assert $? "corrupt nested .claude subtree fails closed (root tree intact)"
 rm -rf "$TMP4"
 
+# 12. CASE VARIANTS: a case-insensitive checkout (APFS, NTFS) opens a tracked
+#     `.Claude/Skip-Litmus.local` under the lowercase name, so the index, HEAD and a
+#     case-variant `.Claude` symlink must all match regardless of case. Index entries are
+#     written with update-index, so the case runs the same on case-sensitive filesystems.
+TMP5="$(mktemp -d)"
+G5="git -C $TMP5 -c user.email=t@t -c user.name=t -c init.defaultBranch=main -c commit.gpgsign=false"
+$G5 init -q .
+mkdir -p "$TMP5/.claude"; printf 'skip\n' > "$TMP5/.claude/skip-litmus.local"
+$G5 commit -q --allow-empty -m init
+BLOB=$(printf 'skip\n' | $G5 hash-object -w --stdin)
+$G5 update-index --add --cacheinfo "100644,$BLOB,.Claude/Skip-Litmus.local"
+gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "case-variant skip file in the index is rejected"
+$G5 commit -qm variant; $G5 update-index --force-remove .Claude/Skip-Litmus.local
+gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "case-variant skip file in HEAD only is rejected"
+$G5 reset -q --hard HEAD~1
+LINK=$(printf 'real' | $G5 hash-object -w --stdin)
+$G5 update-index --add --cacheinfo "120000,$LINK,.CLAUDE"
+gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "case-variant .claude symlink in the index is rejected"
+$G5 update-index --force-remove .CLAUDE
+! gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "untracked skip file still honored after the variants are gone"
+# A case-variant symlinked .claude that only HEAD still holds (removed from the index).
+$G5 update-index --add --cacheinfo "120000,$LINK,.CLAUDE"; $G5 commit -qm link; $G5 update-index --force-remove .CLAUDE
+gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "case-variant .claude symlink in HEAD only is rejected"
+$G5 reset -q --hard HEAD~1
+# APFS also folds non-ASCII letters: U+017F (long s) opens as s.
+$G5 update-index --add --cacheinfo "100644,$BLOB,.claude/$(printf '\305\277')kip-litmus.local"
+gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "a long-s variant of the skip file in the index is rejected"
+$G5 update-index --force-remove ".claude/$(printf '\305\277')kip-litmus.local"
+! gate_skip_file_repo_controlled "$TMP5" "$REL"; assert $? "honored again once the long-s entry is gone"
+# No python3 (or any failure to run the check) is not an honor.
+# shellcheck disable=SC2123  # emptying the search path IS the case under test
+( PATH=/var/empty; gate_skip_file_repo_controlled "$TMP5" "$REL" ); assert $? "a missing python3 fails closed (rejected)"
+# Spellings the gates accept for the same file, and a root inside a subdirectory.
+$G5 add -f "$REL"; $G5 commit -qm tracked; $G5 rm -q --cached "$REL"
+gate_skip_file_repo_controlled "$TMP5" "./$REL"; assert $? "a ./-prefixed spelling of a HEAD-only skip file is rejected"
+gate_skip_file_repo_controlled "$TMP5" ".claude//skip-litmus.local"; assert $? "a doubled-slash spelling is rejected"
+mkdir -p "$TMP5/sub"
+( cd "$TMP5/sub" && gate_skip_file_repo_controlled "." "../$REL" ); assert $? "an upward (..) path fails closed"
+$G5 reset -q --hard HEAD~1
+mkdir -p "$TMP5/sub/.claude"; printf 'skip\n' > "$TMP5/sub/$REL"; $G5 add -f "sub/$REL"; $G5 commit -qm sub; $G5 rm -q --cached "sub/$REL"
+( cd "$TMP5/sub" && gate_skip_file_repo_controlled "." "$REL" ); assert $? "root=. in a subdirectory finds a HEAD-only skip file below it"
+$G5 reset -q --hard HEAD~1
+( cd "$TMP5/sub" && ! gate_skip_file_repo_controlled "." "$REL" ); assert $? "root=. in a subdirectory honors an untracked one"
+# A subdirectory whose name holds a newline, and one stored decomposed (NFD) in the index.
+NLD="$TMP5/a
+b"; mkdir -p "$NLD/.claude"; printf 'skip\n' > "$NLD/$REL"
+$G5 update-index --add --cacheinfo "100644,$BLOB,a
+b/$REL"
+( cd "$NLD" && gate_skip_file_repo_controlled "." "$REL" ); assert $? "root=. under a newline-named subdirectory finds the tracked file"
+$G5 update-index --force-remove "a
+b/$REL"
+NFDN="$(printf 'cafe\314\201')"; NFCN="$(printf 'caf\303\251')"
+mkdir -p "$TMP5/$NFCN/.claude"; printf 'skip\n' > "$TMP5/$NFCN/$REL"
+$G5 update-index --add --cacheinfo "100644,$BLOB,$NFDN/$REL"
+( cd "$TMP5/$NFCN" && gate_skip_file_repo_controlled "." "$REL" ); assert $? "an index path stored decomposed matches the composed spelling"
+$G5 update-index --force-remove "$NFDN/$REL"
+# A first component that needs the full listing (holds s) still finds the tracked file.
+$G5 update-index --add --cacheinfo "100644,$BLOB,SDIR/x.local"
+gate_skip_file_repo_controlled "$TMP5" "sdir/x.local"; assert $? "full-listing path (first component with s) rejects a case variant"
+$G5 update-index --force-remove SDIR/x.local
+! gate_skip_file_repo_controlled "$TMP5" "sdir/x.local"; assert $? "full-listing path honors an untracked file"
+# A top-level marker (state dir ".") is rejected by a gitlink anywhere, as before the rewrite.
+$G5 update-index --add --cacheinfo "160000,$($G5 rev-parse HEAD),vendor/sub"
+gate_skip_file_repo_controlled "$TMP5" "pr-grind-clean.local"; assert $? "a top-level marker with a gitlink elsewhere is rejected"
+$G5 update-index --force-remove vendor/sub
+! gate_skip_file_repo_controlled "$TMP5" "pr-grind-clean.local"; assert $? "a top-level marker without gitlinks is honored"
+rm -rf "$TMP5"
+
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1

@@ -20,16 +20,16 @@ st="$(ultra_oracle_consult --prompt hi --out "$tmp/v.md" --mode blocking)"
 grep -q "QUALIFY-ONE" "$tmp/v.md" || { echo "FAIL verdict not captured"; FAIL=1; }
 
 # exit 0 + a degenerate answer ("I") -> error (fail-closed verdict floor)
-uora_scenario ctx nav home find upload attached send id poll '{"download":{"mutate":".text = \"I\""}}' get archive close exit0
+uora_scenario ctx nav home find recheck upload attached send id poll '{"download":{"mutate":".text = \"I\""}}' get archive close exit0
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/vd.md" --mode blocking)"
 [ "$st" = "error" ] || { echo "FAIL degen->error got '$st'"; FAIL=1; }
 # ...and the floor must NOT reject an answer at exactly the default threshold (8 non-ws bytes).
-uora_scenario ctx nav home find upload attached send id poll '{"download":{"mutate":".text = \"abcdefgh\""}}' get archive close exit0
+uora_scenario ctx nav home find recheck upload attached send id poll '{"download":{"mutate":".text = \"abcdefgh\""}}' get archive close exit0
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/vok.md" --mode blocking)"
 [ "$st" = "ok" ] || { echo "FAIL floor false-rejects 8-byte verdict got '$st'"; FAIL=1; }
 
 # a child that exits 0 with no answer downloaded -> error
-uora_scenario ctx nav home find upload attached send id poll exit0
+uora_scenario ctx nav home find recheck upload attached send id poll exit0
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v_e.md" --mode blocking)"
 [ "$st" = "error" ] || { echo "FAIL empty->error got '$st'"; FAIL=1; }
 
@@ -48,7 +48,7 @@ PATH="$OLDPATH"; _ULTRA_ORACLE_CLAUDE_BIN="$T/bin/claude"
 
 # timeout: the fake clock crosses the 120 s cap in seconds
 _uora_now() { echo $(( $(date +%s) + $(cat "$HOME/.uora-fake/skew" 2>/dev/null || echo 0) )); }
-uora_scenario ctx nav home find upload attached send id poll=PENDING '{"skew":100}' '{"hang":true}'
+uora_scenario ctx nav home find recheck upload attached send id poll=PENDING '{"skew":100}' '{"hang":true}'
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v3.md" --mode blocking --timeout-cap-seconds 120)"
 [ "$st" = "timeout" ] || { echo "FAIL timeout got '$st'"; FAIL=1; }
 rm -f "$HOME/.uora-fake/skew"; _uora_now() { date +%s; }

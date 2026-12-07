@@ -355,8 +355,9 @@ _uora_finish() { # <mode> <out> <rd> <status> <reason> <facts> [<detail>]
     echo "ultra-oracle: $shown" >&2
   fi
   # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
-  _uora_record "$rd" --arg s "$st" --arg r "$why" --argjson f "$fx" --argjson e "$(_uora_now)" '
-    . + {status: $s, reason: $r, phase: (if $s == "ok" then "captured" else ($f.phase // .phase) end),
+  _uora_record "$rd" --arg s "$st" --arg r "$why" --slurpfile F <(printf '%s\n' "$fx") --argjson e "$(_uora_now)" '
+    $F[0] as $f   # read from a file, not argv: the trace must not meet the argument-size limit
+    | . + {status: $s, reason: $r, phase: (if $s == "ok" then "captured" else ($f.phase // .phase) end),
          uora_id: ($f.uora_id // null), cutoff: ($f.cutoff // false),
          tab: ($f.tab // null), tab_closed: ($f.closed // false), finished: $e}
     # §2 "Step trace": kept on the final status, only for a run that launched a child.

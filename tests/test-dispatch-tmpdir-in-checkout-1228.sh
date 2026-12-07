@@ -172,15 +172,16 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 # its re-exec: bash -p, the caller's environment. (A trace of dispatch.sh itself
 # is not possible: -p ignores SHELLOPTS.) Checked while the library is loaded:
 # its EXIT trap removes the copy, so an end-of-run check passes either way.
-res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" || exit 1
+res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" >/dev/null || exit 1
   # A copy of the library: not a link of either kind.
   s=${_BD803_REVIEW_LIB_STAGED:-}
-  [ -f "$s" ] && [ ! -L "$s" ] && [ ! "$s" -ef "$1" ] && cmp -s "$s" "$1" || exit 2
+  [ -f "$s" ] && [ ! -L "$s" ] && [ -n "$(find "$s" -links 1)" ] && cmp -s "$s" "$1" || exit 2
   e=$(find "$d" -mindepth 1 -print -quit) || exit 3
   [ -z "$e" ] || exit 3
-  case $_BD803_REVIEW_LIB_STAGED in /*/bd803-lib.*) ;; *) exit 4 ;; esac
+  case $s in /*) ;; *) exit 4 ;; esac
+  case ${s##*/} in bd803-lib.*) ;; *) exit 4 ;; esac
   # The physical directory, so a link into the checkout does not hide it.
-  cd -P "${_BD803_REVIEW_LIB_STAGED%/*}" && pwd -P' _ "$LIB")"; rc=$?
+  cd -P "${s%/*}" && pwd -P' _ "$LIB")"; rc=$?
 # By identity, as dispatch.sh compares: a case-insensitive volume has other spellings.
 in_repo=""; a="$res"
 while [[ $rc -eq 0 && "$a" == /* ]]; do

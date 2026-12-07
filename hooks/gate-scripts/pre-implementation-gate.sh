@@ -1280,6 +1280,8 @@ try:
                 # before a quoted x (the file 3x), and a /dev/null strip eats the 2 of >&3-2>/dev/null.
                 # The fd before >& stays: a leftover digit is harmless, and it may end a file name (>a2>&3).
                 # A blank replaces the dup, so it cannot join a target to a later /dev/null redirect.
+                # A wholly single-quoted target (>"f" in single quotes) the strip below erases is not
+                # this pass to catch: the quote-aware view above shows it (#1101), so >&3 after it blocks.
                 safe = re.sub(r">&((?:[0-9]|\\[0-9]|\\\n|\x27[0-9]*\x27|\x22(?:[0-9]|\\\n)*\x22)+(?:\\?-(?:\\\n)*)?)(?=$|[ \t\n;|&()]|[<>](?!(?:\\\n)*\())",
                               lambda m: " " if re.fullmatch(r"[0-9]+-?", re.sub(r"\\\n|[\\\x27\x22]", "", m.group(1))) else m.group(0), text)
                 no_single = re.sub(r"'\''[^'\'']*'\''", "", safe)

@@ -9,7 +9,7 @@
 Every write is first executed under bash >= 5 in a scratch tree: a fixture that does not
 write proves nothing about the guard. No bash >= 5 is a FAILURE, not a skip.
 """
-import json, os, random, re, shlex, shutil, subprocess, sys, tempfile, textwrap, time
+import glob, json, os, random, re, shlex, shutil, subprocess, sys, tempfile, textwrap, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 GATE = os.path.join(ROOT, "hooks", "gate-scripts", "pre-implementation-gate.sh")
@@ -61,6 +61,20 @@ def writes(cmd):
             pass                         # a write made before the hang still counts
         s = os.path.join(d, "src")
         return not os.path.isdir(s) or os.path.exists(os.path.join(s, "f"))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def made(cmd, name):
+    """True when bash, run in an empty scratch directory, creates a file matching the glob `name` there."""
+    d = tempfile.mkdtemp()
+    try:
+        try:
+            subprocess.run([BASH, "-c", cmd], cwd=d, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+                           env={"PATH": os.path.dirname(BASH) + ":/usr/bin:/bin", "HOME": d})
+        except subprocess.TimeoutExpired:
+            pass
+        return bool(glob.glob(os.path.join(d, name)))
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -497,7 +511,39 @@ def rows(repo):
                 "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",
                 "case function in (function ) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac"):
         ok("bash writes: " + repr(cmd)) if writes(cmd) else no("bash writes: " + repr(cmd), "not a reproducer")
+    # #1248: `>&word` dups only when the word is all digits; otherwise bash writes the file `word`.
+    for cmd, name in (("echo x>&1null", "1null"), ("echo x >&1" + chr(34) + "x" + chr(34), "1x"),
+                      ("echo x >&1" + BS + SQ, "1" + SQ), ("echo x >&2}", "2}"),
+                      ("echo x >&3" + chr(0xa0) + "y", "3" + chr(0xa0) + "y"),
+                      ("echo x >&1" + chr(34) + " y" + chr(34), "1 y"), ("echo x >&1" + chr(96) + "echo y" + chr(96), "1y"),
+                      ("echo x >&3-2>/dev/null", "3-2"), ("echo x >&2" + BS + NL + "y", "2y"),
+                      ("echo x >&3<(true)", "3/dev/fd/*"), ("echo x >&3>(cat)", "3/dev/fd/*"),
+                      ("echo x >&3" + SQ + "y" + SQ, "3y"), ("echo x >&3" + SQ * 3 + "y" + SQ, "3y"),
+                      ("echo x >&3<" + BS + NL + "(true)", "3/dev/fd/*"), ("echo x >&2" + BS + "x", "2x")):   # a joined <( or >( is part of the name
+        label = "block: " + repr(cmd)
+        if not made(("mkdir -p " + os.path.dirname(name) + "; " if "/" in name else "") + cmd, name):
+            no(label, "bash does not write " + repr(name) + " -- not a reproducer")
+            continue
+        got, _ = hook(repo, cmd)
+        ok(label) if got == "block" else no(label, "hook said " + got)
+    for cmd in ("echo x >&2", "echo x 1>&2; ls", "ls 2>&1 | cat", "(echo x >&2)", "echo x 1>&2-",
+                "echo x >&2 2>/dev/null", "echo x >&2" + BS + NL + " y", "echo x 1>&2" + BS + NL + "-", "echo x >&2" + chr(34) * 2,
+                "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
+                "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
+        label = "allow: " + repr(cmd)
+        got, _ = hook(repo, cmd)
+        ok(label) if got == "allow" else no(label, "hook said " + got)
+    # Stated over-block: a quote or backtick after the digits ends no fd word, as it may open a name suffix.
+    for cmd in ("bash -c " + chr(34) + "echo x >&2" + chr(34), "echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
+        got, _ = hook(repo, cmd)
+        label = "stated over-block (#1248): " + repr(cmd)
+        ok(label) if got == "block" else no(label, "hook said " + got)
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
+    # #1248: an ANSI-C quoted move; the redirect check allows it, though another layer blocks $'...' in the hook.
+    for cmd in ("echo x 1>&2$" + SQ + "-" + SQ,):
+        ok("redirect check allows: " + repr(cmd)) if not check(cmd) else no("redirect check allows: " + repr(cmd), "blocked")
+    for cmd in ("echo x >&$" + chr(34) + "3" + chr(34),):   # a $"..." string is translated: no fd
+        ok("redirect check: " + repr(cmd)) if check(cmd) else no("redirect check: " + repr(cmd), "allowed")
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
                 "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,
                 "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",   # a `function` pattern names nothing

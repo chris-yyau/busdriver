@@ -163,15 +163,18 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 
 # #1276: resolve-cli.sh stages a copy of itself as soon as it is sourced, before
 # dispatch.sh reaches the check above. The copy is made under env -i, so mktemp
-# never sees the caller's $TMPDIR. Checked while the library is still loaded:
-# its EXIT trap removes the copy, so an end-of-run check would pass either way.
+# never sees the caller's $TMPDIR. Sourced the way dispatch.sh sources it after
+# its re-exec: bash -p, the caller's environment. (A trace of dispatch.sh itself
+# is not possible: -p ignores SHELLOPTS.) Checked while the library is loaded:
+# its EXIT trap removes the copy, so an end-of-run check passes either way.
 res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c '. "$1" || exit 1
-  [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] || exit 1
-  printf "%s\n" "$_BD803_REVIEW_LIB_STAGED"; ls -A "$TMPDIR"' _ "$LIB")"; rc=$?
-# Exactly one line, the staged copy, and nothing listed in $TMPDIR after it.
-[[ $rc -eq 0 && "$res" == /*/bd803-lib.* && "$res" != *$'\n'* && "$res" != "$REPO"* ]] \
+  [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] || exit 2
+  e=$(find "$TMPDIR" -mindepth 1 -exec printf x \; -quit) || exit 3
+  [ -z "$e" ] || exit 3
+  printf "%s" "$_BD803_REVIEW_LIB_STAGED"' _ "$LIB")"; rc=$?
+[[ $rc -eq 0 && "$res" == /*/bd803-lib.* && "$res" != "$REPO"* ]] \
   && ok "the library's staged copy is not written to a \$TMPDIR inside the checkout" \
-  || bad "staged copy or other entries in the checkout's \$TMPDIR: $res"
+  || bad "staged copy (rc=$rc): ${res:-none}"
 
 # Control: the same dispatch with $TMPDIR outside the checkout runs and saves its answer.
 rm -f "$TMP"/invoked-*

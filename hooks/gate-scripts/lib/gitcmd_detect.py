@@ -470,7 +470,7 @@ def _strip_group_punct(toks, raw_toks, i):
     return toks, raw_toks
 
 
-def _command_argv(seg, target, with_raw=False, wrapper_operands=False):
+def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=False):
     """Return the argv beginning at the command word, after stripping a leading
     run of launcher tokens: env-assignments, wrapper words (basename-matched),
     wrapper dash-options, and a SINGLE option-argument after a dash-option — but
@@ -523,7 +523,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False):
     while i < len(toks):
         t = toks[i]
         base = t.rsplit('/', 1)[-1]
-        is_target = _is_target_word(base, targets)
+        is_target = _is_target_word(base.casefold() if fold else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,
@@ -6892,8 +6892,39 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
     deadline). The command word is found through launcher
     words (`command`, `sudo -u u`, `env A=1`, `timeout 5`, ...) by the same _command_argv
     the commit and merge detectors use."""
+    seen = set()
+    # APFS runs GIT and TEE as git and tee, but the launcher walk protected only the
+    # exact names, so `sudo -n GIT -C /r` lost its anchor. A walk that matches the names
+    # case-insensitively is ADDED to the exact one, never put in its place: only the
+    # exact walk anchors /r in `sudo -u GIT git -C /r` (#1247). No word is rewritten, and
+    # the folded walk runs only when a re-cased git or tee is present. It reads such a
+    # word as the command wherever the exact walk reads the lowercase one, so it shares
+    # that walk's over-blocks: `env -u TEE cp /a /b` anchors /a as `env -u tee` does.
+    # It is skipped when no word is a re-cased git or tee (narrowing that by position is
+    # not safe: the walk drops redirection operands and assignments, so a word's place
+    # is not its role), and its anchors are not re-derived when it finds the same argv.
+    recased = any(b != b.casefold() and b.casefold() in ('tee', 'git')
+                  for b in (t[1].rsplit('/', 1)[-1] for t in tokens if t[0] == 'w'))
+    files, argv = _wa_argv(tokens, status, False)
+    for a in _wa_emit(list(files), argv, is_write, status):
+        seen.add(a)
+        yield a
+    if not recased:
+        return
+    files, fargv = _wa_argv(tokens, status, True)
+    if fargv == argv:
+        return
+    for a in _wa_emit(files, fargv, is_write, status):
+        if a not in seen:
+            seen.add(a)
+            yield a
+
+
+def _wa_argv(tokens, status, fold):
+    # (redirection targets, argv from the command word) of one command; `fold` matches
+    # git and tee case-insensitively.
     files, rest = _wa_split_redirs(tokens)
-    cmd_argv = _command_argv(shlex.join(rest), ('tee', 'git')) if rest else []
+    cmd_argv = _command_argv(shlex.join(rest), ('tee', 'git'), fold=fold) if rest else []
     # `timeout 5 tee /x` and `flock /l git -C /r ...`: the walk stops on the wrapper,
     # which is peeled here by its own arguments, not by searching for a target name
     # (that skipped the real `tee` in `timeout 5 tee /B/git`, and took `tee` for the
@@ -6904,11 +6935,16 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
         peeled = _wa_peel_operand_wrapper(cmd_argv)
         if peeled is None:
             break
-        cmd_argv = _command_argv(shlex.join(peeled), ('tee', 'git'))
+        cmd_argv = _command_argv(shlex.join(peeled), ('tee', 'git'), fold=fold)
     if cmd_argv and cmd_argv[0].rsplit('/', 1)[-1] in _OPERAND_WRAPPERS:
         if status is not None:
             status['incomplete'] = True
         cmd_argv = []
+    return files, cmd_argv
+
+
+def _wa_emit(files, cmd_argv, is_write, status):
+    # The anchors of one command from _wa_argv's redirection targets and argv.
     cw = cmd_argv[0] if cmd_argv else ''
     # Folded: APFS runs TEE and GIT as tee and git, which the classifier now calls writes
     # (#1247), so their destinations are anchored too.

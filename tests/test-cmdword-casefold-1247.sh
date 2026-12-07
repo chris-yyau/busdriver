@@ -164,6 +164,10 @@ with _tf.TemporaryDirectory() as CLEAN:
     _C = _sx.quote(CLEAN)   # same shapes into the clean repo allow: the destination decides
     for c, want in (("echo x | tee %s/f" % _AS, "block"), ("echo x | TEE %s/f" % _AS, "block"),
                     ("GIT -C %s clean -fd" % _A, "block"), ("ls %s" % _AS, "allow"),
+                    # A launcher option must not swallow the re-cased word, and the exact
+                    # walk still counts: `-u GIT` is sudo's user there.
+                    ("sudo -n GIT -C %s clean -fd" % _A, "block"),
+                    ("sudo -u GIT git -C %s clean -fd" % _A, "block"),
                     ("echo x | TEE %s/f" % _C, "allow"), ("GIT -C %s clean -fd" % _C, "allow")):
         v = hook(c, CLEAN)
         check(v == want, "from a clean repo: %s  %s" % (want, c.replace(_AS, "<armed>/src").replace(_A, "<armed>").replace(_C, "<clean>")), v)
@@ -188,6 +192,29 @@ for low, vs in rows:
         continue
     bad = [v for v in vs if got[v] != got[low]]
     check(not bad, "parity  " + low, "%s differ from %d" % (bad, got[low]))
+import gitcmd_detect
+for _c, _want in (("sudo -n GIT -C /w -C TEE clean -fd", ["/w/TEE"]),
+                  ("git -C /w -C TEE clean -fd", ["/w/TEE"]),
+                  ("sudo -n /usr/bin/GIT -C /w clean -fd", ["/w"])):
+    _st = {}
+    _wa = list(gitcmd_detect.write_anchors(_c, lambda c: True, _st))
+    check(_wa == _want and not _st.get("incomplete"), "write anchors keep operand case: " + _c, (_wa, _st))
+for _l in ("", "sudo -n ", "env -i ", "command "):
+    for _g in ("git", "GIT", "Git", "/usr/bin/GIT"):
+        for _o in ("TEE", "tee", "Git"):
+            _c = "%s%s -C /w -C %s clean -fd" % (_l, _g, _o)
+            _wa = list(gitcmd_detect.write_anchors(_c, lambda c: True))
+            check(_wa == ["/w/" + _o], "write anchor of " + _c, _wa)
+for _c in ("< git GIT -C /w clean -fd", "X=a/git GIT -C /w clean -fd"):
+    _wa = list(gitcmd_detect.write_anchors(_c, lambda c: True))
+    check(_wa == ["/w"], "write anchor of " + _c, _wa)
+for _c in ("git -C /w clean -fd -- tee", "git -C /w clean -fd -- TEE"):
+    _calls = []
+    list(gitcmd_detect.write_anchors(_c, lambda c: _calls.append(c) or True))
+    check(len(_calls) == 1, "one classification for " + _c, _calls)
+_st = {}
+_wa = list(gitcmd_detect.write_anchors("git -C /w clean -fd -- " + " ".join(["TEE"] * 9), lambda c: True, _st))
+check(_wa == ["/w"] and not _st.get("incomplete"), "re-cased pathspecs are data", (_wa, _st))
 check(cmdword.is_file_mod("git LOG -1") and cmdword.is_file_mod("git FROB -1"),
       "a git subcommand is matched as written: an unknown one is a write", "git LOG read as git log")
 _cap = cmdword._MAX_DISPATCHER_HITS

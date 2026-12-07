@@ -4262,11 +4262,12 @@ def _dispatcher_verdict(toks, wrapped, at=None):
         if first is None:
             continue
         judge = dict.fromkeys([first] if at is None else [at, first])
-        if wrapped or at is not None:
-            for k in hits:          # lazily: the first hit past the cap decides
-                judge[k] = None
-                if len(judge) > _MAX_DISPATCHER_HITS:
-                    return True, True
+        if not wrapped and at is None:
+            hits = ()               # unwrapped, no command word: the first hit alone
+        for k in hits:              # lazily: the first hit past the cap decides
+            judge[k] = None
+            if len(judge) > _MAX_DISPATCHER_HITS:
+                return True, True
         return True, any(_dispatcher_writes(toks, name, spec, i) for i in judge)
     return False, False
 

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # pr-grind-check-wait.sh — pr-grinder Step 1: wait for checks, then count them (#1242).
 #
-# Usage: pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>
+# Usage: bash pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>
+#   Not executable on purpose: start it with an absolute or trusted bash from a
+#   trusted directory (the worker runs it from /).
 #   gh is pinned to OWNER/REPO with -R; REPO_DIR (absolute) is the PR's checkout,
 #   read only for its .github/required-checks.lock. The script moves to / before its
 #   first command lookup, so a relative PATH entry or CDPATH cannot resolve into the
@@ -26,6 +28,8 @@ REPO_DIR="${3:-}"
 _usage() { echo "usage: pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
 case "$PR_NUMBER" in ''|*[!0-9]*) _usage ;; esac
 [[ "$NWO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || _usage
+[ "$#" -ge 3 ] || _usage
+if [ -z "$REPO_DIR" ]; then echo "pr-grind-check-wait: REPO_DIR is empty" >&2; exit 14; fi
 case "$REPO_DIR" in /*) ;; *) _usage ;; esac
 if [ ! -d "$REPO_DIR" ] || [ ! -x "$REPO_DIR" ]; then
   echo "pr-grind-check-wait: REPO_DIR is not an accessible directory: $REPO_DIR" >&2; exit 14

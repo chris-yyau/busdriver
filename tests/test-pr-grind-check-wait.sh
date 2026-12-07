@@ -64,7 +64,8 @@ fresh "$LOCK" "$CLEAN"
 run; expect "no PR number" 2
 run x o/r "$REPO"; expect "non-numeric PR number" 2
 run 7 "o r" "$REPO"; expect "malformed OWNER/REPO" 2
-run 7 o/r; expect "REPO_DIR missing" 2
+run 7 o/r; expect "REPO_DIR omitted" 2
+run 7 o/r ""; expect "an empty REPO_DIR is exit 14 (missing worktree)" 14
 run 7 o/r repo; expect "relative REPO_DIR" 2
 run 7 o/r "$T/nope"; expect "REPO_DIR not a directory is exit 14" 14
 mkdir -p "$T/locked" && chmod 000 "$T/locked" || exit 1

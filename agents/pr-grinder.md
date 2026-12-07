@@ -71,7 +71,7 @@ Run as one Bash call (timeout at least 1500000 ms: the `--watch` wait is capped 
 
 ```bash
 ( cd / || exit 14   # from /, so a relative PATH entry cannot resolve into the checkout
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$OWNER/$REPO" "$WORKTREE_DIR"; rc=$?
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh" "$PR_NUMBER" "$OWNER/$REPO" "${WORKTREE_DIR:-}"; rc=$?
   echo "CHECK_WAIT_RC=$rc"
   # Phase 3: grace for late comments (some bots flip their check to pass, then post)
   if [ "$rc" -eq 0 ]; then sleep 30; fi )

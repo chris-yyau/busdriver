@@ -61,10 +61,15 @@ refused() { # <label> <cwd> <tmpdir> <cli>
   # Any new entry at any depth counts, not just the answer and draft names (#1276).
   # -H: a $TMPDIR given as a link is listed through the link.
   before="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
+  # Back-dated, so a change in the same timestamp tick as the run's start still shows.
+  find -H "$loc" -type d -exec touch -t 200001010000 {} + && touch -t 200001010001 "$TMP/mark" || lrc=1
   out="$(run "$2" "$3" "$4")"; rc=$?
   after="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
+  # A file made and removed again during the run still moves its directory's mtime.
+  moved="$(find -H "$loc" -type d -newer "$TMP/mark")" || lrc=1
   if [[ $lrc -eq 0 ]]; then
     saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || saved="(cannot compare the listings of $loc)"
+    [[ -z "$moved" ]] || saved="${saved}${saved:+ }(changed during the run: $moved)"
   else
     saved="(cannot list $loc)"
   fi
@@ -167,9 +172,9 @@ out="$( cd "$TMP/gone" && rmdir "$TMP/gone" && PATH="$STUB:/usr/bin:/bin:/usr/sb
 # its re-exec: bash -p, the caller's environment. (A trace of dispatch.sh itself
 # is not possible: -p ignores SHELLOPTS.) Checked while the library is loaded:
 # its EXIT trap removes the copy, so an end-of-run check passes either way.
-res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c '. "$1" || exit 1
+res="$(cd "$REPO" && TMPDIR="$REPO/.tmp" /bin/bash -p -c 'd=$TMPDIR; . "$1" || exit 1
   [ -f "${_BD803_REVIEW_LIB_STAGED:-}" ] || exit 2
-  e=$(find "$TMPDIR" -mindepth 1 -exec printf x \; -quit) || exit 3
+  e=$(find "$d" -mindepth 1 -exec printf x \; -quit) || exit 3
   [ -z "$e" ] || exit 3
   printf "%s" "$_BD803_REVIEW_LIB_STAGED"' _ "$LIB")"; rc=$?
 [[ $rc -eq 0 && "$res" == /*/bd803-lib.* && "$res" != "$REPO"* ]] \

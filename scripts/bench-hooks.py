@@ -283,11 +283,15 @@ def observes(regs):
     return any(label(r) == "observe.sh" for r in regs)
 
 
+OBS_MAX_BYTES = 16 << 20
+
+
 def obs_state(leg):
     """{relative path: fingerprint} of every entry under the leg's private observation
-    directory: directories, symlinks (by target), regular files (by sha256) and anything else
-    (by mode, never opened). An entry that cannot be read, or a root that is not a plain
-    directory, gets a value equal to nothing, so it never compares as unchanged."""
+    directory: directories, regular files (by sha256 of at most their size at open) and other
+    special files (by mode, never opened). A symlink, a file over OBS_MAX_BYTES, an entry that
+    cannot be read, or a root that is not a plain directory gets a value equal to nothing, so
+    it never compares as unchanged."""
     root = os.path.join(leg["priv"], "homunculus")
     out = {}
     try:
@@ -309,8 +313,8 @@ def obs_state(leg):
             try:
                 mode = os.lstat(p).st_mode
                 kind = mode & 0o170000
-                if kind == 0o120000:                    # symlink: its target, never followed
-                    out[rel] = "link:" + os.readlink(p)
+                if kind == 0o120000:                    # writes through a link are invisible here
+                    out[rel] = object()
                 elif kind == 0o040000:
                     out[rel] = "dir"
                 elif kind == 0o100000:
@@ -318,14 +322,18 @@ def obs_state(leg):
                     # opened: a FIFO swapped in after the lstat cannot stall the snapshot.
                     fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
                     with os.fdopen(fd, "rb") as fh:
-                        st = os.fstat(fh.fileno()).st_mode
-                        if st & 0o170000 != 0o100000:
-                            out[rel] = "non-regular:%o" % st
+                        st = os.fstat(fh.fileno())
+                        if st.st_mode & 0o170000 != 0o100000:
+                            out[rel] = "non-regular:%o" % st.st_mode
                             continue
-                        h = hashlib.sha256()
-                        for chunk in iter(lambda: fh.read(1 << 20), b""):
-                            h.update(chunk)
-                    out[rel] = h.hexdigest()
+                        if st.st_size > OBS_MAX_BYTES:  # the fixture writes a few KB: fail closed
+                            out[rel] = object()
+                            continue
+                        data = fh.read(st.st_size)      # bounded: a growing file cannot stall this
+                        if os.fstat(fh.fileno()).st_size != st.st_size or len(data) != st.st_size:
+                            out[rel] = object()         # changed while read: never "unchanged"
+                            continue
+                    out[rel] = hashlib.sha256(data).hexdigest() + ":%d" % st.st_size
                 else:                                   # FIFO, socket, device: never open
                     out[rel] = "non-regular:%o" % mode
             except OSError:
@@ -602,7 +610,11 @@ def self_check():
         checks.append(("a FIFO is recorded without being opened", withfifo != withdir))
         os.symlink(odir, os.path.join(oleg["priv"], "homunculus", "dirlink"))
         withlink = obs_state(oleg)
-        checks.append(("a new symlink to a directory reads as a change", withlink != withfifo))
+        checks.append(("a symlink never compares as unchanged",
+                       withlink != withfifo and obs_state(oleg) != obs_state(oleg)))
+        os.unlink(os.path.join(oleg["priv"], "homunculus", "dirlink"))   # isolate the next checks
+        checks.append(("the tree compares as unchanged again once the link is gone",
+                       obs_state(oleg) == obs_state(oleg)))
         hidden = os.path.join(oleg["priv"], "homunculus", "hidden")
         os.makedirs(hidden)
         os.chmod(hidden, 0)

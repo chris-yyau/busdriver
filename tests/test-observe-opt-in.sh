@@ -115,18 +115,20 @@ for d, dirs, files in os.walk(root, onerror=boom):
         mode = os.lstat(p).st_mode
         kind = mode & 0o170000
         if kind == 0o120000:
-            v = b"link:" + os.readlink(p).encode()
+            sys.exit("symlink in the data dir: " + p)   # writes through it would be invisible
         elif kind == 0o100000:
             fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)   # a swapped-in FIFO cannot block
             with os.fdopen(fd, "rb") as fh:
-                st = os.fstat(fh.fileno()).st_mode
-                if st & 0o170000 != 0o100000:
-                    v = b"mode:%o" % st
+                st = os.fstat(fh.fileno())
+                if st.st_mode & 0o170000 != 0o100000:
+                    v = b"mode:%o" % st.st_mode
+                elif st.st_size > 16 << 20:
+                    sys.exit("oversized file in the data dir: " + p)
                 else:
-                    fh_hash = hashlib.sha256()
-                    for chunk in iter(lambda: fh.read(1 << 20), b""):
-                        fh_hash.update(chunk)
-                    v = fh_hash.hexdigest().encode()
+                    data = fh.read(st.st_size)
+                    if os.fstat(fh.fileno()).st_size != st.st_size or len(data) != st.st_size:
+                        sys.exit("file changed while read: " + p)
+                    v = hashlib.sha256(data).hexdigest().encode() + b":%d" % st.st_size
         else:
             v = b"mode:%o" % mode
         h.update(os.path.relpath(p, root).encode() + b"\0" + v + b"\0")

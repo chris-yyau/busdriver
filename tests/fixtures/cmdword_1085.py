@@ -362,12 +362,17 @@ STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)",   # spec Residua
                      # #1101: redirect_view does not track `function NAME`, so a `[[` in its `{ … }` body
                      # reads as an argument and its `>` as a redirect. Read-only; tracked in #1260.
                      'function f { [[ "it' + SQ + 's" > "don' + SQ + 't" ]]; }',
-                     # #1260: after a substitution the lexer cannot end (an extglob's `)`), a case
-                     # pattern's `)` starts no command, so a `[[` there reads as an argument. Read-only.
-                     "shopt -s extglob" + NL + ': $(echo @(a)#x); case x in x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]];; esac',
+                     # #1260: after a substitution the lexer cannot end (an extglob's `)`) whose body
+                     # holds a `case` word, a case pattern's `)` starts no command, so a `[[` there
+                     # reads as an argument. Read-only.
+                     "shopt -s extglob" + NL + ': $(echo @(a)#x case x); case x in x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]];; esac',
                      # #1260: in a substitution a `)` may close a case pattern or an extglob, so no
                      # `[[` after one masks its `>`. Read-only; is_file_mod blocks it on main too.
-                     'cat <(case x in (x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]] ;; esac)']
+                     'cat <(case x in (x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]] ;; esac)',
+                     # #1329: with extglob off this defines a function; on, it runs `f+()` and its `>`
+                     # writes. The gate cannot see the setting, so it reads the extglob. Read-only here.
+                     'f+() [[ "it' + SQ + 's" > "don' + SQ + 't" ]]',
+                     'function f+() [[ "it' + SQ + 's" > "don' + SQ + 't" ]]']
 
 
 LEX = [  # shell_lex._subst_bodies directly: shapes the hook rows cannot isolate
@@ -525,8 +530,21 @@ def rows_1260(repo, check):
                 x + "); cat $(case x in x) true;; esac)[[ y" + t):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
                    lambda: bool(check(cmd)), True)
+    # An extglob's `)` outside a substitution is mid-word too (#1329), after such a miss or not.
+    for cmd in ("shopt -s extglob" + NL + "echo @(a)[[ y" + t, x + "); echo @(a)[[ y" + t,
+                "shopt -s extglob" + NL + "echo +(a) @(b)[[ y" + t,
+                "shopt -s extglob" + NL + "echo @" + BS + NL + "(a)[[ y" + t, "shopt -s extglob" + NL + "echo @()[[ y" + t,
+                "shopt -s extglob" + NL + "@()[[ y" + t, "shopt -s extglob" + NL + "f+() [[ y" + t + " ]]",
+                "shopt -s extglob" + NL + "echo function @(a)[[ y" + t,
+                "shopt -s extglob" + NL + "case function in function) @(a)[[ y" + t + ";; esac",
+                "arr=(x) [[ y" + t, x + "); arr=(x) [[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
     # ...while a `[[` after a separator still compares.
-    for cmd in (x + "); " + cmp, x + ")" + NL + cmp, x + "; case x in x) :;; esac); " + cmp):
+    for cmd in (x + "); " + cmp, x + ")" + NL + cmp, x + "; case x in x) :;; esac); " + cmp,
+                x + "); case x in x) " + cmp + ";; esac", "shopt -s extglob" + NL + "echo @(a); " + cmp,
+                "(true) && " + cmp, "case x in x) " + cmp + ";; esac",
+                "i" + BS + NL + "f " + cmp + "; then :; fi", "arr=(x); " + cmp):
         proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
     import cmdword

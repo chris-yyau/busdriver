@@ -5244,12 +5244,15 @@ def _redirect_view(cmd):
     first unmatched `)`, which a `case` pattern supplies (#1101, #1260); the text after one is
     mid-word, so a `[[` there tests nothing. Everything else stays in place.
     The gate checks this IN ADDITION to the raw text, so it can only add a block; where it is
-    unsure (an unclosed quote or substitution) it leaves the rest as written.
+    unsure it leaves the rest as written: after an unclosed quote, or a `$(` in double quotes the
+    lexer cannot end (one outside them counts parens: _redirect_view_sub).
     """
     out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
     i, n, plain_to = 0, len(cmd), -1
     # See _redirect_view_sub: double quotes' characters and calls, the rest's characters, a miss.
     budget = [_VIEW_LEX_MAX * n, 4096, _VIEW_SUB_MAX * n + _VIEW_LEX_FLOOR, False]
+    case_at, suspect = -1, False          # the last unquoted `case` word's end; see the counted end
+    groups, last = [], ""                 # open top-level `(`: True for an extglob's (#1329); last word
     wstart = 0                            # where the current word began, quotes read as bash does
     kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
     redir_at = -2                         # index of the last unescaped redirect `<` or `>`
@@ -5368,13 +5371,16 @@ def _redirect_view(cmd):
             continue
         if ch == chr(96) and kind == "bt":
             stack.pop()
-        elif ch == ")" and kind == "sub" and len(top) == 2:
+        elif ch == ")" and kind == "sub" and len(top) == 4:
             if top[1] == 0:               # a counted substitution's end (see _redirect_view_sub)
                 stack.pop()
                 cmdpos = False            # mid-word, as after a lexer end
+                # Only a case pattern's `)` ends a counted body early, and its `case` word is in
+                # that body: after one, the substitution's own `)` may follow (`suspect`).
+                suspect = suspect or case_at > top[2]
             else:
                 top[1] -= 1
-        elif ch == "(" and kind == "sub" and len(top) == 2:
+        elif ch == "(" and kind == "sub" and len(top) == 4:
             top[1] += 1
         elif ch == "(" and redir_at == i - 1 and kind in ("cmd", "sub", "bt"):
             # `<(`, `>(`: a process substitution ends where the lexer says, as a `$(` does,
@@ -5397,18 +5403,34 @@ def _redirect_view(cmd):
                 continue
         word = ch in " \t\n;&|(" and kind != "param"
         if ch in _WORD_BREAK:            # in `${…}` too: the scan below must start in this word
+            if kw0 < i:
+                last = _unjoined(cmd[kw0:i])   # this word, continuations joined: `i\<nl>f` is `if`
             if ch in "<>":
                 cmdpos, redir_at = False, i   # `< [[ echo x > f`, `< if [[`: no keyword after a redirect
             elif ch == ")" and kind == "cmd":
                 # A group's, a function's or a case pattern's `)`: a command follows. In a
                 # substitution it may close an extglob instead (`<(echo @(a)[[ y > f)` writes), so
                 # there it starts nothing (#1260). The substitution's own `)` never reaches here,
-                # unless a counted end was a case pattern's (budget[3]): then it is mid-word.
-                cmdpos = not budget[3]
+                # unless a counted end may have been a case pattern's (`suspect`): then it is mid-word.
+                # An extglob's is mid-word too: `echo @(a)[[ y > f` writes (#1329).
+                glob = groups.pop() if groups else False
+                cmdpos = not suspect and not glob
             elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`
+                if ch == "(" and kind == "cmd":
+                    # An extglob's: an operator before it in the same word, continuations skipped
+                    # (`@\<nl>(`). `f+() [[ a > b ]]` defines a function only with extglob off;
+                    # on, it runs `f+()` and writes b, and the gate cannot tell which: fail closed.
+                    # After a `function` keyword too, which the view does not track (stated).
+                    j = i - 1
+                    while j > wstart and cmd[j - 1:j + 1] == chr(92) + chr(10):
+                        j -= 2
+                    # An array assignment's too: `arr=(x) [[ y > f` runs `[[` as a plain command.
+                    groups.append(wstart <= j < i and cmd[j] in "?*+@!=")
                 cmdpos = True
-            elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
+            elif kw0 < i and last not in _KEEP_CMDPOS:
                 cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
+            if kw0 < i and _unjoined("".join(out[kw0:i])) == "case":   # quoted text is `_` in out
+                case_at = i
             kw0 = wstart = i + 1
         i += 1
     return "".join(out)
@@ -5505,11 +5527,12 @@ def _redirect_view_sub(cmd, p, stack, ends, budget, count=False):
     the lexer finds: counting parens took a case pattern's `)` for the end (#1260). The index
     after the `(`. When the lexer finds no end: None in double quotes (the rest stays as
     written); outside them (`count`, as for `$(echo @(a)#x)`) a frame that counts parens, as before
-    #1260, and from there on (budget[3]) every substitution counts and no `)` outside one starts
-    a command: a counted end may be a case pattern's, and the substitution's own `)` then
-    follows, mid-word (`$(echo @(a)#x; case x in x) :;; esac)[[ y > f` writes). A miss reads to the command's end: counting the rest keeps it linear."""
+    #1260, and from there on (budget[3]) every substitution counts. Once a counted body holding a
+    `case` word ends, no `)` outside a substitution starts a command: that end may be a case
+    pattern's, and the substitution's own `)` then follows, mid-word
+    (`$(echo @(a)#x; case x in x) :;; esac)[[ y > f` writes). A miss reads to the command's end: counting the rest keeps it linear."""
     if count and budget[3]:
-        stack.append(["sub", 0])
+        stack.append(["sub", 0, p + 1, "count"])
         return p + 1
     e = shell_lex._subst_body_end(cmd, p, continued_words=True)
     # Charged by the span read, so short disjoint spans cost little. In double quotes, as before
@@ -5530,7 +5553,7 @@ def _redirect_view_sub(cmd, p, stack, ends, budget, count=False):
         if not count:
             return None
         budget[3] = True
-        stack.append(["sub", 0])
+        stack.append(["sub", 0, p + 1, "count"])
         return p + 1
     stack.append(["sub", e, "end"])
     ends.append(e)

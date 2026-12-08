@@ -180,6 +180,11 @@ seed "other0000000000000000000000000000000000@main" pr 5 10 none
 LITMUS_MODE="pr" INIT 3 >/dev/null 2>&1; CUR=$(fm cycle_id)
 rc=0; RUN_PR || rc=$?
 check "another branch's PR attempts are not counted" 'dispatched'
+new_sandbox; K=$(LKEY)
+seed "${K%@*}@sibling" pr 5 10 none
+LITMUS_MODE="pr" INIT 3 >/dev/null 2>&1; CUR=$(fm cycle_id)
+rc=0; RUN_PR || rc=$?
+check "a sibling branch of the same repository is not counted" 'dispatched'
 
 echo "── 4. The ceiling cannot be raised, and an uncharged birth does not pin it"
 new_sandbox; K=$(LKEY)
@@ -209,6 +214,12 @@ sum=$(shasum -a 256 < .claude/litmus-state.md)
 git checkout -q -b other
 rc=0; RUN_PR || rc=$?
 check "branch A's PR state run on branch B: refused, state byte-identical, nothing dispatched" '[ "$rc" != 0 ] && [ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ] && [ "$(reviews)" = 0 ] && [ "$(events)" = 0 ]'
+new_sandbox
+LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1
+python3 -c 'import json,sys; p=sys.argv[1]; rs=[json.loads(l) for l in open(p)]; [r.pop("lineage_key", None) for r in rs if r.get("event") == "open"]; open(p,"w").write("".join(json.dumps(r, sort_keys=True)+"\n" for r in rs))' "$LEDGER"
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "a cycle born with no branch key says so, not 'check that branch out', and dispatches nothing" '[ "$rc" != 0 ] && [ "$(reviews)" = 0 ] && grep -q "before PR cycles recorded a branch key" "$S/.mock/run.log" && ! grep -q "started on another branch" "$S/.mock/run.log"'
 
 echo "── 6. An owed completion at the cap: nothing written, and the marker finishes it"
 new_sandbox

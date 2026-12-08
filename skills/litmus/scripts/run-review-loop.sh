@@ -2002,6 +2002,9 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   [ "$_pf_ret" = 0 ] || _pr_refuse "cycle $_PR_CYCLE was retired; the state file naming it is stale"
   [ "$_pf_sup" = 0 ] || _pr_refuse "cycle $_PR_CYCLE has been superseded; the state file naming it is stale"
   [ "$_pf_closed" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
+  # A cycle born before PR cycles recorded a key matches no branch, so "check that branch out" cannot help.
+  [ "$_pf_key" != "-" ] \
+    || _pr_refuse "cycle $_PR_CYCLE was opened before PR cycles recorded a branch key, so no checkout can run it; init-review-loop.sh --force here opens a new cycle"
   [ "$_pf_key" = "$_PR_KEY" ] \
     || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or init-review-loop.sh --force here"
   [ "$_pf_mode" = pr ] \

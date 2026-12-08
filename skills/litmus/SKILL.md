@@ -29,7 +29,7 @@ EVERY commit MUST:
 2. Wait for the result — NEVER proceed while it runs. (A pass that CANNOT fit the
    600000ms Bash cap has no verified blocking mechanism — see CRITICAL RULES and #368;
    prefer shrinking the pass so blocking works. Backgrounding to keep working is forbidden.)
-3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report)
+3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit)
 4. If PASS: proceed to tests and commit
 5. NEVER use `--no-verify` or skip hooks to bypass review
 </EXTREMELY-IMPORTANT>
@@ -129,6 +129,7 @@ Bash(
 - **TIMEOUT (exit 124)** → Split into smaller commits and retry each group
 - **Max iterations (10)** → see "Auto-Escalation on Logical Failure" — dispatch `/codex:rescue` once before surfacing to user
 - **Branch PR budget spent (`pr_branch_cap`, #1259)** → stop. No rescue, no re-run; the operator's `.claude/skip-litmus.local` is the route past it. One exception the cap message names: when this cycle's own lower ceiling set the cap and the cycle has no attempts charged, a PR init with the earlier, higher ceiling restores the remaining budget instead
+- **Budget spent, completion owed (#1259)** — the run refuses with "is owed its completion" and leaves `terminal_status` as it was. The lead already passed: do not fix or re-run. Finish the cycle while HEAD is unchanged: `--write-pr-marker`, after `--run-backstop` only if no passing backstop for this HEAD exists yet (the marker refuses without one); a fix commit changes HEAD and can strand the lead artifact. If that is no longer possible, stop and report (the operator's skip file is the route)
 - **Only talk to user when:** PASS, setup_error, pr_branch_cap, codex quota error, infra_failure (codex→builtin chain exhausted OR JSON/schema/timeout fault), or post-rescue still failing
 
 **4. Run Tests & Commit:** Only after review passes, tests pass
@@ -143,7 +144,7 @@ git commit -m "Message"
 
 1. Run review (BLOCKING, timeout=600000 — the harness cap) → get result
 2. If PASS → done, proceed to tests & commit
-3. If FAIL → **silently** fix issues, stage, re-run step 1 (not on `pr_branch_cap`: stop and report)
+3. If FAIL → **silently** fix issues, stage, re-run step 1 (not on `pr_branch_cap`: stop and report; not on an owed completion at the budget: finish it with `--run-backstop` / `--write-pr-marker`)
 4. If TOO LARGE (exit 2) or TIMEOUT (exit 124) → auto-split (see below)
 5. Repeat until PASS, max iterations (10), or a spent branch PR budget (`pr_branch_cap`)
 

@@ -52,11 +52,13 @@ const HARNESS_COST_MAX_AGE_SECONDS = 300;
  * @returns {number|null} cost in USD, or null on miss / stale / parse error
  */
 function readHarnessCost(sessionId, maxAgeSeconds) {
-  if (!sessionId) return null;
+  // Callers pass a sanitized id; checking it here too keeps the cache path inside tmpdir.
+  if (!sessionId || !/^[A-Za-z0-9_-]+$/.test(String(sessionId))) return null;
   try {
-    const fp = path.join(os.tmpdir(), `harness-cost-${sessionId}.json`);
-    if (!fs.existsSync(fp)) return null;
-    const obj = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const fp = `${os.tmpdir()}${path.sep}harness-cost-${sessionId}.json`;
+    const raw = readRegularFile(fp);
+    if (raw === null) return null;
+    const obj = JSON.parse(raw);
     const ts = Number(obj && obj.ts);
     const cost = Number(obj && obj.cost_usd);
     if (!Number.isFinite(ts) || !Number.isFinite(cost) || cost < 0) return null;
@@ -123,7 +125,7 @@ function toNumber(v) {
 }
 
 // run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
-// transcript_path must not block: open non-blocking and read only a regular file.
+// transcript_path or the harness-cost cache must not block: open non-blocking and read only a regular file.
 function readRegularFile(filePath) {
   let fd;
   try {
@@ -135,6 +137,15 @@ function readRegularFile(filePath) {
     // A failed close must not discard what was read: the caller treats an exception as no transcript.
     if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
   }
+}
+
+// The message of an assistant JSONL entry that carries usage, else null.
+function assistantUsageMessage(line) {
+  if (!line.trim()) return null;
+  let entry;
+  try { entry = JSON.parse(line); } catch { return null; }
+  const msg = entry && entry.type === 'assistant' ? entry.message : null;
+  return msg && msg.usage ? msg : null;
 }
 
 /**
@@ -154,13 +165,8 @@ function sumUsageFromTranscript(transcriptPath) {
   let costUsd = 0;
 
   for (const line of content.split('\n')) {
-    if (!line.trim()) continue;
-    let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
-
-    if (entry.type !== 'assistant') continue;
-    const msg = entry.message;
-    if (!msg || !msg.usage) continue;
+    const msg = assistantUsageMessage(line);
+    if (!msg) continue;
 
     if (msg.model && msg.model !== 'unknown') model = msg.model;
 
@@ -178,20 +184,25 @@ function sumUsageFromTranscript(transcriptPath) {
   return { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model, costUsd };
 }
 
+function resolveTranscriptPath(input) {
+  return (typeof input.transcript_path === 'string' && input.transcript_path)
+    ? input.transcript_path
+    : process.env.CLAUDE_TRANSCRIPT_PATH || null;
+}
+
+function resolveSessionId(input) {
+  return sanitizeSessionId(input.session_id) ||
+    sanitizeSessionId(process.env.ECC_SESSION_ID) ||
+    sanitizeSessionId(process.env.CLAUDE_SESSION_ID) ||
+    'default';
+}
+
 // Sums the transcript's usage and appends one row to costs.jsonl. Never throws: a Stop hook must not fail.
 function track(raw) {
   try {
     const input = raw.trim() ? JSON.parse(raw) : {};
-
-    const transcriptPath = (typeof input.transcript_path === 'string' && input.transcript_path)
-      ? input.transcript_path
-      : process.env.CLAUDE_TRANSCRIPT_PATH || null;
-
-    const sessionId =
-      sanitizeSessionId(input.session_id) ||
-      sanitizeSessionId(process.env.ECC_SESSION_ID) ||
-      sanitizeSessionId(process.env.CLAUDE_SESSION_ID) ||
-      'default';
+    const transcriptPath = resolveTranscriptPath(input);
+    const sessionId = resolveSessionId(input);
 
     let usageTotals = null;
     if (transcriptPath && fs.existsSync(transcriptPath)) {

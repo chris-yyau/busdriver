@@ -235,12 +235,14 @@ stop_hook runner scripts/hooks/session-end.js "$tmp/se-big" || fail "session-end
 [ ! -s "$tmp/se-big.out" ] || fail "session-end echoed a truncated event"
 ok "a truncated Stop event is not echoed and both hooks exit 0"
 
-# A FIFO at transcript_path must not block either Stop hook: run() is in-process, outside the legacy spawn's timeout.
+# A FIFO at transcript_path (or cost-tracker's harness-cost cache) must not block either Stop hook:
+# run() is in-process, outside the legacy spawn's timeout.
 mkfifo "$tmp/tr/fifo.jsonl"
 jq -cn --arg t "$tmp/tr/fifo.jsonl" '{session_id:"s1319",transcript_path:$t,hook_event_name:"Stop"}' > "$tmp/fifostop"
 for s in scripts/hooks/session-end.js scripts/hooks/cost-tracker.js; do
   reg=$(stop_reg "$s"); [ -n "$reg" ] || fail "$s is not named by exactly one async Stop registration"
   h="$tmp/ff-${s##*/}"; rm -rf "$h"; mkdir -p "$h/tmp"
+  mkfifo "$h/tmp/harness-cost-s1319.json"
   ff_rc=0
   "$nd" -e '
     const { spawnSync } = require("child_process"); const fs = require("fs");
@@ -267,6 +269,6 @@ ct_rows="$tmp/ff-cost-tracker.js/.claude/metrics/costs.jsonl"
 [ -f "$ct_rows" ] && [ "$(grep -c . "$ct_rows")" -eq 1 ] || fail "cost-tracker did not append exactly one row for a FIFO transcript"
 jq -e '.session_id == "s1319" and .input_tokens == 0 and .output_tokens == 0 and .estimated_cost_usd == 0' "$ct_rows" > /dev/null \
   || fail "cost-tracker row for a FIFO transcript is wrong: $(cat "$ct_rows")"
-ok "neither Stop hook blocks on a FIFO at transcript_path, and both still write their output"
+ok "neither Stop hook blocks on a FIFO at transcript_path or the harness-cost cache, and both still write their output"
 
 echo "$pass passed"

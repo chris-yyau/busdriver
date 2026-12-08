@@ -752,6 +752,8 @@ case "$rd" in *"$UNK"*) ok "(357b) occupied, seen from the occupant: status unkn
 lst="$(cd "$m" && bash "$ROOT/scripts/design-clear.sh" </dev/null 2>/dev/null || true)"
 case "$lst" in *"$UNK"*) ok "(357b) design-clear listing carries the same note" ;; *) no "(357b) design-clear listing note" "got=$lst" ;; esac
 blocks "$m" "/wt/docs/plans/p.md" && ok "(357b) occupied: write from main still blocks" || no "(357b) occupied: write from main blocks"
+payload_write "$m/src/impl.sh" "$m" | bash "$PREIMPL" 2>/dev/null | jq -e --arg u "$UNK" '.decision == "block" and ((.reason // "") | contains($u))' >/dev/null 2>&1 \
+    && ok "(357b) occupied: the hook's block reason carries the note" || no "(357b) occupied: hook block reason carries the note"
 blocks "$wt" "/wt/docs/plans/p.md" && ok "(357b) occupied: write from the occupant still blocks" || no "(357b) occupied: write from occupant blocks"
 # (357c) duplicate: the occupant holds its own file at the recorded path. The token is
 # keyed by that path (ADR-D), so the note describes the file there, as before; which

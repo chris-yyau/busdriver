@@ -391,6 +391,16 @@ printf '%s\n' '_PR_HISTORY_PATH="$(cd "${BASH_SOURCE[0]%/*}/../../../.." && pwd)
 rc=0; RUN_PR || rc=$?
 check "the cap names ./.claude/skip-litmus.local, not /.claude/skip-litmus.local" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && grep -qF "skip file: ./.claude/skip-litmus.local" "$S/.mock/run.log"'
 
+echo "── 16. A failed cap-status write still explains the cap and leaves the state active"
+new_sandbox; K=$(LKEY)
+seed "$K" pr 2 2 none
+LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+# Only the pr_branch_cap write fails (validation.sh is sourced after the real definition).
+printf '%s\n' 'eval "_real_$(declare -f write_terminal_status)"' 'write_terminal_status() { [ "$1" = pr_branch_cap ] && return 1; _real_write_terminal_status "$@"; }' >> skills/litmus/scripts/lib/validation.sh
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "the run refuses, names the spent budget, leaves the state active, and dispatches nothing" '[ "$rc" != 0 ] && grep -q "branch budget is spent, but pr_branch_cap could not be recorded" "$S/.mock/run.log" && [ "$(fm active)" = true ] && [ "$(reviews)" = 0 ]'
+
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

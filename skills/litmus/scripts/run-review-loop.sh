@@ -2082,7 +2082,8 @@ try:
 finally:
     os.close(fd)' "$STATE_DIR/bypass-log.jsonl" "$_PR_KEY" "$_PR_USED" "$_PR_CEIL" \
         || echo "⚠️  could not append the litmus-pr-branch-cap event to $STATE_DIR/bypass-log.jsonl" >&2
-      write_terminal_status pr_branch_cap
+      # Guarded: under set -e a failed write would exit before the check below explains the cap.
+      write_terminal_status pr_branch_cap || true
       # Deactivate only once the frontmatter provably says pr_branch_cap: an inactive state
       # without it would take the generic exit 0 on the next run.
       [ "$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null || true)" = pr_branch_cap ] \

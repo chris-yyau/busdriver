@@ -428,6 +428,7 @@ _uora_core() (
   fx="$(_uora_classify "$rd")" || fx=""   # a classifier that failed is not trusted, whatever it printed
   { [ -n "$fx" ] && $_UORA_JQ -s -e 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$fx"; } || fx='{"audit":"audit","violations":[{"why":"classify"}]}'   # exactly one object
   # §2 "Step trace": the launcher's wait status, kept even when classification failed.
+  # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
   fx="$($_UORA_JQ -c --argjson c "$crc" '.child = ((.child // {}) + {rc: $c})' <<<"$fx")" \
     || fx="{\"audit\":\"audit\",\"violations\":[{\"why\":\"classify\"}],\"child\":{\"rc\":$crc}}"
   audit="$($_UORA_JQ -r '.audit // "audit"' <<<"$fx")"

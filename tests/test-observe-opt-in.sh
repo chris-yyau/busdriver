@@ -78,11 +78,18 @@ run_doc() {  # $1 = phase, $2 = session id, $3 = one extra NAME=VALUE for the en
 count() {  # $1 = session id, $2 = event -> rows recorded
   python3 -I - "$data" "$1" "$2" <<'EOF'
 import json, os, sys
+if os.path.islink(sys.argv[1]) or not os.path.isdir(sys.argv[1]):
+    sys.exit("data dir is not a plain directory")
 n = 0
-for d, _, files in os.walk(sys.argv[1]):
+for d, _, files in os.walk(sys.argv[1]):   # nested directory links are not followed
     for f in files:
         if f.startswith("observations") and f.endswith(".jsonl"):
-            for line in open(os.path.join(d, f), errors="replace"):
+            # Regular files only, never through a link, never blocking on a FIFO.
+            fd = os.open(os.path.join(d, f), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+            fh = os.fdopen(fd, "r", errors="replace")
+            if os.fstat(fd).st_mode & 0o170000 != 0o100000:
+                sys.exit("not a regular file: " + os.path.join(d, f))
+            for line in fh:
                 try:
                     r = json.loads(line)
                 except ValueError:

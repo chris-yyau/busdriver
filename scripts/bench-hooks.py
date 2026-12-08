@@ -286,8 +286,8 @@ def observes(regs):
 def obs_state(leg):
     """{relative path: fingerprint} of every entry under the leg's private observation
     directory: directories, symlinks (by target), regular files (by sha256) and anything else
-    (by mode, never opened). An entry that cannot be read gets a value equal to nothing, so a
-    failed read or an unreadable directory never compares as unchanged."""
+    (by mode, never opened). An entry that cannot be read, or a root that is not a plain
+    directory, gets a value equal to nothing, so it never compares as unchanged."""
     root = os.path.join(leg["priv"], "homunculus")
     out = {}
     try:
@@ -296,8 +296,8 @@ def obs_state(leg):
         return {".": "absent"}
     except OSError:
         return {".": object()}                          # unknown state equals nothing
-    if top != 0o040000:                                 # replaced by a link or a file: never walk it
-        return {".": "link:" + os.readlink(root) if top == 0o120000 else "mode:%o" % top}
+    if top != 0o040000:                 # a link or file where the fixture made a directory:
+        return {".": object()}          # writes through it are invisible, so never "unchanged"
 
     def unreadable(err):
         out["!" + str(getattr(err, "filename", "?"))] = object()
@@ -614,8 +614,8 @@ def self_check():
         home = os.path.join(oleg["priv"], "homunculus")
         os.rename(home, home + ".real")
         os.symlink(home + ".real", home)
-        checks.append(("a symlinked observation root is recorded, not walked",
-                       obs_state(oleg) == {".": "link:" + home + ".real"}))
+        checks.append(("a symlinked observation root never compares as unchanged",
+                       obs_state(oleg) != obs_state(oleg)))
         cases = (
             ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),
             ("PreToolUse deny", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", None, "block/deny decision"),

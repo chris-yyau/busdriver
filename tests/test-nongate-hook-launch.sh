@@ -52,6 +52,9 @@ done
 esc='{"tool_name":"Bash","tool_input":{"command":"gh pr cr\u0065\u0061te"},"tool_output":{"output":"https://github.com/o/r/pull/7\n"}}'
 run_reg "$esc" || fail "registration exited non-zero for the escaped payload"
 [ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "no pending marker for an escaped create"
+# perl's own startup variables (perlrun ENVIRONMENT) are cleared, so a bad inherited one cannot stop it.
+run_reg "$(payload 'gh pr create' "$url")" PERL_UNICODE=bogus PERL5OPT=-Mnonexistent::module || fail "an inherited perl variable broke the filter"
+[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "an inherited perl variable lost the PR marker"
 ok "gh pr create (spacing, tab, newline, compound, JSON escapes) still writes the marker and instruction"
 
 if [ -n "$have_perl" ]; then
@@ -94,7 +97,7 @@ if [ -n "$have_perl" ]; then
 # A perl or env found on PATH exits 97, which run_reg reports as a failure.
 for t in perl env; do printf '#!/bin/sh\nexit 97\n' > "$tmp/evil/$t"; chmod +x "$tmp/evil/$t"; done
 for c in 'ls -la' 'gh pr view 7' 'git status'; do
-    run_reg "$(payload "$c" 'a b')" PERL5OPT=-Mnonexistent::module PATH="$tmp/evil:$tmp/bin:/usr/bin:/bin" || fail "registration exited non-zero for: $c"
+    run_reg "$(payload "$c" 'a b')" PERL5OPT=-Mnonexistent::module PERL_UNICODE=bogus PATH="$tmp/evil:$tmp/bin:/usr/bin:/bin" || fail "registration exited non-zero for: $c"
     [ "$(starts)" -eq 0 ] || fail "node started for a non-PR command: $c"
     [ ! -s "$tmp/out" ] || fail "unexpected stdout for: $c"
   done

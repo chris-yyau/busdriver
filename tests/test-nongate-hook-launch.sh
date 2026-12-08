@@ -3,7 +3,8 @@
 # - post-bash-pr-created: a perl pre-filter starts node only when the payload contains
 #   "create" (a superset of the hook's own /\bgh\s+pr\s+create\b/ test on the command).
 # - Every run-with-flags registration on the tool path exports run(), so the runner never
-#   falls back to spawning a second node process for it.
+#   falls back to spawning a second node process for it; so do the Stop hooks session-end and
+#   cost-tracker, which must behave the same in-process as from their direct CLI.
 set -euo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 repo_root=$(git rev-parse --show-toplevel)
@@ -155,5 +156,70 @@ head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
 [ "$("$nd" scripts/hooks/post-edit-console-warn.js < "$tmp/cw-big" | wc -c | tr -d ' ')" = 1048576 ] \
   || fail "console-warn's direct CLI no longer caps a large event at its old 1,048,576 characters"
 ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
+
+# Every run-with-flags registration, on any event, names a script that exports run(). The
+# exceptions run at most once per turn or session and are listed here so a new one is caught.
+no_run='scripts/hooks/evaluate-session.js scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
+all=$(jq -r '.hooks[][].hooks[].command
+  | capture("run-with-flags\\.js\" \"[^\"]+\" \"(?<s>scripts/hooks/[^\"]+)\"")? | .s' hooks/hooks.json | sort -u)
+n=0
+for s in $all; do
+  case " $no_run " in *" $s "*) continue ;; esac
+  [ "$("$nd" -e 'process.stdout.write(typeof require(process.argv[1]).run)' "$repo_root/$s" < /dev/null)" = function ] \
+    || fail "$s does not export run(): run-with-flags would spawn a second node for it"
+  n=$((n + 1))
+done
+ok "run-with-flags scripts export run() on every event: $n (exempt: $no_run)"
+
+# session-end and cost-tracker give the same result through the runner (in-process) as their direct CLI.
+mkdir -p "$tmp/tr"; tr_file="$tmp/tr/0123abcd-0000-4000-8000-00000000beef.jsonl"
+{ jq -cn '{type:"user",message:{role:"user",content:"fix the flaky test"}}'
+  jq -cn '{type:"assistant",message:{model:"claude-opus-5-5",usage:{input_tokens:1000,output_tokens:2000,cache_creation_input_tokens:0,cache_read_input_tokens:0},content:[{type:"tool_use",name:"Edit",input:{file_path:"/x/a.js"}}]}}'
+} > "$tr_file"
+sp=$(jq -cn --arg t "$tr_file" '{session_id:"s1319",transcript_path:$t,hook_event_name:"Stop"}')
+# The runner is called with the hook id and profiles of the one Stop registration naming the
+# script, which must be async: a second registration, sync or not, would double its work.
+stop_reg() {  # SCRIPT -> "ID PROFILES"
+  jq -r --arg s "$1" '[.hooks.Stop[].hooks[] | select(.command | contains($s))] | if length == 1 and .[0].async == true then . else [] end
+    | [.[].command | capture("^node \"[$][{]CLAUDE_PLUGIN_ROOT[}]/scripts/hooks/run-with-flags\\.js\" \"(?<id>[^\"]+)\" \"(?<s>[^\"]+)\" \"(?<p>[^\"]+)\"$")?
+    | select(.s == $s)] | if length == 1 then .[0] | "\(.id) \(.p)" else empty end' hooks/hooks.json
+}
+stop_hook() {  # MODE(runner|cli) SCRIPT HOME
+  local h=$3 reg; rm -rf "$h"; mkdir -p "$h/tmp"
+  if [ "$1" = runner ]; then
+    reg=$(stop_reg "$2"); [ -n "$reg" ] || fail "$2 is not named by exactly one Stop registration, an async run-with-flags one"
+    set -- "$repo_root/scripts/hooks/run-with-flags.js" "${reg% *}" "$2" "${reg#* }"
+  else set -- "$repo_root/$2"; fi
+  # TMPDIR too: cost-tracker prefers a harness-cost file in os.tmpdir() over the transcript sum.
+  printf '%s' "$sp" | (cd "$tmp/tr" && env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS -u CLAUDE_TRANSCRIPT_PATH \
+    HOME="$h" TMPDIR="$h/tmp" ECC_AGENT_DATA_HOME="$h/.claude" CLAUDE_PLUGIN_ROOT="$repo_root" "$nd" "$@") > "$h.out" 2> "$h.err"
+}
+for m in runner cli; do
+  stop_hook $m scripts/hooks/session-end.js "$tmp/se-$m" || fail "session-end ($m) exited non-zero: $(cat "$tmp/se-$m.err")"
+  f=$(ls "$tmp/se-$m/.claude/session-data/"*-0000beef-session.tmp 2>/dev/null) || fail "session-end ($m) wrote no session file"
+  grep -q '^- fix the flaky test$' "$f" && grep -q '^- /x/a.js$' "$f" && grep -q '^Edit$' "$f" \
+    || fail "session-end ($m) summary is missing the task, file or tool: $(cat "$f")"
+  stop_hook $m scripts/hooks/cost-tracker.js "$tmp/ct-$m" || fail "cost-tracker ($m) exited non-zero: $(cat "$tmp/ct-$m.err")"
+  [ "$(cat "$tmp/ct-$m.out")" = "$sp" ] || fail "cost-tracker ($m) did not pass the event through"
+  jq -c 'del(.timestamp)' "$tmp/ct-$m/.claude/metrics/costs.jsonl" > "$tmp/ct-$m.row" || fail "cost-tracker ($m) wrote no row"
+  [ "$(grep -c . "$tmp/ct-$m.row")" -eq 1 ] || fail "cost-tracker ($m) did not append exactly one row: $(cat "$tmp/ct-$m.row")"
+done
+[ "$(cat "$tmp/se-runner.out")" = "$sp" ] || fail "session-end through the runner did not pass the event through"
+[ ! -s "$tmp/se-cli.out" ] || fail "session-end's direct CLI started printing to stdout"
+cmp -s "$tmp/ct-runner.row" "$tmp/ct-cli.row" || fail "cost-tracker rows differ: $(cat "$tmp/ct-runner.row") vs $(cat "$tmp/ct-cli.row")"
+jq -e '.session_id == "s1319" and .model == "claude-opus-5-5" and .output_tokens == 2000 and .estimated_cost_usd == 0.044' "$tmp/ct-runner.row" > /dev/null \
+  || fail "cost-tracker row is wrong: $(cat "$tmp/ct-runner.row")"
+ok "session-end and cost-tracker write the same session file and cost row in-process as from the CLI"
+
+# A Stop payload over the runner's 1 MiB cap is never echoed cut mid-JSON, and the hook still exits 0.
+head -c 1100000 /dev/zero | tr '\0' a > "$tmp/pad"
+jq -cn --arg t "$tr_file" --rawfile p "$tmp/pad" '{session_id:"s1319",transcript_path:$t,last_assistant_message:$p}' > "$tmp/bigstop"
+sp=$(cat "$tmp/bigstop")
+stop_hook runner scripts/hooks/cost-tracker.js "$tmp/ct-big" || fail "cost-tracker exited non-zero on a truncated event"
+[ ! -s "$tmp/ct-big.out" ] || fail "cost-tracker echoed a truncated event"
+grep -q 'cost-tracker: stdin exceeded 1MB' "$tmp/ct-big.err" || fail "cost-tracker did not note the truncation: $(cat "$tmp/ct-big.err")"
+stop_hook runner scripts/hooks/session-end.js "$tmp/se-big" || fail "session-end exited non-zero on a truncated event"
+[ ! -s "$tmp/se-big.out" ] || fail "session-end echoed a truncated event"
+ok "a truncated Stop event is not echoed and both hooks exit 0"
 
 echo "$pass passed"

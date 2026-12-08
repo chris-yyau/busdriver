@@ -110,27 +110,27 @@ function extractSessionSummary(transcriptPath) {
   };
 }
 
-// Read hook input from stdin (Claude Code provides transcript_path via stdin JSON)
-const MAX_STDIN = 1024 * 1024;
-let stdinData = '';
-process.stdin.setEncoding('utf8');
-
-process.stdin.on('data', chunk => {
-  if (stdinData.length < MAX_STDIN) {
-    const remaining = MAX_STDIN - stdinData.length;
-    stdinData += chunk.substring(0, remaining);
-  }
-});
-
-process.stdin.on('end', () => {
-  runMain();
-});
-
-function runMain() {
-  main().catch(err => {
+// run-with-flags calls run() in-process (#1319). Errors are logged, never thrown: a Stop hook must not fail.
+async function run(stdinData) {
+  try {
+    await main(stdinData);
+  } catch (err) {
     console.error('[SessionEnd] Error:', err.message);
-    process.exit(0);
+  }
+}
+
+// Direct CLI: reads hook input from stdin (Claude Code provides transcript_path via stdin JSON).
+if (require.main === module) {
+  const MAX_STDIN = 1024 * 1024;
+  let stdinData = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    if (stdinData.length < MAX_STDIN) {
+      const remaining = MAX_STDIN - stdinData.length;
+      stdinData += chunk.substring(0, remaining);
+    }
   });
+  process.stdin.on('end', () => run(stdinData).then(() => process.exit(0)));
 }
 
 function getSessionMetadata() {
@@ -178,7 +178,7 @@ function mergeSessionHeader(content, today, currentTime, metadata) {
   return `${nextHeader}${SESSION_SEPARATOR}${body}`;
 }
 
-async function main() {
+async function main(stdinData) {
   // Parse stdin JSON to get transcript_path; fall back to env var on missing,
   // empty, or non-string values as well as on malformed JSON.
   let transcriptPath = null;
@@ -290,8 +290,6 @@ async function main() {
     writeFile(sessionFile, template);
     log(`[SessionEnd] Created session file: ${sessionFile}`);
   }
-
-  process.exit(0);
 }
 
 function buildSummarySection(summary) {
@@ -330,3 +328,5 @@ function buildSummaryBlock(summary) {
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
+
+module.exports = { run };

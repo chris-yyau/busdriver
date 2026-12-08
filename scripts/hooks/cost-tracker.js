@@ -167,25 +167,8 @@ function sumUsageFromTranscript(transcriptPath) {
   return { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model, costUsd };
 }
 
-// 1MB, matching the other Stop hooks. The Stop payload carries
-// last_assistant_message, which routinely exceeded the old 64KB cap and
-// made this hook echo a JSON document cut mid-stream (#2090).
-const MAX_STDIN = 1024 * 1024;
-let raw = '';
-let truncated = false;
-
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => {
-  if (raw.length < MAX_STDIN) {
-    const remaining = MAX_STDIN - raw.length;
-    raw += chunk.substring(0, remaining);
-    if (chunk.length > remaining) truncated = true;
-  } else {
-    truncated = true;
-  }
-});
-
-process.stdin.on('end', () => {
+// Sums the transcript's usage and appends one row to costs.jsonl. Never throws: a Stop hook must not fail.
+function track(raw) {
   try {
     const input = raw.trim() ? JSON.parse(raw) : {};
 
@@ -244,12 +227,42 @@ process.stdin.on('end', () => {
   } catch {
     // Non-blocking — never fail the Stop hook.
   }
+}
 
+const TRUNCATED_NOTE = '[Hook] cost-tracker: stdin exceeded 1MB; suppressing pass-through (fail-open)';
+
+// run-with-flags calls run() in-process (#1319) and passes whether it cut the payload at its 1MB cap.
+function run(raw, ctx = {}) {
+  track(raw);
   // Pass stdin through (ECC hook convention) — but never echo truncated
   // stdin: invalid JSON on stdout is reported as a Stop hook failure (#2090).
-  if (truncated) {
-    process.stderr.write('[Hook] cost-tracker: stdin exceeded 1MB; suppressing pass-through (fail-open)\n');
-    return;
-  }
-  process.stdout.write(raw);
-});
+  return ctx.truncated ? { stdout: '', stderr: TRUNCATED_NOTE } : { stdout: raw };
+}
+
+// Direct CLI. 1MB, matching the other Stop hooks. The Stop payload carries
+// last_assistant_message, which routinely exceeded the old 64KB cap and
+// made this hook echo a JSON document cut mid-stream (#2090).
+if (require.main === module) {
+  const MAX_STDIN = 1024 * 1024;
+  let raw = '';
+  let truncated = false;
+
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    if (raw.length < MAX_STDIN) {
+      const remaining = MAX_STDIN - raw.length;
+      raw += chunk.substring(0, remaining);
+      if (chunk.length > remaining) truncated = true;
+    } else {
+      truncated = true;
+    }
+  });
+
+  process.stdin.on('end', () => {
+    const result = run(raw, { truncated });
+    if (result.stderr) process.stderr.write(`${result.stderr}\n`);
+    process.stdout.write(result.stdout);
+  });
+}
+
+module.exports = { run };

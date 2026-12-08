@@ -764,6 +764,7 @@ blocks "$m" "/wt/docs/plans/p.md" && ok "(357c) duplicate: write still blocks" |
 # (357d) incomplete evidence: a directory where the doc was, a pre-armed doc never
 # written (seen from its own worktree, once silent), an unsearchable directory.
 t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -f "$t/sub/doc.md"; mkdir "$t/sub/doc.md"
+[ -d "$t/sub/doc.md" ] && ok "(357d) precondition: a directory sits at the doc path" || no "(357d) precondition: directory at doc path"
 pending "$t"; eq "(357d) directory at doc path: review still pending" "$PEXIT" "1"
 rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
 case "$rd" in *"$UNK"*) ok "(357d) directory at doc path: status unknown" ;; *) no "(357d) directory at doc path: status unknown" "got=$rd" ;; esac

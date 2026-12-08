@@ -1,3 +1,10 @@
+## [6.4.8](https://github.com/chris-yyau/busdriver/compare/v6.4.7...v6.4.8) (2026-12-08)
+
+
+### Performance Improvements
+
+* **hooks:** delete 14 non-gate hook registrations (part 1a) ([#1290](https://github.com/chris-yyau/busdriver/issues/1290)) ([2284422](https://github.com/chris-yyau/busdriver/commit/2284422c3b52215be7021e0b25e75edce391b373))
+
 ## [6.4.7](https://github.com/chris-yyau/busdriver/compare/v6.4.6...v6.4.7) (2026-12-07)
 
 

@@ -714,7 +714,8 @@ echo "── (CHR-53) no doc at its recorded path: no owner named, enforcement u
 # moved worktree cannot be confirmed, and whatever checkout now occupies the recorded
 # directory is not named as the owner. Every case must still block an impl write.
 # blocks <anchor> <doc-tail>: an impl write from <anchor> is blocked BY the pending doc (its path
-# tail is in the reason; each fixture has one pending doc, and a tail survives a symlinked TMPDIR).
+# tail is in the reason; the tail names the recorded path, not the moved copy, and survives a
+# symlinked TMPDIR).
 blocks(){ payload_write "$1/src/impl.sh" "$1" | bash "$PREIMPL" 2>/dev/null \
     | jq -e --arg d "$2" '.decision == "block" and ((.reason // "") | contains($d))' >/dev/null 2>&1; }
 UNK='[no file found at its recorded path — status unknown]'
@@ -732,13 +733,15 @@ if [ -f "$mv_/docs/plans/p.md" ]; then
     rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
     case "$rd" in *"[recorded path gone — status unknown]"*) ok "(357a) moved: status unknown" ;; *) no "(357a) moved: status unknown" "got=$rd" ;; esac
     case "$rd" in *"$mv_"*) no "(357a) moved: new location must not be named" "got=$rd" ;; *) ok "(357a) moved: new location not named" ;; esac
-    blocks "$m" "/docs/plans/p.md" && ok "(357a) moved: write from main still blocks" || no "(357a) moved: write from main blocks"
-    blocks "$mv_" "/docs/plans/p.md" && ok "(357a) moved: write from the moved worktree still blocks" || no "(357a) moved: write from moved worktree blocks"
+    blocks "$m" "/wt/docs/plans/p.md" && ok "(357a) moved: write from main still blocks" || no "(357a) moved: write from main blocks"
+    blocks "$mv_" "/wt/docs/plans/p.md" && ok "(357a) moved: write from the moved worktree still blocks" || no "(357a) moved: write from moved worktree blocks"
 else
     no "(357a) precondition: git worktree move"
 fi
 # (357b) another worktree now occupies the old path, without the doc → not named as owner.
-git -C "$m" worktree add -q -b occupant "$wt" >/dev/null 2>&1; mkdir -p "$wt/docs/plans"
+git -C "$m" worktree add -q -b occupant "$wt" >/dev/null 2>&1
+[ -f "$wt/.git" ] && ok "(357b) precondition: an occupant worktree is at the old path" || no "(357b) precondition: occupant worktree add"
+mkdir -p "$wt/docs/plans"
 pending "$m"; eq "(357b) occupied: review still pending" "$PEXIT" "1"
 rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
 case "$rd" in *"$UNK"*) ok "(357b) occupied: status unknown" ;; *) no "(357b) occupied: status unknown" "got=$rd" ;; esac
@@ -747,8 +750,8 @@ pending "$wt"; rd="$(bash "$R" render "$RECS" "$wt" 2>/dev/null || true)"
 case "$rd" in *"$UNK"*) ok "(357b) occupied, seen from the occupant: status unknown, not silent" ;; *) no "(357b) occupied from occupant: status unknown" "got=$rd" ;; esac
 lst="$(cd "$m" && bash "$ROOT/scripts/design-clear.sh" </dev/null 2>/dev/null || true)"
 case "$lst" in *"$UNK"*) ok "(357b) design-clear listing carries the same note" ;; *) no "(357b) design-clear listing note" "got=$lst" ;; esac
-blocks "$m" "/docs/plans/p.md" && ok "(357b) occupied: write from main still blocks" || no "(357b) occupied: write from main blocks"
-blocks "$wt" "/docs/plans/p.md" && ok "(357b) occupied: write from the occupant still blocks" || no "(357b) occupied: write from occupant blocks"
+blocks "$m" "/wt/docs/plans/p.md" && ok "(357b) occupied: write from main still blocks" || no "(357b) occupied: write from main blocks"
+blocks "$wt" "/wt/docs/plans/p.md" && ok "(357b) occupied: write from the occupant still blocks" || no "(357b) occupied: write from occupant blocks"
 # (357c) duplicate: the occupant holds its own file at the recorded path. The token is
 # keyed by that path (ADR-D), so the note describes the file there, as before; which
 # copy was armed is not recorded. Enforcement unchanged; the moved copy is not named.
@@ -757,7 +760,7 @@ pending "$m"; eq "(357c) duplicate: review still pending" "$PEXIT" "1"
 rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
 case "$rd" in *"another worktree, now on branch occupant"*) ok "(357c) duplicate: file at the recorded path described as before" ;; *) no "(357c) duplicate: unchanged note" "got=$rd" ;; esac
 case "$rd" in *"$mv_"*) no "(357c) duplicate: moved copy must not be named" "got=$rd" ;; *) ok "(357c) duplicate: moved copy not named" ;; esac
-blocks "$m" "/docs/plans/p.md" && ok "(357c) duplicate: write still blocks" || no "(357c) duplicate: write blocks"
+blocks "$m" "/wt/docs/plans/p.md" && ok "(357c) duplicate: write still blocks" || no "(357c) duplicate: write blocks"
 # (357d) incomplete evidence: a directory where the doc was, a pre-armed doc never
 # written (seen from its own worktree, once silent), an unsearchable directory.
 t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -f "$t/sub/doc.md"; mkdir "$t/sub/doc.md"

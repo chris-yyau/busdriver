@@ -198,15 +198,21 @@ stop_hook() {  # MODE(runner|cli) SCRIPT HOME
     set -- "$repo_root/scripts/hooks/run-with-flags.js" "${reg% *}" "$2" "${reg#* }"
   else set -- "$repo_root/$2"; fi
   # TMPDIR too: cost-tracker prefers a harness-cost file in os.tmpdir() over the transcript sum.
+  # The preload records every node process start, the runner's and any child it spawns.
+  : > "$h.starts"
   printf '%s' "$sp" | (cd "$tmp/tr" && env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS -u CLAUDE_TRANSCRIPT_PATH \
-    HOME="$h" TMPDIR="$h/tmp" ECC_AGENT_DATA_HOME="$h/.claude" CLAUDE_PLUGIN_ROOT="$repo_root" "$nd" "$@") > "$h.out" 2> "$h.err"
+    HOME="$h" TMPDIR="$h/tmp" ECC_AGENT_DATA_HOME="$h/.claude" CLAUDE_PLUGIN_ROOT="$repo_root" \
+    NODE_OPTIONS='--require ./count-start.js' STARTS_FILE="$h.starts" "$nd" "$@") > "$h.out" 2> "$h.err"
 }
+# Relative to the hooks' cwd ($tmp/tr), so NODE_OPTIONS never has to carry the temp path.
+printf '%s\n' 'require("fs").appendFileSync(process.env.STARTS_FILE, "x\n");' > "$tmp/tr/count-start.js"
 for m in runner cli; do
   stop_hook $m scripts/hooks/session-end.js "$tmp/se-$m" || fail "session-end ($m) exited non-zero: $(cat "$tmp/se-$m.err")"
   f=$(ls "$tmp/se-$m/.claude/session-data/"*-0000beef-session.tmp 2>/dev/null) || fail "session-end ($m) wrote no session file"
   grep -q '^- fix the flaky test$' "$f" && grep -q '^- /x/a.js$' "$f" && grep -q '^Edit$' "$f" \
     || fail "session-end ($m) summary is missing the task, file or tool: $(cat "$f")"
   stop_hook $m scripts/hooks/cost-tracker.js "$tmp/ct-$m" || fail "cost-tracker ($m) exited non-zero: $(cat "$tmp/ct-$m.err")"
+  for x in se ct; do [ "$(grep -c . "$tmp/$x-$m.starts")" -eq 1 ] || fail "$x ($m) started $(grep -c . "$tmp/$x-$m.starts") node processes, not 1"; done
   [ "$(cat "$tmp/ct-$m.out")" = "$sp" ] || fail "cost-tracker ($m) did not pass the event through"
   jq -c 'del(.timestamp)' "$tmp/ct-$m/.claude/metrics/costs.jsonl" > "$tmp/ct-$m.row" || fail "cost-tracker ($m) wrote no row"
   [ "$(grep -c . "$tmp/ct-$m.row")" -eq 1 ] || fail "cost-tracker ($m) did not append exactly one row: $(cat "$tmp/ct-$m.row")"
@@ -216,7 +222,7 @@ done
 cmp -s "$tmp/ct-runner.row" "$tmp/ct-cli.row" || fail "cost-tracker rows differ: $(cat "$tmp/ct-runner.row") vs $(cat "$tmp/ct-cli.row")"
 jq -e '.session_id == "s1319" and .model == "claude-opus-5-5" and .output_tokens == 2000 and .estimated_cost_usd == 0.044' "$tmp/ct-runner.row" > /dev/null \
   || fail "cost-tracker row is wrong: $(cat "$tmp/ct-runner.row")"
-ok "session-end and cost-tracker write the same session file and cost row in-process as from the CLI"
+ok "session-end and cost-tracker run in the runner's own node and write what their CLI writes"
 
 # A Stop payload over the runner's 1 MiB cap is never echoed cut mid-JSON, and the hook still exits 0.
 head -c 1100000 /dev/zero | tr '\0' a > "$tmp/pad"

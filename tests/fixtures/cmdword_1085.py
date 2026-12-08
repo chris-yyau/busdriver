@@ -547,6 +547,10 @@ def rows_1260(repo, check):
                 "i" + BS + NL + "f " + cmp + "; then :; fi", "arr=(x); " + cmp):
         proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    rows_1260_budget(repo, check, t, cmp)
+
+
+def rows_1260_budget(repo, check, t, cmp):
     import cmdword
     cmd, label = (": $(:)" + NL) * 4097 + cmp, "redirect_view: 4,097 flat substitutions compare"
     try:

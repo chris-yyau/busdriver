@@ -5547,7 +5547,7 @@ def _redirect_view_sub(cmd, p, stack, ends, budget, count=False):
     else:
         budget[0] -= spent
         budget[1] -= 1
-    if budget[0] < 0 or budget[1] < 0 or budget[2] < 0:
+    if min(budget[:3]) < 0:
         raise ValueError("redirect_view: substitutions scanned too much")
     if e < 0:
         if not count:

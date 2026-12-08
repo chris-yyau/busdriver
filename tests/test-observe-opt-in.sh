@@ -7,9 +7,19 @@ set -euo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
+# "${with_deadline[@]}" SECONDS CMD...: run CMD in its own process group; on timeout, and
+# after it exits, kill the whole group so no hook descendant outlives the test.
+with_deadline=(perl -e '
+  my $t = shift; my $pid = fork; die "fork: $!" unless defined $pid;
+  if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
+  $SIG{ALRM} = sub { kill "KILL", -$pid; exit 142 };
+  alarm $t; waitpid($pid, 0); my $st = $?; alarm 0; kill "KILL", -$pid;
+  exit($st & 127 ? 128 + ($st & 127) : $st >> 8);
+')
 fail() { echo "FAIL: $*"; if [[ -s "${tmp:-}/err" ]]; then sed 's/^/  stderr: /' "$tmp/err"; fi; exit 1; }
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+proj=""
+trap 'rm -rf "$tmp" ${proj:+"$proj"}' EXIT
 py=$(command -v python3) || fail "python3 not on PATH"
 nd=$(command -v node) || fail "node not on PATH"
 # Exactly the discovered interpreters, ahead of the system ones, without bringing their
@@ -60,8 +70,8 @@ ln -s "$repo_root" "$home/.claude/plugins/marketplaces/busdriver"
 printf '{"observer": {"enabled": false}}\n' > "$tmp/config.json"
 # The payload cwd is a scratch repo, not the checkout: observe.sh skips cwds that contain
 # observer-sessions or .claude-mem, and a checkout path is not under the test's control.
-proj="$tmp/proj"
-mkdir -p "$proj"
+# Under /tmp, not $TMPDIR, so no inherited parent path can contain a skipped substring.
+proj=$(mktemp -d /tmp/observe-opt-in-proj.XXXXXX)
 git -C "$proj" init -q || fail "cannot init the scratch repo"
 
 payload() {  # $1 = session id, $2 = hook event name -> payload file path (JSON-encoded, so any cwd is safe)
@@ -76,7 +86,7 @@ run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE fo
   if [[ "$phase" = post ]]; then ev=PostToolUse; fi
   payload "$sid" "$ev"
   cmd=$(cat "$tmp/cmd.$phase")
-  env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
+  "${with_deadline[@]}" 30 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
     /bin/sh -c "$cmd" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
   # A hook that crashes must not pass as "recorded nothing".
   [[ "$rc" -eq 0 ]] || fail "documented $phase command exited $rc"
@@ -97,6 +107,8 @@ for _, _, files, directory in os.fwalk(sys.argv[1]):
             raw = fh.read(1 << 20)             # bounded, in bytes: the fixture writes a few KB
             if fh.read(1):
                 sys.exit("observation file over 1 MiB: " + f)
+            if raw and not raw.endswith(b"\n"):
+                sys.exit("unterminated observation record in " + f)
             lines = raw.split(b"\n")         # JSONL records end at \n only
             if lines and lines[-1] == b"":
                 lines.pop()                    # the final record's terminator; any other blank is corrupt
@@ -153,7 +165,7 @@ echo "OK: ECC_DISABLED_HOOKS suppresses only the named phase, pre or post"
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.
 payload s-nophase PreToolUse
 rc=0
-env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" \
+"${with_deadline[@]}" 30 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" \
   bash "$repo_root/skills/continuous-learning-v2/hooks/observe.sh" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "observe.sh without a phase exited $rc"
 expect "no phase argument" s-nophase tool_complete 1

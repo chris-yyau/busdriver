@@ -502,7 +502,7 @@ def _subst_body_end(s, start, _depth=0, continued_words=False):
     # `esac`: the subject is a word (`case esac in`), and so is a pattern after `|` or a
     # leading `(` (`x|esac)`) -- reading either as the end truncated the body.
     # state: subj -> in -> start (a pattern list may begin) -> word -> cmd (its commands)
-    heredocs, cases, arith = [], [], 0
+    heredocs, cases, arith, subs = [], [], 0, []   # subs: the depth each nested `$(`, `<(`, `>(` opened
     while i < n:
         ch = s[i]
         if in_s:
@@ -650,6 +650,8 @@ def _subst_body_end(s, start, _depth=0, continued_words=False):
             in_d = True
         elif ch == "(":
             depth += 1
+            if i > start and s[i - 1] in "$<>":   # not an extglob's: `f+()` may name a function
+                subs.append(depth)
         elif ch == ")" and top:
             top[1] = "cmd"               # a pattern list ends; its command follows
             cmd = True
@@ -657,6 +659,10 @@ def _subst_body_end(s, start, _depth=0, continued_words=False):
             depth -= 1
             if depth == 0:
                 return i
+            if subs and subs[-1] == depth + 1:
+                subs.pop()               # its `)` ends no word: `$(true)#tag` is one word, and
+                i, ws, cmd = i + 1, False, False   # its `#` no comment (#1260)
+                continue
         ws = ch in " \t\n;&|()"
         if ch in ";&|(\n":               # not `)`: `$(true) case` is an argument
             cmd = not cond

@@ -5239,24 +5239,27 @@ def _redirect_view(cmd):
     data (escaped, or in double quotes) into `_` too, so the regex has nothing left to pair;
     and blanks comments. A WORD whose unquoted value is `/dev/null` or empty loses its quotes
     instead, so `> '/dev/null'` keeps its exemption and `> ''` stays the no-target error bash
-    gives it; a part-by-part rule let `> '&1'` or `> ' /dev/null'` read as exempt. Inside
-    double quotes a `$(…)` ends where the gate's lexer says (_dq_nested_end), not at the
-    first unmatched `)`, which a `case` pattern supplies. Everything else stays in place.
+    gives it; a part-by-part rule let `> '&1'` or `> ' /dev/null'` read as exempt. A `$(…)`,
+    `<(…)` or `>(…)` ends where the gate's lexer says (shell_lex._subst_body_end), not at the
+    first unmatched `)`, which a `case` pattern supplies (#1101, #1260); the text after one is
+    mid-word, so a `[[` there tests nothing. Everything else stays in place.
     The gate checks this IN ADDITION to the raw text, so it can only add a block; where it is
     unsure (an unclosed quote or substitution) it leaves the rest as written.
     """
     out, stack, ends, word = list(cmd), [["cmd", 0]], [], True
-    i, n, plain_to, budget = 0, len(cmd), -1, [_VIEW_LEX_MAX * len(cmd), 4096]
+    i, n, plain_to = 0, len(cmd), -1
+    # See _redirect_view_sub: double quotes' characters and calls, the rest's characters, a miss.
+    budget = [_VIEW_LEX_MAX * n, 4096, _VIEW_SUB_MAX * n + _VIEW_LEX_FLOOR, False]
     wstart = 0                            # where the current word began, quotes read as bash does
     kw0, cmdpos = 0, True                 # the same, never moved by a mask; at a command word?
     redir_at = -2                         # index of the last unescaped redirect `<` or `>`
-    groups = []                           # open top-level `(`: True for a process substitution
     while i < n:
-        if ends and i == ends[-1]:        # the lexer's end of a `$(` in double quotes
+        if ends and i == ends[-1]:        # the lexer's end of a `$(`, `<(` or `>(`
             while stack.pop() != ["sub", i, "end"]:
                 pass
             ends.pop()
-            i, word = i + 1, False
+            # Mid-word: `cat $(true)[[ x > f` and `cat <(true)[[ x > f` test nothing (#1260).
+            i, word, cmdpos = i + 1, False, False
             continue
         ch, top = cmd[i], stack[-1]
         kind = top[0]
@@ -5366,19 +5369,25 @@ def _redirect_view(cmd):
         if ch == chr(96) and kind == "bt":
             stack.pop()
         elif ch == ")" and kind == "sub" and len(top) == 2:
-            if top[1] == 0:
+            if top[1] == 0:               # a counted substitution's end (see _redirect_view_sub)
                 stack.pop()
+                cmdpos = False            # mid-word, as after a lexer end
             else:
                 top[1] -= 1
         elif ch == "(" and kind == "sub" and len(top) == 2:
             top[1] += 1
+        elif ch == "(" and redir_at == i - 1 and kind in ("cmd", "sub", "bt"):
+            # `<(`, `>(`: a process substitution ends where the lexer says, as a `$(` does,
+            # not at a case pattern's `)` (#1260).
+            i, word, cmdpos, kw0 = _redirect_view_sub(cmd, i, stack, ends, budget, True), True, True, i + 1
+            continue
         elif ch == chr(34) or (ch == "$" and cmd.startswith("$" + chr(34), i)):
             stack.append(["dq", 0])
             i += 1 if ch == chr(34) else 2
             word = False
             continue
         else:
-            depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget)
+            depth, j = len(stack), _redirect_view_open(cmd, i, stack, ends, budget, True)
             if j is None:
                 break
             if j:
@@ -5391,13 +5400,13 @@ def _redirect_view(cmd):
             if ch in "<>":
                 cmdpos, redir_at = False, i   # `< [[ echo x > f`, `< if [[`: no keyword after a redirect
             elif ch == ")" and kind == "cmd":
-                # A group's, a function's or a case pattern's `)`: a command follows. A process
-                # substitution's is mid-word: `cat <(true)[[ x > f` writes.
-                cmdpos = not (groups and groups.pop())
-            elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`; `<(` is
+                # A group's, a function's or a case pattern's `)`: a command follows. In a
+                # substitution it may close an extglob instead (`<(echo @(a)[[ y > f)` writes), so
+                # there it starts nothing (#1260). The substitution's own `)` never reaches here,
+                # unless a counted end was a case pattern's (budget[3]): then it is mid-word.
+                cmdpos = not budget[3]
+            elif ch in ";&|\n" and redir_at != i - 1 or ch == "(":   # not `>|`
                 cmdpos = True
-                if ch == "(" and kind == "cmd":
-                    groups.append(redir_at == i - 1)
             elif kw0 < i and cmd[kw0:i] not in _KEEP_CMDPOS:
                 cmdpos = False            # `echo [[ x > f`: an argument `[[` tests nothing
             kw0 = wstart = i + 1
@@ -5406,6 +5415,11 @@ def _redirect_view(cmd):
 
 
 _VIEW_LEX_MAX = 256   # characters the lexer may scan per view, in command lengths: more raises (blocks)
+# ...outside double quotes, where the lexer reads every substitution since #1260, a budget of
+# their own: each nested one is read again inside its parent's span, so this bounds the nesting
+# a long command may hold (400 levels over 33 KB took 1.35s at 256); the floor lets a short
+# command still nest deeply.
+_VIEW_SUB_MAX, _VIEW_LEX_FLOOR = 16, 1 << 20
 _WORD_BREAK = " \t\n;&|()<>"
 _KEEP_CMDPOS = {"if", "elif", "while", "until", "then", "do", "else", "!", "time", "{", "for"}   # a command follows
 
@@ -5460,12 +5474,11 @@ def _dq_close(cmd, k):
     return min(k + 1, len(cmd))
 
 
-def _redirect_view_open(cmd, i, stack, ends, budget):
+def _redirect_view_open(cmd, i, stack, ends, budget, count=False):
     """Push the context a `$(`, `${` or backtick at cmd[i] opens; the index after its opener,
-    0 when there is none, or None when a `$(` in double quotes has no end. A `sub` frame in
-    double quotes holds the index of its `)` (also on `ends`); any other counts its open
-    parens, where reading a `)` wrong changes nothing, since it reads text as the command
-    around it does. A `param` frame records whether it sits in double quotes, where its `'`
+    0 when there is none, or None when a `$(` has no end. A `sub` frame holds the index of
+    its `)` (also on `ends`), or counts parens where the lexer finds none (_redirect_view_sub); a
+    backtick frame ends at the next backtick. A `param` frame records whether it sits in double quotes, where its `'`
     is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
     if cmd.startswith("$$", i):
         return i + 2                     # the PID: its second `$` opens nothing (`"$${"`)
@@ -5476,22 +5489,7 @@ def _redirect_view_open(cmd, i, stack, ends, budget):
         stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
         return i + 2
     if cmd.startswith("$(", i):
-        if stack[-1][0] != "dq":
-            stack.append(["sub", 0])
-            return i + 2
-        e = _dq_nested_end(cmd, i)
-        # Charged by the span read, so short disjoint spans cost little; a pattern regex may
-        # also look past the span (C speed), so the call count is capped too. The gate blocks
-        # commands over 65,536 chars first: at most 4,096 calls x 65,536 chars, 0.11s measured.
-        budget[0] -= (e or len(cmd)) - i
-        budget[1] -= 1
-        if budget[0] < 0 or budget[1] < 0:
-            raise ValueError("redirect_view: substitutions in double quotes scanned too much")
-        if e is None:
-            return None
-        stack.append(["sub", e - 1, "end"])
-        ends.append(e - 1)
-        return i + 2
+        return _redirect_view_sub(cmd, i + 1, stack, ends, budget, count)
     if cmd.startswith("${", i):
         top = stack[-1]
         stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
@@ -5501,6 +5499,40 @@ def _redirect_view_open(cmd, i, stack, ends, budget):
         return i + 1
     return 0
 
+
+def _redirect_view_sub(cmd, p, stack, ends, budget, count=False):
+    """Push a `sub` frame for the `$(`, `<(` or `>(` whose `(` is at cmd[p], ending at the `)`
+    the lexer finds: counting parens took a case pattern's `)` for the end (#1260). The index
+    after the `(`. When the lexer finds no end: None in double quotes (the rest stays as
+    written); outside them (`count`, as for `$(echo @(a)#x)`) a frame that counts parens, as before
+    #1260, and from there on (budget[3]) every substitution counts and no `)` outside one starts
+    a command: a counted end may be a case pattern's, and the substitution's own `)` then
+    follows, mid-word (`$(echo @(a)#x; case x in x) :;; esac)[[ y > f` writes). A miss reads to the command's end: counting the rest keeps it linear."""
+    if count and budget[3]:
+        stack.append(["sub", 0])
+        return p + 1
+    e = shell_lex._subst_body_end(cmd, p, continued_words=True)
+    # Charged by the span read, so short disjoint spans cost little. In double quotes, as before
+    # #1260: a pattern regex may also look past the span (C speed), so the call count is capped
+    # too. The gate blocks commands over 65,536 chars first: at most 4,096 calls x 65,536 chars,
+    # 0.11s measured.
+    spent = (e if e >= 0 else len(cmd)) - p
+    if count:
+        budget[2] -= spent
+    else:
+        budget[0] -= spent
+        budget[1] -= 1
+    if budget[0] < 0 or budget[1] < 0 or budget[2] < 0:
+        raise ValueError("redirect_view: substitutions scanned too much")
+    if e < 0:
+        if not count:
+            return None
+        budget[3] = True
+        stack.append(["sub", 0])
+        return p + 1
+    stack.append(["sub", e, "end"])
+    ends.append(e)
+    return p + 1
 
 def redirect_view(cmd):
     # _redirect_view as cmdword reads it: _dq_nested_end joins continuations only then (#1101).

@@ -139,8 +139,23 @@ PY
 # The lineage_key the scripts compute for this sandbox: <root commit>@<branch>.
 LKEY() { printf '%s@%s\n' "$(git rev-list --max-parents=0 HEAD | sort | head -1)" "$(git symbolic-ref --short HEAD)"; }
 # A settled PR FAIL: real PR-mode init, then what one FAIL run leaves behind.
+# A keyless PR cycle as a pre-#1259 init left it: PR init now refuses a checkout with no
+# branch key, so open in commit mode and relabel the open record and state as PR.
+keyless_pr_init() {
+    INIT "$@" >/dev/null 2>&1
+    python3 - <<'PY'
+p = ".claude/litmus-lineage.local.jsonl"
+lines = open(p).read().split("\n")
+for i in range(len(lines) - 1, -1, -1):
+    if '"event": "open"' in lines[i]:
+        lines[i] = lines[i].replace('"review_mode": "commit"', '"review_mode": "pr"')
+        break
+open(p, "w").write("\n".join(lines))
+PY
+    setfm 'review_mode="pr"'
+}
 make_pr_fail() {  # $1 reviewed hash, $2 max_iterations
-    LITMUS_MODE=pr INIT "${2:-10}" >/dev/null 2>&1
+    if git symbolic-ref -q HEAD >/dev/null; then LITMUS_MODE="pr" INIT "${2:-10}" >/dev/null 2>&1; else keyless_pr_init "${2:-10}"; fi
     ledger_add event=attempt "lineage_id=$(fm lineage_id)" "cycle_id=$(fm cycle_id)" iteration=1 "reviewed_diff_hash=$1"
     setfm iteration=2 'review_status="FAIL"' 'terminal_status="review_findings"' "reviewed_diff_hash=\"$1\"" attempts_consumed=1
     # Stamped with the cycle, exactly as the runner writes it: an unstamped record is not
@@ -1900,12 +1915,12 @@ git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git checkout -q --detach
 H=$(git rev-parse HEAD)
-LITMUS_MODE=pr INIT 10 >/dev/null 2>&1
+keyless_pr_init 10
 A=$(fm cycle_id); AL=$(fm lineage_id)
 ledger_add event=attempt "lineage_id=$AL" "cycle_id=$A" iteration=1 "head_sha=$H" "reviewed_diff_hash=$(HASH_NOW)"
 LIB ledger_verdict "$AL" "$A" PASS ffffffffffffffffffffffffffffffff pr "$H"
 check "detached PR cycle A: keyless, and owed the completion its lead PASS earned" '[ -z "$(LIB ledger_query birth_key "$A")" ] && [ "$(LIB ledger_query owed_completion "")" = "$AL $A $H" ]'
-LITMUS_MODE=pr INIT --force 10 >/dev/null 2>&1      # B force-opened over A
+keyless_pr_init --force 10                        # B force-opened over A
 B=$(fm cycle_id); BL=$(fm lineage_id)
 ledger_add event=attempt "lineage_id=$BL" "cycle_id=$B" iteration=1 "head_sha=$H" "reviewed_diff_hash=$(HASH_NOW)"
 LIB ledger_verdict "$BL" "$B" FAIL ffffffffffffffffffffffffffffffff pr "$H"
@@ -1926,7 +1941,7 @@ git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git checkout -q --detach
 H=$(git rev-parse HEAD)
-LITMUS_MODE=pr INIT 10 >/dev/null 2>&1
+keyless_pr_init 10
 A=$(fm cycle_id); AL=$(fm lineage_id)
 ledger_add event=attempt "lineage_id=$AL" "cycle_id=$A" iteration=1 "head_sha=$H" "reviewed_diff_hash=$(HASH_NOW)"
 LIB ledger_verdict "$AL" "$A" PASS ffffffffffffffffffffffffffffffff pr "$H"

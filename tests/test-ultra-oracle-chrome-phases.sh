@@ -27,6 +27,7 @@ _UORA_SETTLE_MAX=2   # the never-settling download case would otherwise wait the
 uora_run blocking ctx nav 'home=ERR pro' close exit0
 chk "J-home ERR pro -> pro-unavailable, no upload" error pro-unavailable "select Pro"
 [[ "$HINT" == *"UI in English"* ]] && pass "...and it names the English-UI precondition (#1192)" || fail "pro hint: $HINT"
+[ "$(last_record '.steps[2].k')" = "ERR pro" ] && pass "...and the trace keeps k ERR pro" || fail "k pro: $(trace)"
 uora_run blocking ctx nav 'home=ERR not-home' close exit0
 chk "J-home ERR not-home -> not-home with the English-UI hint" error not-home "UI in English"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "not-home phase"
@@ -52,6 +53,90 @@ chk "a setup exit matching neither fixture -> child-died" error child-died "re-r
 [[ "$HINT" != *"UI must be in English"* ]] && pass "...with no English-UI hint after a 1-ref find" || fail "1-ref hint: $HINT"
 uora_run blocking ctx nav home find=x close exit0
 chk "find with no Attach files line, upload skipped -> child-died with the English-UI hint (#1192)" error child-died "UI must be in English"
+# --- §2 "Step trace" (revision 18, #1296): closed-set values only, kept on a run that does not end ok
+trace() { last_record '[.steps[] | "\(.t)/\(.op)/\(.c)/\(.d)/\(.e)/\(.k)/\(.v)/\(.n)"] | join(" ")'; }
+extras() { last_record '[.steps_dropped, .find_count, .child.rc, (.violations | length), .child.subtype, .child.is_error, .child.num_turns] | map(tostring) | join(" ")'; }
+leaks() { # the records holding the sentinel, or "unscanned" when no record could be scanned
+  set -- "$HOME/.cache/busdriver/ultra-oracle"/run-*/record.json
+  [ -f "${1:-}" ] || { echo unscanned; return; }   # nullglob: no argument at all
+  grep -il SECRETPAGE "$@"
+  [ $? -le 1 ] || echo unscanned
+}
+uora_run blocking ctx nav home find exit0
+want="tabs_context_mcp/null/executed/null/false/null/null/1 navigate/null/executed/null/false/null/null/1"
+want="$want javascript_tool/j-home/executed/null/false/READY/null/1 find/null/executed/null/false/null/null/1"
+[ "$(trace)" = "$want" ] && pass "a setup child-died keeps a trace naming its last step" || fail "setup trace: $(trace)"
+[ "$(extras)" = "0 1 0 0 success false null" ] && pass "...with find_count 1 and the child's result record" || fail "setup extras: $(extras)"
+uora_run blocking ctx nav home find=x close exit0
+[ "$(last_record .find_count)" = 0 ] && pass "find_count 0 tells a zero-match find from a one-match one" || fail "find_count: $(last_record .find_count)"
+uora_run blocking $UORA_HAPPY
+[ "$(last_record '.status == "ok" and ([has("steps"), has("steps_dropped"), has("find_count"), has("child"), has("violations")] | any | not)')" = true ] \
+  && pass "an ok run keeps no trace keys" || fail "ok trace keys"
+uora_run blocking ctx nav home find recheck upload attached send id poll=PENDING poll=PENDING poll=PENDING close exit0
+[ "$(last_record '[.steps[] | select(.op == "j-poll") | "\(.k) \(.n)"] | join(",")')" = "PENDING 3" ] \
+  && pass "identical consecutive steps fold into one entry with a count" || fail "fold: $(trace)"
+printf 'fail\n' > "$F/open-mode"; uora_run blocking $UORA_HAPPY; rm -f "$F/open-mode"
+[ "$(last_record '[has("steps"), has("child"), has("violations")] | any')" = false ] \
+  && pass "a pre-launch exit writes no trace keys" || fail "pre-launch trace keys"
+sv="$_UORA_FACTS_JQ"; _UORA_FACTS_JQ=''; uora_run blocking $UORA_HAPPY; _UORA_FACTS_JQ="$sv"
+chk "a classification failure -> audit" error audit
+[ "$(last_record '[(.child | keys | join(",")), (.violations | join(",")), (has("steps") | tostring)] | join(" ")')" = "rc classify false" ] \
+  && pass "...keeping the child's rc and violations [classify], no steps" || fail "classify trace: $(last_record -c '{child, violations}')"
+sv="$(declare -f _uora_classify)"; eval "_uora_classify_real${sv#_uora_classify}"
+_uora_classify() { _uora_classify_real "$@"; return 1; }
+uora_run blocking $UORA_HAPPY; eval "$sv"
+chk "a classifier that prints facts but exits non-zero -> audit" error audit
+[ "$(last_record '.violations | join(",")')" = classify ] && pass "...recorded as classify" || fail "classify rc: $(last_record -c .violations)"
+_uora_classify() { printf '{"audit":"clean"}\n'; _uora_classify_real "$@"; }
+uora_run blocking $UORA_HAPPY; eval "$sv"
+chk "a classifier that prints two objects -> audit" error audit
+# Refused calls never reach the guard, so the 202 calls cost the fake only (two tools alternate so nothing folds).
+long=(); for _ in $(seq 101); do long+=('{"tool":"read_page","input":{"tabId":101},"result":"x","refuse":true}' '{"tool":"navigate","input":{"url":"https://chatgpt.com/","tabId":101},"result":"x","refuse":true}'); done
+uora_run blocking ctx nav home find recheck upload attached send id "${long[@]}" close exit0
+[ "$(last_record '[(.steps | length), .steps_dropped, .steps[-1].t] | map(tostring) | join(" ")')" = "200 12 tabs_close_mcp" ] \
+  && pass "over 200 entries: the last 200 are kept and steps_dropped counts the rest" || fail "cap: $(last_record -c '[(.steps | length), .steps_dropped, .steps[-1].t]')"
+# Hostile stream values never reach record.json: only closed-set words, booleans and integers do.
+uora_run blocking ctx nav "$(_uora_std home 'READY SECRETPAGE' | $JQ -c '. + {error: true}')" close exit0
+[ "$(last_record '.steps[2] | "\(.e)/\(.k)"')" = "true/null" ] && pass "an is_error result records e true and no grammar word" || fail "is_error: $(trace)"
+uora_run blocking ctx nav 'home=READY SECRETPAGE' close exit0
+[ "$(last_record '.steps[2] | "\(.k)/\(.v)"')" = "null/nongrammar" ] && pass "a non-grammar result records v nongrammar, not its text" || fail "nongrammar: $(trace)"
+uora_run blocking ctx nav 'home=ERR bogus' close exit0
+[ "$(last_record '.steps[2].k')" = "ERR other" ] && pass "an unknown ERR code records k ERR other" || fail "k bogus: $(trace)"
+uora_run blocking ctx nav 'home=ERR server 500' close exit0
+[ "$(last_record '.steps[2].k')" = "ERR server 500" ] && pass "an ERR code with a status records both" || fail "k server: $(trace)"
+uora_run blocking ctx nav "{\"batch\":[$(_uora_std home | $JQ -c '. + {error: true}')]}" close exit0
+[ "$(last_record '.steps[2].e')" = true ] && pass "a batched is_error result records e true" || fail "batch is_error: $(trace)"
+rd="$T/finish-two"; mkdir -m 700 "$rd"
+_uora_finish blocking "$T/finish-two.md" "$rd" error schema '{"tab":"9","child":{"rc":0}}{"tab":"8"}' 2>/dev/null
+[ "$($JQ -r '[.status == "error", .tab, has("child")] | tojson' "$rd/record.json")" = '[true,null,false]' ] \
+  && pass "facts holding two objects record neither and status error" || fail "two facts: $($JQ -c . "$rd/record.json")"
+uora_run blocking ctx nav home find '{"tool":"javascript_tool","input":{"action":"javascript_exec","text":"alert(SECRETPAGE)","tabId":101},"result":"SECRETPAGE"}' close exit0
+[ "$(last_record '.steps[4] | "\(.op)/\(.c)/\(.d)"')" = "other/deny/forbidden" ] && pass "an off-list snippet records op other" || fail "off-list: $(trace)"
+for raw in 5 null false; do
+  uora_run blocking ctx nav home "{\"tool\":\"find\",\"rawname\":$raw,\"input\":{},\"result\":\"x\",\"refuse\":true}" close exit0
+  [ "$(last_record '[.steps[].t] | join(",")')" = "tabs_context_mcp,navigate,javascript_tool,other,tabs_close_mcp" ] \
+    && pass "a $raw tool name records t other and keeps the steps around it" || fail "rawname $raw: $(trace)"
+done
+printf '%s\n' '{"type":"result","subtype":"error_secretpage","is_error":"yes","num_turns":"7","result":"SECRETPAGE"}' > "$F/hostile-result.jsonl"
+uora_run blocking ctx nav home '{"record":"hostile-result.jsonl"}'
+[ "$(last_record '.child | "\(.subtype) \(.is_error) \(.num_turns) \(.rc)"')" = "other null null 1" ] \
+  && pass "an unknown lowercase subtype and mistyped is_error and num_turns are recorded as other and null" || fail "child: $(last_record -c .child)"
+[ -z "$(leaks)" ] && pass "...and no record.json holds any stream text" || fail "leak: $(leaks)"
+# §4 log-read (revision 18): an oob/ log the parent cannot read in full never replays as a clean, shorter one.
+uora_run blocking ctx nav home find recheck upload '{"oob":"empty"}' close exit0
+chk "an empty oob/ line file -> audit" error audit
+[ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "empty oob: $(last_record -c .violations)"
+uora_run blocking ctx nav home find recheck upload '{"oob":"gone"}' close exit0
+chk "a missing oob/ dir -> audit" error audit
+[ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "gone oob: $(last_record -c .violations)"
+if [ "$(id -u)" != 0 ]; then
+  for m in unreadable locked; do
+    uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
+    chmod -R u+rwx "$HOME/.cache/busdriver/ultra-oracle" 2>/dev/null
+    chk "oob/ $m -> audit" error audit
+    [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"
+  done
+fi
 uora_run blocking @disc
 chk "disconnect at setup, blocking -> skipped:unavailable" skipped:unavailable extension-not-connected "reconnect Claude in Chrome"
 [[ "$HINT" == *'"Show on startup"'* ]] && pass "...and it names Chrome's profile picker (#1192)" || fail "picker hint: $HINT"
@@ -75,6 +160,8 @@ chk "two Attach files lines -> no-ref -> upload" error upload
 uora_run blocking ctx nav home find recheck '{"tool":"file_upload","input":{"paths":["/etc/hosts"],"ref":"ref_7","tabId":101},"result":"x"}' close exit0
 chk "a foreign upload path -> guard-denied, not submit-uncertain" error guard-denied "outside its fixed steps"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "foreign path phase"
+[ "$(last_record '[.steps[] | select(.d == "forbidden") | .t] | join(",")')" = file_upload ] && pass "...and the trace names the forbidden step" || fail "forbidden: $(trace)"
+[ "$(last_record '.violations | index("forbidden") != null')" = true ] && pass "...and violations lists forbidden" || fail "forbidden violations: $(last_record '.violations | tojson')"
 uora_run blocking ctx nav upload home find recheck upload attached send id poll dl get archive close exit0
 chk "file_upload before READY is denied not-yet, then allowed once -> ok" ok - ""
 uora_run blocking ctx nav home find '{"tool":"read_page","input":{"tabId":101},"result":"x"}' recheck upload attached send id poll dl get archive close exit0

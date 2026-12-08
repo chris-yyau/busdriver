@@ -63,9 +63,9 @@ stream_input() { # <name> <input> -> the input as the stream shows it (the r1 fo
       || $JQ -c --arg op "$op" --argjson i "$2" -n '$i'
   else printf '%s' "$2"; fi
 }
-tool_use() { # <id> <name> <input>
-  $JQ -cn --arg id "$1" --arg n "$2" --argjson i "$(stream_input "$2" "$3")" \
-    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: $n, input: $i}]}}'
+tool_use() { # <id> <name> <input> [<raw JSON name, for a malformed stream>]
+  $JQ -cn --arg id "$1" --arg n "$2" --arg r "${4:-}" --argjson i "$(stream_input "$2" "$3")" \
+    '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", id: $id, name: (if $r == "" then $n else ($r | fromjson) end), input: $i}]}}'
 }
 tool_result() { # <id> <text> <is_error>
   $JQ -cn --arg id "$1" --arg t "$2" --argjson e "$3" \
@@ -103,7 +103,7 @@ post() { # <id> <name> <input> <result>
       tool_response: [{type: "text", text: $r}]}')" >/dev/null
 }
 settle() { # <id> <name> <result> after pre(): emit the result and run PostToolUse for an allowed call
-  if [ "$V" = allow ]; then post "$1" "$2" "$U" "$3"; tool_result "$1" "$3" false
+  if [ "$V" = allow ]; then post "$1" "$2" "$U" "$3"; tool_result "$1" "$3" "${E:-false}"
   else tool_result "$1" "$W" true; fi
 }
 
@@ -145,7 +145,8 @@ call() { # <step-json>
   input="$(sub "$(printf '%s' "$s" | $JQ -c '.input // {}')")"
   res="$(sub "$(printf '%s' "$s" | $JQ -c '.result // ""')" | $JQ -r .)"
   n=$((n + 1)); id="toolu_fake$n"
-  tool_use "$id" "$name" "$input"
+  E="$(printf '%s' "$s" | $JQ -r 'if .error == true then "true" else "false" end')"   # .error: an is_error result
+  tool_use "$id" "$name" "$input" "$(printf '%s' "$s" | $JQ -c 'if has("rawname") then .rawname else empty end')"
   if [ "$(printf '%s' "$s" | $JQ -r '.refuse // false')" = true ]; then V=refused U="$input" W="$REFUSAL"
   else pre "$id" "$name" "$input"; fi
   [ "$(printf '%s' "$s" | $JQ -r '.die // false')" = true ] && exit 1
@@ -155,8 +156,8 @@ call() { # <step-json>
 }
 
 batch() { # <step-json> with .batch = [call…]
-  local k cnt t name input
-  local -a ids=() names=() res=() vs=() us=() ws=() uses=()
+  local k cnt t name input E
+  local -a ids=() names=() res=() errs=() vs=() us=() ws=() uses=()
   cnt="$(printf '%s' "$1" | $JQ '.batch | length')"
   k=0
   while [ "$k" -lt "$cnt" ]; do
@@ -164,6 +165,7 @@ batch() { # <step-json> with .batch = [call…]
     n=$((n + 1)); ids+=("toolu_fake$n"); names+=("$(full "$t")")
     input="$(sub "$(printf '%s' "$1" | $JQ -c --argjson k "$k" '.batch[$k].input // {}')")"; us+=("$input")
     res+=("$(sub "$(printf '%s' "$1" | $JQ -c --argjson k "$k" '.batch[$k].result // ""')" | $JQ -r .)")
+    errs+=("$(printf '%s' "$1" | $JQ -r --argjson k "$k" 'if .batch[$k].error == true then "true" else "false" end')")   # as call() reads .error
     uses+=("$($JQ -cn --arg id "toolu_fake$n" --arg nm "$(full "$t")" --argjson i "$(stream_input "$(full "$t")" "$input")" \
       '{type: "tool_use", id: $id, name: $nm, input: $i}')")
     k=$((k + 1))
@@ -173,7 +175,7 @@ batch() { # <step-json> with .batch = [call…]
   while [ "$k" -lt "$cnt" ]; do pre "${ids[$k]}" "${names[$k]}" "${us[$k]}"; vs+=("$V"); ws+=("$W"); us[$k]="$U"; k=$((k + 1)); done
   k=0
   while [ "$k" -lt "$cnt" ]; do
-    V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}"
+    V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}" E="${errs[$k]}"
     settle "${ids[$k]}" "${names[$k]}" "${res[$k]}" || { echo "fake: could not settle ${names[$k]}" >&2; exit 98; }
     if [ "$V" = allow ]; then printf '%s %s\n' "${names[$k]}" "${res[$k]}" >> "$F/executed" || { echo "fake: could not record ${names[$k]}" >&2; exit 98; }; fi
     k=$((k + 1))
@@ -193,6 +195,13 @@ while IFS= read -r line; do
             finish 0 ;;
     exit) finish "$(printf '%s' "$line" | $JQ -r .exit)" ;;
     strand) mkdir "$RD/guard.lock" ;;
+    # §4 log-read cases (revision 18): an empty or unreadable oob/ line file, or a missing or unlistable oob/ dir.
+    oob) case "$(printf '%s' "$line" | $JQ -r .oob)" in
+           empty) : > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
+           unreadable) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; chmod 000 "$f" ;;
+           locked) chmod 000 "$RD/oob" ;;
+           gone) rm -rf "$RD/oob" ;;
+         esac ;;
     skew) printf '%s\n' "$(printf '%s' "$line" | $JQ -r .skew)" > "$F/skew" ;;
     *) call "$line" ;;
   esac

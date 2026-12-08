@@ -155,7 +155,7 @@ bash skills/continuous-learning-v2/scripts/migrate-homunculus.sh
 
 Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (#1315): on every tool call it cost about 310 ms of hook CPU, and with the observer disabled by default nothing consumed what it wrote.
 
-**If installed as a plugin**, merge these two entries into your `~/.claude/settings.json`. Do not paste over an existing `hooks` object: add the `PreToolUse` and `PostToolUse` keys to it if they are missing, or append each group to the existing array, so your other hooks stay:
+**If installed as a plugin**, merge these two entries into your `~/.claude/settings.json` (with `CLAUDE_CONFIG_DIR` set, the `settings.json` in that directory). Do not paste over an existing `hooks` object: add the `PreToolUse` and `PostToolUse` keys to it if they are missing, or append each group to the existing array, so your other hooks stay:
 
 <!-- observe-opt-in:begin -->
 ```json

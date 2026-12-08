@@ -12,7 +12,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 py=$(command -v python3) || fail "python3 not on PATH"
 nd=$(command -v node) || fail "node not on PATH"
-SAFE_PATH="/usr/bin:/bin:$(dirname "$py"):$(dirname "$nd")"
+# Exactly the discovered interpreters, ahead of the system ones, without bringing their
+# directories' other executables along.
+mkdir "$tmp/bin"
+ln -s "$py" "$tmp/bin/python3"
+ln -s "$nd" "$tmp/bin/node"
+SAFE_PATH="$tmp/bin:/usr/bin:/bin"
 
 # 1. No registration of observe.sh, in any event.
 python3 -I - hooks/hooks.json <<'EOF' || fail "hooks/hooks.json still registers observe.sh"
@@ -137,7 +142,12 @@ run_doc pre s-dis-pre "$fresh" ECC_DISABLED_HOOKS=pre:observe
 if [[ -e "$fresh" || -L "$fresh" ]]; then fail "disabled pre: observe.sh created its data dir"; fi
 run_doc post s-dis-post "$data" ECC_DISABLED_HOOKS=pre:observe
 expect "post while pre disabled" s-dis-post tool_complete 1
-echo "OK: ECC_DISABLED_HOOKS=pre:observe suppresses only the pre phase"
+fresh_post="$tmp/data-disabled-post"
+run_doc post s-dis-post2 "$fresh_post" ECC_DISABLED_HOOKS=post:observe
+if [[ -e "$fresh_post" || -L "$fresh_post" ]]; then fail "disabled post: observe.sh created its data dir"; fi
+run_doc pre s-dis-pre2 "$data" ECC_DISABLED_HOOKS=post:observe
+expect "pre while post disabled" s-dis-pre2 tool_start 1
+echo "OK: ECC_DISABLED_HOOKS suppresses only the named phase, pre or post"
 
 # 6. Negative control: without the phase argument (and no CLAUDE_HOOK_EVENT_NAME),
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.

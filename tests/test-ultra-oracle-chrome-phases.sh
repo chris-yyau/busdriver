@@ -108,8 +108,8 @@ uora_run blocking ctx nav "{\"batch\":[$(_uora_std home | $JQ -c '. + {error: tr
 [ "$(last_record '.steps[2].e')" = true ] && pass "a batched is_error result records e true" || fail "batch is_error: $(trace)"
 rd="$T/finish-two"; mkdir -m 700 "$rd"
 _uora_finish blocking "$T/finish-two.md" "$rd" error schema '{"tab":"9","child":{"rc":0}}{"tab":"8"}' 2>/dev/null
-[ "$($JQ -r '[.tab, has("child")] | tojson' "$rd/record.json")" = '[null,false]' ] \
-  && pass "facts holding two objects record neither" || fail "two facts: $($JQ -c . "$rd/record.json")"
+[ "$($JQ -r '[.status == "error", .tab, has("child")] | tojson' "$rd/record.json")" = '[true,null,false]' ] \
+  && pass "facts holding two objects record neither and status error" || fail "two facts: $($JQ -c . "$rd/record.json")"
 uora_run blocking ctx nav home find '{"tool":"javascript_tool","input":{"action":"javascript_exec","text":"alert(SECRETPAGE)","tabId":101},"result":"SECRETPAGE"}' close exit0
 [ "$(last_record '.steps[4] | "\(.op)/\(.c)/\(.d)"')" = "other/deny/forbidden" ] && pass "an off-list snippet records op other" || fail "off-list: $(trace)"
 for raw in 5 null false; do

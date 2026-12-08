@@ -122,18 +122,29 @@ function toNumber(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
+// transcript_path must not block: open non-blocking and read only a regular file.
+function readRegularFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    // A failed close must not discard what was read: the caller treats an exception as no transcript.
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+  }
+}
+
 /**
  * Scan the session JSONL and sum token usage across all assistant turns.
  * Returns { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model }
  * or null on read failure.
  */
 function sumUsageFromTranscript(transcriptPath) {
-  let content;
-  try {
-    content = fs.readFileSync(transcriptPath, 'utf8');
-  } catch {
-    return null;
-  }
+  const content = readRegularFile(transcriptPath);
+  if (content === null) return null;
 
   let inputTokens = 0;
   let outputTokens = 0;

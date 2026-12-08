@@ -235,4 +235,38 @@ stop_hook runner scripts/hooks/session-end.js "$tmp/se-big" || fail "session-end
 [ ! -s "$tmp/se-big.out" ] || fail "session-end echoed a truncated event"
 ok "a truncated Stop event is not echoed and both hooks exit 0"
 
+# A FIFO at transcript_path must not block either Stop hook: run() is in-process, outside the legacy spawn's timeout.
+mkfifo "$tmp/tr/fifo.jsonl"
+jq -cn --arg t "$tmp/tr/fifo.jsonl" '{session_id:"s1319",transcript_path:$t,hook_event_name:"Stop"}' > "$tmp/fifostop"
+for s in scripts/hooks/session-end.js scripts/hooks/cost-tracker.js; do
+  reg=$(stop_reg "$s"); [ -n "$reg" ] || fail "$s is not named by exactly one async Stop registration"
+  h="$tmp/ff-${s##*/}"; rm -rf "$h"; mkdir -p "$h/tmp"
+  ff_rc=0
+  "$nd" -e '
+    const { spawnSync } = require("child_process"); const fs = require("fs");
+    const [root, home, input, id, script, prof] = process.argv.slice(1);
+    const env = { ...process.env, CLAUDE_PLUGIN_ROOT: root, HOME: home, TMPDIR: home + "/tmp", ECC_AGENT_DATA_HOME: home + "/.claude" };
+    for (const k of ["ECC_HOOK_PROFILE", "ECC_DRY_RUN", "ECC_DISABLED_HOOKS", "CLAUDE_TRANSCRIPT_PATH"]) delete env[k];
+    const r = spawnSync(process.execPath, [root + "/scripts/hooks/run-with-flags.js", id, script, prof],
+      { input: fs.readFileSync(input), env, timeout: 5000, killSignal: "SIGKILL" });
+    fs.writeFileSync(home + ".out", r.stdout || ""); fs.writeFileSync(home + ".err", r.stderr || "");
+    process.exit(r.error && r.error.code === "ETIMEDOUT" ? 142 : r.status === null ? 1 : r.status);
+  ' "$repo_root" "$h" "$tmp/fifostop" "${reg% *}" "$s" "${reg#* }" || ff_rc=$?
+  [ "$ff_rc" -ne 142 ] || fail "$s blocked on a FIFO at transcript_path"
+  [ "$ff_rc" -eq 0 ] || fail "$s exited $ff_rc on a FIFO at transcript_path"
+  [ "$(cat "$h.out")" = "$(cat "$tmp/fifostop")" ] || fail "$s did not pass the FIFO event through"
+done
+# Exit 0 alone would pass a hook that threw and swallowed it: both must still do their work,
+# treating the FIFO as an unreadable transcript.
+se_h="$tmp/ff-session-end.js"
+grep -q 'Error' "$se_h.err" && fail "session-end reported an error on a FIFO: $(cat "$se_h.err")"
+set -- "$se_h/.claude/session-data/"*-session.tmp
+[ "$#" -eq 1 ] && [ -f "$1" ] || fail "session-end wrote no session file for a FIFO transcript"
+grep -q '^## Current State$' "$1" || fail "session-end did not write the no-summary template: $(cat "$1")"
+ct_rows="$tmp/ff-cost-tracker.js/.claude/metrics/costs.jsonl"
+[ -f "$ct_rows" ] && [ "$(grep -c . "$ct_rows")" -eq 1 ] || fail "cost-tracker did not append exactly one row for a FIFO transcript"
+jq -e '.session_id == "s1319" and .input_tokens == 0 and .output_tokens == 0 and .estimated_cost_usd == 0' "$ct_rows" > /dev/null \
+  || fail "cost-tracker row for a FIFO transcript is wrong: $(cat "$ct_rows")"
+ok "neither Stop hook blocks on a FIFO at transcript_path, and both still write their output"
+
 echo "$pass passed"

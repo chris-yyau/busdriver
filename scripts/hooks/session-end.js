@@ -30,6 +30,21 @@ const SUMMARY_START_MARKER = '<!-- ECC:SUMMARY:START -->';
 const SUMMARY_END_MARKER = '<!-- ECC:SUMMARY:END -->';
 const SESSION_SEPARATOR = '\n---\n';
 
+// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
+// transcript_path must not block: open non-blocking and read only a regular file.
+function readRegularFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    // A failed close must not discard what was read: the caller treats an exception as no transcript.
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+  }
+}
+
 /**
  * Extract a meaningful summary from the session transcript.
  * Reads the JSONL transcript and pulls out key information:
@@ -38,7 +53,7 @@ const SESSION_SEPARATOR = '\n---\n';
  * - Files modified
  */
 function extractSessionSummary(transcriptPath) {
-  const content = readFile(transcriptPath);
+  const content = readRegularFile(transcriptPath);
   if (!content) return null;
 
   const lines = content.split('\n').filter(Boolean);

@@ -638,8 +638,9 @@ gate_marker_glob() {
 # One-line provenance suffix for a pending design doc. Empty when the doc lives in
 # the SAME worktree as the blocked write (the normal plan→impl flow — no noise);
 # otherwise it locates the OTHER worktree so a cross-worktree block is legible. A
-# doc whose directory is gone is flagged as an abandoned marker (the drain-hint
-# `rm` on the same line is then the resolution). The branch is reported as the
+# doc whose directory is gone is flagged as such with its status unknown — never as
+# abandoned: a moved worktree looks exactly like this while its doc is still pending
+# at the new location (CHR-53). The branch is reported as the
 # owning worktree's CURRENT HEAD ("now on branch X"), NOT the branch that armed
 # the token: the token is keyed only by the doc's abspath (existence-keyed, ADR-D)
 # and survives branch switches, so it cannot know the arming branch. What is
@@ -650,7 +651,7 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
     [ -n "$doc" ] || return 0
     d="$(dirname -- "$doc")"
     if [ ! -d "$d" ]; then
-        printf '  [doc dir missing — this marker looks abandoned]'
+        printf '  [recorded path gone — status unknown]'
         return 0
     fi
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"

@@ -869,7 +869,7 @@ if [ "$LITMUS_INIT_DONE" != "1" ]; then
     # corrupted state authorize a force, which is a fail-OPEN on the one check standing
     # between this script and overwriting a live review.
     case "$STATE_TERMINAL" in
-        review_findings|stall|max_iterations|infra_failure|setup_error|too_large)
+        review_findings|stall|max_iterations|infra_failure|setup_error|too_large|pr_branch_cap)
             STATE_FINISHED=1
             ;;
         *)
@@ -1042,6 +1042,12 @@ case "$LITMUS_EXIT" in
                 ;;
             stall|max_iterations)
                 emit_bail "judgment" "litmus exit 1 (${LITMUS_STATUS}). Findings: ${LITMUS_FINDINGS}"
+                ;;
+            pr_branch_cap)
+                # #1259: the branch's PR-mode budget is spent. No fix round helps; the operator's
+                # skip file is the route past it.
+                # The run refused before dispatch, so there are no findings to carry.
+                emit_bail "judgment" "litmus exit 1 (pr_branch_cap): this branch's PR-mode review budget is spent and nothing was reviewed; operator decision (skip-litmus.local)$(keep_litmus_out)"
                 ;;
             infra_failure|setup_error)
                 # No verdict reached: keep the output, as for an unrecognized exit (#831).

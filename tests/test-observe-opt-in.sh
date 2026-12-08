@@ -78,9 +78,11 @@ git -C "$proj" init -q || fail "cannot init the scratch repo"
 
 payload() {  # $1 = session id, $2 = hook event name -> payload file path (JSON-encoded, so any cwd is safe)
   python3 -I -c 'import json, sys
-json.dump({"session_id": sys.argv[1], "hook_event_name": sys.argv[2], "cwd": sys.argv[3],
-           "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "ok"}},
-          open(sys.argv[4], "w"))' "$1" "$2" "$proj" "$tmp/payload.json"
+p = {"session_id": sys.argv[1], "hook_event_name": sys.argv[2], "cwd": sys.argv[3],
+     "tool_name": "Bash", "tool_input": {"command": "ls"}}
+if sys.argv[2] == "PostToolUse":
+    p["tool_response"] = {"stdout": "ok"}    # a PreToolUse payload has no response yet
+json.dump(p, open(sys.argv[4], "w"))' "$1" "$2" "$proj" "$tmp/payload.json"
 }
 run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE for the environment (at least one)
   local phase="$1" sid="$2" dir="$3" ev=PreToolUse rc=0 cmd
@@ -133,12 +135,13 @@ expect() {  # $1 = label, $2 = session, $3 = event, $4 = want
 }
 
 # 3. The documented commands record their own phase, as written.
-run_doc pre s-pre "$data" OPT_IN_TEST=1
-expect "documented pre" s-pre tool_start 1
-expect "documented pre" s-pre tool_complete 0
-run_doc post s-post "$data" OPT_IN_TEST=1
-expect "documented post" s-post tool_complete 1
-expect "documented post" s-post tool_start 0
+# One tool call: both phases share a session id, as in Claude Code.
+run_doc pre s-call "$data" OPT_IN_TEST=1
+expect "documented pre" s-call tool_start 1
+expect "documented pre" s-call tool_complete 0
+run_doc post s-call "$data" OPT_IN_TEST=1
+expect "documented post" s-call tool_complete 1
+expect "documented post" s-call tool_start 1
 echo "OK: documented commands record tool_start and tool_complete"
 
 # 4. The pinned BUSDRIVER_PLUGIN_ROOT wins over inherited plugin-root variables.

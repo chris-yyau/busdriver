@@ -86,10 +86,13 @@ for _, _, files, directory in os.fwalk(sys.argv[1]):
             continue
         # Open once, check the opened descriptor, read that descriptor: no check-then-open.
         fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
-        with os.fdopen(fd, errors="replace") as fh:
+        with os.fdopen(fd, "rb") as fh:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 sys.exit("not a regular file: " + f)
-            for line in fh:
+            raw = fh.read(1 << 20)             # bounded, in bytes: the fixture writes a few KB
+            if fh.read(1):
+                sys.exit("observation file over 1 MiB: " + f)
+            for line in raw.split(b"\n"):    # JSONL records end at \n only
                 try:
                     r = json.loads(line)
                 except ValueError:

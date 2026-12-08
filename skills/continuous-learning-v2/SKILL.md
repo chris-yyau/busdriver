@@ -190,7 +190,7 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
 - **Instincts need the observer too.** Capture alone produces no instincts: also set `observer.enabled: true` in `config.json` (see [Configuration](#configuration)).
 - **Stopping capture.** Remove the two entries. `ECC_DISABLED_HOOKS=pre:observe,post:observe` also stops it, but only while `node` is on the hook's PATH: the runner treats a failed enablement check as enabled.
 - **Upgrading from a version that registered `observe.sh` itself:**
-  - If you used the observer, add the block above. Capture stopped when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
+  - If you used the observer, add the group for each phase (`PreToolUse`, `PostToolUse`) your `settings.json` does not already register with `observe.sh`; a phase registered twice captures every call twice. A phase that only the plugin registered stopped capturing when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
   - Old observation archives are no longer purged after 30 days unless capture runs, so remove them yourself if you no longer need them.
 
 **If installed manually** to `~/.claude/skills`, add this to your `~/.claude/settings.json`:
@@ -368,7 +368,7 @@ Confidence evolves over time:
 > "v1 relied on skills to observe. Skills are probabilistic -- they fire ~50-80% of the time based on Claude's judgment."
 
 Once the opt-in hooks are installed, they fire on every tool call, deterministically; `observe.sh` skips subagent calls (payloads with an `agent_id`). This means:
-- Every main-session tool call is observed
+- Every main-session tool call is observed (unless a disable control applies, or the cwd matches `ECC_OBSERVE_SKIP_PATHS`)
 - No patterns are missed
 - Learning is comprehensive
 

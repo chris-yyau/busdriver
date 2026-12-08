@@ -1,3 +1,10 @@
+## [6.4.13](https://github.com/chris-yyau/busdriver/compare/v6.4.12...v6.4.13) (2026-12-08)
+
+
+### Performance Improvements
+
+* **hooks:** keep post-bash-pr-created and console-warn off extra node starts ([#1319](https://github.com/chris-yyau/busdriver/issues/1319)) ([#1330](https://github.com/chris-yyau/busdriver/issues/1330)) ([eee498e](https://github.com/chris-yyau/busdriver/commit/eee498ef943675d2cd2c1bfd58148b59681a94fe))
+
 ## [6.4.12](https://github.com/chris-yyau/busdriver/compare/v6.4.11...v6.4.12) (2026-12-08)
 
 

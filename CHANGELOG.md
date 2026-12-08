@@ -1,3 +1,10 @@
+## [6.4.11](https://github.com/chris-yyau/busdriver/compare/v6.4.10...v6.4.11) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** say "recorded path gone — status unknown", not "looks abandoned" (CHR-53) ([#1323](https://github.com/chris-yyau/busdriver/issues/1323)) ([63bf2f2](https://github.com/chris-yyau/busdriver/commit/63bf2f25af1fffda41852ea0669e74915ebad5fe))
+
 ## [6.4.10](https://github.com/chris-yyau/busdriver/compare/v6.4.9...v6.4.10) (2026-12-08)
 
 

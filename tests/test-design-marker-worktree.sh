@@ -695,12 +695,18 @@ if [ -d "$wtn" ]; then
 else
     no "(356) worktree add failed"
 fi
-# (356d) abandoned marker: the doc's directory is gone → flagged as abandoned, not
-# silently rendered as a live doc (the drain-hint rm on the same line resolves it).
+# (356d) the doc's directory is gone → flagged, not silently rendered as a live doc.
+# CHR-53: flagged as "recorded path gone — status unknown", never as abandoned (a moved
+# worktree looks exactly like this while its doc is still pending elsewhere).
 t="$(mkrepo)"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -rf "$t/sub"
 pending "$t"
+eq "(356d) dir gone: review still pending (classifier exit 1)" "$PEXIT" "1"
 rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
-case "$rd" in *abandoned*) ok "(356d) abandoned doc (dir gone) is flagged" ;; *) no "(356d) abandoned doc flagged" "got=$rd" ;; esac
+case "$rd" in *"[recorded path gone — status unknown]"*) ok "(356d) dir gone is flagged: recorded path gone, status unknown" ;; *) no "(356d) dir gone flagged" "got=$rd" ;; esac
+case "$rd" in *abandoned*) no "(356d) dir gone must not be called abandoned" "got=$rd" ;; *) ok "(356d) dir gone is not called abandoned" ;; esac
+# Parity: the wording is diagnostic only — an implementation write still blocks.
+out="$(payload_write "$t/src/impl.sh" "$t" | bash "$PREIMPL" 2>/dev/null || true)"
+case "$out" in *'"block"'*'recorded path gone — status unknown'*) ok "(356d) write still blocks, reason carries the new note" ;; *) no "(356d) write still blocks with the new note" "got=$out" ;; esac
 
 echo
 echo "════ design-marker-worktree: $PASS passed, $FAIL failed ════"

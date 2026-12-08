@@ -25,7 +25,6 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PreToolUse | `Read` | `pre-read-size-advisory.js` | Advisory: surface when a wholesale Read targets a file verifiably over ~200 lines within a bounded probe (50 MiB cap, 1 MiB scan window) |
 | PreToolUse | `Write\|Edit\|MultiEdit` | `config-protection.js` | Block modifications to linter/formatter config files |
 | PreToolUse | `mcp__.*` | `mcp-health-check.js` | Check MCP server health before MCP tool execution |
-| PreToolUse | `*` | `observe.sh` | Capture tool use observations for continuous learning |
 | PreCompact | `*` | `pre-compact.js` | Save state before context compaction |
 | PostToolUse | `Write\|Edit\|MultiEdit\|Bash` | `check-design-document.sh` | [STATE] Flag design docs for review gate |
 | PostToolUse | `Write\|Edit\|MultiEdit` | `go-post-edit.sh` | gofmt/goimports/go vet on .go files |
@@ -36,7 +35,6 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PostToolUse | `Bash` | `post-bash-pr-created.js` | Log PR URL and provide review command after PR creation |
 | PostToolUse | `Edit` | `post-edit-format.js` | Auto-format JS/TS files after edits |
 | PostToolUse | `Edit` | `post-edit-console-warn.js` | Warn about console.log statements after edits |
-| PostToolUse | `*` | `observe.sh` | Capture tool use results for continuous learning |
 | PostToolUse | `mcp__plugin_claude-mem_mcp-search__.*` | `post-memory-recall-reminder.sh` | [REMINDER] Verify-before-assert nudge after claude-mem recall (stale-by-default LEAD, not ground truth) |
 | PostToolUseFailure | `mcp__.*` | `mcp-health-check.js` | Track failed MCP tool calls, mark unhealthy servers |
 | PostToolUseFailure | `Bash` | `check-design-document.sh` | [STATE] Flag design docs changed by a Bash call that exited non-zero (delivered to PostToolUseFailure, not PostToolUse) [#921] |
@@ -45,6 +43,8 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | Stop | `*` | `desktop-notify.js` | Native desktop notification when session ends |
 | Stop | `*` | `evaluate-session.js` | Evaluate session for extractable patterns (continuous learning) |
 | SessionEnd | `*` | `session-end-marker.js` | Session end lifecycle marker |
+
+`observe.sh` (continuous-learning-v2 capture) is opt-in and not registered here: install its two hooks in `~/.claude/settings.json` as [`skills/continuous-learning-v2/SKILL.md`](../skills/continuous-learning-v2/SKILL.md) describes (#1315).
 
 ## Payload cwd (#912)
 
@@ -82,7 +82,7 @@ launch failure that never produced a decision into the registration's declared d
 
 ## Removed in hook-runtime perf part 1a
 
-Fourteen non-gate registrations were deleted to cut the per-call cost. A Bash call now launches 19 registrations instead of 27, and no Stop hook runs synchronously. No gate changed. Spec: `docs/specs/2026-12-06-hook-runtime-perf-design.md`.
+Fourteen non-gate registrations were deleted to cut the per-call cost. A Bash call now launches 19 registrations instead of 27, and no Stop hook runs synchronously. No gate changed. Part 1d (#1315) then made the two `observe.sh` registrations opt-in, so a Bash call launches 17. Spec: `docs/specs/2026-12-06-hook-runtime-perf-design.md`.
 
 What an operator can notice:
 

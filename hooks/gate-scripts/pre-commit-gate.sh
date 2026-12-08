@@ -181,9 +181,11 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # to other tools (agy, codex) contains "git commit" as prose.
 # Uses *git*commit* (not *git commit*) to also match `git -C <dir> commit`.
 # The Python parser handles precision — this pre-filter just rejects obvious non-matches.
+# [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
+# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*git*commit*) ;;
-    *git*commit*\"Bash\"*) ;;
+    *\"Bash\"*[Gg][Ii][Tt]*commit*) ;;
+    *[Gg][Ii][Tt]*commit*\"Bash\"*) ;;
     *) exit 0 ;;
 esac
 
@@ -308,6 +310,9 @@ try:
             for _op, seg in split_segments(c):
                 for w in _tokenize(seg):
                     w = w.strip('(){}')
+                    # Exact, unlike the detectors (#1284): stopping early at GIT would skip a
+                    # later run-review-loop.sh, and the heredoc exemption above stays exact too.
+                    # The cost is an over-block: GIT commit -m run-review-loop.sh is refused.
                     if w.rsplit('/', 1)[-1] == 'git':
                         break
                     if _is_exe(w, 'run-review-loop.sh'):

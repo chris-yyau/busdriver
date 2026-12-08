@@ -1,3 +1,31 @@
+## [6.4.12](https://github.com/chris-yyau/busdriver/compare/v6.4.11...v6.4.12) (2026-12-08)
+
+
+### Performance Improvements
+
+* **hooks:** make observe.sh opt-in (part 1d) ([#1324](https://github.com/chris-yyau/busdriver/issues/1324)) ([27a82d1](https://github.com/chris-yyau/busdriver/commit/27a82d13e823ede43d94a37d8b7870a5adcd5f9e)), closes [#1315](https://github.com/chris-yyau/busdriver/issues/1315)
+
+## [6.4.11](https://github.com/chris-yyau/busdriver/compare/v6.4.10...v6.4.11) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** say "recorded path gone — status unknown", not "looks abandoned" (CHR-53) ([#1323](https://github.com/chris-yyau/busdriver/issues/1323)) ([63bf2f2](https://github.com/chris-yyau/busdriver/commit/63bf2f25af1fffda41852ea0669e74915ebad5fe))
+
+## [6.4.10](https://github.com/chris-yyau/busdriver/compare/v6.4.9...v6.4.10) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** fold the git/gh command word in the commit, PR and merge gates ([#1284](https://github.com/chris-yyau/busdriver/issues/1284)) ([#1295](https://github.com/chris-yyau/busdriver/issues/1295)) ([1710cad](https://github.com/chris-yyau/busdriver/commit/1710cad9af6e21334145a0ac32e3217ce285d452)), closes [#634](https://github.com/chris-yyau/busdriver/issues/634) [#1247](https://github.com/chris-yyau/busdriver/issues/1247) [#1305](https://github.com/chris-yyau/busdriver/issues/1305) [#1306](https://github.com/chris-yyau/busdriver/issues/1306)
+
+## [6.4.9](https://github.com/chris-yyau/busdriver/compare/v6.4.8...v6.4.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** a >&word redirect dups only when the word is all digits ([#1248](https://github.com/chris-yyau/busdriver/issues/1248)) ([#1307](https://github.com/chris-yyau/busdriver/issues/1307)) ([47fd5d8](https://github.com/chris-yyau/busdriver/commit/47fd5d8924de9d7459b44facb982f067e1173933)), closes [#1101](https://github.com/chris-yyau/busdriver/issues/1101)
+
 ## [6.4.8](https://github.com/chris-yyau/busdriver/compare/v6.4.7...v6.4.8) (2026-12-08)
 
 

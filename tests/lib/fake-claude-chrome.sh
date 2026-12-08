@@ -194,25 +194,12 @@ while IFS= read -r line; do
             finish 0 ;;
     exit) finish "$(printf '%s' "$line" | $JQ -r .exit)" ;;
     strand) mkdir "$RD/guard.lock" ;;
-    # §4 log-read cases (revision 18): an empty or unreadable oob/ line file, or an unlistable oob/ dir.
+    # §4 log-read cases (revision 18): an empty or unreadable oob/ line file, or a missing or unlistable oob/ dir.
     oob) case "$(printf '%s' "$line" | $JQ -r .oob)" in
            empty) : > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
            unreadable) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; chmod 000 "$f" ;;
            locked) chmod 000 "$RD/oob" ;;
            gone) rm -rf "$RD/oob" ;;
-           torn) printf '{"id":"x"' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
-           big) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; head -c 1048577 /dev/zero | tr '\0' ' ' > "$f"; printf '{}\n' >> "$f" ;;
-           nul) printf '{}\000' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
-           foreign) printf '{}\n' > "$RD/oob/pending" ;;
-           shortname) printf '{}\n' > "$RD/oob/l.pending" ;;
-           upper) printf '{}\n' > "$RD/oob/L.12345678" ;;
-           newline) printf '{}\n' > "$RD/oob/l.a
-b" ;;
-           trailnl) f="$(mktemp "$RD/oob/l.XXXXXXXX")"; printf '{}\n' > "$f"; printf '{}\n' > "$f
-" ;;
-           blank) printf ' \n' > "$(mktemp "$RD/oob/l.XXXXXXXX")" ;;
-           entrylink) printf '{}\n' > "$RD/elsewhere"; ln -s ../elsewhere "$RD/oob/l.linklink" ;;
-           link) mv "$RD/oob" "$RD/oob.real" && ln -s oob.real "$RD/oob" ;;
          esac ;;
     skew) printf '%s\n' "$(printf '%s' "$line" | $JQ -r .skew)" > "$F/skew" ;;
     *) call "$line" ;;

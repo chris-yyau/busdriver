@@ -152,48 +152,22 @@ phase($pf) as $ph
 JQ
 
 # _uora_classify <rd>: merge the log, replay it through guard.sh's pure mode, join it to the stream.
-# _uora_take <file> [nonblank]: print one oob/ log file (at most 1 MiB) from a single read into memory, so the checks and
-# the bytes merged are the same read, with no process per file (one oob/ file per busy poll). A failed
-# read (one wc per file: read cannot tell an I/O error from EOF, so the bytes read must be the file's
-# size), a NUL byte, a torn last record (no final newline: it could join the next file's first) or,
-# with nonblank, a file of only blank bytes fails.
-_uora_take() {
-  local c rc n LC_ALL=C   # C: ${#c} counts bytes
-  n="$(wc -c < "$1")" && [ "$n" -le 1048576 ] || return 1   # one guard line, never a buffer-sized file
-  { IFS= read -r -d '' -n 1048577 c; rc=$?; } < "$1" || return 1   # -n: a file grown since wc stays bounded
-  [ "$rc" = 1 ] || return 1   # 0: read stopped at a NUL byte or the cap, short of EOF
-  [ "${#c}" -eq "$n" ] || return 1
-  [ -z "$c" ] || [ "${c: -1}" = $'\n' ] || return 1
-  if [ -n "${2:-}" ]; then case "$c" in *[![:space:]]*) ;; *) return 1 ;; esac; fi
-  printf '%s' "$c"
-}
 _uora_classify() {
-  local rd="$1" s="$1/scratch" f viol pf cut=false rbad=0 names
+  local rd="$1" s="$1/scratch" f viol pf cut=false rbad=0
   [ -n "$_UORA_FACTS_JQ" ] && [ -n "$_UORA_PHASE_JQ" ] || return 1   # a failed load fails closed
   rm -rf "$s"; mkdir -m 700 "$s" "$s/oob" || return 1   # the merge writes into a dir made here, never $rd
-  # §4 log-read (revision 18): an unreadable log, an unlistable oob/ dir or an empty oob/ file (a hook
-  # killed between mktemp and its write) must never replay as a shorter, clean log.
-  { if [ -e "$rd/decisions.jsonl" ] || [ -L "$rd/decisions.jsonl" ]; then
-      # every log ends at a line boundary: a torn last record must not join the next file's first one
-      if [ ! -L "$rd/decisions.jsonl" ] && [ -f "$rd/decisions.jsonl" ]; then { cat -- "$rd/decisions.jsonl" > "$s/decisions" \
-          && { [ ! -s "$s/decisions" ] || [ "$(tail -c 1 "$s/decisions" | wc -l)" -eq 1 ]; } \
-          && cat -- "$s/decisions"; } || rbad=1   # checked and merged from one copy
-      else rbad=1; fi
-    fi
-    # Listed with find, not a glob or ls: a caller's noglob, GLOBIGNORE or ls settings must not hide an oob/ file.
-    # The launcher creates oob/ before the child starts: a missing one is a log-read, not an empty one.
-    if [ ! -L "$rd/oob" ] && [ -d "$rd/oob" ] && [ -r "$rd/oob" ] && [ -x "$rd/oob" ] \
-       && names="$(set -o pipefail; cd "$rd/oob" && find . -mindepth 1 -maxdepth 1 -print0 | tr '\n\0' '?\n' | LC_ALL=C sort)"; then
-      # one ./name per line, a newline in a name turned into ?; grep, not case, so no shell option
-      # (nocasematch, extglob) widens the match: only mktemp's l.XXXXXXXX is an authentic entry
-      printf '%s\n' "$names" | LC_ALL=C grep -Eqv '^(\./l\.[A-Za-z0-9]{8})?$'
-      case $? in 1) ;; *) rbad=1; names="" ;; esac   # a foreign name already fails: read nothing more
-      while IFS= read -r f; do
-        [ -n "$f" ] || continue
-        # mktemp makes each entry: a symlink, or a file with no non-blank byte, is never an authentic record
-        f="$rd/oob/${f#./}"
-        if [ ! -L "$f" ] && [ -f "$f" ] && _uora_take "$f" nonblank; then :; else rbad=1; fi
-      done <<<"$names"
+  # §4 log-read (revision 18): an unreadable decisions.jsonl, a missing or unlistable oob/ dir, an empty
+  # or unreadable oob/ file (a hook killed between mktemp and its write) or a merge that cannot be
+  # written must never replay as a shorter, clean log. Trust boundary: the run dir is mode 700 and only
+  # the guard's hooks write into it (the child has no file-writing tool), and the lib is sourced only by
+  # busdriver's own bash entry points, which set no glob options. This rule models a killed or failing
+  # hook, not a writer inside the run dir: one could rewrite decisions.jsonl or record.json directly.
+  { if [ -f "$rd/decisions.jsonl" ]; then cat "$rd/decisions.jsonl" || rbad=1; fi
+    if [ -d "$rd/oob" ] && [ -r "$rd/oob" ] && [ -x "$rd/oob" ]; then
+      for f in "$rd"/oob/l.*; do
+        [ -e "$f" ] || continue   # no match: the literal pattern
+        if [ -s "$f" ]; then cat "$f" || rbad=1; else rbad=1; fi
+      done
     else rbad=1; fi; } > "$s/log.merged" 2>/dev/null || rbad=1
   if ! $_UORA_JQ -s -c . "$s/log.merged" > "$s/log.json" 2>/dev/null; then
     viol='[{"why":"log-parse"}]'; printf '[]\n' > "$s/log.json"   # a torn or absent line fails closed (§4)

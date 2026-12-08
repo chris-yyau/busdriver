@@ -115,19 +115,6 @@ uora_run blocking ctx nav home '{"record":"hostile-result.jsonl"}'
 uora_run blocking ctx nav home find recheck upload '{"oob":"empty"}' close exit0
 chk "an empty oob/ line file -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "empty oob: $(last_record -c .violations)"
-GLOBIGNORE="$HOME/.cache/busdriver/ultra-oracle/run-*/oob/l.*:/private$HOME/.cache/busdriver/ultra-oracle/run-*/oob/l.*"; uora_run blocking ctx nav home find recheck upload '{"oob":"empty"}' close exit0; unset GLOBIGNORE
-chk "...and under a caller's GLOBIGNORE (oob/ is listed, not globbed)" error audit
-[ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "GLOBIGNORE oob: $(last_record -c .violations)"
-shopt -s nocasematch; uora_run blocking ctx nav home find recheck upload '{"oob":"upper"}' close exit0; shopt -u nocasematch
-chk "...and an L.XXXXXXXX entry under a caller's nocasematch" error audit
-uora_run blocking ctx nav home find recheck upload '{"oob":"link"}' close exit0
-chk "a symlinked oob/ dir -> audit" error audit
-[ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "link oob: $(last_record -c .violations)"
-for m in blank entrylink newline trailnl foreign shortname upper torn nul big; do
-  uora_run blocking ctx nav home find recheck upload "{\"oob\":\"$m\"}" close exit0
-  chk "oob/ $m -> audit" error audit
-  [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "$m oob: $(last_record -c .violations)"
-done
 uora_run blocking ctx nav home find recheck upload '{"oob":"gone"}' close exit0
 chk "a missing oob/ dir -> audit" error audit
 [ "$(last_record '.violations | index("log-read") != null')" = true ] && pass "...recorded as log-read" || fail "gone oob: $(last_record -c .violations)"

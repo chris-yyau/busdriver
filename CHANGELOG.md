@@ -1,3 +1,10 @@
+## [6.4.14](https://github.com/chris-yyau/busdriver/compare/v6.4.13...v6.4.14) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** step trace in record.json on non-ok exits ([#1296](https://github.com/chris-yyau/busdriver/issues/1296)) ([#1322](https://github.com/chris-yyau/busdriver/issues/1322)) ([2c07946](https://github.com/chris-yyau/busdriver/commit/2c079460656510cc95c0a41efb6fe47af580022a))
+
 ## [6.4.13](https://github.com/chris-yyau/busdriver/compare/v6.4.12...v6.4.13) (2026-12-08)
 
 

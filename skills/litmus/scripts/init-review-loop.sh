@@ -348,11 +348,12 @@ _t_adopt() {
     _T_MYLK=$(lineage_key || true)
     # #1259: a keyless journal into PR mode (written before PR cycles needed a key) would install
     # a PR cycle no branch key counts. Here, at the one point every adoption passes through.
-    if [ "$_T_TARGET" = pr ] && [ -z "$_T_MYLK" ]; then
+    if [ "$_T_TARGET" = pr ] && { [ -z "$_T_MYLK" ] || [ -z "$_T_JLK" ]; }; then
         # A journal that carries its key is still adoptable from that branch: say so, not --force.
         [ -n "$_T_JLK" ] \
             && _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle journalled on $_T_JLK, and this checkout has no branch key ($(lineage_key_cause)). Check that branch out and re-run this init there to finish it"
-        _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle, and a PR cycle needs a branch key this checkout cannot prove ($(lineage_key_cause)). From the PR branch, --force to open a new cycle"
+        # A keyless journal can never be adopted, from any checkout: --force is the only route.
+        _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle with no branch key, and a PR cycle cannot be counted without one. From the PR branch, --force to open a new cycle"
     fi
     [ "$_T_JLK" = "$_T_MYLK" ] \
         || _t_refuse "cycle $_T_CYCLE has an interrupted retirement journalled on ${_T_JLK:-a checkout with no provable (root commit, branch)}, not on ${_T_MYLK:-this checkout, which can prove none}; only the checkout that journalled it installs its successor"

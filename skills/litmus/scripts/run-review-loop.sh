@@ -2009,6 +2009,7 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   if [ "$_pr_status" = pr_branch_cap ] && [ "$_pr_active" != true ]; then
     echo "❌ This branch's PR-mode review budget is spent (pr_branch_cap, #1259); nothing was dispatched." >&2
     echo "   PR attempts count across fix commits and --force until a PR review passes." >&2
+    echo "   (If this cycle's own lower ceiling set the cap and it has no attempts charged, a PR init with a higher ceiling restores the earlier budget.)" >&2
     echo "   The route past it is the operator's skip file: $_PR_SKIP" >&2
     exit 1
   fi

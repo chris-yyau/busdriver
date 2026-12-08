@@ -86,7 +86,15 @@ def probe(doc, common):
     for wid in ids:
         adm = os.path.join(wtdir, wid)
         rels = candidates(doc, wid)
-        if not rels or not os.path.isdir(adm):
+        if not rels:
+            continue
+        try:
+            if not stat.S_ISDIR(os.stat(adm).st_mode):
+                continue
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:                             # listed but not inspectable: cannot rule out
+            unreadable = True
             continue
         rec = read_record(os.path.join(adm, "gitdir"))
         if rec is None or not rec.endswith("/.git") or rec == "/.git":

@@ -132,6 +132,23 @@ git -C "$M" worktree add -q -b sib2 "$TMP/sib" >/dev/null 2>&1 && mkdir -p "$TMP
 # shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
 n="$( . "$R"; gate_marker_owner_note "$TMP/sib/$REL" "$M" )"
 has "sibling occupant: the moved doc is found, not the occupant described" "$n" "possibly moved with its worktree: $TMP/sib-moved/$REL"
+# A DIRECTORY named like the doc at the old path is not the doc: the lookup still runs.
+mkdir -p "$TMP/sib/$REL" && [ -d "$TMP/sib/$REL" ] || { echo "ERROR: fixture same-named directory" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/sib/$REL" "$M" )"
+rmdir "$TMP/sib/$REL"
+has "same-named directory: the moved doc is still found" "$n" "possibly moved with its worktree: $TMP/sib-moved/$REL"
+# The worktrees directory listable but not searchable: unknown, not "not identified".
+if [ "$(id -u)" -ne 0 ]; then
+    wtd="$(git -C "$M" rev-parse --absolute-git-dir)/worktrees"
+    case "$wtd" in "$TMP"/*) ;; *) echo "ERROR: fixture worktrees dir" >&2; exit 1 ;; esac
+    chmod 444 "$wtd"
+    # shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+    n="$( . "$R"; gate_marker_owner_note "$TMP/gone/sib/$REL" "$M" )"
+    chmod 755 "$wtd"
+    has "unsearchable worktree records: reported unreadable" "$n" "a worktree record that could hold it is unreadable; status unknown"
+    hasnt "unsearchable worktree records: no location named" "$n" "possibly moved"
+fi
 # Same repository, doc simply not written yet (pre-armed): unknown, nothing attributed.
 # shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
 n="$( . "$R"; gate_marker_owner_note "$M/docs/plans/not-yet.md" "$M" )"

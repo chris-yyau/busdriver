@@ -686,7 +686,7 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
     # worktree may now occupy a moved worktree's old path, so the occupant must not be
     # described as the doc's owner. Name a location only when the worktree records find
     # one elsewhere; otherwise say plainly that its location is unknown.
-    if [ ! -e "$doc" ]; then
+    if [ ! -f "$doc" ]; then                         # a same-named directory is not the doc
         local found
         found="$(_gate_marker_lookup_note "$doc" "$self")"
         case "$found" in

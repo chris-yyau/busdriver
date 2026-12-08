@@ -25,8 +25,8 @@ cmd=$(jq -r '.hooks.PostToolUse[].hooks[].command | select(contains("post-bash-p
 
 # A node on PATH that records each start, then runs the real one.
 mkdir -p "$tmp/bin"
-# With STUB_COUNT set it records how many stdin bytes it was handed instead of running node.
-printf '#!/bin/sh\necho x >> "%s/node-calls"\nif [ -n "$STUB_COUNT" ]; then wc -c < /dev/stdin | tr -d " " > "%s/bytes"; exit 0; fi\nexec "%s" "$@"\n' "$tmp" "$tmp" "$nd" > "$tmp/bin/node"
+# With STUB_CAPTURE set it saves the stdin it was handed instead of running node.
+printf '#!/bin/sh\necho x >> "%s/node-calls"\nif [ -n "$STUB_CAPTURE" ]; then cat > "%s/stdin"; exit 0; fi\nexec "%s" "$@"\n' "$tmp" "$tmp" "$nd" > "$tmp/bin/node"
 chmod +x "$tmp/bin/node"
 
 # run_reg PAYLOAD|@FILE [ENV=VAL...]: run the registration exactly as written, from a scratch project.
@@ -62,8 +62,9 @@ if [ -n "$have_perl" ]; then
   # last byte is a newline, so the runner still sees the payload as truncated.
   { printf '{"tool_input":{"command":"gh pr create"},"x":"'; head -c $((1048577 - 48)) /dev/zero | tr '\0' a; printf '"\n,"y":1}'; } > "$tmp/nl"
   [ "$(head -c 1048577 "$tmp/nl" | tail -c 1 | od -An -c | tr -d ' ')" = '\n' ] || fail "fixture: byte 1048577 is not a newline"
-  run_reg "@$tmp/nl" STUB_COUNT=1 || fail "registration exited non-zero for the capped payload"
-  [ "$(cat "$tmp/bytes")" = 1048577 ] || fail "registration handed the runner $(cat "$tmp/bytes") bytes, want 1048577 (cap + 1)"
+  run_reg "@$tmp/nl" STUB_CAPTURE=1 || fail "registration exited non-zero for the capped payload"
+  head -c 1048577 "$tmp/nl" > "$tmp/want"
+  cmp -s "$tmp/want" "$tmp/stdin" || fail "registration handed the runner $(wc -c < "$tmp/stdin" | tr -d ' ') bytes that are not the event's first 1048577 (cap + 1)"
   ok "a capped payload keeps its cap + 1 byte, trailing newline included"
 fi
 
@@ -71,8 +72,8 @@ fi
 { printf '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_output":{"output":"https://github.com/o/r/pull/7"}}'; printf '\000'; } > "$tmp/nul"
 run_reg "@$tmp/nul" || fail "registration exited non-zero for the NUL payload"
 [ ! -e "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "a payload with a raw NUL was repaired into a valid event"
-run_reg "@$tmp/nul" STUB_COUNT=1 || fail "registration exited non-zero for the NUL payload (count)"
-[ "$(cat "$tmp/bytes")" = "$(wc -c < "$tmp/nul" | tr -d ' ')" ] || fail "the NUL payload lost bytes on the way to the runner"
+run_reg "@$tmp/nul" STUB_CAPTURE=1 || fail "registration exited non-zero for the NUL payload (capture)"
+cmp -s "$tmp/nul" "$tmp/stdin" || fail "the NUL payload changed on the way to the runner"
 ok "a payload with a raw NUL reaches the runner byte for byte"
 
 run_reg "$(payload 'ls' 'a b')" ECC_DRY_RUN=1 || fail "dry-run registration exited non-zero"
@@ -129,16 +130,20 @@ ok "console-warn still warns and passes the payload through"
 # run() is in-process now, outside the legacy spawn's timeout: a FIFO at the edited path must not block it.
 mkfifo "$tmp/p.js"
 jq -cn --arg f "$tmp/p.js" '{tool_name:"Edit",tool_input:{file_path:$f}}' > "$tmp/fp.json"
-# No subshell: $! is node itself (env execs it), so a stuck run can be killed directly.
-env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS CLAUDE_PLUGIN_ROOT="$repo_root" "$nd" scripts/hooks/run-with-flags.js post:edit:console-warn scripts/hooks/post-edit-console-warn.js standard,strict < "$tmp/fp.json" > "$tmp/fifo-out" 2> "$tmp/fifo-err" &
-fifo_pid=$!
-for _ in $(seq 1 50); do kill -0 "$fifo_pid" 2>/dev/null || break; sleep 0.1; done
-if kill -0 "$fifo_pid" 2>/dev/null; then
-  exec 3<>"$tmp/p.js"; kill "$fifo_pid" 2>/dev/null; exec 3>&-   # unblock any open, then stop it
-  wait "$fifo_pid" 2>/dev/null || true
-  fail "console-warn blocked on a FIFO at the edited path"
-fi
-fifo_rc=0; wait "$fifo_pid" || fifo_rc=$?
+fifo_rc=0
+# node's spawnSync owns the deadline: it SIGKILLs its own unreaped child after 5 s, so no
+# PID can be reused before it is signalled, and nothing beyond node is needed.
+# shellcheck disable=SC2016  # node source: ${...} are JavaScript's, not the shell's
+"$nd" -e '
+  const { spawnSync } = require("child_process"); const fs = require("fs");
+  const [root, out, err, input] = process.argv.slice(1);
+  const env = { ...process.env, CLAUDE_PLUGIN_ROOT: root }; for (const k of ["ECC_HOOK_PROFILE", "ECC_DRY_RUN", "ECC_DISABLED_HOOKS"]) delete env[k];
+  const r = spawnSync(process.execPath, [root + "/scripts/hooks/run-with-flags.js", "post:edit:console-warn", "scripts/hooks/post-edit-console-warn.js", "standard,strict"],
+    { input: fs.readFileSync(input), env, timeout: 5000, killSignal: "SIGKILL" });
+  fs.writeFileSync(out, r.stdout || ""); fs.writeFileSync(err, r.stderr || "");
+  process.exit(r.error && r.error.code === "ETIMEDOUT" ? 142 : r.status === null ? 1 : r.status);
+' "$repo_root" "$tmp/fifo-out" "$tmp/fifo-err" "$tmp/fp.json" || fifo_rc=$?
+[ "$fifo_rc" -ne 142 ] || fail "console-warn blocked on a FIFO at the edited path"
 [ "$fifo_rc" -eq 0 ] || fail "console-warn exited $fifo_rc on a FIFO: $(cat "$tmp/fifo-err")"
 [ "$(cat "$tmp/fifo-out")" = "$(cat "$tmp/fp.json")" ] || fail "console-warn did not pass the FIFO event through"
 [ ! -s "$tmp/fifo-err" ] || fail "console-warn reported an error on a FIFO: $(cat "$tmp/fifo-err")"

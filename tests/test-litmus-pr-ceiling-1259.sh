@@ -298,6 +298,37 @@ LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1; CUR=$(fm cycle_id)
 rc=0; RUN_PR || rc=$?
 check "init 10 sees 3 of 10 and dispatches" 'dispatched'
 
+echo "── 10. Shallow, corrupt ledger, non-default STATE_DIR"
+new_sandbox
+git rev-parse HEAD~1 > .git/shallow
+before=$(cat "$LEDGER" 2>/dev/null | wc -l)
+rc=0; out=$(LITMUS_MODE="pr" INIT 10 2>&1) || rc=$?
+check "a shallow clone on a named branch cannot open a PR-mode cycle, and names git fetch --unshallow" '[ "$rc" != 0 ] && [ "$(cat "$LEDGER" 2>/dev/null | wc -l)" = "$before" ] && printf "%s" "$out" | grep -q "git fetch --unshallow"'
+new_sandbox
+irc=0; LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1 || irc=$?
+check "control: the PR init before corrupting the ledger succeeds" '[ "$irc" = 0 ] && [ "$(fm review_mode)" = pr ] && [ "$(fm active)" = true ]'
+echo '{not json' >> "$LEDGER"
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "a corrupt ledger refuses the PR run (fail closed), says so, and dispatches nothing" '[ "$rc" != 0 ] && [ "$(reviews)" = 0 ] && [ "$(events)" = 0 ] && grep -q "corrupt ledger" "$S/.mock/run.log"'
+new_sandbox
+git checkout -q -b 'q"uote'; K=$(LKEY)
+seed "$K" pr 2 2 none
+mkdir -p .alt; mv "$LEDGER" .alt/
+BUSDRIVER_STATE_DIR=.alt LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+rc=0; BUSDRIVER_STATE_DIR=.alt RUN_PR || rc=$?
+check "the cap event lands in a non-default STATE_DIR and parses with a branch name holding a quote" '[ "$(git symbolic-ref --short HEAD)" = "q\"uote" ] && [ "${K##*@}" = "q\"uote" ] && [ "$rc" != 0 ] && [ ! -e .claude/bypass-log.jsonl ] && grep litmus-pr-branch-cap .alt/bypass-log.jsonl | python3 -c "import json,sys; r=json.loads(sys.stdin.read()); assert r[\"lineage_key\"]==sys.argv[1]" "$K"'
+
+echo "── 11. set_yaml_value keeps the file when awk fails, even with errexit off"
+new_sandbox
+printf -- '---\nactive: true\n---\nbody\n' > st.md; sum=$(shasum -a 256 < st.md)
+mkdir -p .mock/awkfail; printf '#!/bin/sh\nexit 2\n' > .mock/awkfail/awk; chmod +x .mock/awkfail/awk
+SYV='source "$1" || exit 5; declare -F set_yaml_value >/dev/null || exit 4; if ! set_yaml_value active false st.md; then exit 3; fi'
+rc=0; PATH="$S/.mock/awkfail:$PATH" bash -c "$SYV" _ "$S/skills/litmus/scripts/lib/validation.sh" 2>/dev/null || rc=$?
+check "a failing awk returns non-zero and leaves the state file byte-identical, no temp left" '[ "$rc" = 3 ] && [ "$(shasum -a 256 < st.md)" = "$sum" ] && [ -z "$(ls st.md.* 2>/dev/null)" ]'
+rc=0; bash -c "$SYV" _ "$S/skills/litmus/scripts/lib/validation.sh" 2>/dev/null || rc=$?
+check "control: with a working awk the same call succeeds and writes the value" '[ "$rc" = 0 ] && grep -qx "active: false" st.md'
+
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

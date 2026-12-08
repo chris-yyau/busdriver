@@ -209,7 +209,7 @@ set_yaml_value() {
     }
     { print }
     END { if (updated == 0 && in_fm > 0) print key ": " value }
-  ' "$file" > "$temp_file"
+  ' "$file" > "$temp_file" || { rm -f "$temp_file"; return 1; }  # explicit: callers under ! or || run with errexit off
 
   # Replace original with updated
   mv "$temp_file" "$file"

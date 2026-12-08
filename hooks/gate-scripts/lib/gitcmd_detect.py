@@ -310,6 +310,18 @@ def _case_readings(seg, name):
     return (False, True) if s.lower().count(name) > s.count(name) else (False,)
 
 
+def _next_is_target(toks, i, targets, fold):
+    # #641: the token after toks[i] names a target too. Folded only on the git/gh reading
+    # (#1284); the #1247 interpreter reading keeps main's exact successor, so it adds no
+    # payload main does not (`timeout 5 BASH EVAL -c` keeps BASH as main does; #1306).
+    if i + 1 >= len(toks):
+        return False
+    word = toks[i + 1].rsplit('/', 1)[-1]
+    if fold and set(targets) <= {'git', 'gh'}:
+        word = word.casefold()
+    return _is_target_word(word, targets)
+
+
 def _is_target_word(word, targets):
     """True iff basename `word` names one of the protected `targets`.
 
@@ -720,9 +732,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             i += 1
             prev_dash = False
         elif (wrapper_operands and saw_operand_wrap and is_target
-                and i + 1 < len(toks)
-                and _is_target_word(toks[i + 1].rsplit('/', 1)[-1].casefold() if fold
-                                    else toks[i + 1].rsplit('/', 1)[-1], targets)):   # #1284
+                and _next_is_target(toks, i, targets, fold)):
             # #641, second round. A wrapper OPERAND can itself be target-SHAPED,
             # and the `not is_target` guard below then stops the walk on it:
             # `flock /tmp/git git commit -m x` returned argv
@@ -4058,9 +4068,10 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
 
 
 
-def _scan_commit(chunk, allow_cd):
+def _scan_commit(chunk, allow_cd, fold=True):
     """Scan one command chunk for a real `git commit`; return the result tuple
-    or None. allow_cd=False for substitution bodies (subshell cwd is untrusted)."""
+    or None. allow_cd=False for substitution bodies (subshell cwd is untrusted).
+    fold=False reads the git command word exactly, as main does (#1284)."""
     pending_cd = None
     pending_cd_op = ''
     # EVERY cd seen, never reset by intervening commands — see _untrusted_cd.
@@ -4072,8 +4083,10 @@ def _scan_commit(chunk, allow_cd):
             pending_cd_op = op
             continue
         r = None
-        for fold in _case_readings(seg, 'git'):
-            f = _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd)
+        for f_fold in _case_readings(seg, 'git'):
+            if f_fold and not fold and not (r and r[3] == _TORN_SCOPE):
+                break   # exact-only pass: the folded reading may only add a torn --amend
+            f = _commit_seg(seg, op, f_fold, pending_cd, pending_cd_op, cds, allow_cd)
             if not r:
                 r = f
             elif f and f[3] == _TORN_SCOPE:
@@ -4088,21 +4101,10 @@ def _scan_commit(chunk, allow_cd):
     return None
 
 
-def git_commit(cmd, with_untrusted_cd=False):
-    """Detect a real `git commit` invocation via command-word analysis.
-
-    Returns (is_commit: bool, target_dir: str, is_amend: bool), plus a 4th element
-    (untrusted_cd: str) when with_untrusted_cd=True — the cd operand that did NOT
-    '&&'-gate the commit, for the marker-scoped gates to prove confinement (see
-    _untrusted_cd). Default stays a 3-tuple so every existing caller is unaffected.
-    target_dir is
-    the cd/`git -C` target that scopes the repo (cd trusted only when it '&&'-
-    gates the commit — see _trusted_cd); is_amend is True only when --amend
-    appears in the option portion (before any `--` pathspec separator). Command
-    substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
-    command — but their subshell cwd makes target_dir untrusted (returned '')."""
-    chunks = _all_chunks(cmd)
-    r = _scan_commit(chunks[0], True)
+def _git_commit_reading(chunks, fold):
+    """git_commit's scan of every chunk under one reading of the command word, or None.
+    Split out of git_commit for the exact-first scan (#1284); behavior unchanged."""
+    r = _scan_commit(chunks[0], True, fold)
     if r:
         # A CURRENT-SHELL payload (`eval 'cd /other'`, `source`) changes the cwd of
         # the very chunk we matched in, so its cds count for a main-chunk match too.
@@ -4124,7 +4126,7 @@ def git_commit(cmd, with_untrusted_cd=False):
              _untrusted_cd(([r[3]] if r[3] else []) + nested) if nested else r[3])
     if not r:
         for chunk in chunks[1:]:
-            r = _scan_commit(chunk, False)
+            r = _scan_commit(chunk, False, fold)
             if r:
                 # Every cd in the whole command, order-independent -- _nested_cds.
                 # r[3] carries any blocking token the nested scan raised (an
@@ -4132,6 +4134,40 @@ def git_commit(cmd, with_untrusted_cd=False):
                 r = (r[0], r[1], r[2],
                      _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks)))
                 break
+    return r
+
+
+def _merge_readings(exact, folded, third):
+    """Combine the first match of the exact and the folded scans (#1284). Equal, or only
+    one found: that one. Different (an earlier GIT -C /a and a later git -C /b): the gate
+    cannot tell which to check, so report the unresolvable scope every gate blocks on,
+    with `third` as the third field. Only the FIRST matches are compared, which is how
+    main reads an all-lowercase call too: `git -C /a commit; GIT -C /b commit` reads as
+    its lowercase spelling does, scoped to /a (a case-independent limit, #1305)."""
+    if not exact or not folded or exact[1:] == folded[1:]:
+        return exact or folded
+    return (True, '', third, _TORN_SCOPE)
+
+
+def git_commit(cmd, with_untrusted_cd=False):
+    """Detect a real `git commit` invocation via command-word analysis.
+
+    Returns (is_commit: bool, target_dir: str, is_amend: bool), plus a 4th element
+    (untrusted_cd: str) when with_untrusted_cd=True — the cd operand that did NOT
+    '&&'-gate the commit, for the marker-scoped gates to prove confinement (see
+    _untrusted_cd). Default stays a 3-tuple so every existing caller is unaffected.
+    target_dir is
+    the cd/`git -C` target that scopes the repo (cd trusted only when it '&&'-
+    gates the commit — see _trusted_cd); is_amend is True only when --amend
+    appears in the option portion (before any `--` pathspec separator). Command
+    substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
+    command — but their subshell cwd makes target_dir untrusted (returned '')."""
+    chunks = _all_chunks(cmd)
+    # Exact first, as main reads it (#1284); see _merge_readings for the folded one.
+    r = _git_commit_reading(chunks, False)
+    if any(len(_case_readings(c, 'git')) > 1 for c in chunks):
+        f = _git_commit_reading(chunks, True)
+        r = _merge_readings(r, f, bool((r and r[2]) or (f and f[2])))
     if not r:
         r = (False, '', False, '')
     return r if with_untrusted_cd else r[:3]
@@ -5875,9 +5911,10 @@ def _gh_seg(seg, subcommand, fold):
     return None if j is None else ('pr', rest, j)
 
 
-def _iter_gh(chunk, subcommand, allow_cd):
+def _iter_gh(chunk, subcommand, allow_cd, fold=True):
     """Yield one result tuple per `gh pr <subcommand>` command word in `chunk`.
-    allow_cd=False for substitution bodies (subshell cwd untrusted)."""
+    allow_cd=False for substitution bodies (subshell cwd untrusted). fold=False reads
+    the gh command word exactly, as main does (#1284)."""
     pending_cd = None
     pending_cd_op = ''
     cds = []            # every cd seen, never reset -- see _untrusted_cd
@@ -5887,8 +5924,9 @@ def _iter_gh(chunk, subcommand, allow_cd):
             pending_cd = cd           # strict form only: feeds the TRUSTED path
             pending_cd_op = op
             continue
-        hit = next((h for h in (_gh_seg(seg, subcommand, fold)
-                                 for fold in _case_readings(seg, 'gh')) if h), None)
+        readings = _case_readings(seg, 'gh') if fold else (False,)
+        hit = next((h for h in (_gh_seg(seg, subcommand, f_fold)
+                                 for f_fold in readings) if h), None)
         if hit is None:
             pending_cd = None
             continue
@@ -5903,9 +5941,9 @@ def _iter_gh(chunk, subcommand, allow_cd):
         pending_cd = None
 
 
-def _scan_gh(chunk, subcommand, allow_cd):
+def _scan_gh(chunk, subcommand, allow_cd, fold=True):
     """First `gh pr <subcommand>` in `chunk`, or None."""
-    return next(_iter_gh(chunk, subcommand, allow_cd), None)
+    return next(_iter_gh(chunk, subcommand, allow_cd, fold), None)
 
 
 # Matched against a TOKEN, not raw text, so it is anchored: shlex has already
@@ -6253,8 +6291,9 @@ def _gh_pr_argv(seg, subcommand):
     count and nesting depth (#513); behavior unchanged."""
     for fold in _case_readings(seg, 'gh'):   # APFS runs GH as gh (#1284)
         argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
-        if (argv and _is_exe(argv[0], 'gh', fold)
-                and _gh_find_pr_sub(argv[1:], subcommand) is not None):
+        if not argv or not _is_exe(argv[0], 'gh', fold):
+            continue
+        if _gh_find_pr_sub(argv[1:], subcommand) is not None:
             return argv[1:]
     return None
 
@@ -6429,12 +6468,12 @@ def _gh_fold_main(r, chunks):
     return (r[0], r[1], r[2], _untrusted_cd(([r[3]] if r[3] else []) + nested))
 
 
-def _gh_scan_nested(chunks, subcommand):
+def _gh_scan_nested(chunks, subcommand, fold):
     """First `gh pr <subcommand>` found in a NESTED chunk, or None.
 
     Split out of gh_pr purely to reduce its complexity (#510); behavior unchanged."""
     for chunk in chunks[1:]:
-        r = _scan_gh(chunk, subcommand, False)
+        r = _scan_gh(chunk, subcommand, False, fold)
         if r:
             # Every cd in the whole command, order-independent -- _nested_cds.
             # `r[3]` is CARRIED, not discarded: rebuilding this field purely from
@@ -6449,6 +6488,12 @@ def _gh_scan_nested(chunks, subcommand):
     return None
 
 
+def _gh_reading(chunks, subcommand, fold):
+    """gh_pr's scan of every chunk under one reading of the gh command word, or None."""
+    r = _scan_gh(chunks[0], subcommand, True, fold)
+    return _gh_fold_main(r, chunks) if r else _gh_scan_nested(chunks, subcommand, fold)
+
+
 def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th
@@ -6459,8 +6504,11 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     trust is operator-aware; command substitutions ($(...), backticks) are
     scanned (subshell cwd → target_dir '')."""
     chunks = _all_chunks(cmd)
-    r = _scan_gh(chunks[0], subcommand, True)
-    r = _gh_fold_main(r, chunks) if r else _gh_scan_nested(chunks, subcommand)
+    # Exact first, then the folded reading, as git_commit does (#1284).
+    r = _gh_reading(chunks, subcommand, False)
+    if any(len(_case_readings(c, 'gh')) > 1 for c in chunks):
+        f = _gh_reading(chunks, subcommand, True)
+        r = _merge_readings(r, f, (r or f)[2] if (r or f) else '')   # main's PR number
     if not r:
         r = (False, '', '', '')
     return r if with_untrusted_cd else r[:3]

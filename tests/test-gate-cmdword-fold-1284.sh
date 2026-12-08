@@ -25,7 +25,7 @@ git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init 
 mkdir -p "$REPO/.claude" || { echo "  FAIL  mkdir .claude"; exit 1; }
 
 python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
-import json, subprocess, sys
+import json, shlex, subprocess, sys
 ROOT, LIB, REPO = sys.argv[1:4]
 sys.path.insert(0, LIB)
 import gitcmd_detect as g
@@ -167,6 +167,62 @@ for seg, name, want in (("git status FOO", "git", 1), ("GH_TOKEN=x ls", "git", 1
                         ("GIT status", "git", 2), ("gh pr view X", "gh", 1),
                         ('G"I"T commit', "git", 2)):
     check(len(g._case_readings(seg, name)) == want, "readings %d  %s" % (want, seg))
+
+print("=== E. the exact and folded first matches never pick a target on their own ===")
+# PR #1295 review. main reads only the lowercase word; the lowercase spelling reads the
+# first match. When the two readings' first matches differ the scope is unresolvable, so
+# the gates block instead of checking either repo.
+# The #1247 interpreter reading keeps main's exact successor, so it adds no payload main
+# does not: these read as main reads them (a re-cased lockfile/interpreter pair, as in
+# `flock EVAL BASH -c`, is #1247's own residual, #1306).
+for c, want in (("timeout 5 BASH EVAL -c 'git commit -m x'", (True, '', False, '')),
+                ("flock EVAL BASH -c 'git commit -m x'; bash -c 'git commit --amend -m y'",
+                 (True, '', True, ''))):
+    check(g.git_commit(c, True) == want, "main reading  " + c, g.git_commit(c, True))
+for c in ("GIT -C /tmp/nr commit; git -C /repo commit", "GIT -C /a commit || git -C /b commit",
+          "GIT -C /tmp/nr commit; bash -c 'git -C /repo commit'"):
+    got = g.git_commit(c, with_untrusted_cd=True)
+    check(got[0] and got[3] == g._TORN_SCOPE, "unresolvable  " + c, got)
+c = "GIT -C /a commit --amend; git -C /a commit"
+got = g.git_commit(c, with_untrusted_cd=True)
+check(got[2] and got[3] == g._TORN_SCOPE, "amend kept  " + c, got)
+for c in ("cd /tmp/nr && GH pr create; cd /repo && gh pr create",
+          "cd /a && GH pr create || cd /b && gh pr create"):
+    got = g.gh_pr(c, "create", with_untrusted_cd=True)
+    check(got[0] and got[3] == g._TORN_SCOPE, "unresolvable  " + c, got)
+# A lowercase first match reads as the lowercase spelling does (main checks the first
+# match of an all-lowercase call too; that limit is case-independent, #1305).
+for c in ("git -C /a commit; GIT -C /b commit", "git -C /a commit; GIT -C /a commit --amend"):
+    check(g.git_commit(c, True) == g.git_commit(c.replace("GIT", "git"), True),
+          "lowercase spelling  " + c, g.git_commit(c, True))
+c = "cd /a && gh pr create; cd /b && GH pr create"
+check(g.gh_pr(c, "create", True) == g.gh_pr(c.replace("GH", "gh"), "create", True),
+      "lowercase spelling  " + c, g.gh_pr(c, "create", True))
+# Uppercase TEXT is not a re-cased command word: main's reading, no extra block.
+c = "git -C /a commit -m GIT; git -C /b commit"
+check(g.git_commit(c, with_untrusted_cd=True) == (True, '/a', False, ''), "text only  " + c,
+      g.git_commit(c, with_untrusted_cd=True))
+c = "echo GH; cd /a && gh pr create; cd /b && gh pr create"
+check(g.gh_pr(c, "create") == (True, '/a', ''), "text only  " + c, g.gh_pr(c, "create"))
+# Both readings agree: no extra block.
+for c, want in (("git -C /a commit; GIT -C /a commit", (True, '/a', False, '')),
+                ("GIT -C /a commit", (True, '/a', False, ''))):
+    check(g.git_commit(c, with_untrusted_cd=True) == want, "agree  " + c,
+          g.git_commit(c, with_untrusted_cd=True))
+# The gates refuse the unresolvable scope, not just the missing review.
+Q = shlex.quote(REPO)
+for gate, c in (("pre-commit-gate.sh", "GIT -C %s commit -m x; git -C /tmp commit -m x" % Q),
+                ("pre-pr-gate.sh", "cd %s && GH pr create --fill; cd /tmp && gh pr create" % Q)):
+    got = decision(gate, c)
+    check(got.startswith("block: ") and got.endswith(
+        "gate: the command's cd target cannot be resolved statically"), "%s  %s" % (gate, c), got)
+# Every-segment readers keep the folded segment: the multi-merge guard counts both,
+# whatever PR numbers or -R repositories they name.
+for c in ("gh pr merge 1; GH pr merge 2", "gh pr merge 1 -R o/a; GH pr merge 1 -R o/b"):
+    check(g.gh_pr_count(c, "merge") == 2, "counts both  " + c, g.gh_pr_count(c, "merge"))
+    got = decision("pre-merge-gate.sh", c)
+    check(got.startswith("block: Pre-merge gate: command chains 2 `gh pr merge` invocations"),
+          "pre-merge-gate.sh  " + c, got)
 
 print()
 print("════ gate-cmdword-fold-1284: %d passed, %d failed ════" % (PASS, FAIL))

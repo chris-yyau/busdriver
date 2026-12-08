@@ -43,10 +43,13 @@ new_sandbox() {
     printf '#!/bin/sh\necho "call $1" >> "${0%%.bin/*}/.mock/calls"\nexit 1\n' > "$S.bin/codex"
     printf '#!/bin/sh\ncat >/dev/null; echo "call $1" >> "${0%%.bin/*}/.mock/calls"\n[ "$1" = --version ] && exit 0\nprintf "%%s\\n" "{\\"status\\":\\"PASS\\",\\"issues\\":[]}"\n' > "$S.bin/agy"
     chmod +x "$S.bin/codex" "$S.bin/agy"
+    # An in-tree node is refused as a runtime (#803), so the codex arm skips the operator's
+    # companion and reaches the stub above: reviews() then counts real dispatches.
+    printf '#!/bin/sh\nexit 127\n' > .mock/node; chmod +x .mock/node
 }
 INIT() { PATH="$S.bin:$PATH" bash "$S/skills/litmus/scripts/init-review-loop.sh" "$@"; }
 RUN_PR() {
-    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
+    PATH="$S/.mock:$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
     LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
     bash "$S/skills/litmus/scripts/run-review-loop.sh" "$@" >> "$S/.mock/run.log" 2>&1
 }
@@ -59,8 +62,8 @@ LIB() { bash -c 'source "$0"; "$@"' "$S/skills/litmus/scripts/lib/iteration-hist
 fm() { grep -E "^$1:" .claude/litmus-state.md 2>/dev/null | head -1 | sed -E "s/^$1:[[:space:]]*//; s/\"//g"; }
 LEDGER=.claude/litmus-lineage.local.jsonl
 LKEY() { printf '%s@%s\n' "$(git rev-list --max-parents=0 HEAD | sort | head -1)" "$(git symbolic-ref --short HEAD)"; }
-# A review was dispatched for the cycle under test: the run charged it an attempt.
-dispatched() { [ "$(LIB ledger_query cycle_attempts "$CUR")" -ge 1 ]; }
+# A review was dispatched for the cycle under test: the run charged it an attempt AND the reviewer ran.
+dispatched() { [ "$(LIB ledger_query cycle_attempts "$CUR")" -ge 1 ] && [ "$(reviews)" -ge 1 ]; }
 reviews() { local n; n=$(grep -vc -- ' --version$' .mock/calls 2>/dev/null) || true; echo "${n:-0}"; }
 events() { local n; n=$(grep -c '"litmus-pr-branch-cap"' .claude/bypass-log.jsonl 2>/dev/null) || true; echo "${n:-0}"; }
 # seed <key> <mode> <attempts> <ceiling> [close: commit|pr_dual|pr_fast|none] — one earlier lineage

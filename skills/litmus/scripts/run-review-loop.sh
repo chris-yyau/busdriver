@@ -2053,7 +2053,9 @@ try:
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
         sys.exit(1)
-    os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+    data = (json.dumps(rec, sort_keys=True) + "\n").encode()
+    if os.write(fd, data) != len(data):
+        sys.exit(1)  # a short write reaches the warning below
 finally:
     os.close(fd)' "$STATE_DIR/bypass-log.jsonl" "$_PR_KEY" "$_PR_USED" "$_PR_CEIL" \
         || echo "⚠️  could not append the litmus-pr-branch-cap event to $STATE_DIR/bypass-log.jsonl" >&2

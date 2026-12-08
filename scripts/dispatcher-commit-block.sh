@@ -1046,7 +1046,8 @@ case "$LITMUS_EXIT" in
             pr_branch_cap)
                 # #1259: the branch's PR-mode budget is spent. No fix round helps; the operator's
                 # skip file is the route past it.
-                emit_bail "judgment" "litmus exit 1 (pr_branch_cap): this branch's PR-mode review budget is spent; operator decision (skip-litmus.local). Findings: ${LITMUS_FINDINGS}"
+                # The run refused before dispatch, so there are no findings to carry.
+                emit_bail "judgment" "litmus exit 1 (pr_branch_cap): this branch's PR-mode review budget is spent and nothing was reviewed; operator decision (skip-litmus.local)$(keep_litmus_out)"
                 ;;
             infra_failure|setup_error)
                 # No verdict reached: keep the output, as for an unrecognized exit (#831).

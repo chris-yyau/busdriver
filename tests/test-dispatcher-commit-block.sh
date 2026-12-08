@@ -684,7 +684,8 @@ test_j_litmus_pr_branch_cap() {
         return 1
     }
     assert_json "$dispatcher_json" \
-        '.bail_category == "judgment" and (.bail_reason | contains("litmus exit 1 (pr_branch_cap)")) and (.bail_reason | contains("skip-litmus.local"))'
+        '.bail_category == "judgment" and (.bail_reason | contains("litmus exit 1 (pr_branch_cap)")) and (.bail_reason | contains("skip-litmus.local")) and (.bail_reason | contains("Findings") | not)' || return 1
+    assert_kept_litmus_out test_j 'PR-mode review budget is spent'
 }
 # #831: a reviewer killed by a signal is an infrastructure failure (env), not a review
 # judgment, and its output survives the run dir so the bail can be diagnosed.

@@ -217,14 +217,16 @@ SESSION_START = (
     '"scripts/hooks/session-start.js" "minimal,standard,strict"; exit $?; fi; '
     'printf "%s" "$input"; exit 0\''
 )
-# #1319: post-bash-pr-created behind a shell pre-filter, so a Bash call without "create"
+# #1319: post-bash-pr-created behind a perl pre-filter, so a Bash call without "create"
 # in its payload starts no node. Pinned verbatim like SESSION_START; it indexes the hook
 # exactly as RUNNER would (non-blocking, uncontained: a PostToolUse advisory).
 PR_CREATED = (
-    "bash -c 'f=$(mktemp) || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; trap \"rm -f \\\"\\$f\\\"\" EXIT; "
-    "head -c 1048577 > \"$f\" || { echo \"post-bash-pr-created: could not buffer the event\" >&2; exit 1; }; cat > /dev/null; "
-    "m=0; [ \"$ECC_DRY_RUN\" = 1 ] || { LC_ALL=C grep -aqE \"create|[\\\\]u00(6[135]|7[24])\" \"$f\"; m=$?; }; "
-    "[ \"$m\" -eq 1 ] || node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\" < \"$f\"'"
+    "command -v perl >/dev/null 2>&1 || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; "
+    "exec env -u PERL5OPT -u PERL5LIB -u PERLLIB perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); "
+    "while ($r = sysread(STDIN, $c, 65536)) { $b .= $c if length($b) < 1048577 } defined $r or bail(\"could not read the event: $!\"); "
+    "$b = substr($b, 0, 1048577); exit 0 unless ($ENV{ECC_DRY_RUN} // \"\") eq \"1\" or $b =~ /create|\\\\u00(?:6[135]|7[24])/; "
+    "open(my $p, \"|-\", \"node\", \"$ENV{CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\", \"post:bash:pr-created\", \"scripts/hooks/post-bash-pr-created.js\", \"standard,strict\") or bail(\"could not start node: $!\"); "
+    "binmode $p; local $SIG{PIPE} = \"IGNORE\"; my $w = print $p $b; my $ok = close $p; exit($? & 127 ? 1 : $? >> 8) if $?; ($w and $ok) or bail(\"could not hand the event to node: $!\")'"
 )
 # Case-INSENSITIVE: this filesystem is case-insensitive, so `scripts/hooks/GATE.JS`
 # executes `gate.js`. A spelling that runs the hook must not be a spelling that hides it.

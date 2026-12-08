@@ -123,10 +123,20 @@ git init -q "$TMP/occ" && mkdir -p "$TMP/occ/docs/plans" || { echo "ERROR: fixtu
 o="$(gate pw "$M/src/a.txt")"; r="$(reason "$o")"
 eq "occupied: write still blocks" "$(dec "$o")" "block/deny"
 has "occupied: the moved doc is found, not the occupant described" "$r" "possibly moved with its worktree: $TMP/occ-moved/$REL"
-# Same repository, doc simply not written yet (pre-armed): the old behaviour stays.
+# A SIBLING worktree of the same repository now occupies the old path.
+git -C "$M" worktree add -q -b sib "$TMP/sib" >/dev/null 2>&1 || { echo "ERROR: fixture sib worktree" >&2; exit 1; }
+mkdir -p "$TMP/sib/docs/plans" && : >"$TMP/sib/$REL" && bash "$R" arm "$TMP/sib/$REL" >/dev/null 2>&1 || { echo "ERROR: fixture sib arm" >&2; exit 1; }
+git -C "$M" worktree move "$TMP/sib" "$TMP/sib-moved" >/dev/null 2>&1 || { echo "ERROR: fixture sib move" >&2; exit 1; }
+git -C "$M" worktree add -q -b sib2 "$TMP/sib" >/dev/null 2>&1 && mkdir -p "$TMP/sib/docs/plans" || { echo "ERROR: fixture sibling occupant" >&2; exit 1; }
+[ -d "$TMP/sib/docs/plans" ] && [ ! -e "$TMP/sib/$REL" ] || { echo "ERROR: fixture sibling occupant shape" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/sib/$REL" "$M" )"
+has "sibling occupant: the moved doc is found, not the occupant described" "$n" "possibly moved with its worktree: $TMP/sib-moved/$REL"
+# Same repository, doc simply not written yet (pre-armed): unknown, nothing attributed.
 # shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
 n="$( . "$R"; gate_marker_owner_note "$M/docs/plans/not-yet.md" "$M" )"
-eq "same repo, doc absent: unchanged (no note in its own worktree)" "$n" ""
+has "doc not written yet: location unknown, no owner named" "$n" "doc not at its recorded path (not written yet, or moved) — its location is unknown"
+hasnt "doc not written yet: never says abandoned" "$n" "abandoned"
 
 echo "── note function: monorepo path, unreadable records ──"
 # The note function itself, as the gate and design-clear.sh call it.
@@ -136,9 +146,7 @@ note(){ ( . "$R"; gate_marker_owner_note "$@" ); }
 admrec(){ local d; d="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
     case "$d" in "$TMP"/*/worktrees/*) printf '%s/gitdir' "$d" ;; *) return 1 ;; esac; }
 # Bounded call, so a regression to a blocking open fails instead of hanging the suite.
-note_t(){ if command -v timeout >/dev/null 2>&1; then
-        timeout 20 bash -c '. "$1"; gate_marker_owner_note "$2" "$3"' _ "$R" "$@" || printf 'TIMED-OUT-OR-FAILED'
-    else note "$@"; fi; }
+note_t(){ timeout 20 bash -c '. "$1"; gate_marker_owner_note "$2" "$3"' _ "$R" "$@" || printf 'TIMED-OUT-OR-FAILED'; }
 git -C "$M" worktree add -q -b mono "$TMP/mono-new" >/dev/null 2>&1 || { echo "ERROR: fixture worktree 3" >&2; exit 1; }
 mkdir -p "$TMP/mono-new/packages/api/docs/plans" && : >"$TMP/mono-new/packages/api/$REL"
 n="$(note "$TMP/gone/mono-new/packages/api/$REL" "$M")"
@@ -207,9 +215,13 @@ has "record with a lone trailing NUL: unknown" "$n" "a worktree record that coul
 printf '%s\000x\n' "$TMP/c2/bd-53/.git" >"$c2gd"
 n="$(note "$TMP/gone/bd-53/$REL" "$M")"
 has "record with a NUL byte: unknown" "$n" "a worktree record that could hold it is unreadable"
-rm -f "$c2gd"; mkfifo "$c2gd" && [ -p "$c2gd" ] || { echo "ERROR: fixture FIFO" >&2; exit 1; }
-n="$(note_t "$TMP/gone/bd-53/$REL" "$M")"
-has "FIFO record: unknown, no hang" "$n" "a worktree record that could hold it is unreadable"
+if command -v timeout >/dev/null 2>&1; then
+    rm -f "$c2gd"; mkfifo "$c2gd" && [ -p "$c2gd" ] || { echo "ERROR: fixture FIFO" >&2; exit 1; }
+    n="$(note_t "$TMP/gone/bd-53/$REL" "$M")"
+    has "FIFO record: unknown, no hang" "$n" "a worktree record that could hold it is unreadable"
+else
+    echo "  SKIP  FIFO record case: no timeout(1) to bound a regression to a blocking open"
+fi
 rm -f "$c2gd"; mv "$c2gd.ok" "$c2gd"
 # A backslash in the new location is withheld, not rendered through printf %b.
 git -C "$M" worktree add -q -b bs "$TMP/bs\\cut/bsw" >/dev/null 2>&1 || { echo "ERROR: fixture backslash worktree" >&2; exit 1; }

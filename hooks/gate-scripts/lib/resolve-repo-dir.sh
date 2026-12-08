@@ -640,7 +640,7 @@ gate_marker_glob() {
 # token naming its old path. lib/moved_doc_note.py searches git's own worktree
 # records for the doc and prints one note; any failure here prints "unknown".
 # Diagnostic text only — nothing here feeds an allow/deny decision.
-_gate_marker_missing_note() {   # <doc_abspath> <self_worktree_root>
+_gate_marker_lookup_note() {   # <doc_abspath> <self_worktree_root> ; prints the note or nothing
     local doc="$1" self="$2" common="" out=""
     if [ -n "$self" ]; then
         common="$(git -C "$self" rev-parse --git-common-dir 2>/dev/null)" || common=""
@@ -649,10 +649,13 @@ _gate_marker_missing_note() {   # <doc_abspath> <self_worktree_root>
         case "$common" in /*) ;; *) common="$self/$common" ;; esac
         out="$(python3 -I "$(_gate_marker_lib_dir)/moved_doc_note.py" "$doc" "$common" 2>/dev/null)" || out=""
     fi
-    case "$out" in
-        "  [recorded path gone — "*"]") printf '%s' "$out" ;;
-        *) printf '  [recorded path gone — could not read the worktree records; status unknown]' ;;
-    esac
+    case "$out" in "  [recorded path gone — "*"]") printf '%s' "$out" ;; esac
+}
+_gate_marker_missing_note() {   # <doc_abspath> <self_worktree_root>
+    local out
+    out="$(_gate_marker_lookup_note "$1" "$2")"
+    if [ -n "$out" ]; then printf '%s' "$out"
+    else printf '  [recorded path gone — could not read the worktree records; status unknown]'; fi
 }
 
 # One-line provenance suffix for a pending design doc. Empty when the doc lives in
@@ -679,18 +682,18 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
         _gate_marker_missing_note "$doc" "$self"
         return 0
     fi
-    # CHR-53: the directory exists but the doc does not, and the path no longer belongs
-    # to this repository (another checkout, or no repo, now occupies the old worktree
-    # path): describing that occupant would misidentify the doc, so look it up instead.
-    if [ ! -e "$doc" ] && [ -n "$self" ]; then
-        local dc sc
-        # rev-parse prints the common dir relative to the directory it ran in, so resolve it there.
-        dc="$(cd -- "$d" 2>/dev/null && cd -- "$(git rev-parse --git-common-dir 2>/dev/null || echo /nonexistent)" 2>/dev/null && pwd -P)" || dc=""
-        sc="$(cd -- "$self" 2>/dev/null && cd -- "$(git rev-parse --git-common-dir 2>/dev/null || echo /nonexistent)" 2>/dev/null && pwd -P)" || sc=""
-        if [ -z "$dc" ] || [ -z "$sc" ] || [ "$dc" != "$sc" ]; then
-            _gate_marker_missing_note "$doc" "$self"
-            return 0
-        fi
+    # CHR-53: the directory exists but the doc does not. Another checkout or a sibling
+    # worktree may now occupy a moved worktree's old path, so the occupant must not be
+    # described as the doc's owner. Name a location only when the worktree records find
+    # one elsewhere; otherwise say plainly that its location is unknown.
+    if [ ! -e "$doc" ]; then
+        local found
+        found="$(_gate_marker_lookup_note "$doc" "$self")"
+        case "$found" in
+            *"possibly moved"*|*"candidate locations"*) printf '%s' "$found" ;;
+            *) printf '  [doc not at its recorded path (not written yet, or moved) — its location is unknown]' ;;
+        esac
+        return 0
     fi
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "$root" ] || return 0                       # not in a repo → say nothing

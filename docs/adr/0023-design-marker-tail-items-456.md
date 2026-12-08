@@ -85,8 +85,9 @@ and, when the doc's directory is gone:
 > via `hooks/gate-scripts/lib/moved_doc_note.py`. Exactly one existing candidate is shown as
 > "possibly moved … (identity not verified) … treat its review as still pending"; anything
 > else (several candidates, doc absent, worktree unidentifiable, records unreadable) is shown
-> as status unknown. The same lookup runs when the old directory exists but the doc does not
-> and the path no longer belongs to this repository (another checkout now occupies it). It
+> as status unknown. When the directory exists but the doc does not (another checkout may
+> occupy the old path, or the doc is not written yet), a location is named only if the lookup
+> finds one elsewhere; otherwise the note says its location is unknown and names no owner. It
 > never says "abandoned". Diagnostic text only: what blocks, and what
 > design-clear.sh releases, are unchanged (`tests/test-design-marker-moved-worktree-chr53.sh`).
 

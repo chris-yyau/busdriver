@@ -768,8 +768,8 @@ pending "$t"; eq "(357d) directory at doc path: review still pending" "$PEXIT" "
 rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
 case "$rd" in *"$UNK"*) ok "(357d) directory at doc path: status unknown" ;; *) no "(357d) directory at doc path: status unknown" "got=$rd" ;; esac
 blocks "$t" "/sub/doc.md" && ok "(357d) directory at doc path: write still blocks" || no "(357d) directory at doc path: write blocks"
-t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -f "$t/sub/doc.md"
-pending "$t"; rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
+t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; arm "$t/sub/doc.md"     # pre-armed, never written
+pending "$t"; eq "(357d) never-written doc: review still pending" "$PEXIT" "1"; rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
 case "$rd" in *"$UNK"*) ok "(357d) never-written doc, own worktree: status unknown" ;; *) no "(357d) never-written doc: status unknown" "got=$rd" ;; esac
 blocks "$t" "/sub/doc.md" && ok "(357d) never-written doc: write still blocks" || no "(357d) never-written doc: write blocks"
 if [ "$(id -u)" != 0 ]; then

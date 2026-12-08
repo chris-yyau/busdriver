@@ -326,14 +326,22 @@ def _case_readings(seg, name):
     # letters spell `name` or a launcher (`SUDO`, #1257) in another case; a launcher
     # adds the launcher-only reading first. Letters only: the tokenizer joins
     # G"I"T into GIT (#1284). Casefolded too: APFS runs \u017fUDO (long s) as sudo. Per
-    # word, so text elsewhere in the segment cannot cancel a match.
+    # word, so text elsewhere in the segment cannot cancel a match. A launcher must be
+    # the word's whole basename (/usr/bin/SUDO), so prose like ENVIRONMENT adds no pass.
     if seg.isascii() and not re.search(r'[A-Z]', seg):
         return (False,)       # nothing re-cased: the common case, kept cheap
     found = set()
     for word in re.split(r'[\s;&|()<>]+', seg):
+        if word.isascii() and word.lower() == word:
+            continue          # no upper-case letter: cannot spell anything re-cased
         exact = re.sub(r'[^A-Za-z]', '', word)
-        for low in {exact.lower(), re.sub(r'[^a-z]', '', word.casefold())} - {exact}:
-            found.update(w for w in (name,) + tuple(_ANY_WRAPPERS) if w in low)
+        if any(name in low for low in
+               {exact.lower(), re.sub(r'[^a-z]', '', word.casefold())} - {exact}):
+            found.add(name)
+        base = word.rsplit('/', 1)[-1]
+        bexact = re.sub(r'[^A-Za-z]', '', base)
+        found.update(({bexact.lower(), re.sub(r'[^a-z]', '', base.casefold())}
+                      - {bexact}) & _ANY_WRAPPERS)
     if found - {name}:
         return (False, _LAUNCHERS, True)
     return (False, True) if found else (False,)
@@ -7059,17 +7067,24 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
     # not safe: the walk drops redirection operands and assignments, so a word's place
     # is not its role), and its anchors are not re-derived when it finds the same argv.
     # The whole word to _wrapper_base: a path spelling a builtin (/x/EXEC) is a program.
-    recased = any(b != b.casefold() and (b.casefold() in ('tee', 'git')
-                                         or _wrapper_base(w, True) in _ANY_WRAPPERS)
-                  for w, b in ((t[1], t[1].rsplit('/', 1)[-1]) for t in tokens if t[0] == 'w'))
+    recased_target = recased_launcher = False
+    for t in tokens:
+        b = t[1].rsplit('/', 1)[-1] if t[0] == 'w' else ''
+        if b == b.casefold():
+            continue
+        recased_target = recased_target or b.casefold() in ('tee', 'git')
+        recased_launcher = recased_launcher or _wrapper_base(t[1], True) in _ANY_WRAPPERS
+        if recased_target and recased_launcher:
+            break
     files, argv = _wa_argv(tokens, status, False)
     for a in _wa_emit(list(files), argv, is_write, status):
         seen.add(a)
         yield a
-    if not recased:
-        return
     # The launcher-only reading too (#1257): `SUDO -u TEE tee /r/f` keeps TEE as the value.
-    for fold in (_LAUNCHERS, True):
+    # Each pass only when it can differ: with no re-cased launcher _LAUNCHERS is the exact
+    # walk, and with no re-cased tee/git the full fold is the _LAUNCHERS walk.
+    for fold in (((_LAUNCHERS,) if recased_launcher else ())
+                 + ((True,) if recased_target else ())):
         files, fargv = _wa_argv(tokens, status, fold)
         if fargv == argv:
             continue

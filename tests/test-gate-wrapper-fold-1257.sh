@@ -189,7 +189,8 @@ check(g.gh_pr_count('gh pr merge 1 --body "SUDO gh pr merge 2"', "merge") == 1,
 # A re-cased launcher turns on the folded reading; lowercase text does not.
 for seg, want in (("git status", 1), ("SUDO git commit", 3), ('S"UDO" git commit', 3),
                   ("env git commit", 1), ("\u017fudo git commit", 3), ("\ufb05dbuf git commit", 3),
-                  ("GIT commit", 2)):
+                  ("GIT commit", 2), ("/usr/bin/SUDO git commit", 3),
+                  ('git commit -m "ENVIRONMENT SUDOERS"', 1)):
     check(len(g._case_readings(seg, "git")) == want, "readings %d  %s" % (want, seg))
 
 print("=== E. the exact and folded first matches never pick a target on their own ===")

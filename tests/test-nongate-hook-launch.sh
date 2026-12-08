@@ -126,6 +126,24 @@ out=$(printf '%s' "$ep" | env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED
 grep -q '2: console.log(a);' "$tmp/err" || fail "console-warn did not warn: $(cat "$tmp/err")"
 ok "console-warn still warns and passes the payload through"
 
+# run() is in-process now, outside the legacy spawn's timeout: a FIFO at the edited path must not block it.
+mkfifo "$tmp/p.js"
+jq -cn --arg f "$tmp/p.js" '{tool_name:"Edit",tool_input:{file_path:$f}}' > "$tmp/fp.json"
+# No subshell: $! is node itself (env execs it), so a stuck run can be killed directly.
+env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS CLAUDE_PLUGIN_ROOT="$repo_root" "$nd" scripts/hooks/run-with-flags.js post:edit:console-warn scripts/hooks/post-edit-console-warn.js standard,strict < "$tmp/fp.json" > "$tmp/fifo-out" 2> "$tmp/fifo-err" &
+fifo_pid=$!
+for _ in $(seq 1 50); do kill -0 "$fifo_pid" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$fifo_pid" 2>/dev/null; then
+  exec 3<>"$tmp/p.js"; kill "$fifo_pid" 2>/dev/null; exec 3>&-   # unblock any open, then stop it
+  wait "$fifo_pid" 2>/dev/null || true
+  fail "console-warn blocked on a FIFO at the edited path"
+fi
+fifo_rc=0; wait "$fifo_pid" || fifo_rc=$?
+[ "$fifo_rc" -eq 0 ] || fail "console-warn exited $fifo_rc on a FIFO: $(cat "$tmp/fifo-err")"
+[ "$(cat "$tmp/fifo-out")" = "$(cat "$tmp/fp.json")" ] || fail "console-warn did not pass the FIFO event through"
+[ ! -s "$tmp/fifo-err" ] || fail "console-warn reported an error on a FIFO: $(cat "$tmp/fifo-err")"
+ok "console-warn does not block on a FIFO at the edited path"
+
 out=$(printf '%s' "$ep" | "$nd" scripts/hooks/post-edit-console-warn.js 2> "$tmp/err")
 [ "$out" = "$ep" ] && grep -q '2: console.log(a);' "$tmp/err" || fail "console-warn's direct CLI changed"
 head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"

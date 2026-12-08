@@ -9,11 +9,25 @@
  * before committing.
  */
 
-const { readFile } = require('../lib/utils');
+const fs = require('fs');
+
+// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
+// the edited path must not block: open non-blocking and read only a regular file.
+function readRegularFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 
 function consoleLogWarnings(filePath) {
   if (!filePath || !/\.(ts|tsx|js|jsx)$/.test(filePath)) return [];
-  const content = readFile(filePath);
+  const content = readRegularFile(filePath);
   if (!content) return [];
 
   // Only the first five are reported, so stop there and allocate nothing per line.

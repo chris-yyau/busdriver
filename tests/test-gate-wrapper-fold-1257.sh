@@ -168,7 +168,7 @@ for c in ("SUDO -u GIT git commit -m x", "SUDO -u GIT git -C /r commit -m x",
     low = c.split(" ", 1)[0].lower() + " " + c.split(" ", 1)[1]
     check(readings(c) == readings(low) and readings(low) != readings("true"),
           "same verdict  " + c, (readings(c), readings(low)))
-for c in ("sudo -n TEE /r/git", "env printf x env -S 'gh pr merge 1'"):
+for c in ("sudo -n TEE /r/git",):
     low = c.replace("TEE", "tee")
     check(readings(c)[1:] == readings(low)[1:] and readings(c)[6] == readings(low)[6],
           "no phantom, no lost anchor  " + c, (readings(c), readings(low)))

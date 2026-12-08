@@ -35,7 +35,8 @@ $S[0] as $s | $L[0] as $l | $G[0] as $g | $SIG[0] as $sig
   [ $tu[] as $u
     | ([$pre[] | select(.id == $u.id)] | first) as $x
     | ([$tr[] | select(.id == $u.id)] | first) as $r
-    | {id: $u.id, full: $u.name, tool: ($u.name | ltrimstr(C)), ie: (if $r == null then null else $r.ie end),
+    # a non-string name stays as it is: jq 1.8 errors on ltrimstr over a non-string
+    | {id: $u.id, full: $u.name, tool: ($u.name | if type == "string" then ltrimstr(C) else . end), ie: (if $r == null then null else $r.ie end),
        op: (if $u.name == C + "javascript_tool" then ($x.input.text // opof($u.input.text // "")) else null end),
        log: ($x.d // null), r: ($x.r // null), cls: cls($r), err: ($r.err // false), text: ($r.text // null),
        bad: (if $x == null then "unlogged"

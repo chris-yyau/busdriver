@@ -50,6 +50,23 @@ def read_record(path):
     return data.decode("utf-8", "surrogateescape")
 
 
+def nested_checkout(path, root):
+    """True if a directory strictly between root and path holds its own .git (the file
+    then belongs to a nested repository or worktree, not to the checkout at root), None
+    if that cannot be established, else False."""
+    d = os.path.dirname(path)
+    while d != root and d.startswith(root + os.sep):
+        try:
+            os.lstat(os.path.join(d, ".git"))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError:
+            return None
+        d = os.path.dirname(d)
+    return False
+
+
 def name_matches(comp, wid):
     if not comp:
         return False
@@ -88,8 +105,8 @@ def probe(doc, common):
         rels = candidates(doc, wid)
         if not rels:
             continue
-        try:
-            if not stat.S_ISDIR(os.stat(adm).st_mode):
+        try:                                        # lstat: a symlinked record dir is not a record
+            if not stat.S_ISDIR(os.lstat(adm).st_mode):
                 continue
         except (FileNotFoundError, NotADirectoryError):
             continue
@@ -140,6 +157,14 @@ def probe(doc, common):
             # file) resolving elsewhere is not evidence the doc moved with this worktree.
             real = os.path.realpath(cand)
             if not real.startswith(root + os.sep):
+                continue
+            # Both the path as written and as resolved: a symlink may cross a nested
+            # checkout's boundary in either direction.
+            nested = [nested_checkout(p, root) for p in (cand, real)]
+            if None in nested:
+                unreadable = True
+                continue
+            if any(nested):
                 continue
             try:
                 st = os.stat(cand)

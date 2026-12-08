@@ -318,6 +318,32 @@ n="$( . "$R"; gate_marker_owner_note "$TMP/gone/ln/$REL" "$M" )"
 hasnt "symlink out of the checkout: not named as the moved doc" "$n" "possibly moved"
 has "symlink out of the checkout: checkout identified, doc reported absent" "$n" "a worktree matching its path was found but the doc is not there; status unknown"
 
+echo "── nested checkout and symlinked record dir ──"
+git -C "$M" worktree add -q -b nest "$TMP/nest" >/dev/null 2>&1 || { echo "ERROR: fixture nest worktree" >&2; exit 1; }
+git init -q "$TMP/nest/vendor" && mkdir -p "$TMP/nest/vendor/docs/plans" && : >"$TMP/nest/vendor/docs/plans/2026-01-01-x.md" \
+    || { echo "ERROR: fixture nested repo" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/gone/nest/vendor/$REL" "$M" )"
+hasnt "nested checkout's copy: not named as the moved doc" "$n" "possibly moved"
+has "nested checkout's copy: reported absent" "$n" "a worktree matching its path was found but the doc is not there; status unknown"
+# A nested checkout whose docs dir links back OUT into the outer checkout's docs.
+rm -rf "$TMP/nest/vendor/docs" && mkdir -p "$TMP/nest/docs/plans" && : >"$TMP/nest/$REL" \
+    && ln -s ../docs "$TMP/nest/vendor/docs" && [ -f "$TMP/nest/vendor/$REL" ] || { echo "ERROR: fixture nested link" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/gone/nest/vendor/$REL" "$M" )"
+hasnt "path crossing a nested checkout via symlink: not named" "$n" "possibly moved"
+wtd2="$(git -C "$M" rev-parse --absolute-git-dir)/worktrees"
+case "$wtd2" in "$TMP"/*) ;; *) echo "ERROR: fixture worktrees dir" >&2; exit 1 ;; esac
+# Point the alias at a REAL record whose checkout holds the doc (c2/bd-53), so following
+# the link would yield a hit: only the lstat refusal keeps it out.
+[ -f "$TMP/c2/bd-53/$REL" ] && [ -d "${c2gd%/gitdir}" ] || { echo "ERROR: fixture alias target" >&2; exit 1; }
+ln -s "${c2gd%/gitdir}" "$wtd2/alias" || { echo "ERROR: fixture record symlink" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/gone/alias/$REL" "$M" )"
+rm -f "$wtd2/alias"
+hasnt "symlinked record dir: not trusted as a record" "$n" "possibly moved"
+has "symlinked record dir: worktree not identified" "$n" "its worktree could not be identified; status unknown"
+
 echo "── nothing pending: unchanged allow ──"
 E="$TMP/empty"; git init -q "$E" || { echo "ERROR: fixture empty repo" >&2; exit 1; }
 o="$(pw "$E/src/a.txt" "$E" | bash "$PREIMPL" 2>/dev/null)"; rc=$?

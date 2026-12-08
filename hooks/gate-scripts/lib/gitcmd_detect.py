@@ -4146,7 +4146,9 @@ def _merge_readings(exact, folded, third):
     its lowercase spelling does, scoped to /a (a case-independent limit, #1305)."""
     if not exact or not folded or exact[1:] == folded[1:]:
         return exact or folded
-    return (True, '', third, _TORN_SCOPE)
+    # Keep main's target_dir for the 3-tuple callers (marker consumption, PR lookup);
+    # the gates block on the 4th element.
+    return (True, exact[1], third, _TORN_SCOPE)
 
 
 def git_commit(cmd, with_untrusted_cd=False):

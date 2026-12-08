@@ -183,6 +183,12 @@ for c in ("GIT -C /tmp/nr commit; git -C /repo commit", "GIT -C /a commit || git
           "GIT -C /tmp/nr commit; bash -c 'git -C /repo commit'"):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] == g._TORN_SCOPE, "unresolvable  " + c, got)
+    # The 3-tuple (non-gating) callers keep main's target, not '' (the session cwd).
+    low = g.git_commit(c)
+    check(low[1] == g._git_commit_reading(g._all_chunks(c), False)[1],
+          "main target kept  " + c, low)
+check(g.git_commit("GIT -C /tmp/nr commit; git -C /repo commit")[1] == "/repo",
+      "torn 3-tuple target is main's /repo", g.git_commit("GIT -C /tmp/nr commit; git -C /repo commit"))
 c = "GIT -C /a commit --amend; git -C /a commit"
 got = g.git_commit(c, with_untrusted_cd=True)
 check(got[2] and got[3] == g._TORN_SCOPE, "amend kept  " + c, got)
@@ -190,6 +196,8 @@ for c in ("cd /tmp/nr && GH pr create; cd /repo && gh pr create",
           "cd /a && GH pr create || cd /b && gh pr create"):
     got = g.gh_pr(c, "create", with_untrusted_cd=True)
     check(got[0] and got[3] == g._TORN_SCOPE, "unresolvable  " + c, got)
+    check(got[1] == g._gh_reading(g._all_chunks(c), "create", False)[1] != '',
+          "main target kept  " + c, got)
 # A lowercase first match reads as the lowercase spelling does (main checks the first
 # match of an all-lowercase call too; that limit is case-independent, #1305).
 for c in ("git -C /a commit; GIT -C /b commit", "git -C /a commit; GIT -C /a commit --amend"):

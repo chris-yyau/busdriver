@@ -61,6 +61,18 @@ RUN_COMMIT() {
 LIB() { bash -c 'source "$0"; "$@"' "$S/skills/litmus/scripts/lib/iteration-history.sh" "$@"; }
 fm() { grep -E "^$1:" .claude/litmus-state.md 2>/dev/null | head -1 | sed -E "s/^$1:[[:space:]]*//; s/\"//g"; }
 LEDGER=.claude/litmus-lineage.local.jsonl
+# Byte-identity checks compare digests. A failed digest prints a value unique to that call, so two
+# failures can never compare equal and pass a check vacuously.
+if command -v shasum >/dev/null 2>&1; then _SHA() { shasum -a 256; }; else _SHA() { sha256sum; }; fi
+# fsum [file]: a file that is missing or unreadable is a failed digest too.
+fsum() {
+    local d=""
+    if [ "$#" = 0 ]; then d=$(_SHA 2>/dev/null | cut -d' ' -f1) || d=""
+    elif [ -f "$1" ] && [ -r "$1" ]; then d=$(_SHA < "$1" 2>/dev/null | cut -d' ' -f1) || d=""
+    fi
+    [ "${#d}" = 64 ] || d="digest-failed-$RANDOM$RANDOM-$$-$(date +%s%N)"
+    printf '%s\n' "$d"
+}
 LKEY() { printf '%s@%s\n' "$(git rev-list --max-parents=0 HEAD | sort | head -1)" "$(git symbolic-ref --short HEAD)"; }
 # A review was dispatched for the cycle under test: the run charged it an attempt AND the reviewer ran.
 dispatched() { [ "$(LIB ledger_query cycle_attempts "$CUR")" -ge 1 ] && [ "$(reviews)" -ge 1 ]; }
@@ -127,11 +139,11 @@ PY
 }
 HIST=.claude/litmus-iteration-history.local.jsonl
 ISSUE='{"file":"test_target.txt","line":1,"severity":"high","category":"bug","description":"deterministic issue","suggestion":"none","confidence":95}'
-HASH_NOW() { git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv --full-index --ignore-submodules=none "$(git merge-base origin/main HEAD)...$(git rev-parse HEAD)" | shasum -a 256 | cut -d' ' -f1; }
+HASH_NOW() { git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv --full-index --ignore-submodules=none "$(git merge-base origin/main HEAD)...$(git rev-parse HEAD)" | fsum | cut -d' ' -f1; }
 lead_voice() { printf '{"status":"PASS","model":"codex","diff_hash":"%s","ts":%s,"cycle_id":"%s","lineage_id":"%s"}\n' "$(HASH_NOW)" "$(date +%s)" "$1" "$2" > .claude/pr-codex-lead.local.json; }
 backstop_voice() { printf '{"status":"PASS","model":"opus","diff_hash":"%s","ts":%s}\n' "$(HASH_NOW)" "$(date +%s)" > .claude/pr-backstop-verdict.local.json; }
 MARKER() { PATH="$S.bin:$PATH" bash "$S/skills/litmus/scripts/run-review-loop.sh" --write-pr-marker >> "$S/.mock/run.log" 2>&1; }
-sums() { shasum -a 256 < .claude/litmus-state.md; shasum -a 256 < "$LEDGER"; }
+sums() { fsum .claude/litmus-state.md; fsum "$LEDGER"; }
 
 echo "── 1. Fix commits do not buy PR attempts (the filed reproduction)"
 new_sandbox; K=$(LKEY)
@@ -219,10 +231,10 @@ rc=0; INIT 10 >/dev/null 2>&1 || rc=$?
 check "keyless commit mode is unchanged" '[ "$rc" = 0 ] && [ "$(fm review_mode)" = commit ]'
 new_sandbox
 LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1
-sum=$(shasum -a 256 < .claude/litmus-state.md)
+sum=$(fsum .claude/litmus-state.md)
 git checkout -q -b other
 rc=0; RUN_PR || rc=$?
-check "branch A's PR state run on branch B: refused, state byte-identical, nothing dispatched" '[ "$rc" != 0 ] && [ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ] && [ "$(reviews)" = 0 ] && [ "$(events)" = 0 ]'
+check "branch A's PR state run on branch B: refused, state byte-identical, nothing dispatched" '[ "$rc" != 0 ] && [ "$(fsum .claude/litmus-state.md)" = "$sum" ] && [ "$(reviews)" = 0 ] && [ "$(events)" = 0 ]'
 new_sandbox
 LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1
 python3 -c 'import json,sys; p=sys.argv[1]; rs=[json.loads(l) for l in open(p)]; [r.pop("lineage_key", None) for r in rs if r.get("event") == "open"]; open(p,"w").write("".join(json.dumps(r, sort_keys=True)+"\n" for r in rs))' "$LEDGER"
@@ -321,13 +333,27 @@ check "the cap event lands in a non-default STATE_DIR and parses with a branch n
 
 echo "── 11. set_yaml_value keeps the file when awk fails, even with errexit off"
 new_sandbox
-printf -- '---\nactive: true\n---\nbody\n' > st.md; sum=$(shasum -a 256 < st.md)
+printf -- '---\nactive: true\n---\nbody\n' > st.md; sum=$(fsum st.md)
 mkdir -p .mock/awkfail; printf '#!/bin/sh\nexit 2\n' > .mock/awkfail/awk; chmod +x .mock/awkfail/awk
 SYV='source "$1" || exit 5; declare -F set_yaml_value >/dev/null || exit 4; if ! set_yaml_value active false st.md; then exit 3; fi'
 rc=0; PATH="$S/.mock/awkfail:$PATH" bash -c "$SYV" _ "$S/skills/litmus/scripts/lib/validation.sh" 2>/dev/null || rc=$?
-check "a failing awk returns non-zero and leaves the state file byte-identical, no temp left" '[ "$rc" = 3 ] && [ "$(shasum -a 256 < st.md)" = "$sum" ] && [ -z "$(ls st.md.* 2>/dev/null)" ]'
+check "a failing awk returns non-zero and leaves the state file byte-identical, no temp left" '[ "$rc" = 3 ] && [ "$(fsum st.md)" = "$sum" ] && [ -z "$(ls st.md.* 2>/dev/null)" ]'
 rc=0; bash -c "$SYV" _ "$S/skills/litmus/scripts/lib/validation.sh" 2>/dev/null || rc=$?
 check "control: with a working awk the same call succeeds and writes the value" '[ "$rc" = 0 ] && grep -qx "active: false" st.md'
+printf -- '---\nactive: true\n---\nbody\n' > st.md; sum=$(fsum st.md)
+mkdir -p .mock/mvfail; printf '#!/bin/sh\nexit 1\n' > .mock/mvfail/mv; chmod +x .mock/mvfail/mv
+rc=0; PATH="$S/.mock/mvfail:$PATH" bash -c "$SYV" _ "$S/skills/litmus/scripts/lib/validation.sh" 2>/dev/null || rc=$?
+check "a failing mv returns non-zero, keeps the state file, and leaves no temp" '[ "$rc" = 3 ] && [ "$(fsum st.md)" = "$sum" ] && [ -z "$(ls st.md.* 2>/dev/null)" ]'
+
+echo "── 12. A failed deactivation at the branch cap still explains the cap"
+new_sandbox; K=$(LKEY)
+seed "$K" pr 2 2 none
+LITMUS_MODE="pr" INIT --force 50 >/dev/null 2>&1
+# Only the cap's "active" write fails; every other set_yaml_value call is the real one.
+printf '%s\n' 'eval "_real_$(declare -f set_yaml_value)"' 'set_yaml_value() { [ "$1" = active ] && return 1; _real_set_yaml_value "$@"; }' >> skills/litmus/scripts/lib/validation.sh
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "the cap still exits non-zero, records pr_branch_cap, warns, and prints the budget message" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && grep -q "could not be marked inactive" "$S/.mock/run.log" && grep -q "PR-mode review budget is spent" "$S/.mock/run.log"'
 
 echo ""
 echo "  $PASS passed, $FAIL failed"

@@ -211,8 +211,8 @@ set_yaml_value() {
     END { if (updated == 0 && in_fm > 0) print key ": " value }
   ' "$file" > "$temp_file" || { rm -f "$temp_file"; return 1; }  # explicit: callers under ! or || run with errexit off
 
-  # Replace original with updated
-  mv "$temp_file" "$file"
+  # Replace original with updated; a failed mv must not leave the uniquely named temp behind
+  mv "$temp_file" "$file" || { rm -f "$temp_file"; return 1; }
 }
 
 # Check if there are uncommitted changes

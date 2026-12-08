@@ -2083,7 +2083,9 @@ finally:
         || { echo "❌ PR-mode review refused: the branch budget is spent, but pr_branch_cap could not be recorded in $STATE_FILE's frontmatter; the state is left active" >&2; exit 1; }
       # Inactive on purpose (unlike the lineage cap): the count lives in the ledger, so a fresh
       # lineage cannot reset it, and the next commit-mode init must not be blocked by this state.
-      set_yaml_value "active" "false" "$STATE_FILE"
+      # Guarded: under set -e a failed write would exit before the explanation below.
+      set_yaml_value "active" "false" "$STATE_FILE" \
+        || echo "⚠️  $STATE_FILE could not be marked inactive; the next PR run re-caps and logs the event again." >&2
       echo "❌ This branch's PR-mode review budget is spent: $_PR_USED of $_PR_CEIL PR attempts since its last passing PR review (#1259)." >&2
       echo "   PR attempts count across fix commits and --force. Nothing was dispatched; codex:rescue does not apply." >&2
       echo "   (If this cycle's own lower ceiling set the cap and it has no attempts charged, a PR init with a higher ceiling restores the earlier budget.)" >&2

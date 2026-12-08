@@ -9,46 +9,71 @@
  * before committing.
  */
 
-const { readFile } = require('../lib/utils');
+const fs = require('fs');
 
-const MAX_STDIN = 1024 * 1024; // 1MB limit
-let data = '';
-process.stdin.setEncoding('utf8');
-
-process.stdin.on('data', chunk => {
-  if (data.length < MAX_STDIN) {
-    const remaining = MAX_STDIN - data.length;
-    data += chunk.substring(0, remaining);
-  }
-});
-
-process.stdin.on('end', () => {
+// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
+// the edited path must not block: open non-blocking and read only a regular file.
+function readRegularFile(filePath) {
+  let fd;
   try {
-    const input = JSON.parse(data);
-    const filePath = input.tool_input?.file_path;
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
 
-    if (filePath && /\.(ts|tsx|js|jsx)$/.test(filePath)) {
-      const content = readFile(filePath);
-      if (!content) { process.stdout.write(data); process.exit(0); }
-      const lines = content.split('\n');
-      const matches = [];
+function consoleLogWarnings(filePath) {
+  if (!filePath || !/\.(ts|tsx|js|jsx)$/.test(filePath)) return [];
+  const content = readRegularFile(filePath);
+  if (!content) return [];
 
-      lines.forEach((line, idx) => {
-        if (/console\.log/.test(line)) {
-          matches.push((idx + 1) + ': ' + line.trim());
-        }
-      });
+  // Only the first five are reported, so stop there and allocate nothing per line.
+  const lines = content.split('\n');
+  const matches = [];
+  for (let i = 0; i < lines.length && matches.length < 5; i++) {
+    if (lines[i].includes('console.log')) matches.push(`${i + 1}: ${lines[i].trim()}`);
+  }
+  if (matches.length === 0) return [];
 
-      if (matches.length > 0) {
-        console.error('[Hook] WARNING: console.log found in ' + filePath);
-        matches.slice(0, 5).forEach(m => console.error(m));
-        console.error('[Hook] Remove console.log before committing');
-      }
-    }
+  return [
+    `[Hook] WARNING: console.log found in ${filePath}`,
+    ...matches,
+    '[Hook] Remove console.log before committing',
+  ];
+}
+
+function run(data) {
+  let warnings = [];
+  try {
+    warnings = consoleLogWarnings(JSON.parse(data).tool_input?.file_path);
   } catch {
     // Invalid input — pass through
   }
 
-  process.stdout.write(data);
-  process.exit(0);
-});
+  return {
+    stdout: data,
+    stderr: warnings.join('\n'),
+    exitCode: 0,
+  };
+}
+
+// Direct CLI: unchanged from before run() existed — passes through the first 1,048,576
+// UTF-16 code units (not bytes), exactly as the pre-#1319 script did.
+if (require.main === module) {
+  const MAX_STDIN = 1024 * 1024;
+  let data = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    if (data.length < MAX_STDIN) data += chunk.substring(0, MAX_STDIN - data.length);
+  });
+  process.stdin.on('end', () => {
+    const result = run(data);
+    if (result.stderr) process.stderr.write(`${result.stderr}\n`);
+    process.stdout.write(result.stdout);
+  });
+}
+
+module.exports = { run };

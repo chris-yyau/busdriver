@@ -1,3 +1,24 @@
+## [6.4.15](https://github.com/chris-yyau/busdriver/compare/v6.4.14...v6.4.15) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** name no owner when no file is found at a doc's recorded path (CHR-53) ([#1327](https://github.com/chris-yyau/busdriver/issues/1327)) ([0528c6a](https://github.com/chris-yyau/busdriver/commit/0528c6aa03fa14ca271024df755ee6a3b6f5ce97))
+
+## [6.4.14](https://github.com/chris-yyau/busdriver/compare/v6.4.13...v6.4.14) (2026-12-08)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** step trace in record.json on non-ok exits ([#1296](https://github.com/chris-yyau/busdriver/issues/1296)) ([#1322](https://github.com/chris-yyau/busdriver/issues/1322)) ([2c07946](https://github.com/chris-yyau/busdriver/commit/2c079460656510cc95c0a41efb6fe47af580022a))
+
+## [6.4.13](https://github.com/chris-yyau/busdriver/compare/v6.4.12...v6.4.13) (2026-12-08)
+
+
+### Performance Improvements
+
+* **hooks:** keep post-bash-pr-created and console-warn off extra node starts ([#1319](https://github.com/chris-yyau/busdriver/issues/1319)) ([#1330](https://github.com/chris-yyau/busdriver/issues/1330)) ([eee498e](https://github.com/chris-yyau/busdriver/commit/eee498ef943675d2cd2c1bfd58148b59681a94fe))
+
 ## [6.4.12](https://github.com/chris-yyau/busdriver/compare/v6.4.11...v6.4.12) (2026-12-08)
 
 

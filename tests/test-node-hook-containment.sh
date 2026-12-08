@@ -217,6 +217,15 @@ SESSION_START = (
     '"scripts/hooks/session-start.js" "minimal,standard,strict"; exit $?; fi; '
     'printf "%s" "$input"; exit 0\''
 )
+# #1319: post-bash-pr-created behind a shell pre-filter, so a Bash call without "create"
+# in its payload starts no node. Pinned verbatim like SESSION_START; it indexes the hook
+# exactly as RUNNER would (non-blocking, uncontained: a PostToolUse advisory).
+PR_CREATED = (
+    "bash -c 'f=$(mktemp) || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; trap \"rm -f \\\"\\$f\\\"\" EXIT; "
+    "head -c 1048577 > \"$f\" || { echo \"post-bash-pr-created: could not buffer the event\" >&2; exit 1; }; cat > /dev/null; "
+    "m=0; [ \"$ECC_DRY_RUN\" = 1 ] || { LC_ALL=C grep -aqE \"create|[\\\\]u00(6[135]|7[24])\" \"$f\"; m=$?; }; "
+    "[ \"$m\" -eq 1 ] || node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\" < \"$f\"'"
+)
 # Case-INSENSITIVE: this filesystem is case-insensitive, so `scripts/hooks/GATE.JS`
 # executes `gate.js`. A spelling that runs the hook must not be a spelling that hides it.
 HOOK = re.compile(r"scripts/hooks/([A-Za-z0-9._-]+\.js)", re.IGNORECASE)
@@ -249,6 +258,8 @@ def classify(cmd):
         return [(matched.group(1), 0, 0, "-")]
     if cmd == SESSION_START:
         return [("run-with-flags.js", 0, 0, "-"), ("session-start.js", 0, 0, "-")]
+    if cmd == PR_CREATED:
+        return [("post-bash-pr-created.js", 0, 0, "-")]
     matched = SHELL_RUNNER.fullmatch(cmd)
     if matched:
         operand = matched.group(1)

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# #1319: non-gate hooks stay off node when they have nothing to do.
+# - post-bash-pr-created: a shell pre-filter starts node only when the payload contains
+#   "create" (a superset of the hook's own /\bgh\s+pr\s+create\b/ test on the command).
+# - Every run-with-flags registration on the tool path exports run(), so the runner never
+#   falls back to spawning a second node process for it.
+set -euo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+repo_root=$(git rev-parse --show-toplevel)
+cd "$repo_root"
+fail() { echo "FAIL: $*"; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+nd=$(command -v node) || fail "node not on PATH"
+command -v jq >/dev/null || fail "jq not on PATH"
+pass=0
+ok() { pass=$((pass + 1)); echo "  PASS  $1"; }
+
+cmd=$(jq -r '.hooks.PostToolUse[].hooks[].command | select(contains("post-bash-pr-created.js"))' hooks/hooks.json)
+[ "$(printf '%s\n' "$cmd" | grep -c .)" -eq 1 ] || fail "expected exactly one post-bash-pr-created registration"
+
+# A node on PATH that records each start, then runs the real one.
+mkdir -p "$tmp/bin"
+# With STUB_COUNT set it records how many stdin bytes it was handed instead of running node.
+printf '#!/bin/sh\necho x >> "%s/node-calls"\nif [ -n "$STUB_COUNT" ]; then wc -c < /dev/stdin | tr -d " " > "%s/bytes"; exit 0; fi\nexec "%s" "$@"\n' "$tmp" "$tmp" "$nd" > "$tmp/bin/node"
+chmod +x "$tmp/bin/node"
+
+# run_reg PAYLOAD|@FILE [ENV=VAL...]: run the registration exactly as written, from a scratch project.
+run_reg() {
+  local payload=$1; shift
+  rm -rf "$tmp/proj"; mkdir -p "$tmp/proj/.claude"; : > "$tmp/node-calls"
+  (cd "$tmp/proj" && case $payload in @*) cat "${payload#@}" ;; *) printf '%s' "$payload" ;; esac \
+    | env -u BUSDRIVER_STATE_DIR -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS "PATH=$tmp/bin:$PATH" "CLAUDE_PLUGIN_ROOT=$repo_root" "$@" /bin/sh -c "$cmd" > "$tmp/out" 2> "$tmp/err")
+}
+payload() {  # COMMAND OUTPUT
+  jq -cn --arg c "$1" --arg o "$2" '{tool_name:"Bash",tool_input:{command:$c},tool_output:{output:$o}}'
+}
+url=$'https://github.com/o/r/pull/7\n'
+starts() { grep -c . "$tmp/node-calls" || true; }
+
+for c in 'gh pr create --title t' 'cd x && gh  pr create' $'gh\tpr\tcreate' $'gh pr\ncreate -f'; do
+  run_reg "$(payload "$c" "$url")" || fail "registration exited non-zero for: $c"
+  [ "$(cat "$tmp/proj/.claude/pr-pending-grind.local" 2>/dev/null)" = "${url%$'\n'}" ] \
+    || fail "no pending marker for: $(printf %q "$c")"
+  grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for: $(printf %q "$c")"
+done
+# A JSON \u escape inside "create" decodes to the same command; the filter must not miss it.
+esc='{"tool_name":"Bash","tool_input":{"command":"gh pr cr\u0065\u0061te"},"tool_output":{"output":"https://github.com/o/r/pull/7\n"}}'
+run_reg "$esc" || fail "registration exited non-zero for the escaped payload"
+[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "no pending marker for an escaped create"
+ok "gh pr create (spacing, tab, newline, compound, JSON escapes) still writes the marker and instruction"
+
+# Past the runner's 1 MiB cap the registration must hand over 1 MiB + 1 bytes, even when that
+# last byte is a newline, so the runner still sees the payload as truncated.
+{ printf '{"tool_input":{"command":"gh pr create"},"x":"'; head -c $((1048577 - 48)) /dev/zero | tr '\0' a; printf '"\n,"y":1}'; } > "$tmp/nl"
+[ "$(head -c 1048577 "$tmp/nl" | tail -c 1 | od -An -c | tr -d ' ')" = '\n' ] || fail "fixture: byte 1048577 is not a newline"
+run_reg "@$tmp/nl" STUB_COUNT=1 || fail "registration exited non-zero for the capped payload"
+[ "$(cat "$tmp/bytes")" = 1048577 ] || fail "registration handed the runner $(cat "$tmp/bytes") bytes, want 1048577 (cap + 1)"
+ok "a capped payload keeps its cap + 1 byte, trailing newline included"
+
+# A raw NUL makes the event invalid JSON; the filter must hand it over byte for byte, not repair it.
+{ printf '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_output":{"output":"https://github.com/o/r/pull/7"}}'; printf '\000'; } > "$tmp/nul"
+run_reg "@$tmp/nul" || fail "registration exited non-zero for the NUL payload"
+[ ! -e "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "a payload with a raw NUL was repaired into a valid event"
+run_reg "@$tmp/nul" STUB_COUNT=1 || fail "registration exited non-zero for the NUL payload (count)"
+[ "$(cat "$tmp/bytes")" = "$(wc -c < "$tmp/nul" | tr -d ' ')" ] || fail "the NUL payload lost bytes on the way to the runner"
+ok "a payload with a raw NUL reaches the runner byte for byte"
+
+run_reg "$(payload 'ls' 'a b')" ECC_DRY_RUN=1 || fail "dry-run registration exited non-zero"
+[ "$(starts)" -eq 1 ] && grep -q '\[DryRun\]' "$tmp/err" || fail "ECC_DRY_RUN=1 did not reach the runner's preview"
+ok "ECC_DRY_RUN=1 still reaches the runner for every Bash call"
+
+# mktemp failing falls back to the direct launch, so the marker is still written.
+run_reg "$(payload 'gh pr create' "$url")" TMPDIR=/nonexistent/x || fail "an unusable TMPDIR made the registration fail"
+[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "an unusable TMPDIR lost the PR marker"
+ok "an unusable TMPDIR falls back to the direct launch"
+
+# The buffered event never outlives the registration, matched or not.
+mkdir -p "$tmp/td"
+run_reg "$(payload 'gh pr create' "$url")" TMPDIR="$tmp/td" || fail "registration exited non-zero (TMPDIR)"
+run_reg "$(payload 'ls' 'a b')" TMPDIR="$tmp/td" || fail "registration exited non-zero (TMPDIR, no match)"
+[ -z "$(ls -A "$tmp/td")" ] || fail "temp files left behind: $(ls -A "$tmp/td")"
+ok "the buffered event is removed after the registration exits"
+
+run_reg "$(payload 'gh pr create' "$url")" ECC_DISABLED_HOOKS=post:bash:pr-created || fail "disabled run exited non-zero"
+[ ! -e "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "ECC_DISABLED_HOOKS did not disable the hook"
+ok "a matching payload still goes through run-with-flags (ECC_DISABLED_HOOKS applies)"
+
+for c in 'ls -la' 'gh pr view 7' 'git status'; do
+  run_reg "$(payload "$c" 'a b')" || fail "registration exited non-zero for: $c"
+  [ "$(starts)" -eq 0 ] || fail "node started for a non-PR command: $c"
+  [ ! -s "$tmp/out" ] || fail "unexpected stdout for: $c"
+done
+head -c 3000000 /dev/zero | tr '\0' a > "$tmp/big"
+big=$(jq -cn --rawfile o "$tmp/big" '{tool_name:"Bash",tool_input:{command:"ls"},tool_output:{output:$o}}')
+[ "${#big}" -gt 3000000 ] || fail "could not build the 3 MB payload"
+run_reg "$big" || fail "registration exited non-zero for a 3 MB payload"
+[ "$(starts)" -eq 0 ] || fail "node started for a 3 MB non-PR payload"
+ok "non-PR Bash calls (including a 3 MB one, drained) start no node and print nothing"
+
+# Every sync run-with-flags registration on the tool path names a script that exports run().
+scripts=$(jq -r '.hooks | (.PreToolUse + .PostToolUse)[].hooks[] | select(.async != true) | .command
+  | capture("run-with-flags\\.js\" \"[^\"]+\" \"(?<s>scripts/hooks/[^\"]+)\"")? | .s' hooks/hooks.json | sort -u)
+[ -n "$scripts" ] || fail "found no run-with-flags registrations on the tool path"
+for s in $scripts; do
+  [ "$("$nd" -e 'process.stdout.write(typeof require(process.argv[1]).run)' "$repo_root/$s" < /dev/null)" = function ] \
+    || fail "$s does not export run(): run-with-flags would spawn a second node for it"
+done
+ok "tool-path run-with-flags scripts export run(): $(printf '%s\n' "$scripts" | grep -c .)"
+
+f="$tmp/a.js"; printf 'const a = 1;\nconsole.log(a);\n' > "$f"
+ep=$(jq -cn --arg f "$f" '{tool_name:"Edit",tool_input:{file_path:$f}}')
+out=$(printf '%s' "$ep" | env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED_HOOKS CLAUDE_PLUGIN_ROOT="$repo_root" "$nd" scripts/hooks/run-with-flags.js post:edit:console-warn scripts/hooks/post-edit-console-warn.js standard,strict 2> "$tmp/err")
+[ "$out" = "$ep" ] || fail "console-warn did not pass the payload through"
+grep -q '2: console.log(a);' "$tmp/err" || fail "console-warn did not warn: $(cat "$tmp/err")"
+ok "console-warn still warns and passes the payload through"
+
+echo "$pass passed"

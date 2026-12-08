@@ -415,7 +415,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\""
+            "command": "bash -c 'f=$(mktemp) || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; trap \"rm -f \\\"\\$f\\\"\" EXIT; head -c 1048577 > \"$f\" || { echo \"post-bash-pr-created: could not buffer the event\" >&2; exit 1; }; cat > /dev/null; m=0; [ \"$ECC_DRY_RUN\" = 1 ] || { LC_ALL=C grep -aqE \"create|[\\\\]u00(6[135]|7[24])\" \"$f\"; m=$?; }; [ \"$m\" -eq 1 ] || node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\" < \"$f\"'"
           }
         ]
       },

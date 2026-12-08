@@ -1,3 +1,10 @@
+## [6.4.10](https://github.com/chris-yyau/busdriver/compare/v6.4.9...v6.4.10) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** fold the git/gh command word in the commit, PR and merge gates ([#1284](https://github.com/chris-yyau/busdriver/issues/1284)) ([#1295](https://github.com/chris-yyau/busdriver/issues/1295)) ([1710cad](https://github.com/chris-yyau/busdriver/commit/1710cad9af6e21334145a0ac32e3217ce285d452)), closes [#634](https://github.com/chris-yyau/busdriver/issues/634) [#1247](https://github.com/chris-yyau/busdriver/issues/1247) [#1305](https://github.com/chris-yyau/busdriver/issues/1305) [#1306](https://github.com/chris-yyau/busdriver/issues/1306)
+
 ## [6.4.9](https://github.com/chris-yyau/busdriver/compare/v6.4.8...v6.4.9) (2026-12-08)
 
 

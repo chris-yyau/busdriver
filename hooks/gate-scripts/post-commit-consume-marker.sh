@@ -31,9 +31,11 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 [ -z "$HOOK_DATA" ] && exit 0
 
 # Fast pre-filter: skip if not a Bash tool call involving git
+# [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
+# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*git*) ;;
-    *git*\"Bash\"*) ;;
+    *\"Bash\"*[Gg][Ii][Tt]*) ;;
+    *[Gg][Ii][Tt]*\"Bash\"*) ;;
     *) exit 0 ;;
 esac
 
@@ -47,6 +49,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # Rebasing or amending changes commit SHAs, making the tracking file stale.
 # Only fires after confirming this is a Bash tool call (not Write/Edit with
 # "git rebase" in file content). Uses the raw Bash command text.
+# Stays exact (#1284): no gate reads reviewed-commits.local (scripts/design-clear.sh),
+# and a folded glob would also fire on text that only mentions GIT rebase.
 case "$HOOK_DATA" in
     *git*rebase*|*git*commit*--amend*)
         # Anchor to the PreToolUse payload cwd via the shared resolver, NOT the
@@ -72,9 +76,11 @@ case "$HOOK_DATA" in
 esac
 
 # Narrow to git commit specifically (not rebase-only or other git commands)
+# [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
+# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*git*commit*) ;;
-    *git*commit*\"Bash\"*) ;;
+    *\"Bash\"*[Gg][Ii][Tt]*commit*) ;;
+    *[Gg][Ii][Tt]*commit*\"Bash\"*) ;;
     *) exit 0 ;;
 esac
 

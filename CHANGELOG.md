@@ -1,3 +1,10 @@
+## [6.4.9](https://github.com/chris-yyau/busdriver/compare/v6.4.8...v6.4.9) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** a >&word redirect dups only when the word is all digits ([#1248](https://github.com/chris-yyau/busdriver/issues/1248)) ([#1307](https://github.com/chris-yyau/busdriver/issues/1307)) ([47fd5d8](https://github.com/chris-yyau/busdriver/commit/47fd5d8924de9d7459b44facb982f067e1173933)), closes [#1101](https://github.com/chris-yyau/busdriver/issues/1101)
+
 ## [6.4.8](https://github.com/chris-yyau/busdriver/compare/v6.4.7...v6.4.8) (2026-12-08)
 
 

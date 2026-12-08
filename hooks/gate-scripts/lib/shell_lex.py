@@ -651,7 +651,10 @@ def _subst_body_end(s, start, _depth=0, continued_words=False):
             in_d = True
         elif ch == "(":
             depth += 1
-            if opener == i - 1:  # not an extglob's or an escaped one's: `f+()`, `f\$()` name functions
+            j = i - 1                    # continuations skipped: `$\<nl>(` opens one too
+            while j > opener >= 0 and s[j - 1:j + 1] == chr(92) + chr(10):
+                j -= 2
+            if opener == j:  # not an extglob's or an escaped one's: `f+()`, `f\$()` name functions
                 subs.append(depth)
         elif ch == ")" and top:
             top[1] = "cmd"               # a pattern list ends; its command follows

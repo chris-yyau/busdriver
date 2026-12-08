@@ -621,6 +621,11 @@ def rows(repo):
             shell_lex._cmdword_on[0] = False
         label = "lex: " + repr(cmd)
         ok(label) if got == want else no(label, "got " + repr(got))
+    # A continuation between `$` or `<` and `(` still opens a substitution: its `)` ends no word.
+    for cmd in ("echo $(cat <" + BS + NL + "(true)#x)", "echo $(echo $" + BS + NL + "(true)#tag)"):
+        got = shell_lex._subst_body_end(cmd, 6, continued_words=True)
+        label = "lex end, continued opener: " + repr(cmd)
+        ok(label) if got == len(cmd) - 1 else no(label, "got %d" % got)
     check_dq_built(cmdword)
     for cmd in repro():
         label = "block: " + repr(cmd)[:90]

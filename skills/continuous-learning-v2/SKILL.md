@@ -185,6 +185,7 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
 <!-- observe-opt-in:end -->
 
 - **Why these paths.** `${CLAUDE_PLUGIN_ROOT}` has no value in a `settings.json` hook, so the commands name the plugin's marketplace checkout (`~/.claude/plugins/marketplaces/busdriver`). That path stays the same across versions. Claude Code updates the checkout together with the installed plugin, but while an update is pending, the hook runs the checkout's copy.
+- **Default layout assumed.** The paths assume the default `~/.claude` and a marketplace named `busdriver`. With `CLAUDE_CONFIG_DIR` set, or a marketplace added under another name, adjust both paths, or capture silently never starts. Disabling the plugin does not remove these entries; delete them to stop capture.
 - **What the runner does.** The commands go through the plugin's flags runner with the hook IDs `pre:observe` / `post:observe`, so `ECC_DISABLED_HOOKS` and `ECC_HOOK_PROFILE` still apply.
 - **Instincts need the observer too.** Capture alone produces no instincts: also set `observer.enabled: true` in `config.json` (see [Configuration](#configuration)).
 - **Stopping capture.** Remove the two entries. `ECC_DISABLED_HOOKS=pre:observe,post:observe` also stops it, but only while `node` is on the hook's PATH: the runner treats a failed enablement check as enabled.

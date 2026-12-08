@@ -65,30 +65,30 @@ json.dump({"session_id": sys.argv[1], "hook_event_name": sys.argv[2], "cwd": sys
            "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "ok"}},
           open(sys.argv[4], "w"))' "$1" "$2" "$proj" "$tmp/payload.json"
 }
-run_doc() {  # $1 = phase, $2 = session id, $3 = one extra NAME=VALUE for the environment
-  local ev=PreToolUse rc=0 cmd
-  if [[ "$1" = post ]]; then ev=PostToolUse; fi
-  payload "$2" "$ev"
-  cmd=$(cat "$tmp/cmd.$1")
-  env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" "$3" \
+run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE for the environment (at least one)
+  local phase="$1" sid="$2" dir="$3" ev=PreToolUse rc=0 cmd
+  shift 3
+  if [[ "$phase" = post ]]; then ev=PostToolUse; fi
+  payload "$sid" "$ev"
+  cmd=$(cat "$tmp/cmd.$phase")
+  env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
     /bin/sh -c "$cmd" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
   # A hook that crashes must not pass as "recorded nothing".
-  [[ "$rc" -eq 0 ]] || fail "documented $1 command exited $rc"
+  [[ "$rc" -eq 0 ]] || fail "documented $phase command exited $rc"
 }
 count() {  # $1 = session id, $2 = event -> rows recorded
   python3 -I - "$data" "$1" "$2" <<'EOF'
-import json, os, sys
-if os.path.islink(sys.argv[1]) or not os.path.isdir(sys.argv[1]):
-    sys.exit("data dir is not a plain directory")
+import json, os, stat, sys
 n = 0
-for d, _, files in os.walk(sys.argv[1]):   # nested directory links are not followed
+for _, _, files, directory in os.fwalk(sys.argv[1]):
     for f in files:
-        if f.startswith("observations") and f.endswith(".jsonl"):
-            # Regular files only, never through a link, never blocking on a FIFO.
-            fd = os.open(os.path.join(d, f), os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-            fh = os.fdopen(fd, "r", errors="replace")
-            if os.fstat(fd).st_mode & 0o170000 != 0o100000:
-                sys.exit("not a regular file: " + os.path.join(d, f))
+        if not (f.startswith("observations") and f.endswith(".jsonl")):
+            continue
+        # Open once, check the opened descriptor, read that descriptor: no check-then-open.
+        fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+        with os.fdopen(fd, errors="replace") as fh:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                sys.exit("not a regular file: " + f)
             for line in fh:
                 try:
                     r = json.loads(line)
@@ -99,42 +99,6 @@ for d, _, files in os.walk(sys.argv[1]):   # nested directory links are not foll
 print(n)
 EOF
 }
-digest() {  # fingerprint of every entry under the data dir; never opens a non-regular file
-  python3 -I - "$data" <<'EOF'
-import hashlib, os, sys
-root = sys.argv[1]
-if os.path.islink(root) or not os.path.isdir(root):
-    sys.exit("data dir is not a plain directory")
-h = hashlib.sha256()
-def boom(err):
-    raise err
-for d, dirs, files in os.walk(root, onerror=boom):
-    dirs.sort()
-    for name in sorted(dirs + files):
-        p = os.path.join(d, name)
-        mode = os.lstat(p).st_mode
-        kind = mode & 0o170000
-        if kind == 0o120000:
-            sys.exit("symlink in the data dir: " + p)   # writes through it would be invisible
-        elif kind == 0o100000:
-            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)   # a swapped-in FIFO cannot block
-            with os.fdopen(fd, "rb") as fh:
-                st = os.fstat(fh.fileno())
-                if st.st_mode & 0o170000 != 0o100000:
-                    v = b"mode:%o" % st.st_mode
-                elif st.st_size > 16 << 20:
-                    sys.exit("oversized file in the data dir: " + p)
-                else:
-                    data = fh.read(st.st_size)
-                    if os.fstat(fh.fileno()).st_size != st.st_size or len(data) != st.st_size:
-                        sys.exit("file changed while read: " + p)
-                    v = hashlib.sha256(data).hexdigest().encode() + b":%d" % st.st_size
-        else:
-            v = b"mode:%o" % mode
-        h.update(os.path.relpath(p, root).encode() + b"\0" + v + b"\0")
-print(h.hexdigest())
-EOF
-}
 expect() {  # $1 = label, $2 = session, $3 = event, $4 = want
   local got
   got=$(count "$2" "$3")
@@ -142,24 +106,32 @@ expect() {  # $1 = label, $2 = session, $3 = event, $4 = want
 }
 
 # 3. The documented commands record their own phase, as written.
-run_doc pre s-pre OPT_IN_TEST=1
+run_doc pre s-pre "$data" OPT_IN_TEST=1
 expect "documented pre" s-pre tool_start 1
 expect "documented pre" s-pre tool_complete 0
-run_doc post s-post OPT_IN_TEST=1
+run_doc post s-post "$data" OPT_IN_TEST=1
 expect "documented post" s-post tool_complete 1
 expect "documented post" s-post tool_start 0
 echo "OK: documented commands record tool_start and tool_complete"
 
-# 4. ECC_DISABLED_HOOKS still disables one phase by hook ID.
-before=$(digest)
-run_doc pre s-dis-pre ECC_DISABLED_HOOKS=pre:observe
-after=$(digest)
-[[ "$before" = "$after" ]] || fail "disabled pre: the data dir changed (any write counts, not just matching rows)"
-run_doc post s-dis-post ECC_DISABLED_HOOKS=pre:observe
+# 4. The pinned BUSDRIVER_PLUGIN_ROOT wins over inherited plugin-root variables.
+run_doc pre s-pin-pre "$data" CLAUDE_PLUGIN_ROOT=/nonexistent/plugin BUSDRIVER_PLUGIN_ROOT=/nonexistent/plugin
+expect "pinned root, pre" s-pin-pre tool_start 1
+run_doc post s-pin-post "$data" CLAUDE_PLUGIN_ROOT=/nonexistent/plugin BUSDRIVER_PLUGIN_ROOT=/nonexistent/plugin
+expect "pinned root, post" s-pin-post tool_complete 1
+echo "OK: the pinned plugin root wins over inherited CLAUDE_PLUGIN_ROOT / BUSDRIVER_PLUGIN_ROOT"
+
+# 5. ECC_DISABLED_HOOKS still disables one phase by hook ID.
+# The disabled run gets a data dir that does not exist yet: observe.sh creates it on any
+# capture, so its absence afterwards means nothing was written. Nothing is read or walked.
+fresh="$tmp/data-disabled"
+run_doc pre s-dis-pre "$fresh" ECC_DISABLED_HOOKS=pre:observe
+if [[ -e "$fresh" || -L "$fresh" ]]; then fail "disabled pre: observe.sh created its data dir"; fi
+run_doc post s-dis-post "$data" ECC_DISABLED_HOOKS=pre:observe
 expect "post while pre disabled" s-dis-post tool_complete 1
 echo "OK: ECC_DISABLED_HOOKS=pre:observe suppresses only the pre phase"
 
-# 5. Negative control: without the phase argument (and no CLAUDE_HOOK_EVENT_NAME),
+# 6. Negative control: without the phase argument (and no CLAUDE_HOOK_EVENT_NAME),
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.
 payload s-nophase PreToolUse
 rc=0

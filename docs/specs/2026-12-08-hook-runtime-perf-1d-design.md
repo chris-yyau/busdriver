@@ -14,7 +14,7 @@ What the observations feed. Measured on one machine, the operator's Mac, on 2026
 
 Other installations may differ: a user could have enabled the observer through a `config.json` in the data directory or through `CLV2_CONFIG`. The upgrade note in Task 1 covers that case.
 
-Issue #1315 proposed replacing `observe.sh` with capture from the transcript. That would rebuild a capture path that has no consumer. The operator approved making capture opt-in instead (2026-12-08). For part 1d, this document supersedes the parent spec's follow-up bullet. The parent is not edited, because an edit would re-arm the parent's design review.
+Issue #1315 proposed replacing `observe.sh` with capture from the transcript. That would rebuild a capture path that has no consumer. The operator approved making capture opt-in instead (2026-12-08). For part 1d, this document supersedes the parent spec's follow-up bullet and its "observe.sh: Keep, unchanged (part 1d)" disposition row. The parent is not edited, because an edit would re-arm the parent's design review.
 
 ## Decision
 
@@ -30,14 +30,15 @@ Kept unchanged:
 The opt-in snippet keeps the plugin's own launch shape, so the hook IDs and profiles still apply (`ECC_DISABLED_HOOKS=pre:observe`, `ECC_HOOK_PROFILE=minimal`):
 
 ```
-bash "$HOME/.claude/plugins/marketplaces/busdriver/scripts/hooks/run-with-flags-shell.sh" "pre:observe" "skills/continuous-learning-v2/hooks/observe.sh" "standard,strict"
+BUSDRIVER_PLUGIN_ROOT="$HOME/.claude/plugins/marketplaces/busdriver" bash "$HOME/.claude/plugins/marketplaces/busdriver/scripts/hooks/run-with-flags-shell.sh" "pre:observe" "skills/continuous-learning-v2/hooks/observe.sh" "standard,strict"
 ```
 
 The `post:observe` command is the same with `post:observe`. Both carry `"async": true` and `"timeout": 10`, as the plugin registrations did.
 
 - **Why the marketplace path.** Claude Code gives `${CLAUDE_PLUGIN_ROOT}` a value only for a plugin's own hooks (hooks reference), so a `settings.json` hook needs a literal path. The marketplace clone's path does not change between versions; the versioned cache path does.
 - **What that implies.** The opted-in hook runs the marketplace checkout's `observe.sh`, not the installed cache copy. Claude Code updates both on a plugin update, but they can differ while an update is pending. `SKILL.md` states this.
-- **How the root is found.** `run-with-flags-shell.sh` resolves the plugin root from its own location when neither `BUSDRIVER_PLUGIN_ROOT` nor `CLAUDE_PLUGIN_ROOT` is set.
+- **How the root is found.** The command pins `BUSDRIVER_PLUGIN_ROOT` to the marketplace checkout. `run-with-flags-shell.sh` reads that variable first, so an inherited `BUSDRIVER_PLUGIN_ROOT` or `CLAUDE_PLUGIN_ROOT` cannot point it at another copy. Without the pin, a missing script there would make the runner exit 0 with only a stderr line, and capture would stop silently.
+- **Two caveats in `SKILL.md`.** Merge the snippet into an existing `hooks` object rather than pasting over it. `ECC_DISABLED_HOOKS` works only while `node` is on the hook's PATH, because the runner treats a failed enablement check as enabled.
 - **How the phase reaches `observe.sh`.** The runner passes it from the hook ID (`pre`/`post`). Without it, `observe.sh` would fall back to `CLAUDE_HOOK_EVENT_NAME`, which Claude Code does not set (ADR 0049), and would record every row as `tool_complete`.
 
 ## Alternatives
@@ -51,7 +52,7 @@ The `post:observe` command is the same with `post:observe`. Both carry `"async":
 - A tool call no longer pays for the two `observe.sh` spawns. They are async, so wall time should not change; the saving is CPU and power.
 - New observations stop for everyone who has not opted in. Nothing consumed them on the measured machine (see Problem). Users who had enabled the observer must add the two settings registrations after upgrading. The upgrade note says so.
 - Retention changes. `observe_fast.py` purges observation archives older than 30 days, but only when it runs. Without the hooks, old archives stay until the operator removes them. The upgrade note says this too; no new cleanup job is added.
-- `scripts/bench-hooks.py` validates observation rows only for a leg that registers `observe.sh`. For a leg that does not, the observation directory must not change at all. That way the base can still be compared with the candidate.
+- `scripts/bench-hooks.py` validates observation rows only for an event whose roster includes `observe.sh`, so the base can still be compared with the candidate. That the candidate no longer registers it is asserted by `tests/test-observe-opt-in.sh`, not by the benchmark.
 - Revisit trigger: the observer becomes enabled by default, or a user reports missing instincts.
 
 ## Tasks
@@ -61,6 +62,7 @@ The `post:observe` command is the same with `post:observe`. Both carry `"async":
 Files:
 - `hooks/hooks.json`: delete the PreToolUse group (`"matcher": "*"`, `pre:observe`) and the PostToolUse group (`"matcher": "*"`, `post:observe`). Touch nothing else.
 - `hooks/README.md`: delete the two `observe.sh` rows (lines 28 and 39). Add one sentence under the table saying that `observe.sh` is opt-in, pointing to `skills/continuous-learning-v2/SKILL.md`.
+- `hooks/README.md:85` (the part 1a registration count): add that part 1d leaves a Bash call with 17 registrations.
 - `skills/orchestrator/references/hooks-reference.md:19`: drop `observe.sh` from the inherited-hooks list and add "(`observe.sh` is opt-in; see continuous-learning-v2)".
 - `skills/continuous-learning-v2/SKILL.md`:
   - "1. Enable Observation Hooks": replace the plugin paragraph with the opt-in instructions. The JSON settings snippet goes between `<!-- observe-opt-in:begin -->` and `<!-- observe-opt-in:end -->`, as a fenced `json` block, so the test can extract it. It holds the two commands from Decision, each the only hook in a PreToolUse or PostToolUse group with `"matcher": "*"`, with `"async": true` and `"timeout": 10`.
@@ -77,18 +79,11 @@ Not touched: `hooks/gate-scripts/lib/resolve-repo-dir.sh` and `scripts/hooks/run
 ### Task 2: Benchmark validation follows the roster
 
 `scripts/bench-hooks.py`, `one_call`:
-- Add `observes(regs)`, which returns `any(x["label"] == "observe.sh" for x in regs)`.
-- Add `obs_state(leg)`, which returns a `{relative path: size}` map of every file under the leg's private `homunculus` directory.
-- In `one_call`, take `obs_state` before the PreToolUse event, between the two events, and after the PostToolUse event. These snapshots fall outside `run_event`'s timed interval. `run_event` joins every child's waiter thread before it returns, async ones included, with a 5 s join timeout per thread.
-- For each event:
-  - If `observes(e["regs"])`, keep the current `recorded(...)` check.
-  - Otherwise, fail with `"observation written with no observe.sh registration"` when the event's before and after snapshots differ. That catches a new file, a rotation, and appended bytes, malformed or session-less rows included.
-- Add four `self_check` cases for these helpers:
-  1. `observes` is true for a regs list containing an `observe.sh` label and false without one.
-  2. Equal snapshots count as no change.
-  3. A snapshot where one file grew counts as a change.
-  4. A snapshot with a new file counts as a change.
-- Run `python3 -I scripts/bench-hooks.py --self-check`. Expected: exit 0, 29 checks (25 + 4), each of the new ones seen to pass. The change-detection cases pass only when a difference is reported, so they cannot pass trivially.
+- Add `observes(regs)`, which returns `any(r["label"] == "observe.sh" for r in regs)` over the registrations `run_event` dispatched for the event.
+- For each event, run the existing `recorded(...)` check only when `observes(e["regs"])`. An event without `observe.sh` gets no observation check.
+- **What the benchmark does not check.** The benchmark does not check that an event without `observe.sh` wrote nothing. Whether the candidate still registers `observe.sh` is a structural fact, asserted by `tests/test-observe-opt-in.sh` assertion 1. Repeating it as a filesystem snapshot of the fixture added no coverage, and each snapshot design drew new findings in review (content hashing, metadata-only, presence-only and per-phase size maps; operator decision, 2026-12-08).
+- Add one `self_check` case: `observes` is true for a regs list containing an `observe.sh` label and false without one.
+- Run `python3 -I scripts/bench-hooks.py --self-check`. Expected: exit 0, 26 checks (25 + 1).
 
 ### Task 3: Test `tests/test-observe-opt-in.sh`
 
@@ -105,8 +100,9 @@ Assertions:
 1. No `hooks/hooks.json` registration, in any event, has a command or args that mention `observe.sh`.
 2. `SKILL.md` has exactly one fenced `json` block between the opt-in markers. It parses, and it has exactly one PreToolUse and one PostToolUse group with `"matcher": "*"`. Each group holds exactly one hook with `type` `command`, `async` `true` and `timeout` `10`.
 3. Each documented command, with `$HOME` expanded by the shell, records exactly one `tool_start` row (pre) or `tool_complete` row (post) for a unique session id. This proves the snippet works as written.
-4. With `ECC_DISABLED_HOOKS=pre:observe` added, the pre command records nothing and the post command still records one row. The disable control survives the move.
-5. Negative control: `observe.sh` run directly with no phase argument, and with `CLAUDE_HOOK_EVENT_NAME` unset, records `tool_complete` for a PreToolUse payload. This shows that assertion 3 can fail.
+4. With `CLAUDE_PLUGIN_ROOT` and `BUSDRIVER_PLUGIN_ROOT` both set to a nonexistent directory in the environment, the documented pre command still records one `tool_start` row: the pin wins.
+5. With `ECC_DISABLED_HOOKS=pre:observe` added, the pre command records nothing and the post command still records one row. The disable control survives the move.
+6. Negative control: `observe.sh` run directly with no phase argument, and with `CLAUDE_HOOK_EVENT_NAME` unset, records `tool_complete` for a PreToolUse payload. This shows that assertion 3 can fail.
 
 Run: `bash tests/test-observe-opt-in.sh`, then `bash tests/test-observe-parity.sh`, `npm run validate`, and `bash tests/test-validate-hooks-launch-form.sh` (which reads `hooks.json`).
 
@@ -114,7 +110,7 @@ Run: `bash tests/test-observe-opt-in.sh`, then `bash tests/test-observe-parity.s
 
 Evidence goes in `docs/reviews/hook-runtime-perf-1d/evidence/` (gitignored). The base is the merge base with `origin/main`; the candidate is the PR head.
 - Run the candidate's benchmark from the main checkout, pinned to the candidate's copy of the script. `--base` and `--cand` are revisions, not paths; the harness creates its own worktrees:
-  `set -o pipefail; git show <cand-sha>:scripts/bench-hooks.py | python3 -I - --base <merge-base-sha> --cand <cand-sha> --pairs 30 --out docs/reviews/hook-runtime-perf-1d/evidence/ab.json`
+  `mkdir -p docs/reviews/hook-runtime-perf-1d/evidence; set -o pipefail; git show <cand-sha>:scripts/bench-hooks.py | python3 -I - --base <merge-base-sha> --cand <cand-sha> --pairs 30 --out docs/reviews/hook-runtime-perf-1d/evidence/ab.json`
 - Acceptance is exit 0:
   - Exit 0: every verdict passed. These are the CPU-saving verdicts for `bash_ls`, `edit` and `write` (lower bound of the 95% CI of the median paired saving above 0) and the wall verdicts for all five payloads (WALL_MARGIN stays 5 ms; no payload dropped).
   - Exit 2 (inconclusive): rerun once with `--pairs 60` and `--out .../ab-60.json`. That run decides. A second exit 2, or any exit 1, means the performance criterion is unmet, and the work stops for the operator.

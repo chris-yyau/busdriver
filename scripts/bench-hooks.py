@@ -279,66 +279,8 @@ def observations(leg, sid):
 
 
 def observes(regs):
-    """Whether a registration list includes observe.sh (part 1d makes it opt-in)."""
-    return any(label(r) == "observe.sh" for r in regs)
-
-
-OBS_MAX_BYTES = 16 << 20
-
-
-def obs_state(leg):
-    """{relative path: fingerprint} of every entry under the leg's private observation
-    directory: directories, regular files (by sha256 of at most their size at open) and other
-    special files (by mode, never opened). A symlink, a file over OBS_MAX_BYTES, an entry that
-    cannot be read, or a root that is not a plain directory gets a value equal to nothing, so
-    it never compares as unchanged."""
-    root = os.path.join(leg["priv"], "homunculus")
-    out = {}
-    try:
-        top = os.lstat(root).st_mode & 0o170000
-    except FileNotFoundError:
-        return {".": "absent"}
-    except OSError:
-        return {".": object()}                          # unknown state equals nothing
-    if top != 0o040000:                 # a link or file where the fixture made a directory:
-        return {".": object()}          # writes through it are invisible, so never "unchanged"
-
-    def unreadable(err):
-        out["!" + str(getattr(err, "filename", "?"))] = object()
-
-    for d, dirs, files in os.walk(root, onerror=unreadable):
-        for name in dirs + files:
-            p = os.path.join(d, name)
-            rel = os.path.relpath(p, root)
-            try:
-                mode = os.lstat(p).st_mode
-                kind = mode & 0o170000
-                if kind == 0o120000:                    # writes through a link are invisible here
-                    out[rel] = object()
-                elif kind == 0o040000:
-                    out[rel] = "dir"
-                elif kind == 0o100000:
-                    # Open without following a link and without blocking, then check what was
-                    # opened: a FIFO swapped in after the lstat cannot stall the snapshot.
-                    fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
-                    with os.fdopen(fd, "rb") as fh:
-                        st = os.fstat(fh.fileno())
-                        if st.st_mode & 0o170000 != 0o100000:
-                            out[rel] = "non-regular:%o" % st.st_mode
-                            continue
-                        if st.st_size > OBS_MAX_BYTES:  # the fixture writes a few KB: fail closed
-                            out[rel] = object()
-                            continue
-                        data = fh.read(st.st_size)      # bounded: a growing file cannot stall this
-                        if os.fstat(fh.fileno()).st_size != st.st_size or len(data) != st.st_size:
-                            out[rel] = object()         # changed while read: never "unchanged"
-                            continue
-                    out[rel] = hashlib.sha256(data).hexdigest() + ":%d" % st.st_size
-                else:                                   # FIFO, socket, device: never open
-                    out[rel] = "non-regular:%o" % mode
-            except OSError:
-                out[rel] = object()
-    return out
+    """Whether an event's dispatched registrations (run_event's regs) include observe.sh."""
+    return any(r["label"] == "observe.sh" for r in regs)
 
 
 def recorded(rows, event, tool, sid):
@@ -356,17 +298,12 @@ def one_call(kind, leg, n):
     os.makedirs(s_pre)
     os.makedirs(s_post)
     r_pre, r_post = registrations(leg["root"], "PreToolUse", tool), registrations(leg["root"], "PostToolUse", tool)
-    # Snapshots only for a leg without observe.sh, and outside run_event's timed interval.
-    snap = (lambda: None) if observes(r_pre) and observes(r_post) else (lambda: obs_state(leg))
-    o0 = snap()
     e_pre = run_event(r_pre, leg["root"], pre, leg["env"], leg["repo"], s_pre)
     fails += event_failures(e_pre)
-    o1 = snap()
-    if observes(r_pre):
-        if not recorded(observations(leg, sid), "tool_start", tool, sid):
-            fails.append("observe.sh did not record the PreToolUse")
-    elif o1 != o0:
-        fails.append("PreToolUse: observation written with no observe.sh registration")
+    # Rows are checked only where observe.sh ran (part 1d makes it opt-in). That the candidate
+    # no longer registers it is asserted structurally by tests/test-observe-opt-in.sh.
+    if observes(e_pre["regs"]) and not recorded(observations(leg, sid), "tool_start", tool, sid):
+        fails.append("observe.sh did not record the PreToolUse")
     if tool == "Bash":
         try:
             with open(snapshot_path(sid, tid)) as fh:
@@ -390,12 +327,8 @@ def one_call(kind, leg, n):
             fails.append("ranged read got additionalContext")
     e_post = run_event(r_post, leg["root"], post, leg["env"], leg["repo"], s_post)
     fails += event_failures(e_post)
-    o2 = snap()
-    if observes(r_post):
-        if not recorded(observations(leg, sid), "tool_complete", tool, sid):
-            fails.append("observe.sh did not record the PostToolUse")
-    elif o2 != o1:
-        fails.append("PostToolUse: observation written with no observe.sh registration")
+    if observes(e_post["regs"]) and not recorded(observations(leg, sid), "tool_complete", tool, sid):
+        fails.append("observe.sh did not record the PostToolUse")
     if tool == "Bash":
         if os.path.exists(snapshot_path(sid, tid)):
             fails.append("design snapshot not consumed by PostToolUse")
@@ -580,54 +513,8 @@ def self_check():
              s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
             ("clean registration passes", not event_failures(noop)),
             ("observes() sees an observe.sh registration",
-             observes([{"command": "node x.js"}, {"command": "bash run.sh pre:observe skills/c/hooks/observe.sh"}])
-             and not observes([{"command": "node x.js"}])),
+             observes([{"label": "#0"}, {"label": "observe.sh"}]) and not observes([{"label": "#0"}])),
         ]
-        oleg = {"priv": os.path.join(tmp, "obsleg")}
-        odir = os.path.join(oleg["priv"], "homunculus", "projects", "p")
-        os.makedirs(odir)
-        with open(os.path.join(odir, "observations.jsonl"), "w") as fh:
-            fh.write("{}\n")
-        before = obs_state(oleg)
-        checks.append(("unchanged observation dir reads as no change", obs_state(oleg) == before))
-        with open(os.path.join(odir, "observations.jsonl"), "a") as fh:
-            fh.write("{\"event\": \"parse_error\"}\n")     # a session-less row
-        grown = obs_state(oleg)
-        checks.append(("appended bytes read as a change", grown != before))
-        with open(os.path.join(odir, "observations-1.jsonl"), "w") as fh:
-            fh.write("")
-        added = obs_state(oleg)
-        checks.append(("a new file reads as a change", added != grown))
-        with open(os.path.join(odir, "observations.jsonl"), "r+") as fh:
-            fh.write("[]")                                  # same length, new content
-        rewritten = obs_state(oleg)
-        checks.append(("a same-length rewrite reads as a change", rewritten != added))
-        os.makedirs(os.path.join(oleg["priv"], "homunculus", "projects", "q"))
-        withdir = obs_state(oleg)
-        checks.append(("a new empty directory reads as a change", withdir != rewritten))
-        os.mkfifo(os.path.join(odir, "fifo"))
-        withfifo = obs_state(oleg)
-        checks.append(("a FIFO is recorded without being opened", withfifo != withdir))
-        os.symlink(odir, os.path.join(oleg["priv"], "homunculus", "dirlink"))
-        withlink = obs_state(oleg)
-        checks.append(("a symlink never compares as unchanged",
-                       withlink != withfifo and obs_state(oleg) != obs_state(oleg)))
-        os.unlink(os.path.join(oleg["priv"], "homunculus", "dirlink"))   # isolate the next checks
-        checks.append(("the tree compares as unchanged again once the link is gone",
-                       obs_state(oleg) == obs_state(oleg)))
-        hidden = os.path.join(oleg["priv"], "homunculus", "hidden")
-        os.makedirs(hidden)
-        os.chmod(hidden, 0)
-        try:
-            checks.append(("an unreadable directory never compares as unchanged",
-                           obs_state(oleg) != obs_state(oleg) or os.geteuid() == 0))
-        finally:
-            os.rmdir(hidden)                            # empty: the parent's permissions suffice
-        home = os.path.join(oleg["priv"], "homunculus")
-        os.rename(home, home + ".real")
-        os.symlink(home + ".real", home)
-        checks.append(("a symlinked observation root never compares as unchanged",
-                       obs_state(oleg) != obs_state(oleg)))
         cases = (
             ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),
             ("PreToolUse deny", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", None, "block/deny decision"),

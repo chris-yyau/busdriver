@@ -695,12 +695,14 @@ if [ -d "$wtn" ]; then
 else
     no "(356) worktree add failed"
 fi
-# (356d) abandoned marker: the doc's directory is gone → flagged as abandoned, not
-# silently rendered as a live doc (the drain-hint rm on the same line resolves it).
+# (356d) the doc's directory is gone → flagged, not silently rendered as a live doc.
+# CHR-53: flagged as gone with status unknown, never as "abandoned" — a moved
+# worktree looks exactly like this (tests/test-design-marker-moved-worktree-chr53.sh).
 t="$(mkrepo)"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -rf "$t/sub"
 pending "$t"
 rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
-case "$rd" in *abandoned*) ok "(356d) abandoned doc (dir gone) is flagged" ;; *) no "(356d) abandoned doc flagged" "got=$rd" ;; esac
+case "$rd" in *"recorded path gone"*"status unknown"*) ok "(356d) doc whose dir is gone is flagged, status unknown" ;; *) no "(356d) doc whose dir is gone flagged" "got=$rd" ;; esac
+case "$rd" in *abandoned*) no "(356d) gone doc must not be called abandoned" "got=$rd" ;; *) ok "(356d) gone doc is not called abandoned" ;; esac
 
 echo
 echo "════ design-marker-worktree: $PASS passed, $FAIL failed ════"

@@ -635,6 +635,26 @@ gate_marker_glob() {
 # another session forges its review, so the message must name the owner, not
 # invite a self-drain.
 
+# Note for a pending doc whose recorded directory no longer exists (CHR-53).
+# A missing directory is no evidence of abandonment: a moved worktree leaves the
+# token naming its old path. lib/moved_doc_note.py searches git's own worktree
+# records for the doc and prints one note; any failure here prints "unknown".
+# Diagnostic text only — nothing here feeds an allow/deny decision.
+_gate_marker_missing_note() {   # <doc_abspath> <self_worktree_root>
+    local doc="$1" self="$2" common="" out=""
+    if [ -n "$self" ]; then
+        common="$(git -C "$self" rev-parse --git-common-dir 2>/dev/null)" || common=""
+    fi
+    if [ -n "$common" ]; then
+        case "$common" in /*) ;; *) common="$self/$common" ;; esac
+        out="$(python3 -I "$(_gate_marker_lib_dir)/moved_doc_note.py" "$doc" "$common" 2>/dev/null)" || out=""
+    fi
+    case "$out" in
+        "  [recorded path gone — "*"]") printf '%s' "$out" ;;
+        *) printf '  [recorded path gone — could not read the worktree records; status unknown]' ;;
+    esac
+}
+
 # One-line provenance suffix for a pending design doc. Empty when the doc lives in
 # the SAME worktree as the blocked write (the normal plan→impl flow — no noise);
 # otherwise it locates the OTHER worktree so a cross-worktree block is legible. A
@@ -645,12 +665,18 @@ gate_marker_glob() {
 # and survives branch switches, so it cannot know the arming branch. What is
 # always true — and all the message needs — is that the doc is in a different
 # worktree, so don't blindly drain another session's marker.
+# CHR-53: a missing directory is NOT evidence of abandonment. A worktree moved
+# with `git worktree move` (or mv + `git worktree repair`) leaves the token naming
+# the old path while the doc still sits, review pending, at the new one. So a
+# missing doc is looked up through git's worktree records (_gate_marker_missing_note),
+# and anything short of exactly one match is reported as unknown.
+# Diagnostic text only — nothing here feeds an allow/deny decision.
 gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
     local doc="$1" self="$2" d root branch
     [ -n "$doc" ] || return 0
     d="$(dirname -- "$doc")"
     if [ ! -d "$d" ]; then
-        printf '  [doc dir missing — this marker looks abandoned]'
+        _gate_marker_missing_note "$doc" "$self"
         return 0
     fi
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"

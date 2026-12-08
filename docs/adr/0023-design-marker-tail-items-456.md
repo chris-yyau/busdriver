@@ -77,6 +77,17 @@ and, when the doc's directory is gone:
 
     [doc dir missing — this marker looks abandoned]
 
+> **Amended (CHR-53).** A missing directory proved to be no evidence of abandonment: a
+> worktree moved with `git worktree move` (or `mv` + `git worktree repair`) leaves the
+> token naming the old path while the doc still sits, review pending, at the new one. The
+> note now searches git's own worktree records (`<common-dir>/worktrees/<id>/gitdir`, whose
+> `<id>` appears in the recorded path, cross-checked against the checkout's `.git` file)
+> via `hooks/gate-scripts/lib/moved_doc_note.py`. Exactly one existing candidate is shown as
+> "possibly moved … (identity not verified) … treat its review as still pending"; anything
+> else (several candidates, doc absent, worktree unidentifiable, records unreadable) is shown
+> as status unknown. It never says "abandoned". Diagnostic text only: what blocks, and what
+> design-clear.sh releases, are unchanged (`tests/test-design-marker-moved-worktree-chr53.sh`).
+
 That is precisely the "small drain helper/UX" for the fail-CLOSED divergent-branch
 immortal-block (design §6 / ADR-B): the operator sees which worktree/branch armed the stuck
 token and an explicit abandonment cue before draining it with `design-clear.sh <doc>`. No new

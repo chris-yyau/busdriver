@@ -164,6 +164,12 @@ LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
 rc=0; RUN_PR || rc=$?
 check "...nor a hard-linked one" '[ "$rc" != 0 ] && [ ! -s "$ROOT/other.txt" ] && [ "$(fm terminal_status)" = pr_branch_cap ]'
 check "a forced PR re-init after 2 attempts at ceiling 2: refused" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && [ "$(reviews)" = 0 ]'
+new_sandbox; K=$(LKEY)
+seed "$K" pr 2 2 none
+LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+mv .claude "$ROOT/realstate.$$"; ln -s "$ROOT/realstate.$$" .claude
+rc=0; RUN_PR || rc=$?
+check "...nor through a symlinked state directory (the cap itself still lands)" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && [ ! -e "$ROOT/realstate.$$/bypass-log.jsonl" ]'
 
 echo "── 3. Under the budget, and what resets it"
 new_sandbox; K=$(LKEY)

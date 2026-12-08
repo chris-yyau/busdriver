@@ -353,7 +353,7 @@ _t_adopt() {
         [ -n "$_T_JLK" ] \
             && _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle journalled on $_T_JLK, and this checkout has no branch key ($(lineage_key_cause)). Check that branch out and re-run this init there to finish it"
         # A keyless journal can never be adopted, from any checkout: --force is the only route.
-        _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle with no branch key, and a PR cycle cannot be counted without one. From the PR branch, --force to open a new cycle"
+        _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle with no branch key, and a PR cycle cannot be counted without one. From the PR branch, LITMUS_MODE=pr init-review-loop.sh --force opens a new cycle"
     fi
     [ "$_T_JLK" = "$_T_MYLK" ] \
         || _t_refuse "cycle $_T_CYCLE has an interrupted retirement journalled on ${_T_JLK:-a checkout with no provable (root commit, branch)}, not on ${_T_MYLK:-this checkout, which can prove none}; only the checkout that journalled it installs its successor"
@@ -483,9 +483,9 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
                     || _t_refuse "could not read cycle $_T_CYCLE's birth key from $LINEAGE_LEDGER_FILE"
                 # A keyless birth (started detached, or before #1259) belongs to no branch: no checkout can retire it.
                 [ -n "$_T_BK" ] \
-                    || _t_refuse "cycle $_T_CYCLE was started with no branch key (detached HEAD, or before #1259), so no branch can retire it into PR mode; init-review-loop.sh --force here discards it"
+                    || _t_refuse "cycle $_T_CYCLE was started with no branch key (detached HEAD, or before #1259), so no branch can retire it into PR mode; LITMUS_MODE=pr init-review-loop.sh --force here discards it"
                 [ "$_T_BK" = "$_T_LK" ] \
-                    || _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or init-review-loop.sh --force here to discard it"
+                    || _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or LITMUS_MODE=pr init-review-loop.sh --force here to discard it"
             fi
             ledger_append retire "lineage_id=$_T_LINEAGE" "cycle_id=$_T_CYCLE" "successor_cycle_id=$_T_SUCC" \
                 "target_mode=$_T_REQ" "max_iterations=$_T_MAX" "iteration=$_T_ITER" "reviewed_diff_hash=$_O_HASH" \

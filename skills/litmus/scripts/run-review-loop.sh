@@ -1992,7 +1992,7 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   [ -n "$_PR_KEY" ] || _pr_refuse "PR attempts are counted per branch and this checkout has no branch key: $(lineage_key_cause)"
   _PR_CYCLE=$(get_yaml_value cycle_id "$STATE_FILE" 2>/dev/null || true)
   case "$_PR_CYCLE" in null) _PR_CYCLE="" ;; esac
-  [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run init-review-loop.sh --force"
+  [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run LITMUS_MODE=pr init-review-loop.sh --force"
   _pr_lin=$(get_yaml_value lineage_id "$STATE_FILE" 2>/dev/null || true)
   # One ledger read for all of them (pr_facts); a failed read refuses like an unknown cycle.
   _pr_facts=$(ledger_query pr_facts "$_PR_CYCLE" 2>/dev/null) || _pr_facts=""
@@ -2004,9 +2004,9 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   [ "$_pf_closed" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
   # A cycle born before PR cycles recorded a key matches no branch, so "check that branch out" cannot help.
   [ "$_pf_key" != "-" ] \
-    || _pr_refuse "cycle $_PR_CYCLE was opened before PR cycles recorded a branch key, so no checkout can run it; init-review-loop.sh --force here opens a new cycle"
+    || _pr_refuse "cycle $_PR_CYCLE was opened before PR cycles recorded a branch key, so no checkout can run it; LITMUS_MODE=pr init-review-loop.sh --force here opens a new cycle"
   [ "$_pf_key" = "$_PR_KEY" ] \
-    || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or init-review-loop.sh --force here"
+    || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or LITMUS_MODE=pr init-review-loop.sh --force here"
   [ "$_pf_mode" = pr ] \
     || _pr_refuse "the state says PR mode but cycle $_PR_CYCLE was not born in PR mode"
   # A branch-capped state is inactive, and an inactive state otherwise exits 0 below, which
@@ -2048,7 +2048,18 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
       PATH="$_PR_HISTORY_PATH" /usr/bin/env python3 -I -c 'import json, os, stat, sys, time
 rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": "litmus-pr-branch-cap",
        "lineage_key": sys.argv[2], "attempts": int(sys.argv[3]), "ceiling": int(sys.argv[4])}
-fd = os.open(sys.argv[1], os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+# Walk the (relative, ..-free) path one component at a time with O_NOFOLLOW: a symlinked state
+# directory, not only a symlinked log, must not redirect the append.
+parts = [p for p in sys.argv[1].split("/") if p not in ("", ".")]
+d = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+try:
+    for p in parts[:-1]:
+        n = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=d)
+        os.close(d)
+        d = n
+    fd = os.open(parts[-1], os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=d)
+finally:
+    os.close(d)
 try:
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
@@ -2239,7 +2250,7 @@ if [ "$ACTIVE" != "true" ]; then
   # covered one branch, HEAD and base, and nothing here can prove this checkout is still that, so
   # it never reports success: like a commit state removed after its PASS, there is nothing to run.
   if [ "$REVIEW_MODE" = pr ]; then
-    echo "❌ This PR-mode cycle is finished (inactive); nothing was reviewed." >&2
+    echo "❌ PR-mode review refused: this PR-mode cycle is finished (inactive); nothing was reviewed." >&2
     echo "   To review the branch again, start a new PR cycle: LITMUS_MODE=pr init-review-loop.sh" >&2
     exit 1
   fi

@@ -29,7 +29,7 @@ EVERY commit MUST:
 2. Wait for the result — NEVER proceed while it runs. (A pass that CANNOT fit the
    600000ms Bash cap has no verified blocking mechanism — see CRITICAL RULES and #368;
    prefer shrinking the pass so blocking works. Backgrounding to keep working is forbidden.)
-3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
+3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` (including a finished cycle) — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
 4. If PASS: proceed to tests and commit
 5. NEVER use `--no-verify` or skip hooks to bypass review
 </EXTREMELY-IMPORTANT>

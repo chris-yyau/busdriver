@@ -99,6 +99,8 @@ count() {  # $1 = session id, $2 = event -> rows recorded; any row of that sessi
   python3 -I - "$data" "$1" "$2" <<'EOF'
 import json, os, stat, sys
 n = 0
+if not os.path.lexists(sys.argv[1]):   # a command that wrote nothing never created the dir: zero rows
+    print(0); sys.exit()
 for _, _, files, directory in os.fwalk(sys.argv[1]):
     for f in files:
         if not (f.startswith("observations") and f.endswith(".jsonl")):

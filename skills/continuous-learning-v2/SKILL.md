@@ -221,7 +221,7 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
 }
 ```
 
-Both snippets run the hooks with `async`, so for a fast tool the `tool_complete` row can be written before its `tool_start` row. Manual installs that used the earlier synchronous entries see this ordering change; drop `"async": true` to keep the strict order at the cost of blocking each tool call on the hook.
+Both snippets run the hooks with `async`, so for a fast tool the `tool_complete` row can be written before its `tool_start` row. Manual installs that used the earlier synchronous entries see this ordering change; drop both `"async": true` and `"timeout": 10` to keep the strict order at the cost of blocking each tool call on the hook. A synchronous hook under the 10-second limit can be killed while `start-observer.sh` still waits for its PID file.
 
 ### 2. Initialize Directory Structure
 

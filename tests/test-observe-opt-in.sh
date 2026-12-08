@@ -92,6 +92,40 @@ for d, _, files in os.walk(sys.argv[1]):
 print(n)
 EOF
 }
+digest() {  # fingerprint of every entry under the data dir; never opens a non-regular file
+  python3 -I - "$data" <<'EOF'
+import hashlib, os, sys
+root = sys.argv[1]
+if os.path.islink(root) or not os.path.isdir(root):
+    sys.exit("data dir is not a plain directory")
+h = hashlib.sha256()
+def boom(err):
+    raise err
+for d, dirs, files in os.walk(root, onerror=boom):
+    dirs.sort()
+    for name in sorted(dirs + files):
+        p = os.path.join(d, name)
+        mode = os.lstat(p).st_mode
+        kind = mode & 0o170000
+        if kind == 0o120000:
+            v = b"link:" + os.readlink(p).encode()
+        elif kind == 0o100000:
+            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)   # a swapped-in FIFO cannot block
+            with os.fdopen(fd, "rb") as fh:
+                st = os.fstat(fh.fileno()).st_mode
+                if st & 0o170000 != 0o100000:
+                    v = b"mode:%o" % st
+                else:
+                    fh_hash = hashlib.sha256()
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        fh_hash.update(chunk)
+                    v = fh_hash.hexdigest().encode()
+        else:
+            v = b"mode:%o" % mode
+        h.update(os.path.relpath(p, root).encode() + b"\0" + v + b"\0")
+print(h.hexdigest())
+EOF
+}
 expect() {  # $1 = label, $2 = session, $3 = event, $4 = want
   local got
   got=$(count "$2" "$3")
@@ -108,9 +142,10 @@ expect "documented post" s-post tool_start 0
 echo "OK: documented commands record tool_start and tool_complete"
 
 # 4. ECC_DISABLED_HOOKS still disables one phase by hook ID.
+before=$(digest)
 run_doc pre s-dis-pre ECC_DISABLED_HOOKS=pre:observe
-expect "disabled pre" s-dis-pre tool_start 0
-expect "disabled pre" s-dis-pre tool_complete 0
+after=$(digest)
+[[ "$before" = "$after" ]] || fail "disabled pre: the data dir changed (any write counts, not just matching rows)"
 run_doc post s-dis-post ECC_DISABLED_HOOKS=pre:observe
 expect "post while pre disabled" s-dis-post tool_complete 1
 echo "OK: ECC_DISABLED_HOOKS=pre:observe suppresses only the pre phase"

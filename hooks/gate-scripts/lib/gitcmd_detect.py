@@ -574,10 +574,8 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     case_state = None
     while i < len(toks):
         t = toks[i]
-        base = t.rsplit('/', 1)[-1]
-        is_target = _is_target_word(base.casefold() if fold is True else base,
-                                    targets)   # fold: APFS (#1247)
-        wbase = _wrapper_base(t, bool(fold))   # any folded reading: `SUDO` is sudo (#1257)
+        base, wbase = t.rsplit('/', 1)[-1], _wrapper_base(t, bool(fold))   # wbase: `SUDO` is sudo (#1257)
+        is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,

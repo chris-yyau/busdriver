@@ -112,6 +112,22 @@ hasnt "unidentified: never says abandoned" "$r" "abandoned"
 eq "unidentified: reason unchanged apart from the note" "$(printf '%s' "$r" | strip)" "$base_stripped"
 eq "unidentified: tokens untouched" "$(tokens)" "$tok_before"
 
+echo "── occupied: an unrelated checkout now sits at the old worktree path ──"
+git -C "$M" worktree add -q -b occ "$TMP/occ" >/dev/null 2>&1 || { echo "ERROR: fixture occ worktree" >&2; exit 1; }
+mkdir -p "$TMP/occ/docs/plans" && : >"$TMP/occ/$REL" && bash "$R" arm "$TMP/occ/$REL" >/dev/null 2>&1 || { echo "ERROR: fixture occ arm" >&2; exit 1; }
+mv "$TMP/occ" "$TMP/occ-moved" && git -C "$M" worktree repair "$TMP/occ-moved" >/dev/null 2>&1 \
+    || { echo "ERROR: fixture occ move" >&2; exit 1; }
+git init -q "$TMP/occ" && mkdir -p "$TMP/occ/docs/plans" || { echo "ERROR: fixture occupant" >&2; exit 1; }
+# Precondition: the old directory exists again, so only the occupied-path branch can apply.
+[ -d "$TMP/occ/docs/plans" ] && [ ! -e "$TMP/occ/$REL" ] || { echo "ERROR: fixture occupant shape" >&2; exit 1; }
+o="$(gate pw "$M/src/a.txt")"; r="$(reason "$o")"
+eq "occupied: write still blocks" "$(dec "$o")" "block/deny"
+has "occupied: the moved doc is found, not the occupant described" "$r" "possibly moved with its worktree: $TMP/occ-moved/$REL"
+# Same repository, doc simply not written yet (pre-armed): the old behaviour stays.
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$M/docs/plans/not-yet.md" "$M" )"
+eq "same repo, doc absent: unchanged (no note in its own worktree)" "$n" ""
+
 echo "── note function: monorepo path, unreadable records ──"
 # The note function itself, as the gate and design-clear.sh call it.
 # shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh

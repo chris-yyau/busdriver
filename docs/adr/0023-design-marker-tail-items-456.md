@@ -85,7 +85,9 @@ and, when the doc's directory is gone:
 > via `hooks/gate-scripts/lib/moved_doc_note.py`. Exactly one existing candidate is shown as
 > "possibly moved … (identity not verified) … treat its review as still pending"; anything
 > else (several candidates, doc absent, worktree unidentifiable, records unreadable) is shown
-> as status unknown. It never says "abandoned". Diagnostic text only: what blocks, and what
+> as status unknown. The same lookup runs when the old directory exists but the doc does not
+> and the path no longer belongs to this repository (another checkout now occupies it). It
+> never says "abandoned". Diagnostic text only: what blocks, and what
 > design-clear.sh releases, are unchanged (`tests/test-design-marker-moved-worktree-chr53.sh`).
 
 That is precisely the "small drain helper/UX" for the fail-CLOSED divergent-branch

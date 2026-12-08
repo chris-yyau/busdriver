@@ -117,8 +117,11 @@ def probe(doc, common):
             back = os.path.join(root, back)
         try:                                        # resolved by the kernel, not normalised
             same = os.path.samestat(os.stat(back), os.stat(adm))
-        except OSError:
-            same = False
+        except (FileNotFoundError, NotADirectoryError):
+            same = False                            # points nowhere: not this record's checkout
+        except OSError:                             # cannot be resolved: cannot rule it out
+            unreadable = True
+            continue
         if not same:
             continue                                # the checkout belongs to another record
         idhit = True                                # identified: the link holds both ways

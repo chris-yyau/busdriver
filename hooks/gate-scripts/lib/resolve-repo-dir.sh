@@ -679,6 +679,19 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
         _gate_marker_missing_note "$doc" "$self"
         return 0
     fi
+    # CHR-53: the directory exists but the doc does not, and the path no longer belongs
+    # to this repository (another checkout, or no repo, now occupies the old worktree
+    # path): describing that occupant would misidentify the doc, so look it up instead.
+    if [ ! -e "$doc" ] && [ -n "$self" ]; then
+        local dc sc
+        # rev-parse prints the common dir relative to the directory it ran in, so resolve it there.
+        dc="$(cd -- "$d" 2>/dev/null && cd -- "$(git rev-parse --git-common-dir 2>/dev/null || echo /nonexistent)" 2>/dev/null && pwd -P)" || dc=""
+        sc="$(cd -- "$self" 2>/dev/null && cd -- "$(git rev-parse --git-common-dir 2>/dev/null || echo /nonexistent)" 2>/dev/null && pwd -P)" || sc=""
+        if [ -z "$dc" ] || [ -z "$sc" ] || [ "$dc" != "$sc" ]; then
+            _gate_marker_missing_note "$doc" "$self"
+            return 0
+        fi
+    fi
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "$root" ] || return 0                       # not in a repo → say nothing
     # Same worktree as the write → expected case, no annotation.

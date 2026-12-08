@@ -1,3 +1,10 @@
+## [6.4.12](https://github.com/chris-yyau/busdriver/compare/v6.4.11...v6.4.12) (2026-12-08)
+
+
+### Performance Improvements
+
+* **hooks:** make observe.sh opt-in (part 1d) ([#1324](https://github.com/chris-yyau/busdriver/issues/1324)) ([27a82d1](https://github.com/chris-yyau/busdriver/commit/27a82d13e823ede43d94a37d8b7870a5adcd5f9e)), closes [#1315](https://github.com/chris-yyau/busdriver/issues/1315)
+
 ## [6.4.11](https://github.com/chris-yyau/busdriver/compare/v6.4.10...v6.4.11) (2026-12-08)
 
 

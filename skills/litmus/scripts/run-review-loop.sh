@@ -944,9 +944,11 @@ if [[ "${1:-}" == "--write-pr-marker" ]]; then
     _DONE_MAX=$(get_yaml_value max_iterations "$STATE_FILE" 2>/dev/null || true)
     # Only a positive integer is pasted into the command; otherwise it is left for the operator to add.
     case "$_DONE_MAX" in [1-9]|[1-9]*[0-9]) case "$_DONE_MAX" in *[!0-9]*) _DONE_MAX="" ;; esac ;; *) _DONE_MAX="" ;; esac
-    # %q: the path is pasted into a shell, so it must not expand there.
+    # %q: the paths are pasted into a shell, so they must not expand there. init reads only
+    # BUSDRIVER_STATE_DIR, so the command names the state dir this cycle lives in.
     _DONE_INIT=$(printf '%q' "$SCRIPT_DIR/init-review-loop.sh")
-    printf '%s\n' "⚠️  Cycle $_DONE_CYCLE is complete, but $STATE_FILE could not be marked inactive; the next PR init needs: LITMUS_MODE=pr /bin/bash -p $_DONE_INIT --force${_DONE_MAX:+ $_DONE_MAX}" >&2
+    _DONE_STATE_DIR=$(printf '%q' "$STATE_DIR")
+    printf '%s\n' "⚠️  Cycle $_DONE_CYCLE is complete, but $STATE_FILE could not be marked inactive; the next PR init needs: BUSDRIVER_STATE_DIR=$_DONE_STATE_DIR LITMUS_MODE=pr /bin/bash -p $_DONE_INIT --force${_DONE_MAX:+ $_DONE_MAX}" >&2
     [ -n "$_DONE_MAX" ] || echo "   (add this cycle's max_iterations as the last argument; it could not be read)" >&2
   fi
   exit 0
@@ -1994,13 +1996,15 @@ if [ -f "$STATE_FILE" ]; then
   _pr_status=$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null || true)
 fi
 if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ] || [ "$_pr_status" = pr_branch_cap ]; }; then
-  _pr_refuse() { echo "❌ PR-mode review refused: $1" >&2; echo "   Nothing was changed." >&2; exit 1; }
-  _PR_SKIP="$(PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1 /usr/bin/env git rev-parse --show-toplevel 2>/dev/null || true)/$STATE_DIR/skip-litmus.local"
+  _pr_refuse() { printf '%s\n' "❌ PR-mode review refused: $1" "   Nothing was changed." >&2; exit 1; }
+  # The one recovery command these refusals name: state dir and script path %q-quoted, PR mode set.
+  _PR_FORCE="BUSDRIVER_STATE_DIR=$(printf '%q' "$STATE_DIR") LITMUS_MODE=pr /bin/bash -p $(printf '%q' "$SCRIPT_DIR/init-review-loop.sh") --force"
+  _PR_SKIP="$(PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1 /usr/bin/env git rev-parse --show-toplevel 2>/dev/null || echo .)/$STATE_DIR/skip-litmus.local"
   _PR_KEY=$(lineage_key || true)
   [ -n "$_PR_KEY" ] || _pr_refuse "PR attempts are counted per branch and this checkout has no branch key: $(lineage_key_cause)"
   _PR_CYCLE=$(get_yaml_value cycle_id "$STATE_FILE" 2>/dev/null || true)
   case "$_PR_CYCLE" in null) _PR_CYCLE="" ;; esac
-  [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run LITMUS_MODE=pr init-review-loop.sh --force"
+  [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run $_PR_FORCE"
   _pr_lin=$(get_yaml_value lineage_id "$STATE_FILE" 2>/dev/null || true)
   # One ledger read for all of them (pr_facts); a failed read refuses like an unknown cycle.
   _pr_facts=$(ledger_query pr_facts "$_PR_CYCLE" 2>/dev/null) || _pr_facts=""
@@ -2012,9 +2016,9 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   [ "$_pf_closed" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
   # A cycle born before PR cycles recorded a key matches no branch, so "check that branch out" cannot help.
   [ "$_pf_key" != "-" ] \
-    || _pr_refuse "cycle $_PR_CYCLE was opened before PR cycles recorded a branch key, so no checkout can run it; LITMUS_MODE=pr init-review-loop.sh --force here opens a new cycle"
+    || _pr_refuse "cycle $_PR_CYCLE was opened before PR cycles recorded a branch key, so no checkout can run it; $_PR_FORCE here opens a new cycle"
   [ "$_pf_key" = "$_PR_KEY" ] \
-    || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or LITMUS_MODE=pr init-review-loop.sh --force here"
+    || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or $_PR_FORCE here"
   [ "$_pf_mode" = pr ] \
     || _pr_refuse "the state says PR mode but cycle $_PR_CYCLE was not born in PR mode"
   # A branch-capped state is inactive, and an inactive state otherwise exits 0 below, which

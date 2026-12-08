@@ -240,7 +240,7 @@ LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1
 python3 -c 'import json,sys; p=sys.argv[1]; rs=[json.loads(l) for l in open(p)]; [r.pop("lineage_key", None) for r in rs if r.get("event") == "open"]; open(p,"w").write("".join(json.dumps(r, sort_keys=True)+"\n" for r in rs))' "$LEDGER"
 : > "$S/.mock/run.log"
 rc=0; RUN_PR || rc=$?
-check "a cycle born with no branch key says so, not 'check that branch out', and dispatches nothing" '[ "$rc" != 0 ] && [ "$(reviews)" = 0 ] && grep -q "before PR cycles recorded a branch key" "$S/.mock/run.log" && ! grep -q "started on another branch" "$S/.mock/run.log"'
+check "a cycle born with no branch key says so, not 'check that branch out', and dispatches nothing" '[ "$rc" != 0 ] && [ "$(reviews)" = 0 ] && grep -q "before PR cycles recorded a branch key" "$S/.mock/run.log" && grep -qF "BUSDRIVER_STATE_DIR=.claude LITMUS_MODE=pr /bin/bash -p $(printf "%q" "$S/skills/litmus/scripts/init-review-loop.sh") --force here" "$S/.mock/run.log" && ! grep -q "started on another branch" "$S/.mock/run.log"'
 
 echo "── 6. An owed completion at the cap: nothing written, and the marker finishes it"
 new_sandbox
@@ -376,7 +376,20 @@ lead_voice "$C" "$L"; backstop_voice
 printf '%s\n' 'eval "_real_$(declare -f set_yaml_value)"' 'set_yaml_value() { [ "$1" = active ] && return 1; _real_set_yaml_value "$@"; }' >> skills/litmus/scripts/lib/validation.sh
 : > "$S/.mock/run.log"
 rc=0; MARKER || rc=$?
-check "the marker is written and the warning names init-review-loop.sh by its full path" '[ "$rc" = 0 ] && [ -s .claude/pr-review-passed.local ] && grep -qF "LITMUS_MODE=pr /bin/bash -p $(printf "%q" "$S/skills/litmus/scripts/init-review-loop.sh") --force 1" "$S/.mock/run.log"'
+check "the marker is written and the warning names init-review-loop.sh by its full path" '[ "$rc" = 0 ] && [ -s .claude/pr-review-passed.local ] && grep -qF "BUSDRIVER_STATE_DIR=.claude LITMUS_MODE=pr /bin/bash -p $(printf "%q" "$S/skills/litmus/scripts/init-review-loop.sh") --force 1" "$S/.mock/run.log"'
+
+echo "── 15. A failed repo-root lookup names a cwd-relative skip file, never one at /"
+new_sandbox; K=$(LKEY)
+seed "$K" pr 2 2 none
+LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+# The pinned git answers everything except --show-toplevel, so the run still reaches the cap.
+mkdir -p .mock/gitwrap
+# No path is spliced into sourced code: the real git is %q-quoted, the wrapper dir is found from the lib's own location.
+printf '#!/bin/bash\nfor a; do [ "$a" = --show-toplevel ] && exit 128; done\nexec %q "$@"\n' "$(command -v git)" > .mock/gitwrap/git; chmod +x .mock/gitwrap/git
+printf '%s\n' '_PR_HISTORY_PATH="$(cd "${BASH_SOURCE[0]%/*}/../../../.." && pwd)/.mock/gitwrap:$_PR_HISTORY_PATH"' >> skills/litmus/scripts/lib/iteration-history.sh
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "the cap names ./.claude/skip-litmus.local, not /.claude/skip-litmus.local" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && grep -qF "skip file: ./.claude/skip-litmus.local" "$S/.mock/run.log"'
 
 echo ""
 echo "  $PASS passed, $FAIL failed"

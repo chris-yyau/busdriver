@@ -11,29 +11,30 @@
 
 const { readFile } = require('../lib/utils');
 
+function consoleLogWarnings(filePath) {
+  if (!filePath || !/\.(ts|tsx|js|jsx)$/.test(filePath)) return [];
+  const content = readFile(filePath);
+  if (!content) return [];
+
+  // Only the first five are reported, so stop there and allocate nothing per line.
+  const lines = content.split('\n');
+  const matches = [];
+  for (let i = 0; i < lines.length && matches.length < 5; i++) {
+    if (lines[i].includes('console.log')) matches.push(`${i + 1}: ${lines[i].trim()}`);
+  }
+  if (matches.length === 0) return [];
+
+  return [
+    `[Hook] WARNING: console.log found in ${filePath}`,
+    ...matches,
+    '[Hook] Remove console.log before committing',
+  ];
+}
+
 function run(data) {
-  const warnings = [];
+  let warnings = [];
   try {
-    const input = JSON.parse(data);
-    const filePath = input.tool_input?.file_path;
-
-    if (filePath && /\.(ts|tsx|js|jsx)$/.test(filePath)) {
-      const content = readFile(filePath);
-      if (content) {
-        // Only the first five are reported, so stop there and allocate nothing per line.
-        const lines = content.split('\n');
-        const matches = [];
-        for (let i = 0; i < lines.length && matches.length < 5; i++) {
-          if (lines[i].includes('console.log')) matches.push(`${i + 1}: ${lines[i].trim()}`);
-        }
-
-        if (matches.length > 0) {
-          warnings.push(`[Hook] WARNING: console.log found in ${filePath}`);
-          warnings.push(...matches);
-          warnings.push('[Hook] Remove console.log before committing');
-        }
-      }
-    }
+    warnings = consoleLogWarnings(JSON.parse(data).tool_input?.file_path);
   } catch {
     // Invalid input — pass through
   }

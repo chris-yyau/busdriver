@@ -723,16 +723,17 @@ UNK='[no file found at its recorded path — status unknown]'
 need(){ [ -n "$1" ] && [ -d "$1" ] || { echo "fixture setup failed" >&2; exit 1; }; TMPS+=("$1"); }
 m="$(mkrepo)"; need "$m"
 wb="$(mktemp -d)"; need "$wb"                    # the worktree paths live in a fresh dir of their own
-wt="$wb/wt"; mv_="$wb/moved"
+wt="$wb/wt"; mv_="$wb/moved"; mvp="$mv_"
 git -C "$m" worktree add -q -b armer "$wt" >/dev/null 2>&1
 mkdir -p "$wt/docs/plans"; printf x >"$wt/docs/plans/p.md"; arm "$wt/docs/plans/p.md"
 # (357a) moved with git worktree move → recorded path gone; the new location is never named.
 git -C "$m" worktree move "$wt" "$mv_" >/dev/null 2>&1
 if [ -f "$mv_/docs/plans/p.md" ]; then
+    mvp="$(cd "$mv_" && pwd -P)"                 # the moved root, literal and physical (symlinked TMPDIR)
     pending "$m"; eq "(357a) moved: review still pending" "$PEXIT" "1"
     rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
     case "$rd" in *"[recorded path gone — status unknown]"*) ok "(357a) moved: status unknown" ;; *) no "(357a) moved: status unknown" "got=$rd" ;; esac
-    case "$rd" in *"$mv_"*) no "(357a) moved: new location must not be named" "got=$rd" ;; *) ok "(357a) moved: new location not named" ;; esac
+    case "$rd" in *"$mv_"*|*"$mvp"*) no "(357a) moved: new location must not be named" "got=$rd" ;; *) ok "(357a) moved: new location not named" ;; esac
     blocks "$m" "/wt/docs/plans/p.md" && ok "(357a) moved: write from main still blocks" || no "(357a) moved: write from main blocks"
     blocks "$mv_" "/wt/docs/plans/p.md" && ok "(357a) moved: write from the moved worktree still blocks" || no "(357a) moved: write from moved worktree blocks"
 else
@@ -759,7 +760,7 @@ printf y >"$wt/docs/plans/p.md"
 pending "$m"; eq "(357c) duplicate: review still pending" "$PEXIT" "1"
 rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
 case "$rd" in *"another worktree, now on branch occupant"*) ok "(357c) duplicate: file at the recorded path described as before" ;; *) no "(357c) duplicate: unchanged note" "got=$rd" ;; esac
-case "$rd" in *"$mv_"*) no "(357c) duplicate: moved copy must not be named" "got=$rd" ;; *) ok "(357c) duplicate: moved copy not named" ;; esac
+case "$rd" in *"$mv_"*|*"$mvp"*) no "(357c) duplicate: moved copy must not be named" "got=$rd" ;; *) ok "(357c) duplicate: moved copy not named" ;; esac
 blocks "$m" "/wt/docs/plans/p.md" && ok "(357c) duplicate: write still blocks" || no "(357c) duplicate: write blocks"
 # (357d) incomplete evidence: a directory where the doc was, a pre-armed doc never
 # written (seen from its own worktree, once silent), an unsearchable directory.

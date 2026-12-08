@@ -1,3 +1,10 @@
+## [6.4.15](https://github.com/chris-yyau/busdriver/compare/v6.4.14...v6.4.15) (2026-12-08)
+
+
+### Bug Fixes
+
+* **gate:** name no owner when no file is found at a doc's recorded path (CHR-53) ([#1327](https://github.com/chris-yyau/busdriver/issues/1327)) ([0528c6a](https://github.com/chris-yyau/busdriver/commit/0528c6aa03fa14ca271024df755ee6a3b6f5ce97))
+
 ## [6.4.14](https://github.com/chris-yyau/busdriver/compare/v6.4.13...v6.4.14) (2026-12-08)
 
 

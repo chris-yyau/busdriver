@@ -7,8 +7,10 @@ set -euo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
-# "${with_deadline[@]}" SECONDS CMD...: run CMD in its own process group; on timeout, and
+# "${with_deadline[@]}" SECONDS CMD...: run CMD in its own process group (10 s, the snippet's
+# timeout, so a hook Claude Code would kill cannot pass); on timeout, and
 # after it exits, kill the whole group so no hook descendant outlives the test.
+# shellcheck disable=SC2016  # perl source: $vars are perl's, not the shell's
 with_deadline=(perl -e '
   my $t = shift; my $pid = fork; die "fork: $!" unless defined $pid;
   if (!$pid) { setpgrp(0, 0); exec @ARGV or die "exec: $!" }
@@ -86,7 +88,7 @@ run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE fo
   if [[ "$phase" = post ]]; then ev=PostToolUse; fi
   payload "$sid" "$ev"
   cmd=$(cat "$tmp/cmd.$phase")
-  "${with_deadline[@]}" 30 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
+  "${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
     /bin/sh -c "$cmd" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
   # A hook that crashes must not pass as "recorded nothing".
   [[ "$rc" -eq 0 ]] || fail "documented $phase command exited $rc"
@@ -160,12 +162,17 @@ if [[ -e "$fresh_post" || -L "$fresh_post" ]]; then fail "disabled post: observe
 run_doc pre s-dis-pre2 "$data" ECC_DISABLED_HOOKS=post:observe
 expect "pre while post disabled" s-dis-pre2 tool_start 1
 echo "OK: ECC_DISABLED_HOOKS suppresses only the named phase, pre or post"
+fresh_min="$tmp/data-minimal"
+run_doc pre s-min-pre "$fresh_min" ECC_HOOK_PROFILE=minimal
+run_doc post s-min-post "$fresh_min" ECC_HOOK_PROFILE=minimal
+if [[ -e "$fresh_min" || -L "$fresh_min" ]]; then fail "ECC_HOOK_PROFILE=minimal: observe.sh created its data dir"; fi
+echo "OK: ECC_HOOK_PROFILE=minimal suppresses both phases"
 
 # 6. Negative control: without the phase argument (and no CLAUDE_HOOK_EVENT_NAME),
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.
 payload s-nophase PreToolUse
 rc=0
-"${with_deadline[@]}" 30 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" \
+"${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" \
   bash "$repo_root/skills/continuous-learning-v2/hooks/observe.sh" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
 [[ "$rc" -eq 0 ]] || fail "observe.sh without a phase exited $rc"
 expect "no phase argument" s-nophase tool_complete 1

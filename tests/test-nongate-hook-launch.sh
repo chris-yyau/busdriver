@@ -160,8 +160,15 @@ ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, 
 # Every run-with-flags registration, on any event, names a script that exports run(). The
 # exceptions run at most once per turn or session and are listed here so a new one is caught.
 no_run='scripts/hooks/evaluate-session.js scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
-all=$(jq -r '.hooks[][].hooks[].command
-  | capture("run-with-flags\\.js\" \"[^\"]+\" \"(?<s>scripts/hooks/[^\"]+)\"")? | .s' hooks/hooks.json | sort -u)
+# Every mention of run-with-flags.js in a command (shell or perl list form, but not a [ -f ... ]
+# existence test) must parse; one that does not prints "!unparsed", which no script path can
+# equal, and fails the check.
+all=$(jq -r '.hooks[][].hooks[].command | select(contains("run-with-flags.js"))
+  | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
+  | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end' hooks/hooks.json | sort -u)
+! printf '%s\n' "$all" | grep -qx '!unparsed' \
+  || fail "a run-with-flags registration does not parse as: run-with-flags.js \"ID\" \"scripts/hooks/...\""
+[ -n "$all" ] || fail "found no run-with-flags registrations"
 n=0
 for s in $all; do
   case " $no_run " in *" $s "*) continue ;; esac

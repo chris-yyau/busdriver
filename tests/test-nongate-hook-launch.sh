@@ -116,4 +116,11 @@ out=$(printf '%s' "$ep" | env -u ECC_HOOK_PROFILE -u ECC_DRY_RUN -u ECC_DISABLED
 grep -q '2: console.log(a);' "$tmp/err" || fail "console-warn did not warn: $(cat "$tmp/err")"
 ok "console-warn still warns and passes the payload through"
 
+out=$(printf '%s' "$ep" | "$nd" scripts/hooks/post-edit-console-warn.js 2> "$tmp/err")
+[ "$out" = "$ep" ] && grep -q '2: console.log(a);' "$tmp/err" || fail "console-warn's direct CLI changed"
+head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
+[ "$("$nd" scripts/hooks/post-edit-console-warn.js < "$tmp/cw-big" | wc -c | tr -d ' ')" = 1048576 ] \
+  || fail "console-warn's direct CLI no longer caps a large event at its old 1,048,576 characters"
+ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
+
 echo "$pass passed"

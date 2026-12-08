@@ -1979,7 +1979,7 @@ if [ -f "$STATE_FILE" ]; then
   [ -n "$_pre_m" ] && [ "$_pre_m" != null ] && _PRE_MODE="$_pre_m"
 fi
 # Only a live state, or a branch-capped one, is checked: any other inactive state takes the
-# existing "completed or stopped" exit below, as it does today (e.g. after --write-pr-marker).
+# inactive exit below (for PR mode, the finished-cycle refusal after --write-pr-marker).
 _pr_active=""; _pr_status=""
 if [ -f "$STATE_FILE" ]; then
   _pr_active=$(get_yaml_value active "$STATE_FILE" 2>/dev/null || true)
@@ -1994,15 +1994,17 @@ if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ]
   case "$_PR_CYCLE" in null) _PR_CYCLE="" ;; esac
   [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run init-review-loop.sh --force"
   _pr_lin=$(get_yaml_value lineage_id "$STATE_FILE" 2>/dev/null || true)
-  [ -n "$_pr_lin" ] && [ "$(ledger_query known "$_PR_CYCLE" || true)" = "$_pr_lin" ] \
+  # One ledger read for all of them (pr_facts); a failed read refuses like an unknown cycle.
+  _pr_facts=$(ledger_query pr_facts "$_PR_CYCLE" 2>/dev/null) || _pr_facts=""
+  read -r _pf_lin _pf_ret _pf_sup _pf_closed _pf_mode _pf_key <<<"$_pr_facts"
+  [ -n "$_pr_lin" ] && [ "$_pf_lin" = "$_pr_lin" ] \
     || _pr_refuse "cycle $_PR_CYCLE is not recorded in $LINEAGE_LEDGER_FILE (missing, unreadable or corrupt ledger)"
-  _pr_ret=$(ledger_query retire_of "$_PR_CYCLE") || _pr_refuse "$LINEAGE_LEDGER_FILE is unreadable or corrupt"
-  [ -z "$_pr_ret" ] || _pr_refuse "cycle $_PR_CYCLE was retired; the state file naming it is stale"
-  [ "$(ledger_query superseded "$_PR_CYCLE" || true)" = 0 ] || _pr_refuse "cycle $_PR_CYCLE has been superseded; the state file naming it is stale"
-  [ "$(ledger_query closed "$_PR_CYCLE" || true)" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
-  [ "$(ledger_query birth_key "$_PR_CYCLE" || true)" = "$_PR_KEY" ] \
+  [ "$_pf_ret" = 0 ] || _pr_refuse "cycle $_PR_CYCLE was retired; the state file naming it is stale"
+  [ "$_pf_sup" = 0 ] || _pr_refuse "cycle $_PR_CYCLE has been superseded; the state file naming it is stale"
+  [ "$_pf_closed" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
+  [ "$_pf_key" = "$_PR_KEY" ] \
     || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or init-review-loop.sh --force here"
-  [ "$(ledger_query cycle_mode "$_PR_CYCLE" || true)" = pr ] \
+  [ "$_pf_mode" = pr ] \
     || _pr_refuse "the state says PR mode but cycle $_PR_CYCLE was not born in PR mode"
   # A branch-capped state is inactive, and an inactive state otherwise exits 0 below, which
   # callers read as PASS. Say again why it stopped instead; nothing is written or re-armed.
@@ -2228,6 +2230,14 @@ echo ""
 
 # Check if loop is active
 if [ "$ACTIVE" != "true" ]; then
+  # #1259: an inactive PR state is a finished cycle (--write-pr-marker completed it). Its review
+  # covered one branch, HEAD and base, and nothing here can prove this checkout is still that, so
+  # it never reports success: like a commit state removed after its PASS, there is nothing to run.
+  if [ "$REVIEW_MODE" = pr ]; then
+    echo "❌ This PR-mode cycle is finished (inactive); nothing was reviewed." >&2
+    echo "   To review the branch again, start a new PR cycle: LITMUS_MODE=pr init-review-loop.sh" >&2
+    exit 1
+  fi
   echo "ℹ️  Review loop is not active"
   echo "   Status: Completed or stopped"
   exit 0

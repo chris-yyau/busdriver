@@ -659,7 +659,7 @@ elif op == "pr_spent":
     print(sum(spent.values()), min(ceilings))
 elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_ids",
             "builtin_owner", "birth_key", "pending_retire", "keyless_pending_retire",
-            "keyed_pending_retire", "pending_successor_of", "owed_completion"):
+            "keyed_pending_retire", "pending_successor_of", "owed_completion", "pr_facts"):
     def key_of(c):
         return born[c].get("lineage_key") if c in born else None
     def newest(key):
@@ -732,6 +732,17 @@ elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_i
         return a if a is not None and not superseded(a["cycle_id"]) else None
     if op == "birth_key":
         print(key_of(args[0]) or "")
+    elif op == "pr_facts":
+        # #1259: the PR pre-checks in one ledger read, not six. Prints
+        # "<lineage|-> <retired 0|1> <superseded 0|1> <closed 0|1> <birth mode|-> <birth key|->".
+        c = args[0]
+        lin = next((r.get("lineage_id") for r in recs
+                    if (r.get("event") == "open" and r.get("cycle_id") == c)
+                    or (r.get("event") == "retire" and r.get("successor_cycle_id") == c)), None)
+        b = born.get(c) or {}
+        mode = b.get("review_mode") if b.get("event") == "open" else b.get("target_mode")
+        print(lin or "-", 1 if any(r.get("cycle_id") == c for r in ev("retire")) else 0,
+              1 if superseded(c) else 0, 1 if c in closed else 0, mode or "-", key_of(c) or "-")
     elif op == "pending_retire":
         # A retirement is the newest record of this key: its successor never started, so it
         # is installed from the journal rather than cold-started past.

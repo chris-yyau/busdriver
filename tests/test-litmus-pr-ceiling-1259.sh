@@ -39,8 +39,9 @@ new_sandbox() {
     git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
     mkdir -p "$S.bin"
     # Every review dispatch is recorded; version probes are not reviews.
-    printf '#!/bin/sh\necho "call $1" >> "%s/.mock/calls"\nexit 1\n' "$S" > "$S.bin/codex"
-    printf '#!/bin/sh\ncat >/dev/null; echo "call $1" >> "%s/.mock/calls"\n[ "$1" = --version ] && exit 0\nprintf "%%s\\n" "{\\"status\\":\\"PASS\\",\\"issues\\":[]}"\n' "$S" > "$S.bin/agy"
+    # The mocks find the sandbox from their own path ($S.bin/x), so no path is spliced into their source.
+    printf '#!/bin/sh\necho "call $1" >> "${0%%.bin/*}/.mock/calls"\nexit 1\n' > "$S.bin/codex"
+    printf '#!/bin/sh\ncat >/dev/null; echo "call $1" >> "${0%%.bin/*}/.mock/calls"\n[ "$1" = --version ] && exit 0\nprintf "%%s\\n" "{\\"status\\":\\"PASS\\",\\"issues\\":[]}"\n' > "$S.bin/agy"
     chmod +x "$S.bin/codex" "$S.bin/agy"
 }
 INIT() { PATH="$S.bin:$PATH" bash "$S/skills/litmus/scripts/init-review-loop.sh" "$@"; }
@@ -224,7 +225,7 @@ check "at the cap, the owed cycle's run refuses and writes nothing" '[ "$rc" != 
 rc=0; MARKER || rc=$?
 check "--write-pr-marker completes it (pr_dual) and deactivates its state" '[ "$rc" = 0 ] && [ -s .claude/pr-review-passed.local ] && tail -1 "$LEDGER" | grep -q "\"review_basis\": \"pr_dual\"" && [ "$(fm active)" = false ]'
 rc=0; RUN_PR || rc=$?
-check "after the marker, a plain run takes the completed exit 0" '[ "$rc" = 0 ] && [ "$(reviews)" = 0 ]'
+check "after the marker, a plain run refuses (finished cycle) and dispatches nothing" '[ "$rc" != 0 ] && [ "$(reviews)" = 0 ] && grep -q "cycle is finished" "$S/.mock/run.log"'
 rc=0; LITMUS_MODE="pr" INIT 1 >/dev/null 2>&1 || rc=$?
 check "the next PR init opens a fresh cycle, no --force" '[ "$rc" = 0 ] && [ "$(fm cycle_id)" != "$C" ] && [ "$(fm active)" = true ]'
 

@@ -92,12 +92,17 @@ for _, _, files, directory in os.fwalk(sys.argv[1]):
             raw = fh.read(1 << 20)             # bounded, in bytes: the fixture writes a few KB
             if fh.read(1):
                 sys.exit("observation file over 1 MiB: " + f)
-            for line in raw.split(b"\n"):    # JSONL records end at \n only
+            lines = raw.split(b"\n")         # JSONL records end at \n only
+            if lines and lines[-1] == b"":
+                lines.pop()                    # the final record's terminator; any other blank is corrupt
+            for line in lines:
                 try:
                     r = json.loads(line)
                 except ValueError:
-                    continue
-                if isinstance(r, dict) and r.get("session") == sys.argv[2] and r.get("event") == sys.argv[3]:
+                    sys.exit("corrupt observation record in " + f)
+                if not isinstance(r, dict):
+                    sys.exit("non-object observation record in " + f)
+                if r.get("session") == sys.argv[2] and r.get("event") == sys.argv[3]:
                     n += 1
 print(n)
 EOF

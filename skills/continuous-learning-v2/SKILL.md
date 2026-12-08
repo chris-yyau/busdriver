@@ -190,7 +190,7 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
 - **Instincts need the observer too.** Capture alone produces no instincts: also set `observer.enabled: true` in `config.json` (see [Configuration](#configuration)).
 - **Stopping capture.** Remove the two entries. `ECC_DISABLED_HOOKS=pre:observe,post:observe` also stops it, but only while `node` is on the hook's PATH: the runner treats a failed enablement check as enabled.
 - **Upgrading from a version that registered `observe.sh` itself:**
-  - If you used the observer, add the group for each phase (`PreToolUse`, `PostToolUse`) your `settings.json` does not already register with `observe.sh`; a phase registered twice captures every call twice. A phase that only the plugin registered stopped capturing when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
+  - If you used the observer, add the group for each phase (`PreToolUse`, `PostToolUse`) your `settings.json` does not already register with a working `observe.sh` command; a phase registered twice captures every call twice. Replace an older entry that omits the phase argument (without `CLAUDE_HOOK_EVENT_NAME`, which Claude Code does not set, it records every call as `tool_complete`) or uses `${CLAUDE_PLUGIN_ROOT}` (empty in `settings.json`). A phase that only the plugin registered stopped capturing when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
   - Old observation archives are no longer purged after 30 days unless capture runs, so remove them yourself if you no longer need them.
 
 **If installed manually** to `~/.claude/skills`, add this to your `~/.claude/settings.json`:

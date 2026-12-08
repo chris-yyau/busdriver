@@ -70,7 +70,7 @@ want="$want javascript_tool/j-home/executed/null/false/READY/null/1 find/null/ex
 uora_run blocking ctx nav home find=x close exit0
 [ "$(last_record .find_count)" = 0 ] && pass "find_count 0 tells a zero-match find from a one-match one" || fail "find_count: $(last_record .find_count)"
 uora_run blocking $UORA_HAPPY
-[ "$(last_record '[has("steps"), has("steps_dropped"), has("find_count"), has("child"), has("violations")] | any')" = false ] \
+[ "$(last_record '.status == "ok" and ([has("steps"), has("steps_dropped"), has("find_count"), has("child"), has("violations")] | any | not)')" = true ] \
   && pass "an ok run keeps no trace keys" || fail "ok trace keys"
 uora_run blocking ctx nav home find recheck upload attached send id poll=PENDING poll=PENDING poll=PENDING close exit0
 [ "$(last_record '[.steps[] | select(.op == "j-poll") | "\(.k) \(.n)"] | join(",")')" = "PENDING 3" ] \

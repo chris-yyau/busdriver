@@ -191,6 +191,7 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
 - **Stopping capture.** Remove the two entries. `ECC_DISABLED_HOOKS=pre:observe,post:observe` also stops it, but only while `node` is on the hook's PATH: the runner treats a failed enablement check as enabled.
 - **Upgrading from a version that registered `observe.sh` itself:**
   - If you used the observer or read the observation files, add the group for each phase (`PreToolUse`, `PostToolUse`) your `settings.json` does not already register with a working `observe.sh` command; a phase registered twice captures every call twice. Replace an older entry that omits the phase argument (without `CLAUDE_HOOK_EVENT_NAME`, which Claude Code does not set, it records every call as `tool_complete`) or uses `${CLAUDE_PLUGIN_ROOT}` (empty in `settings.json`). A phase that only the plugin registered stopped capturing when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
+  - The commands run the marketplace checkout's `observe.sh`, which falls back to that checkout's `config.json`, not the installed plugin copy's. If you enabled the observer by editing the installed copy's `config.json`, move that file into the data directory or point `CLV2_CONFIG` at it (see [Configuration](#configuration)), or no instincts are produced.
   - Old observation archives are no longer purged after 30 days unless capture runs, so remove them yourself if you no longer need them.
 
 **If installed manually** to `~/.claude/skills`, add this to your `~/.claude/settings.json`:
@@ -219,6 +220,8 @@ Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (
   }
 }
 ```
+
+Both snippets run the hooks with `async`, so for a fast tool the `tool_complete` row can be written before its `tool_start` row. Manual installs that used the earlier synchronous entries see this ordering change; drop `"async": true` to keep the strict order at the cost of blocking each tool call on the hook.
 
 ### 2. Initialize Directory Structure
 

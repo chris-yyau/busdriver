@@ -3,7 +3,6 @@
 # settings.json snippet in continuous-learning-v2/SKILL.md must capture both phases
 # exactly as written. Every hook command runs under env -i with an allowlisted env.
 set -euo pipefail
-# shellcheck source=/dev/null
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"

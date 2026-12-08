@@ -283,6 +283,11 @@ def observes(regs):
     return any(r["label"] == "observe.sh" for r in regs)
 
 
+def unrecorded(e, leg, event, tool, sid):
+    """observe.sh ran for this event but did not record its row (part 1d makes observe.sh opt-in)."""
+    return observes(e["regs"]) and not recorded(observations(leg, sid), event, tool, sid)
+
+
 def recorded(rows, event, tool, sid):
     """Exactly one observation of this event for this call's unique session id (rotation-safe)."""
     return sum(1 for r in rows if r.get("session") == sid and r.get("event") == event and r.get("tool") == tool) == 1
@@ -302,7 +307,7 @@ def one_call(kind, leg, n):
     fails += event_failures(e_pre)
     # Rows are checked only where observe.sh ran (part 1d makes it opt-in). That the candidate
     # no longer registers it is asserted structurally by tests/test-observe-opt-in.sh.
-    if observes(e_pre["regs"]) and not recorded(observations(leg, sid), "tool_start", tool, sid):
+    if unrecorded(e_pre, leg, "tool_start", tool, sid):
         fails.append("observe.sh did not record the PreToolUse")
     if tool == "Bash":
         try:
@@ -327,7 +332,7 @@ def one_call(kind, leg, n):
             fails.append("ranged read got additionalContext")
     e_post = run_event(r_post, leg["root"], post, leg["env"], leg["repo"], s_post)
     fails += event_failures(e_post)
-    if observes(e_post["regs"]) and not recorded(observations(leg, sid), "tool_complete", tool, sid):
+    if unrecorded(e_post, leg, "tool_complete", tool, sid):
         fails.append("observe.sh did not record the PostToolUse")
     if tool == "Bash":
         if os.path.exists(snapshot_path(sid, tid)):
@@ -513,7 +518,7 @@ def self_check():
              s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
             ("clean registration passes", not event_failures(noop)),
             ("observes() sees an observe.sh registration",
-             observes([{"label": "#0"}, {"label": "observe.sh"}]) and not observes([{"label": "#0"}])),
+             (observes([{"label": "#0"}, {"label": "observe.sh"}]), observes([{"label": "#0"}])) == (True, False)),
         ]
         cases = (
             ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),

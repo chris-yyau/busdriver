@@ -221,8 +221,8 @@ SESSION_START = (
 # in its payload starts no node. Pinned verbatim like SESSION_START; it indexes the hook
 # exactly as RUNNER would (non-blocking, uncontained: a PostToolUse advisory).
 PR_CREATED = (
-    "command -v perl >/dev/null 2>&1 || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; "
-    "exec env -u PERL5OPT -u PERL5LIB -u PERLLIB perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); "
+    "[ -x /usr/bin/perl ] || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; "
+    "exec /usr/bin/env -u PERL5OPT -u PERL5LIB -u PERLLIB /usr/bin/perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); "
     "while ($r = sysread(STDIN, $c, 65536)) { $b .= $c if length($b) < 1048577 } defined $r or bail(\"could not read the event: $!\"); "
     "$b = substr($b, 0, 1048577); exit 0 unless ($ENV{ECC_DRY_RUN} // \"\") eq \"1\" or $b =~ /create|\\\\u00(?:6[135]|7[24])/; "
     "open(my $p, \"|-\", \"node\", \"$ENV{CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\", \"post:bash:pr-created\", \"scripts/hooks/post-bash-pr-created.js\", \"standard,strict\") or bail(\"could not start node: $!\"); "

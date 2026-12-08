@@ -15,8 +15,8 @@ nd=$(command -v node) || fail "node not on PATH"
 command -v jq >/dev/null || fail "jq not on PATH"
 # Without perl the registration falls back to always starting node, so the two checks that
 # assert node stays off are skipped there; the fallback itself is tested either way.
-have_perl=$(command -v perl || true)
-[ -n "$have_perl" ] || echo "  SKIP  perl not on PATH: the filter's node-off checks do not apply"
+have_perl=$([ -x /usr/bin/perl ] && echo 1 || true)
+[ -n "$have_perl" ] || echo "  SKIP  no /usr/bin/perl: the filter's node-off checks do not apply"
 pass=0
 ok() { pass=$((pass + 1)); echo "  PASS  $1"; }
 
@@ -76,8 +76,12 @@ run_reg "$(payload 'ls' 'a b')" ECC_DRY_RUN=1 || fail "dry-run registration exit
 [ "$(starts)" -eq 1 ] && grep -q '\[DryRun\]' "$tmp/err" || fail "ECC_DRY_RUN=1 did not reach the runner's preview"
 ok "ECC_DRY_RUN=1 still reaches the runner for every Bash call"
 
-# Without perl on PATH the registration falls back to the direct launch.
-run_reg "$(payload 'gh pr create' "$url")" PATH="$tmp/bin" || fail "the no-perl fallback exited non-zero"
+# Without /usr/bin/perl the registration falls back to the direct launch (simulated by
+# pointing the registration at a perl that does not exist).
+full_cmd=$cmd; cmd=${cmd//\/usr\/bin\/perl//nonexistent/no-perl}
+[ "$cmd" != "$full_cmd" ] || fail "the registration no longer names /usr/bin/perl"
+run_reg "$(payload 'gh pr create' "$url")" || { cmd=$full_cmd; fail "the no-perl fallback exited non-zero"; }
+cmd=$full_cmd
 [ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "the no-perl fallback lost the PR marker"
 ok "without perl the registration falls back to the direct launch"
 
@@ -86,8 +90,11 @@ run_reg "$(payload 'gh pr create' "$url")" ECC_DISABLED_HOOKS=post:bash:pr-creat
 ok "a matching payload still goes through run-with-flags (ECC_DISABLED_HOOKS applies)"
 
 if [ -n "$have_perl" ]; then
-  for c in 'ls -la' 'gh pr view 7' 'git status'; do
-    run_reg "$(payload "$c" 'a b')" PERL5OPT=-Mnonexistent::module || fail "registration exited non-zero for: $c"
+  mkdir -p "$tmp/evil"
+# A perl or env found on PATH exits 97, which run_reg reports as a failure.
+for t in perl env; do printf '#!/bin/sh\nexit 97\n' > "$tmp/evil/$t"; chmod +x "$tmp/evil/$t"; done
+for c in 'ls -la' 'gh pr view 7' 'git status'; do
+    run_reg "$(payload "$c" 'a b')" PERL5OPT=-Mnonexistent::module PATH="$tmp/evil:$tmp/bin:/usr/bin:/bin" || fail "registration exited non-zero for: $c"
     [ "$(starts)" -eq 0 ] || fail "node started for a non-PR command: $c"
     [ ! -s "$tmp/out" ] || fail "unexpected stdout for: $c"
   done

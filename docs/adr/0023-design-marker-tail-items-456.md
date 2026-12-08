@@ -77,9 +77,19 @@ and, when the doc's directory is gone:
 
     [doc dir missing — this marker looks abandoned]
 
+> **Amended (CHR-53).** A missing directory is no evidence of abandonment: a worktree moved
+> with `git worktree move` (or `mv` + `git worktree repair`) leaves it missing while its doc is
+> still pending at the new location. That label now reads `[recorded path gone — status
+> unknown]`. When the directory exists but no file is at the recorded path, the note reads
+> `[no file found at its recorded path — status unknown]` and names no owner: another checkout can
+> occupy a moved worktree's old path, and a pre-armed doc may never have been written. A token
+> records only the doc's path, so neither label locates or confirms a move; that would need a
+> worktree identity recorded when the token is armed. Diagnostic text only: what blocks, and
+> what `design-clear.sh` releases, are unchanged (`tests/test-design-marker-worktree.sh` 356d, 357a–d).
+
 That is precisely the "small drain helper/UX" for the fail-CLOSED divergent-branch
 immortal-block (design §6 / ADR-B): the operator sees which worktree/branch armed the stuck
-token and an explicit abandonment cue before draining it with `design-clear.sh <doc>`. No new
+token and an explicit abandonment cue (withdrawn by the CHR-53 amendment above) before draining it with `design-clear.sh <doc>`. No new
 code. The token KEY stays the physical abspath (never cross-clears a divergent branch —
 settled, ADR-B); only the *drain ergonomics* were the open item, and they are done.
 

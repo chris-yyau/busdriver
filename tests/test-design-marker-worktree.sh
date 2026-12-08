@@ -33,7 +33,8 @@ eq(){ [ "$2" = "$3" ] && ok "$1" || no "$1" "want=$3 got=$2"; }
 
 TMPS=()
 mkrepo(){
-    local d; d="$(mktemp -d)"; TMPS+=("$d")
+    local d; d="$(mktemp -d)" && [ -n "$d" ] || { echo "mkrepo: mktemp failed" >&2; exit 1; }   # never git -C ""
+    TMPS+=("$d")
     git -C "$d" init -q
     git -C "$d" config user.email t@t; git -C "$d" config user.name t
     git -C "$d" commit -q --allow-empty -m init
@@ -707,6 +708,72 @@ case "$rd" in *abandoned*) no "(356d) dir gone must not be called abandoned" "go
 # Parity: the wording is diagnostic only — an implementation write still blocks.
 out="$(payload_write "$t/src/impl.sh" "$t" | bash "$PREIMPL" 2>/dev/null || true)"
 case "$out" in *'"block"'*'recorded path gone — status unknown'*) ok "(356d) write still blocks, reason carries the new note" ;; *) no "(356d) write still blocks with the new note" "got=$out" ;; esac
+
+echo "── (CHR-53) no doc at its recorded path: no owner named, enforcement unchanged ─"
+# A token's body is only the doc's path: nothing records which worktree armed it. So a
+# moved worktree cannot be confirmed, and whatever checkout now occupies the recorded
+# directory is not named as the owner. Every case must still block an impl write.
+blocks(){ local o; o="$(payload_write "$1/src/impl.sh" "$1" | bash "$PREIMPL" 2>/dev/null || true)"; case "$o" in *'"block"'*) return 0 ;; esac; return 1; }
+UNK='[no file found at its recorded path — status unknown]'
+# mkrepo runs in a subshell: check its result and register it for cleanup here.
+need(){ [ -n "$1" ] && [ -d "$1" ] || { echo "fixture setup failed" >&2; exit 1; }; TMPS+=("$1"); }
+m="$(mkrepo)"; need "$m"
+wb="$(mktemp -d)"; need "$wb"                    # the worktree paths live in a fresh dir of their own
+wt="$wb/wt"; mv_="$wb/moved"
+git -C "$m" worktree add -q -b armer "$wt" >/dev/null 2>&1
+mkdir -p "$wt/docs/plans"; printf x >"$wt/docs/plans/p.md"; arm "$wt/docs/plans/p.md"
+# (357a) moved with git worktree move → recorded path gone; the new location is never named.
+git -C "$m" worktree move "$wt" "$mv_" >/dev/null 2>&1
+if [ -f "$mv_/docs/plans/p.md" ]; then
+    pending "$m"; eq "(357a) moved: review still pending" "$PEXIT" "1"
+    rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
+    case "$rd" in *"[recorded path gone — status unknown]"*) ok "(357a) moved: status unknown" ;; *) no "(357a) moved: status unknown" "got=$rd" ;; esac
+    case "$rd" in *"$mv_"*) no "(357a) moved: new location must not be named" "got=$rd" ;; *) ok "(357a) moved: new location not named" ;; esac
+    blocks "$m" && ok "(357a) moved: write from main still blocks" || no "(357a) moved: write from main blocks"
+    blocks "$mv_" && ok "(357a) moved: write from the moved worktree still blocks" || no "(357a) moved: write from moved worktree blocks"
+else
+    no "(357a) precondition: git worktree move"
+fi
+# (357b) another worktree now occupies the old path, without the doc → not named as owner.
+git -C "$m" worktree add -q -b occupant "$wt" >/dev/null 2>&1; mkdir -p "$wt/docs/plans"
+pending "$m"; eq "(357b) occupied: review still pending" "$PEXIT" "1"
+rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
+case "$rd" in *"$UNK"*) ok "(357b) occupied: status unknown" ;; *) no "(357b) occupied: status unknown" "got=$rd" ;; esac
+case "$rd" in *"now on branch"*|*"another worktree"*) no "(357b) occupied: occupant must not be named owner" "got=$rd" ;; *) ok "(357b) occupied: occupant not named owner" ;; esac
+pending "$wt"; rd="$(bash "$R" render "$RECS" "$wt" 2>/dev/null || true)"
+case "$rd" in *"$UNK"*) ok "(357b) occupied, seen from the occupant: status unknown, not silent" ;; *) no "(357b) occupied from occupant: status unknown" "got=$rd" ;; esac
+lst="$(cd "$m" && bash "$ROOT/scripts/design-clear.sh" </dev/null 2>/dev/null || true)"
+case "$lst" in *"$UNK"*) ok "(357b) design-clear listing carries the same note" ;; *) no "(357b) design-clear listing note" "got=$lst" ;; esac
+blocks "$m" && ok "(357b) occupied: write from main still blocks" || no "(357b) occupied: write from main blocks"
+blocks "$wt" && ok "(357b) occupied: write from the occupant still blocks" || no "(357b) occupied: write from occupant blocks"
+# (357c) duplicate: the occupant holds its own file at the recorded path. The token is
+# keyed by that path (ADR-D), so the note describes the file there, as before; which
+# copy was armed is not recorded. Enforcement unchanged; the moved copy is not named.
+printf y >"$wt/docs/plans/p.md"
+pending "$m"; eq "(357c) duplicate: review still pending" "$PEXIT" "1"
+rd="$(bash "$R" render "$RECS" "$m" 2>/dev/null || true)"
+case "$rd" in *"another worktree, now on branch occupant"*) ok "(357c) duplicate: file at the recorded path described as before" ;; *) no "(357c) duplicate: unchanged note" "got=$rd" ;; esac
+case "$rd" in *"$mv_"*) no "(357c) duplicate: moved copy must not be named" "got=$rd" ;; *) ok "(357c) duplicate: moved copy not named" ;; esac
+blocks "$m" && ok "(357c) duplicate: write still blocks" || no "(357c) duplicate: write blocks"
+# (357d) incomplete evidence: a directory where the doc was, a pre-armed doc never
+# written (seen from its own worktree, once silent), an unsearchable directory.
+t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -f "$t/sub/doc.md"; mkdir "$t/sub/doc.md"
+pending "$t"; eq "(357d) directory at doc path: review still pending" "$PEXIT" "1"
+rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
+case "$rd" in *"$UNK"*) ok "(357d) directory at doc path: status unknown" ;; *) no "(357d) directory at doc path: status unknown" "got=$rd" ;; esac
+blocks "$t" && ok "(357d) directory at doc path: write still blocks" || no "(357d) directory at doc path: write blocks"
+t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; rm -f "$t/sub/doc.md"
+pending "$t"; rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
+case "$rd" in *"$UNK"*) ok "(357d) never-written doc, own worktree: status unknown" ;; *) no "(357d) never-written doc: status unknown" "got=$rd" ;; esac
+blocks "$t" && ok "(357d) never-written doc: write still blocks" || no "(357d) never-written doc: write blocks"
+if [ "$(id -u)" != 0 ]; then
+    t="$(mkrepo)"; need "$t"; mkdir -p "$t/sub"; printf x >"$t/sub/doc.md"; arm "$t/sub/doc.md"; chmod 000 "$t/sub"
+    pending "$t"; eq "(357d) unsearchable dir: review still pending" "$PEXIT" "1"
+    rd="$(bash "$R" render "$RECS" "$t" 2>/dev/null || true)"
+    case "$rd" in *"$UNK"*) ok "(357d) unsearchable dir: status unknown" ;; *) no "(357d) unsearchable dir: status unknown" "got=$rd" ;; esac
+    blocks "$t" && ok "(357d) unsearchable dir: write still blocks" || no "(357d) unsearchable dir: write blocks"
+    chmod 755 "$t/sub"
+fi
 
 echo
 echo "════ design-marker-worktree: $PASS passed, $FAIL failed ════"

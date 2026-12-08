@@ -46,7 +46,8 @@ def spellings(pre):
     # The re-cased spellings of the launcher word at the start of `pre`.
     word, _, rest = pre.partition(" ")
     rest = " " + rest if rest else ""
-    return [s + rest for s in (word.upper(), word.title(), "/usr/bin/" + word.upper())]
+    mixed = "".join(c.upper() if i % 2 else c for i, c in enumerate(word))
+    return [s + rest for s in (word.upper(), word.title(), mixed, "/usr/bin/" + word.upper())]
 
 
 def readings(c):
@@ -140,11 +141,24 @@ for c in ("sudo -u ENV env -S 'gh pr merge 1'", "sudo -u ENV ENV -S 'gh pr merge
           "sudo -u ENV -g ENV ENV -S 'gh pr merge 1'", "SUDO -u BASH bash -c 'gh pr merge 1'",
           "timeout 5 ENV -S 'gh pr merge 1'", "TIMEOUT 5 ENV -S 'gh pr merge 1'",
           "env -i ENV -S 'gh pr merge 1'", " ".join(["ENV"] * 12) + " -S 'gh pr merge 1'",
-          # Over-scan, pinned: a re-cased ENV argument is read as a launcher (fail-closed).
-          "env -i printf ENV -S 'gh pr merge 1'"):
+          "ENV nice ENV -S 'gh pr merge 1'", "sudo -u ENV -u X ENV -S 'gh pr merge 1'",
+          "env X=1 ENV -S 'gh pr merge 1'", "sudo -u ENV -g staff ENV -S 'gh pr merge 1'",
+          "env -- X=1 ENV -S 'gh pr merge 1'", "ENV -u ENV env -S 'gh pr merge 1'",
+          "env </dev/null ENV -S 'gh pr merge 1'", "env 2>/dev/null ENV -S 'gh pr merge 1'",
+          "env -u </dev/null NAME ENV -S 'gh pr merge 1'",
+          "sudo -u ENV </dev/null -P ENV -S 'gh pr merge 1'"):
     check(g.gh_pr(c, "merge")[0], "payload  " + c, g.gh_pr(c, "merge"))
 # A utility's ENV argument is not a launcher, as a lowercase one is not.
-for c in ("env printf x env -S 'gh pr merge 1'",):
+# env's own arity reads the utility, so its arguments are not launchers.
+# Over-read, pinned: a re-cased ENV after an ordinary utility is still read as a launcher,
+# since a utility like find runs its arguments (fail-closed).
+for c in ("env -i printf ENV -S 'gh pr merge 1'", "env -i find . -exec ENV -S 'gh pr merge 1' \\;"):
+    check(g.gh_pr(c, "merge")[0], "over-read  " + c, g.gh_pr(c, "merge"))
+for c in ("env printf x env -S 'gh pr merge 1'",
+          "env " + "-u ENV " * 50 + "printf x",
+          "ENV --split-string='printf %s' env env -S 'gh pr merge 1'",
+          "ENV --version env env -S 'gh pr merge 1'", "ENV --help env env -S 'gh pr merge 1'",
+          "ENV X=1 -u x env env -S 'gh pr merge 1'", "ENV -0 env env -S 'gh pr merge 1'"):
     check(not g.gh_pr(c, "merge")[0], "no phantom  " + c, g.gh_pr(c, "merge"))
 check(g.git_commit("sudo -n GIT commit -m x")[0], "still the command  sudo -n GIT commit -m x")
 # Only the launcher re-cased: the launcher-only reading keeps a username spelled GIT or

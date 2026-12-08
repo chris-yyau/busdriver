@@ -2137,24 +2137,31 @@ def _env_split_string_payloads(seg):
     # `/usr/bin/env -S …` all reach it behind launcher prefixes, and anchoring on
     # token zero missed every one of them (fail-OPEN, verified). Scan from the
     # first `env` token instead; a stray later `env` argument only over-scans.
-    # The first exact `env` as before, plus EVERY re-cased one (ENV is env, #1257): which
-    # word is the launcher needs each option's arity (#1272), so a re-cased one is never
-    # guessed away. A re-cased word that is only an argument (`env -i printf ENV -S`)
-    # over-scans, as a stray later `env` does; it never misses. Each start walks only
-    # its own options, from its index, so a run of ENV words stays linear.
+    # The first exact `env` as before, plus the re-cased ones (ENV is env, #1257).
     first = next((k for k, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'env'), None)
-    # Only a re-cased env with a split-string-shaped option after it can own a payload,
-    # so a run of `-u ENV` pairs with none costs no walks.
-    last_s = max((k for k, t in enumerate(toks)
-                  if re.match(r'^(-[^-]*S|--s)', t)), default=-1)
-    starts = sorted({k for k, t in enumerate(toks[:last_s])
-                     if t.rsplit('/', 1)[-1] != 'env' and _wrapper_base(t, True) == 'env'}
-                    | ({first} if first is not None else set()))
-    out = []
-    for start in starts:
+    out, visited = [], set()
+    starts = set(_env_recased_starts(toks)) | ({first} if first is not None else set())
+    for start in sorted(starts):
+        # A start whose first word an earlier walk already read as a new item would
+        # repeat that walk exactly: skipped, so a run of `-u ENV` pairs stays linear.
+        if start + 1 in visited:
+            continue
         out += [c for c in _env_commands_from_opt_argv(toks, _depth=0, raws=raws,
-                                                       start=start + 1) if c not in out]
+                                                       start=start + 1, visited=visited)
+                if c not in out]
     return out
+
+
+def _env_recased_starts(toks):
+    """Re-cased env words (ENV is env, #1257) that may launch an -S payload: every one
+    before the last split-string-shaped option. Which word is the launcher needs each
+    wrapper's arity (#1272), and a guessed-away launcher is a miss, so none is dropped
+    for following an ordinary utility either: `find` runs its `-exec` words, and
+    `env -i printf ENV -S` over-reads a payload instead (fail-closed)."""
+    last_s = max((k for k, t in enumerate(toks) if re.match(r'^(-[^-]*S|--s)', t)),
+                 default=-1)
+    return [k for k, t in enumerate(toks[:max(last_s, 0)])
+            if t.rsplit('/', 1)[-1] != 'env' and _wrapper_base(t, True) == 'env']
 
 
 # Chars that would re-split / re-parse a rejoined -S argv word. Empty and
@@ -3075,7 +3082,7 @@ def _env_S_rejoin(toks, raws=None):
     return ' '.join(parts)
 
 
-def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0):
+def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None):
     """Walk tokens as env(1) options; return command strings produced by -S.
 
     Depth-bounded to match `_all_chunks`. After a -S value is consumed, env
@@ -3097,6 +3104,8 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0):
             skip_value = False
             k += 1
             continue
+        if visited is not None:
+            visited.add(k)      # read as a new item: a walk starting here is this one
         if a == '--':
             k += 1
             break

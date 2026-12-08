@@ -45,9 +45,11 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 [ -z "$HOOK_DATA" ] && exit 0
 
 # Fast pre-filter: skip if the hook data can't contain a Bash gh pr create call
+# [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
+# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*gh*pr*create*) ;;
-    *gh*pr*create*\"Bash\"*) ;;
+    *\"Bash\"*[Gg][Hh]*pr*create*) ;;
+    *[Gg][Hh]*pr*create*\"Bash\"*) ;;
     *) exit 0 ;;
 esac
 

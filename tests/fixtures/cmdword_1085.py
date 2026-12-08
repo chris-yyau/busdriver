@@ -78,7 +78,7 @@ def made(cmd, name, clean=False):
             return None
         if clean and p.returncode:
             return None
-        return bool(glob.glob(os.path.join(d, name)))
+        return bool(glob.glob(os.path.join(glob.escape(d), name)))
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

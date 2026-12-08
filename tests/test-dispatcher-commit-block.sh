@@ -144,6 +144,12 @@ case "${LITMUS_MODE:-pass}" in
         printf 'Max iterations reached\n'
         exit 1
         ;;
+    pr_branch_cap)
+        mkdir -p .claude
+        printf 'terminal_status: pr_branch_cap\n' > .claude/litmus-state.md
+        printf 'PR-mode review budget is spent\n'
+        exit 1
+        ;;
     infra_failure)
         mkdir -p .claude
         printf 'terminal_status: infra_failure\n' > .claude/litmus-state.md
@@ -662,6 +668,23 @@ test_j_litmus_infra_fail() {
     assert_json "$dispatcher_json" \
         '.bail_category == "judgment" and (.bail_reason | contains("litmus exit 1 (infra_failure)"))' || return 1
     assert_kept_litmus_out test_j 'transport broke before review completed'
+}
+# #1259: a spent branch PR budget is its own bail, naming the operator's route, not "unrecognized".
+test_j_litmus_pr_branch_cap() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
+    local dispatcher_output dispatcher_exit dispatcher_json litmus_mode
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    litmus_mode=pr_branch_cap
+    run_dispatcher_capture
+
+    [ "$dispatcher_exit" -eq 1 ] || {
+        echo "test_j_litmus_pr_branch_cap expected dispatcher bail, exit=$dispatcher_exit output=$dispatcher_output"
+        return 1
+    }
+    assert_json "$dispatcher_json" \
+        '.bail_category == "judgment" and (.bail_reason | contains("litmus exit 1 (pr_branch_cap)")) and (.bail_reason | contains("skip-litmus.local"))'
 }
 # #831: a reviewer killed by a signal is an infrastructure failure (env), not a review
 # judgment, and its output survives the run dir so the bail can be diagnosed.

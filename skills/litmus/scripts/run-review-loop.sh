@@ -341,9 +341,19 @@ clear_terminal_status() {
 write_terminal_status() {
     local status="$1"
     case "$status" in
-        review_findings|stall|max_iterations|infra_failure|setup_error|too_large) ;;
+        review_findings|stall|max_iterations|infra_failure|setup_error|too_large|pr_branch_cap) ;;
         *) printf 'write_terminal_status: invalid %s\n' "$status" >&2; return 1 ;;
     esac
+    # #1259: an inactive pr_branch_cap state is final. A sub-command failing on it (setup_error)
+    # must not replace that status, or the next plain run would take the inactive exit 0.
+    # Frontmatter only, as get_yaml_value reads it: a body line must not decide this.
+    local _fm=""
+    [[ -f "$STATE_FILE" ]] && _fm=$(awk '/^---$/ { n++; if (n == 2) exit; next } n == 1' "$STATE_FILE" 2>/dev/null || true)
+    if printf '%s\n' "$_fm" | grep -Eq '^terminal_status:[[:space:]]*"?pr_branch_cap"?[[:space:]]*$' \
+       && ! printf '%s\n' "$_fm" | grep -m1 -E '^active:' | grep -Eq '^active:[[:space:]]*"?true"?[[:space:]]*$'; then
+        printf 'write_terminal_status: kept pr_branch_cap (not %s)\n' "$status" >&2
+        return 0
+    fi
     mkdir -p "$(dirname "$STATE_FILE")"
     [[ -f "$STATE_FILE" ]] || touch "$STATE_FILE"
     # Same mktemp reasoning as clear_terminal_status above: a predictable
@@ -380,7 +390,7 @@ write_terminal_status() {
 
 # Take the review lock for the lifetime of this run — BEFORE every subcommand branch,
 # not just the review path. All of them write litmus-state.md: --auto-pr-review runs
-# `init-review-loop.sh --force`, and --write-pr-marker and --run-backstop each call
+# a plain `init-review-loop.sh` (#847: never --force), and --write-pr-marker and --run-backstop each call
 # write_terminal_status on failure. Acquiring after any one of them would let that
 # branch mutate the state file out from under a review that already owns the lock, and
 # fail only once the damage was done. "Every writer takes the lock" has to mean every
@@ -888,6 +898,7 @@ if [[ "${1:-}" == "--write-pr-marker" ]]; then
       exit 1
     fi
   fi
+  _O_CYCLE=""
   if [ -n "$_OWED" ]; then
     read -r _O_LINEAGE _O_CYCLE _O_HEAD <<<"$_OWED"
     # The completion recorded must be the one the lead artifact actually attests. A lead PASS
@@ -924,6 +935,12 @@ if [[ "${1:-}" == "--write-pr-marker" ]]; then
   # the gate strips the trailing newline via $() on read.
   echo "$DIFF_HASH" > "$PR_REVIEW_MARKER_FILE"
   echo "✅ PR review marker written — both voices PASS (hash: ${DIFF_HASH:0:12}...)"
+  # #1259: the state naming the cycle just completed (first publish or republish) is done.
+  # Left active, the next init would stop at its active-loop guard and need --force.
+  _DONE_CYCLE="${_O_CYCLE:-$_LEAD_CYCLE}"
+  if [ -n "$_DONE_CYCLE" ] && [ "$_S_CYCLE" = "$_DONE_CYCLE" ]; then
+    set_yaml_value "active" "false" "$STATE_FILE"
+  fi
   exit 0
 fi
 
@@ -1951,6 +1968,105 @@ REVIEW_MODE="${LITMUS_MODE:-commit}"
 # Every exit path below either records a fresh terminal_status or deletes the state file
 # outright, so an active file with NO terminal_status now says exactly one thing: a
 # review is in flight, or was killed before it could record its outcome.
+# #1259: PR-mode preconditions. Read-only, and BEFORE clear_terminal_status and every setup
+# step that writes terminal_status: a refusal here changes nothing, so a state another branch
+# left behind is still byte-identical when its own branch comes back to retire it. The mode is
+# the one the loop will use below (the state's review_mode over LITMUS_MODE).
+_PRE_MODE="${LITMUS_MODE:-commit}"
+_PR_KEY=""; _PR_CYCLE=""
+if [ -f "$STATE_FILE" ]; then
+  _pre_m=$(get_yaml_value review_mode "$STATE_FILE" 2>/dev/null || true)
+  [ -n "$_pre_m" ] && [ "$_pre_m" != null ] && _PRE_MODE="$_pre_m"
+fi
+# Only a live state, or a branch-capped one, is checked: any other inactive state takes the
+# existing "completed or stopped" exit below, as it does today (e.g. after --write-pr-marker).
+_pr_active=""; _pr_status=""
+if [ -f "$STATE_FILE" ]; then
+  _pr_active=$(get_yaml_value active "$STATE_FILE" 2>/dev/null || true)
+  _pr_status=$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null || true)
+fi
+if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ] || [ "$_pr_status" = pr_branch_cap ]; }; then
+  _pr_refuse() { echo "❌ PR-mode review refused: $1" >&2; echo "   Nothing was changed." >&2; exit 1; }
+  _PR_SKIP="$(git rev-parse --show-toplevel 2>/dev/null)/$STATE_DIR/skip-litmus.local"
+  _PR_KEY=$(lineage_key || true)
+  [ -n "$_PR_KEY" ] || _pr_refuse "PR attempts are counted per branch and this checkout has no branch key: $(lineage_key_cause)"
+  _PR_CYCLE=$(get_yaml_value cycle_id "$STATE_FILE" 2>/dev/null || true)
+  case "$_PR_CYCLE" in null) _PR_CYCLE="" ;; esac
+  [ -n "$_PR_CYCLE" ] || _pr_refuse "$STATE_FILE has no cycle identity (written before #847); re-run init-review-loop.sh --force"
+  _pr_lin=$(get_yaml_value lineage_id "$STATE_FILE" 2>/dev/null || true)
+  [ -n "$_pr_lin" ] && [ "$(ledger_query known "$_PR_CYCLE" || true)" = "$_pr_lin" ] \
+    || _pr_refuse "cycle $_PR_CYCLE is not recorded in $LINEAGE_LEDGER_FILE (missing, unreadable or corrupt ledger)"
+  _pr_ret=$(ledger_query retire_of "$_PR_CYCLE") || _pr_refuse "$LINEAGE_LEDGER_FILE is unreadable or corrupt"
+  [ -z "$_pr_ret" ] || _pr_refuse "cycle $_PR_CYCLE was retired; the state file naming it is stale"
+  [ "$(ledger_query superseded "$_PR_CYCLE" || true)" = 0 ] || _pr_refuse "cycle $_PR_CYCLE has been superseded; the state file naming it is stale"
+  [ "$(ledger_query closed "$_PR_CYCLE" || true)" = 0 ] || _pr_refuse "cycle $_PR_CYCLE is already completed; the state file naming it is stale"
+  [ "$(ledger_query birth_key "$_PR_CYCLE" || true)" = "$_PR_KEY" ] \
+    || _pr_refuse "cycle $_PR_CYCLE was started on another branch; check that branch out and re-run there, or init-review-loop.sh --force here"
+  [ "$(ledger_query cycle_mode "$_PR_CYCLE" || true)" = pr ] \
+    || _pr_refuse "the state says PR mode but cycle $_PR_CYCLE was not born in PR mode"
+  # A branch-capped state is inactive, and an inactive state otherwise exits 0 below, which
+  # callers read as PASS. Say again why it stopped instead; nothing is written or re-armed.
+  if [ "$_pr_status" = pr_branch_cap ] && [ "$_pr_active" != true ]; then
+    echo "❌ This branch's PR-mode review budget is spent (pr_branch_cap, #1259); nothing was dispatched." >&2
+    echo "   PR attempts count across fix commits and --force until a PR review passes." >&2
+    echo "   The route past it is the operator's skip file: $_PR_SKIP" >&2
+    exit 1
+  fi
+  # The branch budget (#1259): PR attempts since this key's last pr_dual/pr_fast completion,
+  # against the lowest ceiling among the charged PR births. Every refusal here but the cap
+  # itself writes nothing. A checkout switched after this point cannot charge this budget's
+  # cycle: ledger_admit re-proves birth_key == lineage_key at the charge itself.
+  if [ "$_pr_active" = true ]; then
+    _PR_MAX=$(get_yaml_value max_iterations "$STATE_FILE" 2>/dev/null || true)
+    case "${_PR_MAX:-x}" in *[!0-9]*) _pr_refuse "$STATE_FILE has no valid max_iterations" ;; esac
+    _PR_SPENT=$(ledger_query pr_spent "$_PR_KEY" "$_PR_CYCLE") || _PR_SPENT=""
+    read -r _PR_USED _PR_CEIL <<<"$_PR_SPENT"
+    case "${_PR_USED:-x}${_PR_CEIL:-x}" in *[!0-9]*)
+      _pr_refuse "cannot count this branch's PR attempts from $LINEAGE_LEDGER_FILE" ;;
+    esac
+    [ "$_PR_MAX" -lt "$_PR_CEIL" ] && _PR_CEIL="$_PR_MAX"
+    if [ "$_PR_USED" -ge "$_PR_CEIL" ]; then
+      _PR_OWED=$(ledger_query owed_completion "$_PR_KEY") || _pr_refuse "cannot read $LINEAGE_LEDGER_FILE"
+      if [ -n "$_PR_OWED" ] && [ "$(printf '%s' "$_PR_OWED" | awk '{print $2}')" = "$_PR_CYCLE" ]; then
+        # A lead PASS is recorded and its completion is still owed. Nothing is written: the
+        # state keeps every route an owed cycle has today.
+        echo "❌ This branch's PR budget is spent ($_PR_USED of $_PR_CEIL), and cycle $_PR_CYCLE is owed its completion." >&2
+        echo "   Finish it with --run-backstop / --write-pr-marker while the lead artifact exists and HEAD is unchanged;" >&2
+        echo "   otherwise the route is the operator's skip file: $_PR_SKIP" >&2
+        echo "   Nothing was changed." >&2
+        exit 1
+      fi
+      # The event first: a run stopped between the writes below re-caps and logs again, rather
+      # than leave a final, inactive cap with no record.
+      # A regular file with one link only: no symlink or hard link redirects it, no FIFO blocks the lock holder.
+      PATH="$_PR_HISTORY_PATH" /usr/bin/env python3 -I -c 'import json, os, stat, sys, time
+rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": "litmus-pr-branch-cap",
+       "lineage_key": sys.argv[2], "attempts": int(sys.argv[3]), "ceiling": int(sys.argv[4])}
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+        sys.exit(1)
+    os.write(fd, (json.dumps(rec, sort_keys=True) + "\n").encode())
+finally:
+    os.close(fd)' "$STATE_DIR/bypass-log.jsonl" "$_PR_KEY" "$_PR_USED" "$_PR_CEIL" \
+        || echo "⚠️  could not append the litmus-pr-branch-cap event to $STATE_DIR/bypass-log.jsonl" >&2
+      write_terminal_status pr_branch_cap
+      # Deactivate only once the frontmatter provably says pr_branch_cap: an inactive state
+      # without it would take the generic exit 0 on the next run.
+      [ "$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null || true)" = pr_branch_cap ] \
+        || { echo "❌ PR-mode review refused: the branch budget is spent, but pr_branch_cap could not be recorded in $STATE_FILE's frontmatter; the state is left active" >&2; exit 1; }
+      # Inactive on purpose (unlike the lineage cap): the count lives in the ledger, so a fresh
+      # lineage cannot reset it, and the next commit-mode init must not be blocked by this state.
+      set_yaml_value "active" "false" "$STATE_FILE"
+      echo "❌ This branch's PR-mode review budget is spent: $_PR_USED of $_PR_CEIL PR attempts since its last passing PR review (#1259)." >&2
+      echo "   PR attempts count across fix commits and --force. Nothing was dispatched; codex:rescue does not apply." >&2
+      echo "   (If this cycle's own lower ceiling set the cap and it has no attempts charged, a PR init with a higher ceiling restores the earlier budget.)" >&2
+      echo "   The route past it is the operator's skip file: $_PR_SKIP" >&2
+      exit 1
+    fi
+  fi
+fi
 clear_terminal_status
 
 
@@ -2114,6 +2230,13 @@ if [ "$ACTIVE" != "true" ]; then
   echo "ℹ️  Review loop is not active"
   echo "   Status: Completed or stopped"
   exit 0
+fi
+
+# #1259: the PR-mode checks above ran before any setup step; a PR review that reaches here
+# without their proof refuses rather than dispatch uncounted.
+if [ "$REVIEW_MODE" = "pr" ] && { [ -z "$_PR_KEY" ] || [ -z "$_PR_CYCLE" ]; }; then
+  echo "❌ PR-mode review has no proven branch key or cycle — refusing to dispatch" >&2
+  write_terminal_status setup_error; exit 1
 fi
 
 # Check iteration limit

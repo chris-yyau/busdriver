@@ -378,6 +378,7 @@ LEX = [  # shell_lex._subst_bodies directly: shapes the hook rows cannot isolate
     ("cat <(echo <(true)#x; ls)", (["echo <(true)#x; ls"], True)),
     # ...but not after a function's `()`, though `f+` is a name an extglob could end with
     ("echo $(f+()# c" + NL + "{ :; }; f+; echo ok)", (["f+()# c" + NL + "{ :; }; f+; echo ok"], True)),
+    ("echo $(f" + BS + "$()# c)" + NL + "{ :; }; echo ok)", (["f" + BS + "$()# c)" + NL + "{ :; }; echo ok"], True)),   # ...or an escaped `$`
 ]
 
 DQ_BUILT = [  # cmdword._dq_built directly (#1094): what the outer shell hands on, or None

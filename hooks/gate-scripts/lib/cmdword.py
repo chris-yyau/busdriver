@@ -5518,7 +5518,9 @@ def _redirect_view_sub(cmd, p, stack, ends, budget, count=False):
     # 0.11s measured.
     spent = (e if e >= 0 else len(cmd)) - p
     if count:
-        budget[2] -= spent
+        # Plus a call's fixed cost: its regexes look past the span by a token at most
+        # (21,800 flat calls in 65 KB took 0.03s).
+        budget[2] -= spent + 64
     else:
         budget[0] -= spent
         budget[1] -= 1

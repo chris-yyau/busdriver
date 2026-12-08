@@ -944,7 +944,9 @@ if [[ "${1:-}" == "--write-pr-marker" ]]; then
     _DONE_MAX=$(get_yaml_value max_iterations "$STATE_FILE" 2>/dev/null || true)
     # Only a positive integer is pasted into the command; otherwise it is left for the operator to add.
     case "$_DONE_MAX" in [1-9]|[1-9]*[0-9]) case "$_DONE_MAX" in *[!0-9]*) _DONE_MAX="" ;; esac ;; *) _DONE_MAX="" ;; esac
-    echo "⚠️  Cycle $_DONE_CYCLE is complete, but $STATE_FILE could not be marked inactive; the next PR init needs: LITMUS_MODE=pr init-review-loop.sh --force${_DONE_MAX:+ $_DONE_MAX}" >&2
+    # %q: the path is pasted into a shell, so it must not expand there.
+    _DONE_INIT=$(printf '%q' "$SCRIPT_DIR/init-review-loop.sh")
+    printf '%s\n' "⚠️  Cycle $_DONE_CYCLE is complete, but $STATE_FILE could not be marked inactive; the next PR init needs: LITMUS_MODE=pr /bin/bash -p $_DONE_INIT --force${_DONE_MAX:+ $_DONE_MAX}" >&2
     [ -n "$_DONE_MAX" ] || echo "   (add this cycle's max_iterations as the last argument; it could not be read)" >&2
   fi
   exit 0
@@ -1993,7 +1995,7 @@ if [ -f "$STATE_FILE" ]; then
 fi
 if [ "$_PRE_MODE" = "pr" ] && [ -f "$STATE_FILE" ] && { [ "$_pr_active" = true ] || [ "$_pr_status" = pr_branch_cap ]; }; then
   _pr_refuse() { echo "❌ PR-mode review refused: $1" >&2; echo "   Nothing was changed." >&2; exit 1; }
-  _PR_SKIP="$(PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1 /usr/bin/env git rev-parse --show-toplevel 2>/dev/null)/$STATE_DIR/skip-litmus.local"
+  _PR_SKIP="$(PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1 /usr/bin/env git rev-parse --show-toplevel 2>/dev/null || true)/$STATE_DIR/skip-litmus.local"
   _PR_KEY=$(lineage_key || true)
   [ -n "$_PR_KEY" ] || _pr_refuse "PR attempts are counted per branch and this checkout has no branch key: $(lineage_key_cause)"
   _PR_CYCLE=$(get_yaml_value cycle_id "$STATE_FILE" 2>/dev/null || true)

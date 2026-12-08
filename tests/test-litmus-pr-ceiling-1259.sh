@@ -355,6 +355,29 @@ printf '%s\n' 'eval "_real_$(declare -f set_yaml_value)"' 'set_yaml_value() { [ 
 rc=0; RUN_PR || rc=$?
 check "the cap still exits non-zero, records pr_branch_cap, warns, and prints the budget message" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && grep -q "could not be marked inactive" "$S/.mock/run.log" && grep -q "PR-mode review budget is spent" "$S/.mock/run.log"'
 
+echo "── 13. A pinned git that cannot run refuses with a reason, never a silent exit"
+new_sandbox; K=$(LKEY)
+seed "$K" pr 2 2 none
+LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+# The pinned PATH keeps every tool the run uses there except git (git found elsewhere, e.g. Nix).
+mkdir -p .mock/pinned
+for t in python3 tail rm cat mv mkdir; do p=$(command -v "$t") && ln -s "$p" ".mock/pinned/$t"; done
+printf '_PR_HISTORY_PATH="%s"\n' "$S/.mock/pinned" >> skills/litmus/scripts/lib/iteration-history.sh
+: > "$S/.mock/run.log"
+rc=0; RUN_PR || rc=$?
+check "the run refuses, names why, and dispatches nothing" '[ "$rc" != 0 ] && grep -q "PR-mode review refused" "$S/.mock/run.log" && [ "$(reviews)" = 0 ]'
+
+echo "── 14. A failed deactivation after the PR marker prints a runnable recovery command"
+new_sandbox
+LITMUS_MODE="pr" INIT 1 >/dev/null 2>&1; C=$(fm cycle_id); L=$(fm lineage_id); H=$(git rev-parse HEAD)
+ledger_add event=attempt "lineage_id=$L" "cycle_id=$C" iteration=1 "reviewed_diff_hash=$(HASH_NOW)" "head_sha=$H"
+LIB ledger_verdict "$L" "$C" PASS empty pr "$H"
+lead_voice "$C" "$L"; backstop_voice
+printf '%s\n' 'eval "_real_$(declare -f set_yaml_value)"' 'set_yaml_value() { [ "$1" = active ] && return 1; _real_set_yaml_value "$@"; }' >> skills/litmus/scripts/lib/validation.sh
+: > "$S/.mock/run.log"
+rc=0; MARKER || rc=$?
+check "the marker is written and the warning names init-review-loop.sh by its full path" '[ "$rc" = 0 ] && [ -s .claude/pr-review-passed.local ] && grep -qF "LITMUS_MODE=pr /bin/bash -p $(printf "%q" "$S/skills/litmus/scripts/init-review-loop.sh") --force 1" "$S/.mock/run.log"'
+
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

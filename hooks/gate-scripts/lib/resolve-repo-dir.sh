@@ -695,6 +695,9 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
         esac
         return 0
     fi
+    # A regular file AT the recorded path is the token's subject by definition: tokens
+    # are keyed by that physical path (ADR-D), so the note below describes that path,
+    # unchanged by CHR-53, not where the arming session may have gone since.
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "$root" ] || return 0                       # not in a repo → say nothing
     # Same worktree as the write → expected case, no annotation.

@@ -136,6 +136,11 @@ def probe(doc, common):
         root = os.path.realpath(root)
         for rel in rels:
             cand = os.path.join(root, rel)
+            # Only a file inside the verified checkout counts: a symlinked docs dir (or
+            # file) resolving elsewhere is not evidence the doc moved with this worktree.
+            real = os.path.realpath(cand)
+            if not real.startswith(root + os.sep):
+                continue
             try:
                 st = os.stat(cand)
             except (FileNotFoundError, NotADirectoryError):

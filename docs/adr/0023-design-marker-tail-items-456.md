@@ -93,7 +93,9 @@ and, when the doc's directory is gone:
 
 That is precisely the "small drain helper/UX" for the fail-CLOSED divergent-branch
 immortal-block (design §6 / ADR-B): the operator sees which worktree/branch armed the stuck
-token and an explicit abandonment cue before draining it with `design-clear.sh <doc>`. No new
+token and an explicit abandonment cue before draining it with `design-clear.sh <doc>` (the
+abandonment cue is withdrawn by the CHR-53 amendment above: the note now reports where the doc
+possibly went, or that its status is unknown, and leaves the release decision to the operator). No new
 code. The token KEY stays the physical abspath (never cross-clears a divergent branch —
 settled, ADR-B); only the *drain ergonomics* were the open item, and they are done.
 

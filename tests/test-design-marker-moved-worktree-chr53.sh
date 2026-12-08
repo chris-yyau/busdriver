@@ -286,6 +286,38 @@ has "records unreadable: unknown" "$n" "could not read the worktree records; sta
 n="$(note "$TMP/gone/$REL" "")"
 has "no anchor worktree: unknown" "$n" "could not read the worktree records; status unknown"
 
+echo "── record parser byte boundary ──"
+rb="$(python3 -I - "$ROOT/hooks/gate-scripts/lib" "$TMP" <<'PY'
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import moved_doc_note as m
+d = sys.argv[2]
+def w(name, data):
+    p = os.path.join(d, name)
+    with open(p, "wb") as f:
+        f.write(data)
+    return p
+out = [
+    m.read_record(w("r4096nl", b"a" * 4096 + b"\n")) == "a" * 4096,
+    m.read_record(w("r4096", b"a" * 4096)) == "a" * 4096,
+    m.read_record(w("r4097", b"a" * 4097)) is None,
+    m.read_record(w("r4097nl", b"a" * 4097 + b"\n")) is None,
+    m.read_record(w("rempty", b"")) is None,
+]
+print(" ".join("ok" if x else "bad" for x in out))
+PY
+)"
+eq "read_record: 4096 accepted, 4097 refused, empty refused" "$rb" "ok ok ok ok ok"
+
+echo "── symlinked docs dir resolving outside the checkout ──"
+git -C "$M" worktree add -q -b ln "$TMP/ln" >/dev/null 2>&1 || { echo "ERROR: fixture ln worktree" >&2; exit 1; }
+mkdir -p "$TMP/shared/plans" && : >"$TMP/shared/plans/2026-01-01-x.md" && ln -s "$TMP/shared" "$TMP/ln/docs" \
+    && [ -f "$TMP/ln/$REL" ] || { echo "ERROR: fixture symlinked docs" >&2; exit 1; }
+# shellcheck source=hooks/gate-scripts/lib/resolve-repo-dir.sh
+n="$( . "$R"; gate_marker_owner_note "$TMP/gone/ln/$REL" "$M" )"
+hasnt "symlink out of the checkout: not named as the moved doc" "$n" "possibly moved"
+has "symlink out of the checkout: checkout identified, doc reported absent" "$n" "a worktree matching its path was found but the doc is not there; status unknown"
+
 echo "── nothing pending: unchanged allow ──"
 E="$TMP/empty"; git init -q "$E" || { echo "ERROR: fixture empty repo" >&2; exit 1; }
 o="$(pw "$E/src/a.txt" "$E" | bash "$PREIMPL" 2>/dev/null)"; rc=$?

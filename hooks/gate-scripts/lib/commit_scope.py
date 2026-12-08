@@ -227,6 +227,7 @@ def _commit_form_ok(words):
     `git commit-x` — which a repo-local alias can define freely — matched
     `git\\s+commit\\b`.
     """
+    # Exact, unlike the detectors (#1284): an exemption must not trust GIT to be git.
     if len(words) < 2 or words[0] != "git" or words[1] != "commit":
         return False
     saw_message = False

@@ -278,6 +278,25 @@ def observations(leg, sid):
     return rows
 
 
+def observes(regs):
+    """Whether the dispatched roster includes observe.sh (part 1d makes it opt-in)."""
+    return any(x["label"] == "observe.sh" for x in regs)
+
+
+def obs_state(leg):
+    """{relative path: size} of every file under the leg's private observation directory."""
+    root = os.path.join(leg["priv"], "homunculus")
+    out = {}
+    for d, _, files in os.walk(root):
+        for f in files:
+            p = os.path.join(d, f)
+            try:
+                out[os.path.relpath(p, root)] = os.path.getsize(p)
+            except OSError:
+                out[os.path.relpath(p, root)] = None
+    return out
+
+
 def recorded(rows, event, tool, sid):
     """Exactly one observation of this event for this call's unique session id (rotation-safe)."""
     return sum(1 for r in rows if r.get("session") == sid and r.get("event") == event and r.get("tool") == tool) == 1
@@ -292,10 +311,15 @@ def one_call(kind, leg, n):
     s_pre, s_post = os.path.join(scratch, "pre"), os.path.join(scratch, "post")   # no shared output files
     os.makedirs(s_pre)
     os.makedirs(s_post)
+    o0 = obs_state(leg)                          # snapshots sit outside run_event's timed interval
     e_pre = run_event(registrations(leg["root"], "PreToolUse", tool), leg["root"], pre, leg["env"], leg["repo"], s_pre)
     fails += event_failures(e_pre)
-    if not recorded(observations(leg, sid), "tool_start", tool, sid):
-        fails.append("observe.sh did not record the PreToolUse")
+    o1 = obs_state(leg)
+    if observes(e_pre["regs"]):
+        if not recorded(observations(leg, sid), "tool_start", tool, sid):
+            fails.append("observe.sh did not record the PreToolUse")
+    elif o1 != o0:
+        fails.append("PreToolUse: observation written with no observe.sh registration")
     if tool == "Bash":
         try:
             with open(snapshot_path(sid, tid)) as fh:
@@ -319,8 +343,12 @@ def one_call(kind, leg, n):
             fails.append("ranged read got additionalContext")
     e_post = run_event(registrations(leg["root"], "PostToolUse", tool), leg["root"], post, leg["env"], leg["repo"], s_post)
     fails += event_failures(e_post)
-    if not recorded(observations(leg, sid), "tool_complete", tool, sid):
-        fails.append("observe.sh did not record the PostToolUse")
+    o2 = obs_state(leg)
+    if observes(e_post["regs"]):
+        if not recorded(observations(leg, sid), "tool_complete", tool, sid):
+            fails.append("observe.sh did not record the PostToolUse")
+    elif o2 != o1:
+        fails.append("PostToolUse: observation written with no observe.sh registration")
     if tool == "Bash":
         if os.path.exists(snapshot_path(sid, tid)):
             fails.append("design snapshot not consumed by PostToolUse")
@@ -504,7 +532,23 @@ def self_check():
             ("27 children not timestamped later than 19 by WALL_MARGIN/2",
              s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
             ("clean registration passes", not event_failures(noop)),
+            ("observes() sees an observe.sh registration",
+             observes([{"label": "x.js"}, {"label": "observe.sh"}]) and not observes([{"label": "x.js"}])),
         ]
+        oleg = {"priv": os.path.join(tmp, "obsleg")}
+        odir = os.path.join(oleg["priv"], "homunculus", "projects", "p")
+        os.makedirs(odir)
+        with open(os.path.join(odir, "observations.jsonl"), "w") as fh:
+            fh.write("{}\n")
+        before = obs_state(oleg)
+        checks.append(("unchanged observation dir reads as no change", obs_state(oleg) == before))
+        with open(os.path.join(odir, "observations.jsonl"), "a") as fh:
+            fh.write("{\"event\": \"parse_error\"}\n")     # a session-less row
+        grown = obs_state(oleg)
+        checks.append(("appended bytes read as a change", grown != before))
+        with open(os.path.join(odir, "observations-1.jsonl"), "w") as fh:
+            fh.write("")
+        checks.append(("a new file reads as a change", obs_state(oleg) != grown))
         cases = (
             ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),
             ("PreToolUse deny", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", None, "block/deny decision"),

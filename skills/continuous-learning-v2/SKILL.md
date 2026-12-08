@@ -38,7 +38,7 @@ An advanced learning system that turns your Claude Code sessions into reusable k
 
 | Feature | v1 | v2 |
 |---------|----|----|
-| Observation | Stop hook (session end) | PreToolUse/PostToolUse (100% reliable) |
+| Observation | Stop hook (session end) | PreToolUse/PostToolUse, opt-in (every main-session tool call, once installed) |
 | Analysis | Main context | Background agent (Opus) |
 | Granularity | Full skills | Atomic "instincts" |
 | Confidence | None | 0.3-0.9 weighted |
@@ -83,7 +83,7 @@ Use functional patterns over classes when appropriate.
 ```
 Session Activity (in a git repo)
       |
-      | Hooks capture prompts + tool use (100% reliable)
+      | Opt-in hooks capture tool use (main-session calls, once installed)
       | + detect project context (git remote / repo path)
       v
 +---------------------------------------------+
@@ -153,11 +153,44 @@ bash skills/continuous-learning-v2/scripts/migrate-homunculus.sh
 
 ### 1. Enable Observation Hooks
 
-**If installed as a plugin** (recommended):
+Observation is **opt-in**. The busdriver plugin does not register `observe.sh` (#1315): on every tool call it cost about 310 ms of hook CPU, and with the observer disabled by default nothing consumed what it wrote.
 
-No extra `settings.json` hook block is required. Claude Code v2.1+ auto-loads the plugin `hooks/hooks.json`, and `observe.sh` is already registered there.
+**If installed as a plugin**, add this to your `~/.claude/settings.json`:
 
-If you previously copied `observe.sh` into `~/.claude/settings.json`, remove that duplicate `PreToolUse` / `PostToolUse` block. Duplicating the plugin hook causes double execution and `${CLAUDE_PLUGIN_ROOT}` resolution errors because that variable is only available inside plugin-managed `hooks/hooks.json` entries.
+<!-- observe-opt-in:begin -->
+```json
+{
+  "hooks": {
+    "PreToolUse": [{
+      "matcher": "*",
+      "hooks": [{
+        "type": "command",
+        "command": "BUSDRIVER_PLUGIN_ROOT=\"$HOME/.claude/plugins/marketplaces/busdriver\" bash \"$HOME/.claude/plugins/marketplaces/busdriver/scripts/hooks/run-with-flags-shell.sh\" \"pre:observe\" \"skills/continuous-learning-v2/hooks/observe.sh\" \"standard,strict\"",
+        "async": true,
+        "timeout": 10
+      }]
+    }],
+    "PostToolUse": [{
+      "matcher": "*",
+      "hooks": [{
+        "type": "command",
+        "command": "BUSDRIVER_PLUGIN_ROOT=\"$HOME/.claude/plugins/marketplaces/busdriver\" bash \"$HOME/.claude/plugins/marketplaces/busdriver/scripts/hooks/run-with-flags-shell.sh\" \"post:observe\" \"skills/continuous-learning-v2/hooks/observe.sh\" \"standard,strict\"",
+        "async": true,
+        "timeout": 10
+      }]
+    }]
+  }
+}
+```
+<!-- observe-opt-in:end -->
+
+- **Why these paths.** `${CLAUDE_PLUGIN_ROOT}` has no value in a `settings.json` hook, so the commands name the plugin's marketplace checkout (`~/.claude/plugins/marketplaces/busdriver`). That path stays the same across versions. Claude Code updates the checkout together with the installed plugin, but while an update is pending, the hook runs the checkout's copy.
+- **What the runner does.** The commands go through the plugin's flags runner with the hook IDs `pre:observe` / `post:observe`, so `ECC_DISABLED_HOOKS` and `ECC_HOOK_PROFILE` still apply.
+- **Instincts need the observer too.** Capture alone produces no instincts: also set `observer.enabled: true` in `config.json` (see [Configuration](#configuration)).
+- **Stopping capture.** Remove the two entries. `ECC_DISABLED_HOOKS=pre:observe,post:observe` also stops it, but only while `node` is on the hook's PATH: the runner treats a failed enablement check as enabled.
+- **Upgrading from a version that registered `observe.sh` itself:**
+  - If you used the observer, add the block above. Capture stopped when the plugin dropped its registrations, even if `observer.enabled` is already `true`.
+  - Old observation archives are no longer purged after 30 days unless capture runs, so remove them yourself if you no longer need them.
 
 **If installed manually** to `~/.claude/skills`, add this to your `~/.claude/settings.json`:
 
@@ -168,14 +201,18 @@ If you previously copied `observe.sh` into `~/.claude/settings.json`, remove tha
       "matcher": "*",
       "hooks": [{
         "type": "command",
-        "command": "~/.claude/skills/continuous-learning-v2/hooks/observe.sh"
+        "command": "~/.claude/skills/continuous-learning-v2/hooks/observe.sh pre",
+        "async": true,
+        "timeout": 10
       }]
     }],
     "PostToolUse": [{
       "matcher": "*",
       "hooks": [{
         "type": "command",
-        "command": "~/.claude/skills/continuous-learning-v2/hooks/observe.sh"
+        "command": "~/.claude/skills/continuous-learning-v2/hooks/observe.sh post",
+        "async": true,
+        "timeout": 10
       }]
     }]
   }
@@ -217,7 +254,7 @@ mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/ecc-homunculus"/{instincts/{perso
 
 ## Configuration
 
-Edit `config.json` to control the background observer:
+Edit `config.json` to control the background observer. The file read is `CLV2_CONFIG` when set, else `config.json` in the data directory (`$CLV2_HOMUNCULUS_DIR`, else `${XDG_DATA_HOME:-$HOME/.local/share}/ecc-homunculus/`), else the skill's shipped `config.json`:
 
 ```json
 {
@@ -329,8 +366,8 @@ Confidence evolves over time:
 
 > "v1 relied on skills to observe. Skills are probabilistic -- they fire ~50-80% of the time based on Claude's judgment."
 
-Hooks fire **100% of the time**, deterministically. This means:
-- Every tool call is observed
+Once the opt-in hooks are installed, they fire on every tool call, deterministically; `observe.sh` skips subagent calls (payloads with an `agent_id`). This means:
+- Every main-session tool call is observed
 - No patterns are missed
 - Learning is comprehensive
 

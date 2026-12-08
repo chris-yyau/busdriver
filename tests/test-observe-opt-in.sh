@@ -90,8 +90,9 @@ run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE fo
   if [[ "$phase" = post ]]; then ev=PostToolUse; fi
   payload "$sid" "$ev"
   cmd=$(cat "$tmp/cmd.$phase")
-  "${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" CLV2_CONFIG="$tmp/config.json" "$@" \
-    /bin/sh -c "$cmd" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
+  # Run from the user's project, as Claude Code does, not from the plugin checkout.
+  (cd "$proj" && "${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$dir" \
+    CLV2_CONFIG="$tmp/config.json" "$@" /bin/sh -c "$cmd" <"$tmp/payload.json" >/dev/null 2>"$tmp/err") || rc=$?
   # A hook that crashes must not pass as "recorded nothing".
   [[ "$rc" -eq 0 ]] || fail "documented $phase command exited $rc"
 }
@@ -192,8 +193,9 @@ echo "OK: ECC_HOOK_PROFILE=strict captures both phases"
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.
 payload s-nophase PreToolUse
 rc=0
-"${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" CLV2_CONFIG="$tmp/config.json" \
-  bash "$repo_root/skills/continuous-learning-v2/hooks/observe.sh" <"$tmp/payload.json" >/dev/null 2>"$tmp/err" || rc=$?
+(cd "$proj" && "${with_deadline[@]}" 10 env -i PATH="$SAFE_PATH" HOME="$home" CLV2_HOMUNCULUS_DIR="$data" \
+  CLV2_CONFIG="$tmp/config.json" bash "$repo_root/skills/continuous-learning-v2/hooks/observe.sh" \
+  <"$tmp/payload.json" >/dev/null 2>"$tmp/err") || rc=$?
 [[ "$rc" -eq 0 ]] || fail "observe.sh without a phase exited $rc"
 expect "no phase argument" s-nophase tool_complete 1
 expect "no phase argument" s-nophase tool_start 0

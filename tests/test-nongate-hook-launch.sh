@@ -191,8 +191,9 @@ stop_reg() {  # SCRIPT -> "ID PROFILES"
     | [.[].command | capture("^node \"[$][{]CLAUDE_PLUGIN_ROOT[}]/scripts/hooks/run-with-flags\\.js\" \"(?<id>[^\"]+)\" \"(?<s>[^\"]+)\" \"(?<p>[^\"]+)\"$")?
     | select(.s == $s)] | if length == 1 then .[0] | "\(.id) \(.p)" else empty end' hooks/hooks.json
 }
-stop_hook() {  # MODE(runner|cli) SCRIPT HOME
+stop_hook() {  # MODE(runner|cli) SCRIPT HOME [HARNESS_COST_JSON]
   local h=$3 reg; rm -rf "$h"; mkdir -p "$h/tmp"
+  [ -z "${4:-}" ] || printf '%s' "$4" > "$h/tmp/harness-cost-s1319.json"
   if [ "$1" = runner ]; then
     reg=$(stop_reg "$2"); [ -n "$reg" ] || fail "$2 is not named by exactly one Stop registration, an async run-with-flags one"
     set -- "$repo_root/scripts/hooks/run-with-flags.js" "${reg% *}" "$2" "${reg#* }"
@@ -223,6 +224,13 @@ cmp -s "$tmp/ct-runner.row" "$tmp/ct-cli.row" || fail "cost-tracker rows differ:
 jq -e '.session_id == "s1319" and .model == "claude-opus-5-5" and .output_tokens == 2000 and .estimated_cost_usd == 0.044' "$tmp/ct-runner.row" > /dev/null \
   || fail "cost-tracker row is wrong: $(cat "$tmp/ct-runner.row")"
 ok "session-end and cost-tracker run in the runner's own node and write what their CLI writes"
+
+# A fresh regular harness-cost cache still overrides the transcript estimate (0.044) in-process.
+stop_hook runner scripts/hooks/cost-tracker.js "$tmp/ct-hc" "{\"ts\":$(date +%s),\"cost_usd\":1.2345}" \
+  || fail "cost-tracker exited non-zero with a harness-cost cache: $(cat "$tmp/ct-hc.err")"
+jq -e '.estimated_cost_usd == 1.2345' "$tmp/ct-hc/.claude/metrics/costs.jsonl" > /dev/null \
+  || fail "cost-tracker ignored the harness-cost cache: $(cat "$tmp/ct-hc/.claude/metrics/costs.jsonl")"
+ok "cost-tracker prefers a fresh harness-cost cache over the transcript estimate"
 
 # A Stop payload over the runner's 1 MiB cap is never echoed cut mid-JSON, and the hook still exits 0.
 head -c 1100000 /dev/zero | tr '\0' a > "$tmp/pad"

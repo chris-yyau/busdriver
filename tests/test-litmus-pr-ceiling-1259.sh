@@ -25,7 +25,8 @@ ROOT=$(mktemp -d) || exit 1
 trap 'cd /; rm -rf "$ROOT"' EXIT
 
 new_sandbox() {
-    S=$(mktemp -d "$ROOT/sb.XXXXXX")
+    S=$(mktemp -d "$ROOT/sb.XXXXXX") || exit 1
+    [ -d "$S" ] || exit 1
     cd "$S" || exit 1
     git init -q -b main .; git config user.email t@t.com; git config user.name t; git config commit.gpgsign false
     mkdir -p .claude .mock skills/litmus/scripts/lib skills/blueprint-review/scripts/lib scripts/lib

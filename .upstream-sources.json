@@ -415,7 +415,8 @@
     {
       "path": "scripts/hooks/post-edit-console-warn.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "upstream run() export, but scans only up to the five matches it reports (#1319)",
       "upstream_path": "scripts/hooks/post-edit-console-warn.js"
     },
     {

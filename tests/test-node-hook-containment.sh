@@ -217,6 +217,17 @@ SESSION_START = (
     '"scripts/hooks/session-start.js" "minimal,standard,strict"; exit $?; fi; '
     'printf "%s" "$input"; exit 0\''
 )
+# #1319: post-bash-pr-created behind a perl pre-filter, so a Bash call without "create"
+# in its payload starts no node. Pinned verbatim like SESSION_START; it indexes the hook
+# exactly as RUNNER would (non-blocking, uncontained: a PostToolUse advisory).
+PR_CREATED = (
+    "[ -x /usr/bin/perl ] || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; "
+    "exec /usr/bin/env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB -u PERL5DB_THREADED -u PERLIO -u PERLIO_DEBUG -u PERL_UNICODE -u PERL_ENCODING -u PERL_HASH_SEED -u PERL_HASH_SEED_DEBUG -u PERL_PERTURB_KEYS -u PERL_RAND_SEED -u PERL_INTERNAL_RAND_SEED -u PERL_SIGNALS -u PERL_DESTRUCT_LEVEL -u PERL_DL_NONLAZY -u PERL_DEBUG_MSTATS -u PERL_MEM_LOG -u PERL_USE_UNSAFE_INC /usr/bin/perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); "
+    "while ($r = sysread(STDIN, $c, 65536)) { $b .= $c if length($b) < 1048577 } defined $r or bail(\"could not read the event: $!\"); "
+    "$b = substr($b, 0, 1048577); exit 0 unless ($ENV{ECC_DRY_RUN} // \"\") eq \"1\" or $b =~ /create|\\\\u00(?:6[135]|7[24])/; "
+    "open(my $p, \"|-\", \"node\", \"$ENV{CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\", \"post:bash:pr-created\", \"scripts/hooks/post-bash-pr-created.js\", \"standard,strict\") or bail(\"could not start node: $!\"); "
+    "binmode $p; local $SIG{PIPE} = \"IGNORE\"; my $w = print $p $b; my $ok = close $p; exit($? & 127 ? 1 : $? >> 8) if $?; ($w and $ok) or bail(\"could not hand the event to node: $!\")'"
+)
 # Case-INSENSITIVE: this filesystem is case-insensitive, so `scripts/hooks/GATE.JS`
 # executes `gate.js`. A spelling that runs the hook must not be a spelling that hides it.
 HOOK = re.compile(r"scripts/hooks/([A-Za-z0-9._-]+\.js)", re.IGNORECASE)
@@ -249,6 +260,8 @@ def classify(cmd):
         return [(matched.group(1), 0, 0, "-")]
     if cmd == SESSION_START:
         return [("run-with-flags.js", 0, 0, "-"), ("session-start.js", 0, 0, "-")]
+    if cmd == PR_CREATED:
+        return [("post-bash-pr-created.js", 0, 0, "-")]
     matched = SHELL_RUNNER.fullmatch(cmd)
     if matched:
         operand = matched.group(1)

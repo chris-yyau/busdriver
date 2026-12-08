@@ -654,6 +654,15 @@ gate_marker_owner_note() {   # <doc_abspath> <self_worktree_root>
         printf '  [recorded path gone — status unknown]'
         return 0
     fi
+    # CHR-53: the directory exists but no regular file is found at the recorded path (absent,
+    # something else there, or a directory that cannot be searched). Whatever checkout
+    # occupies that directory now is no evidence of who armed the token: a moved worktree's
+    # old path can be reused by another one, and a pre-armed doc may never have been
+    # written. The token records only the path, so no owner is named and no move is claimed.
+    if [ ! -f "$doc" ]; then
+        printf '  [no file found at its recorded path — status unknown]'
+        return 0
+    fi
     root="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null || true)"
     [ -n "$root" ] || return 0                       # not in a repo → say nothing
     # Same worktree as the write → expected case, no annotation.

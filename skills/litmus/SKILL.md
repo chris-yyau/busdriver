@@ -29,7 +29,7 @@ EVERY commit MUST:
 2. Wait for the result — NEVER proceed while it runs. (A pass that CANNOT fit the
    600000ms Bash cap has no verified blocking mechanism — see CRITICAL RULES and #368;
    prefer shrinking the pass so blocking works. Backgrounding to keep working is forbidden.)
-3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit)
+3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
 4. If PASS: proceed to tests and commit
 5. NEVER use `--no-verify` or skip hooks to bypass review
 </EXTREMELY-IMPORTANT>
@@ -144,7 +144,7 @@ git commit -m "Message"
 
 1. Run review (BLOCKING, timeout=600000 — the harness cap) → get result
 2. If PASS → done, proceed to tests & commit
-3. If FAIL → **silently** fix issues, stage, re-run step 1 (not on `pr_branch_cap`: stop and report; not on an owed completion at the budget: finish it with `--run-backstop` / `--write-pr-marker`)
+3. If FAIL → **silently** fix issues, stage, re-run step 1 (not on `pr_branch_cap`: stop and report; not on an owed completion at the budget: finish it with `--run-backstop` / `--write-pr-marker`; not on `PR-mode review refused:`: nothing was reviewed, follow the message)
 4. If TOO LARGE (exit 2) or TIMEOUT (exit 124) → auto-split (see below)
 5. Repeat until PASS, max iterations (10), or a spent branch PR budget (`pr_branch_cap`)
 

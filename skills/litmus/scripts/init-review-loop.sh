@@ -478,8 +478,14 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
             fi
             # A FAIL left by another branch is that branch's to retire: retired here it would become
             # a PR cycle of this branch carrying the other branch's lineage, iteration and ceiling.
-            if [ "$_T_REQ" = pr ] && [ "$(ledger_query birth_key "$_T_CYCLE" || true)" != "$_T_LK" ]; then
-                _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or init-review-loop.sh --force here to discard it"
+            if [ "$_T_REQ" = pr ]; then
+                _T_BK=$(ledger_query birth_key "$_T_CYCLE") \
+                    || _t_refuse "could not read cycle $_T_CYCLE's birth key from $LINEAGE_LEDGER_FILE"
+                # A keyless birth (started detached, or before #1259) belongs to no branch: no checkout can retire it.
+                [ -n "$_T_BK" ] \
+                    || _t_refuse "cycle $_T_CYCLE was started with no branch key (detached HEAD, or before #1259), so no branch can retire it into PR mode; init-review-loop.sh --force here discards it"
+                [ "$_T_BK" = "$_T_LK" ] \
+                    || _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or init-review-loop.sh --force here to discard it"
             fi
             ledger_append retire "lineage_id=$_T_LINEAGE" "cycle_id=$_T_CYCLE" "successor_cycle_id=$_T_SUCC" \
                 "target_mode=$_T_REQ" "max_iterations=$_T_MAX" "iteration=$_T_ITER" "reviewed_diff_hash=$_O_HASH" \

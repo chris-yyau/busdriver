@@ -268,6 +268,16 @@ check "branch main's commit FAIL is not retired into a PR cycle on branch other"
 git checkout -q main
 rc=0; LITMUS_MODE="pr" INIT 10 >/dev/null 2>&1 || rc=$?
 check "back on main, the PR init retires it" '[ "$rc" = 0 ] && [ "$(fm review_mode)" = pr ] && [ "$(fm cycle_id)" != "$C" ]'
+new_sandbox
+git checkout -q --detach
+INIT 10 >/dev/null 2>&1; C=$(fm cycle_id); L=$(fm lineage_id)
+ledger_add event=attempt "lineage_id=$L" "cycle_id=$C" iteration=1 "reviewed_diff_hash=deadbeef"
+setfm iteration=2 'review_status="FAIL"' 'terminal_status="review_findings"' 'reviewed_diff_hash="deadbeef"' attempts_consumed=1
+printf '{"cycle_id": "%s", "iteration": 1, "status": "FAIL", "issues": [%s]}\n' "$C" "$ISSUE" > "$HIST"
+git checkout -q main
+before=$(sums)
+rc=0; out=$(LITMUS_MODE="pr" INIT 10 2>&1) || rc=$?
+check "a commit FAIL started detached: the PR init says no branch owns it, not 'check that branch out'" '[ "$rc" != 0 ] && [ "$(sums)" = "$before" ] && printf "%s" "$out" | grep -q "no branch key" && ! printf "%s" "$out" | grep -q "another branch"'
 
 echo "── 9. A cap set by an uncharged lower request lifts with it"
 new_sandbox; K=$(LKEY)

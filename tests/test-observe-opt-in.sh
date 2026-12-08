@@ -123,6 +123,9 @@ for _, _, files, directory in os.fwalk(sys.argv[1]):
                     sys.exit("corrupt observation record in " + f)
                 if not isinstance(r, dict):
                     sys.exit("non-object observation record in " + f)
+                if sys.argv[2] == "*":             # every row in the data dir, of any kind
+                    n += 1
+                    continue
                 if r.get("session") != sys.argv[2]:
                     continue
                 if r.get("tool") != "Bash":
@@ -139,13 +142,16 @@ expect() {  # $1 = label, $2 = session, $3 = event, $4 = want
 }
 
 # 3. The documented commands record their own phase, as written.
-# One tool call: both phases share a session id, as in Claude Code.
-run_doc pre s-call "$data" OPT_IN_TEST=1
-expect "documented pre" s-call tool_start 1
-expect "documented pre" s-call tool_complete 0
-run_doc post s-call "$data" OPT_IN_TEST=1
-expect "documented post" s-call tool_complete 1
-expect "documented post" s-call tool_start 1
+# One tool call: both phases share a session id, as in Claude Code. A fresh data dir, so
+# the total row count shows each phase added exactly its one row and nothing else.
+call="$tmp/data-call"
+run_doc pre s-call "$call" OPT_IN_TEST=1
+data="$call" expect "documented pre" "*" any 1
+data="$call" expect "documented pre" s-call tool_start 1
+run_doc post s-call "$call" OPT_IN_TEST=1
+data="$call" expect "documented post" "*" any 2
+data="$call" expect "documented post" s-call tool_complete 1
+data="$call" expect "documented post" s-call tool_start 1
 echo "OK: documented commands record tool_start and tool_complete"
 
 # 4. The pinned BUSDRIVER_PLUGIN_ROOT wins over inherited plugin-root variables.
@@ -174,6 +180,13 @@ run_doc pre s-min-pre "$fresh_min" ECC_HOOK_PROFILE=minimal
 run_doc post s-min-post "$fresh_min" ECC_HOOK_PROFILE=minimal
 if [[ -e "$fresh_min" || -L "$fresh_min" ]]; then fail "ECC_HOOK_PROFILE=minimal: observe.sh created its data dir"; fi
 echo "OK: ECC_HOOK_PROFILE=minimal suppresses both phases"
+run_doc pre s-strict "$data" ECC_HOOK_PROFILE=strict
+expect "strict profile, pre" s-strict tool_start 1
+expect "strict profile, pre" s-strict tool_complete 0
+run_doc post s-strict "$data" ECC_HOOK_PROFILE=strict
+expect "strict profile, post" s-strict tool_complete 1
+expect "strict profile, post" s-strict tool_start 1
+echo "OK: ECC_HOOK_PROFILE=strict captures both phases"
 
 # 6. Negative control: without the phase argument (and no CLAUDE_HOOK_EVENT_NAME),
 #    observe.sh records a PreToolUse as tool_complete, so check 3 can fail.

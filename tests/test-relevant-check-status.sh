@@ -201,7 +201,7 @@ echo "== call-site wiring (issue #154) =="
 # variable on a non-comment line) and inline `bash "...relevant-check-status.sh"`
 # style, while rejecting files that only mention the helper in comments.
 # Takes one or more files and asserts against their concatenation — pr-grind's
-# two invocation sites (Step 1 Phase 2.5, Completion verify-checks-green) were
+# two invocation sites (Step 1, Completion verify-checks-green) were
 # split across SKILL.md and references/completion.md, and BOTH halves
 # must stay wired.
 assert_wired() {
@@ -215,7 +215,13 @@ assert_wired() {
 }
 assert_wired "pr-grind SKILL.md" "$REPO_ROOT/skills/pr-grind/SKILL.md" \
                                  "$REPO_ROOT/skills/pr-grind/references/completion.md"
-assert_wired "pr-grinder.md"     "$REPO_ROOT/agents/pr-grinder.md"
+# pr-grinder Step 1 runs the helper through scripts/pr-grind-check-wait.sh (#1242).
+assert_wired "pr-grind-check-wait.sh" "$REPO_ROOT/scripts/pr-grind-check-wait.sh"
+if grep -vE '^\s*#' "$REPO_ROOT/agents/pr-grinder.md" | grep -qxF "  /bin/bash -p \"\${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-check-wait.sh\" '<PR_NUMBER>' '<OWNER>/<REPO>' \"\$wt\" || rc=\$?"; then
+  echo "  ok   pr-grinder.md Step 1 calls pr-grind-check-wait.sh through /bin/bash"; PASS=$((PASS+1))
+else
+  echo "  FAIL pr-grinder.md Step 1 no longer calls pr-grind-check-wait.sh through /bin/bash"; FAIL=$((FAIL+1))
+fi
 assert_wired "pre-merge-gate.sh" "$REPO_ROOT/hooks/gate-scripts/pre-merge-gate.sh"
 
 # pr-grinder.md must no longer reference the removed $REQUIRED variable.

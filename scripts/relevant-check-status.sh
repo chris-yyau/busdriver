@@ -5,7 +5,7 @@
 # across the four surfaces that previously each embedded the logic (issue #154):
 #   - hooks/gate-scripts/pre-merge-gate.sh      (count logic extracted from here)
 #   - skills/pr-grind/references/completion.md  verify-checks-green
-#   - agents/pr-grinder.md      worker Step 1 Phase 2.5
+#   - scripts/pr-grind-check-wait.sh  pr-grinder worker Step 1 (Phase 2/2.5)
 # (SKILL.md was a fourth surface until the worker step protocol consolidated
 #  into agents/pr-grinder.md; it holds no Phase 2.5 call site today.)
 # Filter edits now touch one file instead of four kept in lockstep.

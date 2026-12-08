@@ -95,7 +95,7 @@ run_doc() {  # $1 = phase, $2 = session id, $3 = data dir, $4... = NAME=VALUE fo
   # A hook that crashes must not pass as "recorded nothing".
   [[ "$rc" -eq 0 ]] || fail "documented $phase command exited $rc"
 }
-count() {  # $1 = session id, $2 = event -> rows recorded
+count() {  # $1 = session id, $2 = event -> rows recorded; any row of that session must name Bash
   python3 -I - "$data" "$1" "$2" <<'EOF'
 import json, os, stat, sys
 n = 0
@@ -123,7 +123,11 @@ for _, _, files, directory in os.fwalk(sys.argv[1]):
                     sys.exit("corrupt observation record in " + f)
                 if not isinstance(r, dict):
                     sys.exit("non-object observation record in " + f)
-                if r.get("session") == sys.argv[2] and r.get("event") == sys.argv[3]:
+                if r.get("session") != sys.argv[2]:
+                    continue
+                if r.get("tool") != "Bash":
+                    sys.exit("row for %s names tool %r, not Bash" % (sys.argv[2], r.get("tool")))
+                if r.get("event") == sys.argv[3]:
                     n += 1
 print(n)
 EOF

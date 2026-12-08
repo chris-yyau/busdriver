@@ -291,7 +291,7 @@ _uora_accept() { # <rd> <tag> <bytes> <sha> <uora_id> <deadline> <out>
 # ---- publication (§6 "Publication", "Reasons") ---------------------------------------------------
 _uora_finish() { # <mode> <out> <rd> <status> <reason> <facts> [<detail>]
   local mode="$1" out="$2" rd="$3" st="$4" why="$5" fx="${6:-}" det="${7:-}" uid tab closed arch errs="" hints="" h shown
-  $_UORA_JQ -e 'type == "object"' >/dev/null 2>&1 <<<"$fx" || fx='{}'
+  $_UORA_JQ -s -e 'length == 1 and (.[0] | type == "object")' >/dev/null 2>&1 <<<"$fx" || fx='{}'   # exactly one object: $F[0] below
   uid="$($_UORA_JQ -r '.uora_id // empty' <<<"$fx")"
   tab="$($_UORA_JQ -r '.tab // empty' <<<"$fx")"
   closed="$($_UORA_JQ -r '.closed // false' <<<"$fx")"
@@ -361,6 +361,7 @@ _uora_finish() { # <mode> <out> <rd> <status> <reason> <facts> [<detail>]
                            | if ($w | type) == "string" and (["unlogged","tool","input","executed-without-allow","nongrammar","forbidden","mismatch","parse",
                                   "post-lost","unknown","log-parse","log-read","no-guard-json","replay","classify"] | index($w)) != null
                              then $w else "other" end]
+                          + (if $f.forbidden == true then ["forbidden"] else [] end)   # the classifier keeps a forbidden deny apart
                           | reduce .[] as $w ([]; if any(.[]; . == $w) then . else . + [$w] end))}
             + (if $f | has("steps") then {steps: $f.steps, steps_dropped: $f.steps_dropped,
                  find_count: ($f.findcount as $c | if ($c | type) == "string" and (["0","1","many"] | index($c)) != null then $c else null end)} else {} end) end)' \

@@ -156,8 +156,8 @@ call() { # <step-json>
 }
 
 batch() { # <step-json> with .batch = [call…]
-  local k cnt t name input E=false   # a batched result is never is_error
-  local -a ids=() names=() res=() vs=() us=() ws=() uses=()
+  local k cnt t name input E
+  local -a ids=() names=() res=() errs=() vs=() us=() ws=() uses=()
   cnt="$(printf '%s' "$1" | $JQ '.batch | length')"
   k=0
   while [ "$k" -lt "$cnt" ]; do
@@ -165,6 +165,7 @@ batch() { # <step-json> with .batch = [call…]
     n=$((n + 1)); ids+=("toolu_fake$n"); names+=("$(full "$t")")
     input="$(sub "$(printf '%s' "$1" | $JQ -c --argjson k "$k" '.batch[$k].input // {}')")"; us+=("$input")
     res+=("$(sub "$(printf '%s' "$1" | $JQ -c --argjson k "$k" '.batch[$k].result // ""')" | $JQ -r .)")
+    errs+=("$(printf '%s' "$1" | $JQ -r --argjson k "$k" 'if .batch[$k].error == true then "true" else "false" end')")   # as call() reads .error
     uses+=("$($JQ -cn --arg id "toolu_fake$n" --arg nm "$(full "$t")" --argjson i "$(stream_input "$(full "$t")" "$input")" \
       '{type: "tool_use", id: $id, name: $nm, input: $i}')")
     k=$((k + 1))
@@ -174,7 +175,7 @@ batch() { # <step-json> with .batch = [call…]
   while [ "$k" -lt "$cnt" ]; do pre "${ids[$k]}" "${names[$k]}" "${us[$k]}"; vs+=("$V"); ws+=("$W"); us[$k]="$U"; k=$((k + 1)); done
   k=0
   while [ "$k" -lt "$cnt" ]; do
-    V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}"
+    V="${vs[$k]}" W="${ws[$k]}" U="${us[$k]}" E="${errs[$k]}"
     settle "${ids[$k]}" "${names[$k]}" "${res[$k]}" || { echo "fake: could not settle ${names[$k]}" >&2; exit 98; }
     if [ "$V" = allow ]; then printf '%s %s\n' "${names[$k]}" "${res[$k]}" >> "$F/executed" || { echo "fake: could not record ${names[$k]}" >&2; exit 98; }; fi
     k=$((k + 1))

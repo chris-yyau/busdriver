@@ -27,6 +27,7 @@ _UORA_SETTLE_MAX=2   # the never-settling download case would otherwise wait the
 uora_run blocking ctx nav 'home=ERR pro' close exit0
 chk "J-home ERR pro -> pro-unavailable, no upload" error pro-unavailable "select Pro"
 [[ "$HINT" == *"UI in English"* ]] && pass "...and it names the English-UI precondition (#1192)" || fail "pro hint: $HINT"
+[ "$(last_record '.steps[2].k')" = "ERR pro" ] && pass "...and the trace keeps k ERR pro" || fail "k pro: $(trace)"
 uora_run blocking ctx nav 'home=ERR not-home' close exit0
 chk "J-home ERR not-home -> not-home with the English-UI hint" error not-home "UI in English"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "not-home phase"
@@ -99,6 +100,16 @@ uora_run blocking ctx nav "$(_uora_std home 'READY SECRETPAGE' | $JQ -c '. + {er
 [ "$(last_record '.steps[2] | "\(.e)/\(.k)"')" = "true/null" ] && pass "an is_error result records e true and no grammar word" || fail "is_error: $(trace)"
 uora_run blocking ctx nav 'home=READY SECRETPAGE' close exit0
 [ "$(last_record '.steps[2] | "\(.k)/\(.v)"')" = "null/nongrammar" ] && pass "a non-grammar result records v nongrammar, not its text" || fail "nongrammar: $(trace)"
+uora_run blocking ctx nav 'home=ERR bogus' close exit0
+[ "$(last_record '.steps[2].k')" = "ERR other" ] && pass "an unknown ERR code records k ERR other" || fail "k bogus: $(trace)"
+uora_run blocking ctx nav 'home=ERR server 500' close exit0
+[ "$(last_record '.steps[2].k')" = "ERR server 500" ] && pass "an ERR code with a status records both" || fail "k server: $(trace)"
+uora_run blocking ctx nav "{\"batch\":[$(_uora_std home | $JQ -c '. + {error: true}')]}" close exit0
+[ "$(last_record '.steps[2].e')" = true ] && pass "a batched is_error result records e true" || fail "batch is_error: $(trace)"
+rd="$T/finish-two"; mkdir -m 700 "$rd"
+_uora_finish blocking "$T/finish-two.md" "$rd" error schema '{"tab":"9","child":{"rc":0}}{"tab":"8"}' 2>/dev/null
+[ "$($JQ -r '[.tab, has("child")] | tojson' "$rd/record.json")" = '[null,false]' ] \
+  && pass "facts holding two objects record neither" || fail "two facts: $($JQ -c . "$rd/record.json")"
 uora_run blocking ctx nav home find '{"tool":"javascript_tool","input":{"action":"javascript_exec","text":"alert(SECRETPAGE)","tabId":101},"result":"SECRETPAGE"}' close exit0
 [ "$(last_record '.steps[4] | "\(.op)/\(.c)/\(.d)"')" = "other/deny/forbidden" ] && pass "an off-list snippet records op other" || fail "off-list: $(trace)"
 for raw in 5 null false; do
@@ -150,6 +161,7 @@ uora_run blocking ctx nav home find recheck '{"tool":"file_upload","input":{"pat
 chk "a foreign upload path -> guard-denied, not submit-uncertain" error guard-denied "outside its fixed steps"
 [ "$(last_record .phase)" = setup ] && pass "...and the phase stayed setup" || fail "foreign path phase"
 [ "$(last_record '[.steps[] | select(.d == "forbidden") | .t] | join(",")')" = file_upload ] && pass "...and the trace names the forbidden step" || fail "forbidden: $(trace)"
+[ "$(last_record '.violations | index("forbidden") != null')" = true ] && pass "...and violations lists forbidden" || fail "forbidden violations: $(last_record '.violations | tojson')"
 uora_run blocking ctx nav upload home find recheck upload attached send id poll dl get archive close exit0
 chk "file_upload before READY is denied not-yet, then allowed once -> ok" ok - ""
 uora_run blocking ctx nav home find '{"tool":"read_page","input":{"tabId":101},"result":"x"}' recheck upload attached send id poll dl get archive close exit0

@@ -654,14 +654,6 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # redirection prefix (>, >>, 2>, &>, N<, >file, 2>/dev/null, ...)
             i += _redirection_span(t, toks, i)
             prev_dash = False
-        elif (fold is True and saw_env and prev_dash and is_target
-                and not _is_target_word(base, targets)
-                and _env_opt_takes_separate_value(_env_canon_long(toks[i - 1]))):
-            # A word that spells the target only when folded, owned by env's own
-            # value option (`env -u GIT git status`): env(1)'s arity is known, so it
-            # is the NAME, as the exact reading already takes it (#1326).
-            i += 1
-            prev_dash = False
         elif (saw_wrap and prev_dash and not is_target
                 and (t == '--' or not t.startswith('-'))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
@@ -5675,6 +5667,8 @@ def _iter_ref_op(chunk, allow_cd):
             elif f and f[:4] != r[:4]:
                 r = (r[0], '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
                 break
+            elif f:
+                r = r[:4] + (r[4] and f[4],)   # authoritative only if every reading is
         if r:
             yield r
         pending_cd = None

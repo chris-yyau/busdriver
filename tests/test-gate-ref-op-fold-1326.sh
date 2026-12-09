@@ -90,14 +90,13 @@ check(ref("SUDO git commit -m x")[0] == "", "a re-cased sudo commit is no merge"
 for c in ("ARTIFACT=/tmp/{} git merge topic", "flock /tmp/{} git merge topic"):
     check(ref(c.format("SUDO")) == ref(c.format("sudo")), "as lowercase  " + c.format("SUDO"),
           (ref(c.format("SUDO")), ref(c.format("sudo"))))
-# env's value option owns a re-cased git-shaped NAME, as the exact reading has it.
-for c in ("env -u GIT git status", "ENV -u GIT git status", "env --unset GIT git status",
-          "env -iu GIT git status"):
-    check(ref(c) == ref("git status"), "operand, not git  " + c, ref(c))
-check(ref("env -u GIT git merge topic") == ref("env -u X git merge topic"), "operand then merge",
-      ref("env -u GIT git merge topic"))
-check(ref("sudo -n GIT git status")[6] == ["git"], "sudo -n keeps the fail-closed reading",
-      ref("sudo -n GIT git status"))
+# A git-shaped word after a wrapper option is never skipped as the option's value, in
+# any case: `env -u -u GIT merge` runs GIT, since the second -u is the first one's value.
+for c in ("env -u {} git status", "env -u -u {} merge topic", "sudo -n {} git status"):
+    check(ref(c.format("GIT")) == ref(c.format("git")), "as lowercase  " + c.format("GIT"),
+          (ref(c.format("GIT")), ref(c.format("git"))))
+check(sees(ref("env -u -u GIT merge topic")), "env -u -u GIT merge is seen",
+      ref("env -u -u GIT merge topic"))
 
 print("=== D. the IFS-split refusal reads a re-cased git or launcher as lowercase ===")
 for shape in ("{G} -c $CFG log", "{G} --git-dir=$D log", "{G} -C$D log", "{E} GIT_DIR=$D {G} log",
@@ -134,6 +133,18 @@ try:
 finally:
     g._ref_op_seg = real
 check(got == [("merge", "", [g.REF_OP_UNRESOLVABLE], g._TORN_SCOPE, False)], "torn", got)
+
+
+def agree(seg, op, fold, *a):
+    return ("merge", "/a", ["x"], "", fold is False)
+
+
+g._ref_op_seg = agree
+try:
+    got = list(g._iter_ref_op("SUDO git merge x", True))
+finally:
+    g._ref_op_seg = real
+check(got == [("merge", "/a", ["x"], "", False)], "authoritative only if every reading is", got)
 
 print()
 print("════ ref-op-fold-1326 (detector): %d passed, %d failed ════" % (PASS, FAIL))

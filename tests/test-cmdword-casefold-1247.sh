@@ -263,7 +263,16 @@ if not BASE_LIB:
     check(False, "baseline lib/ extracted", "no origin/main or merge base")
 else:
     here, base = verdicts(LIB, inputs), verdicts(BASE_LIB, inputs, strict=False)
-    widened = [c for c, h, b in zip(inputs, here, base) if b and not h]
+    # Fixtures #1260 moves from block to allow on purpose: main's lexer found no end after a
+    # nested substitution (`$(echo $(true)#tag)`) and blocked what it could not read. Each is
+    # read-only. A re-cased spelling is exempt only with its lowercase verdict, so folding still
+    # never widens. Remove once #1260 is in the baseline.
+    LEXER_FIXED = {": $(echo $(true)#tag)", ": $(echo $(true)#tag); ", ": $(echo case $(true)#tag); ",
+                   ": $(echo $(true)#tag); cat <(case x in x) true;; esac)[[ y",
+                   "cat <(echo <(true)#x; ls)", "echo $(echo $(true)#tag)"}
+    hv = dict(zip(inputs, here))
+    widened = [c for c, h, b in zip(inputs, here, base)
+               if b and not h and not (c.lower() in LEXER_FIXED and hv.get(c.lower()) == h)]
     check(not widened, "no allow widened over %d inputs" % len(inputs),
           "%d widened, e.g. %r" % (len(widened), widened[:5]))
     # A fixture that re-cases a program name (`RM src/x.py`) is meant to change verdict:
@@ -274,7 +283,7 @@ else:
     # that fix is in the baseline. "No allow widened" above still covers it.
     VERDICT_FIXED = {"bash -c 'cat <<A\nit'\\''s\nA\ncat <\\\n<B\nhi\nB\necho x > src/f\necho \"'"}
     lower = [c for c, h, b in zip(inputs, here, base)
-             if c in corpus and c not in RECASED_FIXTURES | VERDICT_FIXED and h != b]
+             if c in corpus and c not in RECASED_FIXTURES | VERDICT_FIXED | LEXER_FIXED and h != b]
     check(not lower, "every fixture command keeps its verdict",
           "%d changed, e.g. %r" % (len(lower), lower[:5]))
 

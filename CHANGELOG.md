@@ -1,3 +1,10 @@
+## [6.4.23](https://github.com/chris-yyau/busdriver/compare/v6.4.22...v6.4.23) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** run the check-status parser with python3 -I ([#1279](https://github.com/chris-yyau/busdriver/issues/1279)) ([#1353](https://github.com/chris-yyau/busdriver/issues/1353)) ([e7b64d2](https://github.com/chris-yyau/busdriver/commit/e7b64d2800ad3a8a4b0ea521ba6f78df11de3cc4))
+
 ## [6.4.22](https://github.com/chris-yyau/busdriver/compare/v6.4.21...v6.4.22) (2026-12-09)
 
 

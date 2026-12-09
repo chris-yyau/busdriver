@@ -26,7 +26,7 @@ const {
   stripAnsi,
   log
 } = require('../lib/utils');
-const { scanTranscript } = require('../lib/transcript-scan');
+const { scanTranscript } = require('./lib/transcript-scan');
 
 const SUMMARY_START_MARKER = '<!-- ECC:SUMMARY:START -->';
 const SUMMARY_END_MARKER = '<!-- ECC:SUMMARY:END -->';

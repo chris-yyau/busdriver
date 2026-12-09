@@ -173,7 +173,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     });
     it('changed hook code: state from the old reducer is never reused', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+      const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
       const dir = newHome();
       const transcript = join(dir, 't.jsonl');
       writeFileSync(transcript, text(['a', 'b']));
@@ -185,9 +185,9 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       appendFileSync(transcript, text(['c']));
       writeFileSync(caller, '// v2: every line now weighs 10');
       // The code hash is cached per process, so load a fresh copy of the library to see v2.
-      delete require.cache[require.resolve(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'))];
+      delete require.cache[require.resolve(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'))];
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const fresh = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+      const fresh = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
       expect(fresh.scanTranscript(transcript, opts(10)).n).toBe(30);
     });
   });
@@ -207,7 +207,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       const c = JSON.parse(readFileSync(cache, 'utf8'));
       // Re-summed, so only the shape check stands between this record and the totals.
       const bad = { ...c, state: {} };
-      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.offset, bad.head, bad.tail, bad.state])).digest('hex');
+      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.offset, bad.runs, bad.head, bad.tail, bad.state])).digest('hex');
       writeFileSync(cache, JSON.stringify(bad));
       runHook(COST, home, transcript);
       expect(lastCostRow(home).input_tokens).toBe(1230);
@@ -229,7 +229,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       expect(lastCostRow(home).input_tokens).toBe(4);
       expect(readdirSync(join(home, '.claude', 'cache', 'transcript-scan')).filter(n => n.endsWith('.tmp'))).toEqual([]);
     });
-    it('the cache keeps no transcript content', () => {
+    it('the cost-tracker cache keeps no transcript content', () => {
       const home = newHome();
       const transcript = join(home, SID + '.jsonl');
       writeFileSync(transcript, text([JSON.stringify({ type: 'user', message: { role: 'user', content: 'SECRET-PROMPT-TEXT' } }), turn(7)]));
@@ -261,7 +261,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it.skipIf(!posix)('pruning removes only its own old cache files, and a symlinked cache directory is never used', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const old = (p: string) => { writeFileSync(p, '{}'); utimesSync(p, new Date(2020, 0, 1), new Date(2020, 0, 1)); };
     const own = 'n-' + 'a'.repeat(32) + '.json';
@@ -311,7 +311,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it.skipIf(!posix)('a cache directory writable by others is not used, and a malformed record costs only a full scan', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n++; } };
@@ -322,16 +322,22 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
     chmodSync(cacheDir, 0o700);
     expect(scanTranscript(t, opts).n).toBe(1);
+    chmodSync(cacheDir, 0o500);   // records that could not be replaced are not reused either
+    appendFileSync(t, text(['b']));
+    const seen: string[] = [];
+    expect(scanTranscript(t, { ...opts, reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } }).n).toBe(2);
+    expect(seen).toEqual(['a', 'b']);
+    chmodSync(cacheDir, 0o700);
     const [rec] = records(cacheDir);
     const c = JSON.parse(readFileSync(join(cacheDir, rec), 'utf8'));
     // An extra state key too deep to re-serialize must not reach the caller as an error.
     writeFileSync(join(cacheDir, rec), JSON.stringify(c).replace('"state":{', '"state":{"x":' + '['.repeat(20000) + '0' + ']'.repeat(20000) + ','));
-    expect(scanTranscript(t, opts)?.n).toBe(1);
+    expect(scanTranscript(t, opts)?.n).toBe(2);
   });
 
   it('without a cache identity it still scans; a running session prunes too, at most hourly', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = (callerFile: string) => ({ cacheDir, name: 'n', callerFile, init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n++; } });
@@ -364,7 +370,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(spawnSync('mkfifo', [join(cacheDir, '.pruned')]).status).toBe(0);
     lutimesSync(join(cacheDir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));
     // In a child with a deadline, so a blocking open fails the test instead of hanging the worker.
-    const child = spawnSync(process.execPath, ['-e', `const { scanTranscript } = require(${JSON.stringify(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'))});
+    const child = spawnSync(process.execPath, ['-e', `const { scanTranscript } = require(${JSON.stringify(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'))});
       const s = scanTranscript(${JSON.stringify(t)}, { cacheDir: ${JSON.stringify(cacheDir)}, name: 'n', callerFile: ${JSON.stringify(join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'))}, init: () => ({ n: 0 }), reduce: s => { s.n++; } });
       process.stdout.write(String(s.n));`], { encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
     expect(child.error).toBeUndefined();
@@ -373,7 +379,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it('a record over the size cap is never written, and an unreadable one is pruned', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ s: '' }), reduce: (st: { s: string }, line: string) => { st.s += line; } };
@@ -404,7 +410,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it('any appends, cut at any byte, give the result of one full scan', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const opts = (cacheDir: string) => ({ cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ lines: [] as string[] }), reduce: (s: { lines: string[] }, line: string) => { s.lines.push(line); } });
     const all = Buffer.from(text(lines(40, 7)));
@@ -428,7 +434,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     writeFileSync(join(dir, 't.jsonl'), text(['a', 'b']));
-    const r = spawnSync(process.execPath, ['-e', `const { scanTranscript } = require(${JSON.stringify(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'))});
+    const r = spawnSync(process.execPath, ['-e', `const { scanTranscript } = require(${JSON.stringify(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'))});
       const s = scanTranscript('t.jsonl', { cacheDir: ${JSON.stringify(cacheDir)}, name: 'n', callerFile: ${JSON.stringify(join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'))}, init: () => ({ n: 0 }), reduce: s => { s.n++; } });
       process.stdout.write(String(s.n));`], { cwd: dir, encoding: 'utf8' });
     expect(r.stdout).toBe('2');
@@ -437,7 +443,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it('one prune reads a bounded number of records, and successive prunes cover them all', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
@@ -460,7 +466,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
   it('a cache record edited after it was written is not used', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n++; } };
@@ -474,9 +480,29 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(scanTranscript(t, opts).n).toBe(4);
   });
 
+  it('a same-size rewrite the fingerprints miss is picked up by the periodic full scan', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    const dir = newHome();
+    const opts = (cacheDir: string) => ({ cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ sum: 0 }), reduce: (s: { sum: number }, line: string) => { s.sum += Number(line) || 0; } });
+    const pad = 'x'.repeat(300);
+    const t = join(dir, 't.jsonl'); writeFileSync(t, text([pad, '1000', pad]));
+    const cacheDir = join(dir, 'cache', 'transcript-scan');
+    expect(scanTranscript(t, opts(cacheDir)).sum).toBe(1000);
+    writeFileSync(t, readFileSync(t, 'utf8').replace('1000', '9000'));   // same inode, length, fingerprints
+    let runs = 0;
+    for (; runs < 70; runs++) {
+      if (runs % 2) appendFileSync(t, text(['1']));   // runs with nothing new count too
+      const got = scanTranscript(t, opts(cacheDir)).sum;
+      if (got === scanTranscript(t, opts(join(dir, 'fresh' + runs))).sum) break;
+      expect(got).toBe(1000 + Math.floor((runs + 1) / 2));   // the cache is in use until then
+    }
+    expect(runs + 1).toBe(64);   // the 64th run after the last full scan is a full scan again
+  });
+
   it('reads only the appended lines', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { scanTranscript } = require(join(ROOT, 'scripts', 'lib', 'transcript-scan.js'));
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const seen: string[] = [];
     const opts = { cacheDir: join(dir, 'cache', 'transcript-scan'), name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } };

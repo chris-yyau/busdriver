@@ -42,7 +42,7 @@ const os = require('os');
 const path = require('path');
 const { ensureDir, appendFile, getClaudeDir } = require('../lib/utils');
 const { sanitizeSessionId } = require('../lib/session-bridge');
-const { scanTranscript } = require('../lib/transcript-scan');
+const { scanTranscript } = require('./lib/transcript-scan');
 
 const HARNESS_COST_MAX_AGE_SECONDS = 300;
 

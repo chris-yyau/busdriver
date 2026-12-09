@@ -13,10 +13,11 @@
  *   - the same first bytes, and the same bytes just before the offset;
  *   - the same hook code (a hash of the caller's source and this file), so a change
  *     to the reducer, or to the prices it applies, never mixes with old state.
- * Residual: an in-place rewrite that keeps the inode, the length and both fingerprints
- * is not detected. Claude Code appends to transcripts; it does not rewrite them.
- * Like the hooks' other scripts/lib helpers, this file is outside gate-integrity's lock
- * (tracked in #1343).
+ * An in-place rewrite that keeps the inode, the length and both fingerprints is not seen
+ * until the next full scan, which also runs on every FULL_SCAN_EVERY-th hook run, so a
+ * wrong state never lasts more than that many responses. Claude Code appends to
+ * transcripts; it does not rewrite them.
+ * It sits under scripts/hooks/ so that gate-integrity's lock covers it like the hooks.
  */
 
 const crypto = require('crypto');
@@ -24,6 +25,7 @@ const fs = require('fs');
 const path = require('path');
 
 const FINGERPRINT_BYTES = 256;
+const FULL_SCAN_EVERY = 64;
 const CACHE_MAX_BYTES = 1024 * 1024;
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const CACHE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
@@ -50,7 +52,8 @@ function readAt(fd, start, length) {
   return got === length ? buf : buf.subarray(0, got);
 }
 
-// Hashes, not the bytes: the cache must not keep a copy of transcript content.
+// Fingerprints are hashes, so the cache holds no transcript bytes of its own; what a hook's
+// state keeps (session-end's summary excerpts) stays until the record is pruned.
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
 
 // Opened non-blocking and without following a symlink, and read only if it is a small regular
@@ -82,7 +85,7 @@ function sameShape(state, fresh) {
 
 // Catches a record edited or damaged after it was written. Not a signature: a writer able to
 // recompute it can also edit the hooks' own outputs in the same home.
-const recordSum = c => sha(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.offset, c.head, c.tail, c.state]));
+const recordSum = c => sha(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.offset, c.runs, c.head, c.tail, c.state]));
 
 // Any failure here, however the record is malformed, means a full scan, never a lost result.
 function loadCache(cacheFile, st, fd, code, fresh) {
@@ -90,6 +93,7 @@ function loadCache(cacheFile, st, fd, code, fresh) {
     const c = JSON.parse(readCacheFile(cacheFile));
     if (!c || c.code !== code || c.dev !== st.dev || c.ino !== st.ino) return null;
     if (!Number.isSafeInteger(c.offset) || c.offset < 0 || c.offset > st.size) return null;
+    if (!Number.isSafeInteger(c.runs) || c.runs < 1 || c.runs >= FULL_SCAN_EVERY) return null;
     if (!sameShape(c.state, fresh) || c.sum !== recordSum(c)) return null;
     // The tail is checked by the caller, against the same buffer it reduces.
     return sha(readAt(fd, 0, Math.min(FINGERPRINT_BYTES, c.offset))) === c.head ? c : null;
@@ -117,6 +121,8 @@ function cacheDirUsable(dir) {
       // Windows reports no uid and synthesizes mode bits, so neither is checked there.
       if (!st.isDirectory() || (uid !== null && (st.uid !== uid || (st.mode & 0o022)))) return false;
     }
+    // A record that cannot be replaced must not be reused: the run count would never advance.
+    fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
     return true;
   } catch {
     return false;
@@ -255,12 +261,15 @@ function scanTranscript(transcriptPath, opts) {
     for (const line of complete) opts.reduce(state, line);
     const newOffset = offset + end;
 
-    if (usable && (newOffset !== offset || !cached)) {
+    // Written on every run, even with nothing new, so the run count behind the periodic full
+    // scan advances with each response.
+    if (usable) {
       const len = Math.min(FINGERPRINT_BYTES, newOffset);
       // A head shorter than FINGERPRINT_BYTES grows with the offset; buf starts at 0 whenever it can.
       const head = start === 0 ? sha(buf.subarray(0, len)) : cached.head;
       const tail = sha(buf.subarray(newOffset - len - start, newOffset - start));
-      saveCache(opts.cacheDir, cacheFile, { code, transcript: String(transcriptPath), dev: st.dev, ino: st.ino, offset: newOffset, head, tail, state });
+      const runs = cached ? cached.runs + 1 : 1;   // the full scan is run 1 of FULL_SCAN_EVERY
+      saveCache(opts.cacheDir, cacheFile, { code, transcript: String(transcriptPath), dev: st.dev, ino: st.ino, offset: newOffset, runs, head, tail, state });
     }
 
     // The state is already saved, so the unterminated last line can go straight into it.

@@ -511,6 +511,25 @@ def rows_1260(repo, check):
                 "echo $" + BS + NL + BS + NL + "(case x in x) true;; esac)[[ y" + t):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
                    lambda: bool(check(cmd)), True)
+    rows_1260_view(check, t)
+    # The lexer read a nested substitution's `)` as a word's end, so `#tag` after one began a
+    # comment and no end was found (bash finds one): it is mid-word there now (shell_lex).
+    for cmd in ("echo $(echo $(true)#tag)" + t, "$(echo $(true)#tag); echo x" + t,
+                ": $(echo $(true)#tag); cat <(case x in x) true;; esac)[[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    # ...so a later `[[` compares, as on main.
+    cmp = '[[ "it' + SQ + 's" > "don' + SQ + 't" ]]'
+    for cmd in (": $(echo $(true)#tag); " + cmp, ": $(echo case $(true)#tag); " + cmp,
+                ": " + "$(echo " * 40 + "x" + ")" * 40 + "; " + cmp,
+                (": $(echo $(true)#tag)" + NL + "printf %s " + SQ + ">" + SQ + NL) * 40):
+        proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    rows_1260_extglob(repo, check, t, cmp)
+    rows_1260_budget(repo, check, t, cmp)
+
+
+def rows_1260_view(check, t):
     # In an unquoted `${…}` a `<(…)` runs its body, after a continued `$` too: its `>` writes.
     # The view must keep that `>`: the check alone matches `> )}` after its quote strip (Kody).
     import cmdword
@@ -535,21 +554,6 @@ def rows_1260(repo, check):
         proved_row("redirect view, default text: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control",
                    lambda: "hi >" in cmdword.redirect_view(cmd), False)
-    # The lexer read a nested substitution's `)` as a word's end, so `#tag` after one began a
-    # comment and no end was found (bash finds one): it is mid-word there now (shell_lex).
-    for cmd in ("echo $(echo $(true)#tag)" + t, "$(echo $(true)#tag); echo x" + t,
-                ": $(echo $(true)#tag); cat <(case x in x) true;; esac)[[ y" + t):
-        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
-                   lambda: bool(check(cmd)), True)
-    # ...so a later `[[` compares, as on main.
-    cmp = '[[ "it' + SQ + 's" > "don' + SQ + 't" ]]'
-    for cmd in (": $(echo $(true)#tag); " + cmp, ": $(echo case $(true)#tag); " + cmp,
-                ": " + "$(echo " * 40 + "x" + ")" * 40 + "; " + cmp,
-                (": $(echo $(true)#tag)" + NL + "printf %s " + SQ + ">" + SQ + NL) * 40):
-        proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
-                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
-    rows_1260_extglob(repo, check, t, cmp)
-    rows_1260_budget(repo, check, t, cmp)
 
 
 def rows_1260_extglob(repo, check, t, cmp):

@@ -238,6 +238,20 @@ else
   echo "  FAIL helper not in required shellcheck job"; FAIL=$((FAIL+1))
 fi
 
+# #1279: python3 -c puts the caller's cwd first on sys.path, and the pre-merge gate and
+# completion.md run the helper from the session checkout. A planted json.py/re.py must not run.
+D=$(mktemp -d "$TMPROOT/plant.XXXX") && [ -n "$D" ] || { echo "  FAIL mktemp for the planted-module case"; exit 1; }
+mklock "$D" '{"required":[{"name":"shellcheck"}]}'
+printf 'open(%s, "w").write("x")\nraise SystemExit(3)\n' "'$D/ran'" > "$D/json.py" && cp "$D/json.py" "$D/re.py" \
+  && [ -s "$D/json.py" ] && [ -s "$D/re.py" ] || { echo "  FAIL could not plant json.py/re.py"; exit 1; }
+out=$(cd "$D" && printf '%s\n' "$SYNTH" | bash "$SCRIPT" "$D" "" 2>/dev/null); rc=$?
+got=${out%%$'\n'*}
+if [ "$rc" -eq 0 ] && [ "$got" = "0 0 required 1" ] && [ ! -e "$D/ran" ]; then
+  echo "  ok   a json.py/re.py planted in the caller's cwd does not run"; PASS=$((PASS+1))
+else
+  echo "  FAIL a json.py/re.py planted in the caller's cwd ran or changed the result (rc=$rc got [$got])"; FAIL=$((FAIL+1))
+fi
+
 echo ""
 echo "== results: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

@@ -2,6 +2,7 @@
   "disconnect": "Browser extension is not connected",
   "disconnect_record": "tool_result",
   "auth": "Not logged in",
+  "tab_group": "is not in Claude's tab group for this session",
   "deny_marker": "uora-guard: deny",
   "permission_refusal": "Claude in Chrome requires permission.",
   "stream_js_text": "opcode",

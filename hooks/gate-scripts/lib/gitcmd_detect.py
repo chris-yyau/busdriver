@@ -117,6 +117,19 @@ _OPERAND_WRAPPERS = frozenset(('timeout', 'flock'))
 # manufacture a directory change.
 _SCOPED_WRAPPERS = frozenset(('ionice',))
 
+# Every launcher name the walks know. A re-cased one in a segment turns on the folded
+# reading (#1257); see _case_readings.
+_ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
+
+
+def _wrapper_base(t, fold):
+    """The launcher name of token `t`; with `fold`, as APFS looks it up, so `SUDO`
+    is sudo (#1257). shell_lex._bn keeps a builtin with no program (`EXEC`) exact."""
+    if not fold:
+        return t.rsplit('/', 1)[-1]
+    import shell_lex
+    return shell_lex._bn(t)
+
 # Compound-command keywords that can precede a real command inside one segment
 # (`then git commit`, `do gh pr merge 1`). Stripped so the command word behind
 # them is still reached. 'in' is deliberately ABSENT: in `for x in 1` the word
@@ -294,20 +307,44 @@ def _tokenize(seg):
         return [t.strip('\047\042') for t in seg.split()]
 
 
+# The launcher-only reading (#1257): launcher names fold, target names stay exact, so a
+# username spelled GIT stays sudo's value in `SUDO -u GIT git commit`.
+_LAUNCHERS = 'launchers'
+
+
 def _is_exe(tok, name, fold=False):
     """True if tok is the executable `name` or an absolute/relative path to it; with
-    `fold`, in any case, as APFS resolves it (#1284)."""
-    if fold:
+    `fold` True, in any case, as APFS resolves it (#1284)."""
+    if fold is True:
         tok = tok.rsplit('/', 1)[-1].casefold()
     return tok == name or tok.endswith('/' + name)
 
 
 def _case_readings(seg, name):
-    # (False,) or (False, True): the folded reading of a segment is tried only after
-    # the exact one finds nothing, and only when its letters spell `name` in another
-    # case. Letters only: the tokenizer joins G"I"T into GIT (#1284).
-    s = re.sub(r'[^A-Za-z]', '', seg)
-    return (False, True) if s.lower().count(name) > s.count(name) else (False,)
+    # (False,), (False, True) or (False, _LAUNCHERS, True): the folded readings of a
+    # segment are tried only after the exact one finds nothing, and only when a word's
+    # letters spell `name` or a launcher (`SUDO`, #1257) in another case; a launcher
+    # adds the launcher-only reading first. Letters only: the tokenizer joins
+    # G"I"T into GIT (#1284). Casefolded too: APFS runs \u017fUDO (long s) as sudo. Per
+    # word, so text elsewhere in the segment cannot cancel a match. A launcher must be
+    # the word's whole basename (/usr/bin/SUDO), so prose like ENVIRONMENT adds no pass.
+    if seg.isascii() and not re.search(r'[A-Z]', seg):
+        return (False,)       # nothing re-cased: the common case, kept cheap
+    found = set()
+    for word in re.split(r'[\s;&|()<>]+', seg):
+        if word.isascii() and word.lower() == word:
+            continue          # no upper-case letter: cannot spell anything re-cased
+        exact = re.sub(r'[^A-Za-z]', '', word)
+        if any(name in low for low in
+               {exact.lower(), re.sub(r'[^a-z]', '', word.casefold())} - {exact}):
+            found.add(name)
+        base = word.rsplit('/', 1)[-1]
+        bexact = re.sub(r'[^A-Za-z]', '', base)
+        found.update(({bexact.lower(), re.sub(r'[^a-z]', '', base.casefold())}
+                      - {bexact}) & _ANY_WRAPPERS)
+    if found - {name}:
+        return (False, _LAUNCHERS, True)
+    return (False, True) if found else (False,)
 
 
 def _next_is_target(toks, i, targets, fold):
@@ -317,7 +354,7 @@ def _next_is_target(toks, i, targets, fold):
     if i + 1 >= len(toks):
         return False
     word = toks[i + 1].rsplit('/', 1)[-1]
-    if fold and set(targets) <= {'git', 'gh'}:
+    if fold is True and set(targets) <= {'git', 'gh'}:
         word = word.casefold()
     return _is_target_word(word, targets)
 
@@ -546,7 +583,8 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     while i < len(toks):
         t = toks[i]
         base = t.rsplit('/', 1)[-1]
-        is_target = _is_target_word(base.casefold() if fold else base, targets)   # fold: APFS (#1247)
+        wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
+        is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,
@@ -654,9 +692,9 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # stays and is pinned in tests/test-gitcmd-detect.sh.
             i += 1
             prev_dash = False
-        elif (base in _WRAPPERS
+        elif (wbase in _WRAPPERS
                 or (wrapper_operands
-                    and (base in _OPERAND_WRAPPERS or base in _SCOPED_WRAPPERS))):
+                    and (wbase in _OPERAND_WRAPPERS or wbase in _SCOPED_WRAPPERS))):
             saw_wrap = True
             # Only env(1) itself takes `name=value` OPERANDS. Tracked separately
             # from saw_wrap so the loose assignment rule below cannot fire after
@@ -670,13 +708,13 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # let `env command A-B=1 bash -c '<s>'` read `A-B=1` as an
             # assignment and walk on to the payload, although `command` exits
             # 127 there and the child never runs (verified).
-            saw_env = base == 'env'
+            saw_env = wbase == 'env'
             # Latched, not reset per wrapper: the operand run belongs to the
             # OUTERMOST operand-taking wrapper still open, and `timeout 5 nice
             # -n 5 git commit` stacks a plain wrapper inside one. Clearing it on
             # the inner `nice` would put `5` back in command position, which is
             # the miss this whole change removes.
-            saw_operand_wrap = saw_operand_wrap or base in _OPERAND_WRAPPERS
+            saw_operand_wrap = saw_operand_wrap or wbase in _OPERAND_WRAPPERS
             # Belongs to the CURRENT (innermost) wrapper, like saw_env -- reset
             # on every new wrapper token, not latched. A `_SCOPED_WRAPPERS`
             # member opens no operand run, but it can take a detached option
@@ -1378,7 +1416,9 @@ def _cd_target_loose(seg):
     more exposed than before this function existed — each one already defeated the
     strict detector that has always fed the trusted path.
     """
-    argv, raw_argv = _command_argv(seg, ('cd', 'pushd', 'popd'), with_raw=True)
+    # Launcher names fold (`SUDO cd /x`, #1257): this channel only adds an untrusted cd.
+    argv, raw_argv = _command_argv(seg, ('cd', 'pushd', 'popd'), with_raw=True,
+                                   fold=_LAUNCHERS)
     # `$'cd'` (ANSI-C quoting) survives tokenization as `$cd`; bash still runs the
     # builtin. Strip ONE leading '$' so that spelling is seen, while a genuine
     # variable command word (`$cmd`) still does not match.
@@ -2104,13 +2144,23 @@ def _env_split_string_payloads(seg):
     # `/usr/bin/env -S …` all reach it behind launcher prefixes, and anchoring on
     # token zero missed every one of them (fail-OPEN, verified). Scan from the
     # first `env` token instead; a stray later `env` argument only over-scans.
-    start = next((k for k, t in enumerate(toks)
-                  if t.rsplit('/', 1)[-1] == 'env'), None)
-    if start is None:
-        return []
-    sub_raws = raws[start + 1:] if raws is not None else None
-    return _env_commands_from_opt_argv(
-        toks[start + 1:], _depth=0, raws=sub_raws)
+    # The first exact `env` as before, plus the first one in any case: the one the
+    # lower-case spelling reads (ENV is env, #1257). Every re-cased env as a start
+    # over-read beyond that, and each start's payload held the later ones, so the
+    # work grew as C(n, 6) and a long run outlasted the hook timeout (Codex, #1332).
+    first = next((k for k, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'env'), None)
+    first_any = next((k for k, t in enumerate(toks) if _wrapper_base(t, True) == 'env'), None)
+    out, visited = [], set()
+    starts = {k for k in (first, first_any) if k is not None}
+    for start in sorted(starts):
+        # A start whose first word an earlier walk already read as a new item would
+        # repeat that walk exactly: skipped, so a run of `-u ENV` pairs stays linear.
+        if start + 1 in visited:
+            continue
+        out += [c for c in _env_commands_from_opt_argv(toks, _depth=0, raws=raws,
+                                                       start=start + 1, visited=visited)
+                if c not in out]
+    return out
 
 
 # Chars that would re-split / re-parse a rejoined -S argv word. Empty and
@@ -3031,7 +3081,7 @@ def _env_S_rejoin(toks, raws=None):
     return ' '.join(parts)
 
 
-def _env_commands_from_opt_argv(toks, _depth=0, raws=None):
+def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None):
     """Walk tokens as env(1) options; return command strings produced by -S.
 
     Depth-bounded to match `_all_chunks`. After a -S value is consumed, env
@@ -3046,13 +3096,15 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None):
         return []
     out = []
     skip_value = False
-    k = 0
+    k = start    # toks and raws stay whole; `start` is where the options begin (#1257)
     while k < len(toks):
         a = _env_canon_long(toks[k])
         if skip_value:
             skip_value = False
             k += 1
             continue
+        if visited is not None:
+            visited.add(k)      # read as a new item: a walk starting here is this one
         if a == '--':
             k += 1
             break
@@ -3533,8 +3585,12 @@ def _shell_payloads(cmd):
         if seg != seg.casefold():
             # APFS runs BASH as bash: a reading that matches the names in any case,
             # ADDED so the launcher walk does not consume them as operands (#1247).
-            readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
-                                          wrapper_operands=True, fold=True))
+            # The launcher-only one too: `SUDO -u BASH bash -c` (#1257), only when a
+            # launcher is re-cased, since otherwise it is the exact walk.
+            for f in (True, _LAUNCHERS):
+                if f is True or _LAUNCHERS in _case_readings(seg, 'eval'):
+                    readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
+                                                  wrapper_operands=True, fold=f))
         # ...plus a GRAMMAR-FREE reading: every interpreter token, wherever it
         # sits. This is the terminating move (PR #555, 2026-08-06 council).
         #
@@ -6115,16 +6171,19 @@ def _env_selector_in_prefix(seg):
             continue
         # `!` is pipeline negation — the command still runs, so it is not the
         # command word. _command_argv skips it too; diverging here fails OPEN.
+        # Folded (#1257): `SUDO GH_REPO=o/r gh` runs as sudo does. A folded name can
+        # only move the scan past a word that used to end it with False.
+        wb = _wrapper_base(t, True)
         if (t == '!' or t in _SHELL_KEYWORDS
-                or t.rsplit('/', 1)[-1] in _WRAPPERS
+                or wb in _WRAPPERS
                 # A scoped wrapper takes no bare operand, so it leaves the prefix
                 # RESOLVABLE -- step over it like any other wrapper rather than
                 # failing closed. `ionice -c3 env GH_REPO=o/r gh pr merge 1` must
                 # still find the selector.
-                or t.rsplit('/', 1)[-1] in _SCOPED_WRAPPERS):
+                or wb in _SCOPED_WRAPPERS):
             j += 1
             continue
-        if t.rsplit('/', 1)[-1] in _OPERAND_WRAPPERS:
+        if wb in _OPERAND_WRAPPERS:
             # Unresolvable from here on -- see the note above. Fail CLOSED.
             return True
         return False        # a real command word — the assignment prefix is over
@@ -7002,21 +7061,32 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
     # It is skipped when no word is a re-cased git or tee (narrowing that by position is
     # not safe: the walk drops redirection operands and assignments, so a word's place
     # is not its role), and its anchors are not re-derived when it finds the same argv.
-    recased = any(b != b.casefold() and b.casefold() in ('tee', 'git')
-                  for b in (t[1].rsplit('/', 1)[-1] for t in tokens if t[0] == 'w'))
+    # The whole word to _wrapper_base: a path spelling a builtin (/x/EXEC) is a program.
+    recased_target = recased_launcher = False
+    for t in tokens:
+        b = t[1].rsplit('/', 1)[-1] if t[0] == 'w' else ''
+        if b == b.casefold():
+            continue
+        recased_target = recased_target or b.casefold() in ('tee', 'git')
+        recased_launcher = recased_launcher or _wrapper_base(t[1], True) in _ANY_WRAPPERS
+        if recased_target and recased_launcher:
+            break
     files, argv = _wa_argv(tokens, status, False)
     for a in _wa_emit(list(files), argv, is_write, status):
         seen.add(a)
         yield a
-    if not recased:
-        return
-    files, fargv = _wa_argv(tokens, status, True)
-    if fargv == argv:
-        return
-    for a in _wa_emit(files, fargv, is_write, status):
-        if a not in seen:
-            seen.add(a)
-            yield a
+    # The launcher-only reading too (#1257): `SUDO -u TEE tee /r/f` keeps TEE as the value.
+    # Each pass only when it can differ: with no re-cased launcher _LAUNCHERS is the exact
+    # walk, and with no re-cased tee/git the full fold is the _LAUNCHERS walk.
+    for fold in (((_LAUNCHERS,) if recased_launcher else ())
+                 + ((True,) if recased_target else ())):
+        files, fargv = _wa_argv(tokens, status, fold)
+        if fargv == argv:
+            continue
+        for a in _wa_emit(files, fargv, is_write, status):
+            if a not in seen:
+                seen.add(a)
+                yield a
 
 
 def _wa_argv(tokens, status, fold):
@@ -7029,13 +7099,13 @@ def _wa_argv(tokens, status, fold):
     # (that skipped the real `tee` in `timeout 5 tee /B/git`, and took `tee` for the
     # command in `timeout 5 echo tee /x`). An argument not modelled is not complete.
     for _ in range(8):
-        if not cmd_argv or cmd_argv[0].rsplit('/', 1)[-1] not in _OPERAND_WRAPPERS:
+        if not cmd_argv or _wrapper_base(cmd_argv[0], fold) not in _OPERAND_WRAPPERS:
             break
-        peeled = _wa_peel_operand_wrapper(cmd_argv)
+        peeled = _wa_peel_operand_wrapper(cmd_argv, fold)
         if peeled is None:
             break
         cmd_argv = _command_argv(shlex.join(peeled), ('tee', 'git'), fold=fold)
-    if cmd_argv and cmd_argv[0].rsplit('/', 1)[-1] in _OPERAND_WRAPPERS:
+    if cmd_argv and _wrapper_base(cmd_argv[0], fold) in _OPERAND_WRAPPERS:
         if status is not None:
             status['incomplete'] = True
         cmd_argv = []
@@ -7075,12 +7145,12 @@ _WA_WRAPPER_ARGS = {
 }
 
 
-def _wa_peel_operand_wrapper(argv):
+def _wa_peel_operand_wrapper(argv, fold=False):
     """The argv of the command timeout(1) or flock(1) runs, after the wrapper's
     options and its one operand (a duration, a lock file). None for an argument this
     does not model -- a joined (`-k5`) or unknown option, flock's `-c` shell string --
     or for no command after the operand."""
-    args = _WA_WRAPPER_ARGS.get(argv[0].rsplit('/', 1)[-1])
+    args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[0], fold))
     if args is None:                  # an _OPERAND_WRAPPERS member not modelled here
         return None
     vals, flags = args

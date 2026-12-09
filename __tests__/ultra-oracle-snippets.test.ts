@@ -32,7 +32,7 @@ const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
-  loose?: string; editors?: number; brk?: 'end' | 'middle'; readonly?: boolean }
+  loose?: string; editors?: number; brk?: 'end' | 'middle' | 'two'; brClass?: boolean; delBr?: boolean; readonly?: boolean }
 // The composer's form: its Send button, upload progress and attachment chips.
 function mockForm(o: DomOpts, sendBtn: unknown) {
   // Read o at query time: some tests change it while the snippet runs.
@@ -47,11 +47,35 @@ function mockForm(o: DomOpts, sendBtn: unknown) {
     querySelectorAll: (s: string) => (s === 'button[aria-label^="Remove "]' ? removes() : []),
   }
 }
-// The editor's querySelectorAll: the filler break, its paragraphs and any other elements.
+// The editor's querySelectorAll: its paragraphs, its breaks (the filler class unless brClass is false; 'two' is a
+// classless break before the filler) and any other elements. Read o at query time: delBr changes it mid-run.
 function editorAll(o: DomOpts, P: unknown) {
-  return (s: string): unknown[] => s === 'br.ProseMirror-trailingBreak'
-    ? (o.brk === 'end' ? [{ parentNode: P, nextSibling: null }] : o.brk === 'middle' ? [{ parentNode: P, nextSibling: {} }] : [])
-    : new Array(s === 'p' ? (o.paras ?? 1) : s === '*:not(p):not(br.ProseMirror-trailingBreak)' ? (o.other ?? 0) : 0).fill({})
+  const br = (nextSibling: unknown, filler: boolean) => ({ parentNode: P, nextSibling,
+    classList: { contains: (c: string) => filler && c === 'ProseMirror-trailingBreak' } })
+  const shapes = { end: (on: boolean) => [br(null, on)], middle: (on: boolean) => [br({}, on)], two: () => [br({}, false), br(null, true)] }
+  return (s: string): unknown[] => {
+    const brs = o.brk ? shapes[o.brk](o.brClass !== false) : []
+    const filler = brs.filter((b) => b.classList.contains('ProseMirror-trailingBreak'))
+    const other = new Array(o.other ?? 0).fill({})
+    const all: Record<string, () => unknown[]> = {
+      p: () => new Array(o.paras ?? 1).fill({}),
+      br: () => brs,
+      'br.ProseMirror-trailingBreak': () => filler,
+      '*:not(p):not(br)': () => other,
+      '*:not(p):not(br.ProseMirror-trailingBreak)': () => [...other, ...brs.filter((b) => !filler.includes(b))],
+    }
+    if (!all[s]) throw new Error(`mock: unmodelled selector ${s}`)
+    return all[s]()
+  }
+}
+// The editing commands J-send runs; insertText and delete change the composer as ChatGPT's editor does.
+function execCommand(o: DomOpts, ed: { textContent: string }, calls: { insert: number }) {
+  return (c: string, _u: boolean, t: string) => {
+    if (c === 'insertText') { calls.insert++; if (o.insertTakes !== false) ed.textContent += t; else ed.textContent += 'X'; if (o.delBr) o.brk = undefined }
+    // delBr: ChatGPT's editor leaves <p><br></p>, a break without the filler class, after the delete (E29)
+    else if (c === 'delete') { ed.textContent = ''; if (o.delBr) { o.brk = 'end'; o.brClass = false } }
+    return true
+  }
 }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
@@ -75,11 +99,7 @@ function dom(o: DomOpts = {}) {
     : s === 'button[aria-label="Select ChatGPT model"]' ? (o.model === undefined ? null : { textContent: o.model })
     : s === 'button[aria-label="Send"]' ? (o.send === 'outside' ? sendBtn : null) : null
   doc.querySelectorAll = (s: string) => (s === '.ProseMirror' && o.composer !== false ? new Array(o.editors ?? 1).fill(ed) : [])
-  doc.execCommand = (c: string, _u: boolean, t: string) => {
-    if (c === 'insertText') { calls.insert++; if (o.insertTakes !== false) ed.textContent += t; else ed.textContent += 'X' }
-    else if (c === 'delete') ed.textContent = ''
-    return true
-  }
+  doc.execCommand = execCommand(o, ed, calls)
   doc.getSelection = () => ({ anchorNode: ed, focusNode: ed, toString: () => ed.textContent })   // selectAll selects the whole composer
   doc.createElement = () => { const a: Record<string, unknown> = { remove: () => {} }; a.click = () => { calls.download.push(String(a.download)) }; return a }
   return { doc, calls, ed }
@@ -159,7 +179,14 @@ describe('J-home', () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', paras: 2 }).doc })).toBe('ERR draft')
   })
   it('ERR draft when a line break splits the sentence an earlier consult left', async () => {
-    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', other: 1 }).doc })).toBe('ERR draft')
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', brk: 'middle', brClass: false }).doc })).toBe('ERR draft')
+  })
+  it('READY with an empty paragraph whose one break has no class, as J-send\'s delete leaves it (E29, revision 20)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', brk: 'end', brClass: false }).doc })).toBe('READY')
+  })
+  it('ERR draft with a classless break after the sentence, or one beside the filler break (revision 20)', async () => {
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', brk: 'end', brClass: false }).doc })).toBe('ERR draft')
+    expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', brk: 'two' }).doc })).toBe('ERR draft')
   })
   it('ERR draft when a nested block holds the sentence an earlier consult left', async () => {
     expect(await run('j-home', { location: HOME, document: dom({ model: 'Pro', draft: 'Follow the instructions in the attached file.', paras: 2, other: 1 }).doc })).toBe('ERR draft')
@@ -269,9 +296,21 @@ describe('J-send', () => {
     expect(d.ed.textContent).toBe(S)
   })
   it('the sentence split by a line break is someone else\'s draft: ERR draft, untouched (revision 16)', async () => {
-    const d = dom({ send: 'enabled', draft: S, removes: OWN, other: 1 })
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, brk: 'middle', brClass: false })
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
     expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+  })
+  it("the previous consult's sentence is cleared and sent once when the delete leaves a classless break (E29, revision 20)", async () => {
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, delBr: true })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
+    expect(d.calls).toMatchObject({ insert: 1, click: 1 })
+    expect(d.ed.textContent).toBe(S)
+  })
+  it('the sentence followed by a classless break is someone else\'s draft: ERR draft, untouched (revision 20)', async () => {
+    const d = dom({ send: 'enabled', draft: S, removes: OWN, brk: 'end', brClass: false })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('ERR draft')
+    expect(d.calls).toMatchObject({ insert: 0, click: 0 })
+    expect(d.ed.textContent).toBe(S)
   })
   it("the previous consult's own sentence left as a draft is cleared, then sent once (live r1)", async () => {
     const d = dom({ send: 'enabled', draft: S, removes: OWN })

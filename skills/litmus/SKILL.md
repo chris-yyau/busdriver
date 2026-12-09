@@ -29,7 +29,7 @@ EVERY commit MUST:
 2. Wait for the result — NEVER proceed while it runs. (A pass that CANNOT fit the
    600000ms Bash cap has no verified blocking mechanism — see CRITICAL RULES and #368;
    prefer shrinking the pass so blocking works. Backgrounding to keep working is forbidden.)
-3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations
+3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` (including a finished cycle) — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
 4. If PASS: proceed to tests and commit
 5. NEVER use `--no-verify` or skip hooks to bypass review
 </EXTREMELY-IMPORTANT>
@@ -128,7 +128,9 @@ Bash(
 - **TOO LARGE (exit 2)** → Auto-split into smaller commits (see below)
 - **TIMEOUT (exit 124)** → Split into smaller commits and retry each group
 - **Max iterations (10)** → see "Auto-Escalation on Logical Failure" — dispatch `/codex:rescue` once before surfacing to user
-- **Only talk to user when:** PASS, setup_error, codex quota error, infra_failure (codex→builtin chain exhausted OR JSON/schema/timeout fault), or post-rescue still failing
+- **Branch PR budget spent (`pr_branch_cap`, #1259)** → stop. No rescue, no re-run; the operator's `.claude/skip-litmus.local` is the route past it. One exception the cap message names: when this cycle's own lower ceiling set the cap and the cycle has no attempts charged, a PR init with the earlier, higher ceiling restores the remaining budget instead
+- **Budget spent, completion owed (#1259)** — the run refuses with "is owed its completion" and leaves `terminal_status` as it was. The lead already passed: do not fix or re-run. Finish the cycle while HEAD is unchanged: `--write-pr-marker`, after `--run-backstop` only if no passing backstop for this HEAD exists yet (the marker refuses without one); a fix commit changes HEAD and can strand the lead artifact. If that is no longer possible, stop and report (the operator's skip file is the route)
+- **Only talk to user when:** PASS, setup_error, pr_branch_cap, codex quota error, infra_failure (codex→builtin chain exhausted OR JSON/schema/timeout fault), or post-rescue still failing
 
 **4. Run Tests & Commit:** Only after review passes, tests pass
 ```bash
@@ -142,9 +144,9 @@ git commit -m "Message"
 
 1. Run review (BLOCKING, timeout=600000 — the harness cap) → get result
 2. If PASS → done, proceed to tests & commit
-3. If FAIL → **silently** fix issues, stage, re-run step 1
+3. If FAIL → **silently** fix issues, stage, re-run step 1 (not on `pr_branch_cap`: stop and report; not on an owed completion at the budget: finish it with `--run-backstop` / `--write-pr-marker`; not on `PR-mode review refused:`: nothing was reviewed, follow the message)
 4. If TOO LARGE (exit 2) or TIMEOUT (exit 124) → auto-split (see below)
-5. Repeat until PASS or max iterations (10)
+5. Repeat until PASS, max iterations (10), or a spent branch PR budget (`pr_branch_cap`)
 
 **CRITICAL RULES:**
 - **NEVER proceed while the review is running** — this is the rule. A commit-mode pass
@@ -169,7 +171,7 @@ git commit -m "Message"
 - **NO polling/sleep loops** - just use timeout=600000 (the cap); see #368 for the rest
 - **NO user interaction** between iterations - fix silently
 - **NO verbose progress** - don't narrate each step
-- **ONLY talk to user when:** PASS, setup_error, infra_failure (when the codex→builtin chain itself has exhausted or returned infra_failure for JSON-extraction/schema/timeout reasons), or post-rescue still failing (see "Auto-Escalation on Logical Failure" — stall/max-iterations auto-dispatch the `codex:rescue` skill first)
+- **ONLY talk to user when:** PASS, setup_error, pr_branch_cap, infra_failure (when the codex→builtin chain itself has exhausted or returned infra_failure for JSON-extraction/schema/timeout reasons), or post-rescue still failing (see "Auto-Escalation on Logical Failure" — stall/max-iterations auto-dispatch the `codex:rescue` skill first)
 
 ## Auto-Split on Large Diffs
 
@@ -307,7 +309,8 @@ The **invariant** is what binds, not a recipe:
    state mid-flight and creates the concurrent-writer race the guard exists to prevent.
    Check whether a reviewer is actually running first; `--force` only the killed case
    (`status=PENDING`, nothing running), and carry the mode when you do:
-   `LITMUS_MODE=pr … init-review-loop.sh --force 10`.
+   `LITMUS_MODE=pr … init-review-loop.sh --force 10`. `--force` does not reset the branch's
+    PR budget: PR attempts count per branch until a PR review passes (#1259).
 2. **Do not PROCEED while the review runs.** Whatever mechanism you use, you must
    confirm the process actually EXITED — not merely that a wait returned.
 3. **Judge on the log AND the exit code** (both — see below), never on a wait returning.
@@ -348,7 +351,7 @@ LITMUS_MODE=pr /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/init-re
 
 **A SETTLED FAIL changes mode without `--force` (#847).** When the state file shows `review_status: "FAIL"` with `terminal_status: "review_findings"` and you init the *other* mode, init retires that cycle instead of refusing: the findings history is renamed to `litmus-iteration-history.local.jsonl.<cycle_id>.retired` (never deleted), `iteration` carries over, and the successor keeps the lowest `max_iterations` the lineage has seen. `--auto-pr-review` and the pr-grind commit block take this route automatically. Everything else still refuses — PENDING (a killed or live run), `stall`, `max_iterations`, the aborts — and so does a state file written before cycle identity existed (no `cycle_id`): `--force` stays the audited route for those.
 
-State fields this adds: `cycle_id` and `lineage_id` (minted at init, never derived from the tree), `reviewed_diff_hash` (the diff hash captured before each review, FAIL included) and `attempts_consumed` (written at dispatch). Consumption is recorded in `.claude/litmus-lineage.local.jsonl`: one `attempt` per actual dispatch (a re-run after a kill that dispatches again is charged, a run refused before dispatch is not), plus `open`/`retire` records. It is read whole and fail-closed — a missing, empty, symlinked or corrupt ledger for a state that has an identity refuses rather than starting uncounted. The ceiling is enforced across the lineage, so a mode change cannot buy attempts; stall memory crosses a retirement only when the retired `reviewed_diff_hash` equals the new one, and the inherited record is dropped again once the candidate changes (the cycle's own verdicts are kept). A builtin handoff parks an identity cycle as `infra_failure` with `builtin_handoff` naming its prompt; the writer's PASS for that same prompt completes the cycle like a native PASS, while `--discard` or any later dispatch leaves it for the next review.
+State fields this adds: `cycle_id` and `lineage_id` (minted at init, never derived from the tree), `reviewed_diff_hash` (the diff hash captured before each review, FAIL included) and `attempts_consumed` (written at dispatch). Consumption is recorded in `.claude/litmus-lineage.local.jsonl`: one `attempt` per actual dispatch (a re-run after a kill that dispatches again is charged, a run refused before dispatch is not), plus `open`/`retire` records. It is read whole and fail-closed — a missing, empty, symlinked or corrupt ledger for a state that has an identity refuses rather than starting uncounted. The ceiling is enforced across the lineage, so a mode change cannot buy attempts. **PR-mode attempts are also counted per branch** (`<root commit>@<branch>`), across the lineages that fix commits and `--force` open, until a PR review passes (`pr_dual` or `pr_fast`), against the lowest ceiling among the charged PR births: at that budget the run refuses before dispatch with `terminal_status: pr_branch_cap`, leaves the state inactive and logs `litmus-pr-branch-cap` (#1259). A checkout with no branch key (detached HEAD, shallow clone, unborn branch) cannot open or run a PR cycle; stall memory crosses a retirement only when the retired `reviewed_diff_hash` equals the new one, and the inherited record is dropped again once the candidate changes (the cycle's own verdicts are kept). A builtin handoff parks an identity cycle as `infra_failure` with `builtin_handoff` naming its prompt; the writer's PASS for that same prompt completes the cycle like a native PASS, while `--discard` or any later dispatch leaves it for the next review.
 
 Every charged attempt that returns a review is settled in the ledger by one `verdict` record (`status` pass|fail, `settles_seq` = the attempt it settles, the findings `fingerprint`, the cycle's `review_mode`, and the `head_sha` the attempt recorded), appended before any outcome is acted on: stall, FAIL, PASS and completion promise alike. If it cannot be appended, nothing is published: the run exits 1 as `setup_error` with state, iteration and history untouched. The reader refuses the whole ledger (exit 4) on a second settlement of one attempt, a settlement of anything but the cycle's latest attempt, a head other than the attempt's, a mode other than the cycle's, an unknown cycle, any record but an `open` (a `retire` included, for the cycle it retires) for a cycle the ledger never created or under another lineage than its cycle's, or any settlement or `pass` while an earlier charged attempt is unsettled. **An attempt whose run is gone** (killed mid-review, lock orphaned) is never given a verdict: the next run holding the review lock records it as `abandon` (`abandon_reason: interrupted`, at the head it recorded, its debit kept) before charging or completing anything, and two unsettled attempts refuse. An external attempt that falls back to the builtin reviewer is settled as `abandon` (`no_lead_reviewer`) before the handoff is armed, and the writer's builtin PASS records `pass` (`builtin`) before its marker; the excluded-only auto-pass records `pass` (`excluded_only`) before its marker too. One admission check (`ledger_admit`: born under this lineage, not retired, not already closed) guards dispatch and the excluded-only and builtin completions, and a cross-mode init never retires a closed cycle, so state left behind by a crash after a completion is refused — never charged or completed twice; remove that state, the ledger needs no repair. The loop and init resolve state, history, lock and ledger under the repository root the PR marker is published under, whichever subdirectory they are entered from.
 
@@ -387,6 +390,7 @@ failure exits (`exit 1` and `exit 124`); `exit 2` (TOO_LARGE) does not set it. V
 | `max_iterations`  | Inner iteration cap reached                                   |
 | `infra_failure`   | CLI crash, JSON validation failure, timeout, stderr error    |
 | `setup_error`     | Env validation / state-file load failed before main loop     |
+| `pr_branch_cap`   | PR mode: the branch's PR attempts since its last passing PR review reached the lowest charged ceiling (#1259). State left inactive; a re-run refuses again |
 
 Automated callers SHOULD prefer this field over stdout marker-matching.
 Interactive `/litmus` users see no behavior change.
@@ -401,6 +405,7 @@ When `terminal_status` indicates Claude could not converge — **not** when code
 | `max_iterations` | **Yes — once** | 10 iters burned. Rescue is cheaper than dropping back to the user. |
 | `infra_failure` | No — surface to user | Codex itself failed (runtime escalation handles transient cases; an `infra_failure` reaching this point means the codex→builtin chain exhausted OR a JSON-extraction/schema/timeout fault occurred — not a code problem rescue could fix). |
 | `setup_error` | No — surface to user | Not a code problem. |
+| `pr_branch_cap` | No — surface to user | The branch's PR budget is spent. Rescue ends in a confirming re-run, which is what the cap forbids; the operator's skip file is the route. |
 | `review_findings` (normal FAIL) | No — let the auto-continue loop fix it | Rescuing routine FAILs burns codex tokens on lint-tier work. |
 
 **Protocol on `stall` / `max_iterations`:**

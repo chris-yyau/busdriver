@@ -415,7 +415,8 @@
     {
       "path": "scripts/hooks/post-edit-console-warn.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "upstream run() export, but scans only up to the five matches it reports (#1319)",
       "upstream_path": "scripts/hooks/post-edit-console-warn.js"
     },
     {
@@ -463,7 +464,8 @@
     {
       "path": "scripts/hooks/session-end.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "exports run() so run-with-flags runs it in-process instead of spawning a second node (#1319); upstream has no run()",
       "upstream_path": "scripts/hooks/session-end.js"
     },
     {

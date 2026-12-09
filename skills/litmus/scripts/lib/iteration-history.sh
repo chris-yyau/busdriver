@@ -270,7 +270,9 @@ clear_iteration_history() {
 # line (a crash mid-append) therefore refuses too; recovery is operator truncation.
 #
 # Counting rule: consumption is the number of `attempt` records for the lineage and
-# nothing else. `retire` journals the successor it will install (identity, mode,
+# nothing else. PR mode is counted a second way as well (#1259): `pr_spent` sums the
+# PR-mode attempts of every lineage born under one (root commit, branch) key since that
+# key's last PR completion, because each fix commit closes the lineage a PR FAIL lived in. `retire` journals the successor it will install (identity, mode,
 # ceiling, carried iteration) so a crashed retirement re-installs the SAME successor;
 # its snapshot fields are never added to the count.
 LINEAGE_LEDGER_FILE="$STATE_DIR/litmus-lineage.local.jsonl"
@@ -291,6 +293,21 @@ lineage_key() {
   branch=$(export PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1; /usr/bin/env git symbolic-ref --quiet --short HEAD 2>/dev/null) || return 1
   [ -n "$branch" ] || return 1
   printf '%s@%s\n' "$root" "$branch"
+}
+
+# lineage_key_cause — why lineage_key cannot prove a key here, as one line of recovery
+# text for the refusals that need one (#1259). Same pinned PATH and checks, in order.
+lineage_key_cause() {
+  ( export PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1
+    /usr/bin/env git rev-parse --git-dir >/dev/null 2>&1 \
+      || { echo "not a git repository: run from the checkout of the PR branch"; exit 0; }
+    [ "$(/usr/bin/env git rev-parse --is-shallow-repository 2>/dev/null)" = false ] \
+      || { echo "shallow clone: run git fetch --unshallow, then re-run"; exit 0; }
+    /usr/bin/env git rev-parse -q --verify HEAD >/dev/null 2>&1 \
+      || { echo "unborn branch: make the first commit, then re-run"; exit 0; }
+    /usr/bin/env git symbolic-ref -q HEAD >/dev/null 2>&1 \
+      || { echo "detached HEAD: check out the PR branch, then re-run"; exit 0; }
+    echo "the (root commit, branch) key of this checkout cannot be proved" )
 }
 
 _LEDGER_READ_PY='
@@ -607,9 +624,42 @@ elif op == "operand":
     else:
         att = [r for r in ev("attempt") if r["cycle_id"] == c]
         print("ok", v["fingerprint"], att[v["settles_seq"] - 1].get("reviewed_diff_hash") or "unobtainable", v["head_sha"])
+elif op == "pr_spent":
+    # #1259: PR-mode attempts of one (root commit, branch) key, across lineages. A PR FAIL is
+    # fixed in a new commit whose commit-mode PASS closes the lineage, so the next PR init
+    # opens a fresh one and the per-lineage fold never reaches its ceiling; --force does the
+    # same. Counted from the newest PR completion of the key (pr_dual or pr_fast -- never a
+    # commit pass, and not a PR excluded_only, which trimming a branch could buy). Every
+    # attempt counts, abandoned ones too, as in fold. The ceiling is the lowest max_iterations
+    # among the counted PR births that were charged, plus the current cycle: an uncharged
+    # birth (an abandoned init 1) must not pin the branch for good. Prints
+    # "<attempts> <ceiling>"; exits 2 on a missing argument and 5 with no PR birth.
+    if len(args) < 2 or not args[0] or not args[1]:
+        sys.exit(2)
+    key, cur = args[0], args[1]
+    def _pr_birth(r):
+        mode = r.get("review_mode") if r.get("event") == "open" else r.get("target_mode")
+        return r.get("event") in ("open", "retire") and mode == "pr" and r.get("lineage_key") == key
+    mark = -1
+    for i, r in enumerate(recs):
+        if r.get("event") == "pass" and r.get("review_basis") in ("pr_dual", "pr_fast") \
+                and (born.get(r.get("cycle_id")) or {}).get("lineage_key") == key:
+            mark = i
+    births = {}
+    for r in recs[mark + 1:]:
+        if _pr_birth(r):
+            births[r["cycle_id"] if r["event"] == "open" else r["successor_cycle_id"]] = r
+    spent = {}
+    for r in recs[mark + 1:]:
+        if r.get("event") == "attempt" and r.get("cycle_id") in births:
+            spent[r["cycle_id"]] = spent.get(r["cycle_id"], 0) + 1
+    ceilings = [int(b["max_iterations"]) for c, b in births.items() if spent.get(c) or c == cur]
+    if not ceilings:
+        sys.exit(5)
+    print(sum(spent.values()), min(ceilings))
 elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_ids",
             "builtin_owner", "birth_key", "pending_retire", "keyless_pending_retire",
-            "keyed_pending_retire", "pending_successor_of", "owed_completion"):
+            "keyed_pending_retire", "pending_successor_of", "owed_completion", "pr_facts"):
     def key_of(c):
         return born[c].get("lineage_key") if c in born else None
     def newest(key):
@@ -682,6 +732,17 @@ elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_i
         return a if a is not None and not superseded(a["cycle_id"]) else None
     if op == "birth_key":
         print(key_of(args[0]) or "")
+    elif op == "pr_facts":
+        # #1259: the PR pre-checks in one ledger read, not six. Prints
+        # "<lineage|-> <retired 0|1> <superseded 0|1> <closed 0|1> <birth mode|-> <birth key|->".
+        c = args[0]
+        lin = next((r.get("lineage_id") for r in recs
+                    if (r.get("event") == "open" and r.get("cycle_id") == c)
+                    or (r.get("event") == "retire" and r.get("successor_cycle_id") == c)), None)
+        b = born.get(c) or {}
+        mode = b.get("review_mode") if b.get("event") == "open" else b.get("target_mode")
+        print(lin or "-", 1 if any(r.get("cycle_id") == c for r in ev("retire")) else 0,
+              1 if superseded(c) else 0, 1 if c in closed else 0, mode or "-", key_of(c) or "-")
     elif op == "pending_retire":
         # A retirement is the newest record of this key: its successor never started, so it
         # is installed from the journal rather than cold-started past.

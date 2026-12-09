@@ -5502,20 +5502,23 @@ def _redirect_view_open(cmd, i, stack, ends, budget, count=False):
     its `)` (also on `ends`), or counts parens where the lexer finds none (_redirect_view_sub); a
     backtick frame ends at the next backtick. A `param` frame records whether it sits in double quotes, where its `'`
     is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
-    if cmd.startswith("$$", i):
-        return i + 2                     # the PID: its second `$` opens nothing (`"$${"`)
-    if cmd.startswith("$((", i) and _plain_arith_end(cmd, i + 1):
-        stack.append(["arith", _plain_arith_end(cmd, i + 1), 0, "))"])   # `$(( 4 > 3 ))`
-        return i + 3
-    if cmd.startswith("$[", i):
+    p = i + 1                            # bash joins continuations: `$\<nl>(` opens one too
+    while cmd[i] == "$" and cmd.startswith(chr(92) + chr(10), p):
+        p += 2
+    if cmd[i] == "$" and cmd.startswith("$", p):
+        return p + 1                     # the PID: its second `$` opens nothing (`"$${"`)
+    if cmd[i] == "$" and cmd.startswith("((", p) and _plain_arith_end(cmd, p):
+        stack.append(["arith", _plain_arith_end(cmd, p), 0, "))"])   # `$(( 4 > 3 ))`
+        return p + 2
+    if cmd[i] == "$" and cmd.startswith("[", p):
         stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
-        return i + 2
-    if cmd.startswith("$(", i):
-        return _redirect_view_sub(cmd, i + 1, stack, ends, budget, count)
-    if cmd.startswith("${", i):
+        return p + 1
+    if cmd[i] == "$" and cmd.startswith("(", p):
+        return _redirect_view_sub(cmd, p, stack, ends, budget, count)
+    if cmd[i] == "$" and cmd.startswith("{", p):
         top = stack[-1]
         stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
-        return i + 2
+        return p + 1
     if cmd[i] == chr(96):
         stack.append(["bt", 0])
         return i + 1

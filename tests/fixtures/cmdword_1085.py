@@ -506,7 +506,9 @@ def rows_1260(repo, check):
     t = " > " + SQ + "src/f" + SQ
     for cmd in ("cat $(case x in x) true;; esac)[[ y" + t, "$(case x in x) true;; esac)[[ y" + t,
                 "$(true; )[[ y" + t, "cat <(case x in x) true;; esac)[[ y" + t,
-                "cat <(case x in x) true;; esac) [[ y" + t, "tee >(case x in x) cat;; esac)[[ y" + t):
+                "cat <(case x in x) true;; esac) [[ y" + t, "tee >(case x in x) cat;; esac)[[ y" + t,
+                "echo $" + BS + NL + "(case x in x) true;; esac)[[ y" + t,   # a continued `$(`
+                "echo $" + BS + NL + BS + NL + "(case x in x) true;; esac)[[ y" + t):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
                    lambda: bool(check(cmd)), True)
     # The lexer read a nested substitution's `)` as a word's end, so `#tag` after one began a

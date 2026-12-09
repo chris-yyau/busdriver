@@ -4,8 +4,8 @@
  * to invoke pr-grind and clear any stale pr-grind-clean marker.
  *
  * Output protocol:
- *   - Returns modified JSON with instruction appended to tool_output
- *   - Writes the PR URL to .claude/pr-pending-grind.local
+ *   - Emits the instruction as PostToolUse hookSpecificOutput.additionalContext
+ *     (the only channel a PostToolUse hook has to reach Claude, #1335)
  *   - Removes stale .claude/pr-grind-clean.local (new PR invalidates old marker)
  */
 
@@ -29,43 +29,51 @@ function run(rawInput) {
       return rawInput;
     }
 
-    const out = String(input.tool_output?.output || '');
-    const match = out.match(/https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+/);
+    // #1335: Claude Code sends the Bash result as tool_response {stdout, stderr}; tool_output is
+    // the legacy shape. Only stdout names a created PR: gh prints an existing PR's URL on stderr
+    // ("a pull request ... already exists"). Each field is matched on its own, so a URL can never
+    // be assembled across two fields.
+    // Each text is [text, merged]: a string container and the legacy tool_output.output can merge
+    // stdout with stderr; tool_response.stdout cannot.
+    const texts = c => (typeof c === 'string' ? [[c, true]]
+      : c && typeof c === 'object' ? [['stdout', false], ['output', true]].filter(([k]) => typeof c[k] === 'string').map(([k, m]) => [c[k], m])
+      : []);
+    // gh pr create prints the new PR's URL on stdout, but stdout text cannot say which command of a
+    // compound line printed a URL, so the hook names no PR as created: it lists what was printed and
+    // leaves the attribution to Claude. The merge gate binds pr-grind-clean.local to one PR number and
+    // its reviewed head, so a misread URL here cannot authorize merging another PR.
+    const prUrls = [...new Set([input.tool_response, input.toolResponse, input.tool_output, input.toolOutput]
+      // Only in a merged text can gh's own "a pull request for branch ... already exists:" error
+      // appear; there it is cut out together with the existing PR's URL it names.
+      .flatMap(texts)
+      .map(([t, merged]) => (merged ? t.replace(/^a pull request for branch [^\n]* already exists:?\s*https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/gim, '') : t))
+      .flatMap(t => t.match(/https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/g) || []))];
 
-    if (!match) {
+    if (prUrls.length === 0) {
       return rawInput;
     }
 
-    const prUrl = match[0];
-    const prNum = prUrl.replace(/.+\/pull\/(\d+)/, '$1');
+    const prNums = prUrls.map(u => u.replace(/.+\/pull\/(\d+)/, '$1'));
 
-    // Write pending-grind marker so we know which PR needs grinding
     try {
       const stateDir = process.env.BUSDRIVER_STATE_DIR || '.claude';
       const stateDirPath = path.resolve(stateDir);
       if (fs.existsSync(stateDirPath)) {
-        fs.writeFileSync(
-          path.join(stateDirPath, 'pr-pending-grind.local'),
-          `${prUrl}\n`,
-          'utf8'
-        );
-        // Invalidate any stale pr-grind-clean marker from a previous PR
-        const cleanMarker = path.join(stateDirPath, 'pr-grind-clean.local');
-        if (fs.existsSync(cleanMarker)) {
-          fs.unlinkSync(cleanMarker);
-        }
+        // Invalidate any stale pr-grind-clean marker from a previous PR. Nothing is written: the old
+        // pr-pending-grind.local write is gone (#1335), since stdout cannot say which printed PR this
+        // command created and no gate reads that file (pr-grind's completion only removes it).
+        fs.rmSync(path.join(stateDirPath, 'pr-grind-clean.local'), { force: true });
       }
     } catch {
       // Non-fatal — marker write failure shouldn't break the hook
     }
 
-    // Append instruction to tool output so Claude sees it
     const instruction = [
-      '',
       '─── PR Grind Required ───',
-      `PR #${prNum} created: ${prUrl}`,
+      `gh pr create ran and printed: ${prUrls.join(' ')}`,
       '',
-      'You MUST now invoke `busdriver:pr-grind` (or `/pr-grind`).',
+      'For each PR this command created, you MUST now invoke `busdriver:pr-grind` (or `/pr-grind`).',
+      'Grind no PR this command did not create (one another command printed, or one whose create failed).',
       'It will grind reviewer feedback and merge when clean (default behavior),',
       'or stop at "Ready for Shipping" in repos that opted in (ADR 0054).',
       'Do NOT run `gh pr merge` separately — pr-grind owns the merge.',
@@ -78,18 +86,11 @@ function run(rawInput) {
       '─────────────────────────'
     ].join('\n');
 
-    const modifiedOutput = out + instruction;
-
-    // Return modified JSON with the instruction appended
-    const modified = { ...input };
-    if (!modified.tool_output) {
-      modified.tool_output = {};
-    }
-    modified.tool_output = { ...modified.tool_output, output: modifiedOutput };
-
     return {
-      stdout: JSON.stringify(modified),
-      stderr: `[Hook] PR #${prNum} created — pr-grind required before merge\n`
+      stdout: JSON.stringify({
+        hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: instruction }
+      }),
+      stderr: `[Hook] gh pr create printed PR #${prNums.join(', #')} — pr-grind required before merge\n`
     };
   } catch {
     return rawInput;

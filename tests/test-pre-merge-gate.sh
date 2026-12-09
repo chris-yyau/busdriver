@@ -1809,18 +1809,18 @@ run_hook_test "passes through non-PR commands" "npm install" \
 run_hook_test "passes through failed PR creation" "error creating" \
     '{"tool_name":"Bash","tool_input":{"command":"gh pr create --title test"},"tool_output":{"output":"error creating pull request\n"}}'
 
-# 11. Writes pending marker
+# 11. Writes no pending marker (#1335: no gate reads it, and stdout cannot attribute a URL)
 rm -f "$PENDING_MARKER"
 CLAUDE_PLUGIN_ROOT="$(pwd)" node -e "
     const m = require('./$HOOK_SCRIPT');
     m.run(JSON.stringify({tool_name:'Bash',tool_input:{command:'gh pr create --title test'},tool_output:{output:'https://github.com/owner/repo/pull/99\n'}}));
 " 2>/dev/null || true
 TOTAL=$((TOTAL + 1))
-if [ -f "$PENDING_MARKER" ]; then
-    printf "  PASS  writes pr-pending-grind.local on PR creation\n"
+if [ ! -e "$PENDING_MARKER" ]; then
+    printf "  PASS  writes no pr-pending-grind.local on PR creation\n"
     PASS=$((PASS + 1))
 else
-    printf "  FAIL  writes pr-pending-grind.local on PR creation\n"
+    printf "  FAIL  writes no pr-pending-grind.local on PR creation\n"
     FAIL=$((FAIL + 1))
 fi
 rm -f "$PENDING_MARKER"
@@ -1840,6 +1840,116 @@ else
     FAIL=$((FAIL + 1))
 fi
 rm -f "$CLEAN_MARKER" "$PENDING_MARKER"
+
+# #1335: Claude Code's PostToolUse payload carries the Bash result as tool_response
+# {stdout, stderr, interrupted}, and a hook reaches Claude only through
+# hookSpecificOutput.additionalContext. The tests above use the legacy tool_output shape.
+REAL_PAYLOAD='{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title t --body b"},"tool_response":{"stdout":"https://github.com/owner/repo/pull/77\n","stderr":"","interrupted":false,"isImage":false}}'
+echo "old-pr" > "$CLEAN_MARKER"; rm -f "$PENDING_MARKER"
+REAL_OUT=$(CLAUDE_PLUGIN_ROOT="$(pwd)" node -e "
+    const m = require('./$HOOK_SCRIPT');
+    const r = m.run(process.argv[1]);
+    process.stdout.write(typeof r === 'string' ? r : (r && r.stdout) || '');
+" "$REAL_PAYLOAD" 2>/dev/null) || true
+TOTAL=$((TOTAL + 1))
+if [ ! -e "$PENDING_MARKER" ]; then
+    printf "  PASS  real payload (tool_response.stdout): writes no pr-pending-grind.local\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL  real payload (tool_response.stdout): writes no pr-pending-grind.local\n"
+    FAIL=$((FAIL + 1))
+fi
+TOTAL=$((TOTAL + 1))
+if [ ! -f "$CLEAN_MARKER" ]; then
+    printf "  PASS  real payload: invalidates a stale pr-grind-clean.local\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL  real payload: invalidates a stale pr-grind-clean.local\n"
+    FAIL=$((FAIL + 1))
+fi
+TOTAL=$((TOTAL + 1))
+if printf '%s' "$REAL_OUT" | node -e "
+    let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
+      const o = JSON.parse(s).hookSpecificOutput || {};
+      const ok = o.hookEventName === 'PostToolUse'
+        && /PR Grind Required/.test(o.additionalContext || '')
+        && /pull\/77/.test(o.additionalContext || '');
+      process.exit(ok ? 0 : 1);
+    });" 2>/dev/null; then
+    printf "  PASS  real payload: the instruction reaches Claude as PostToolUse additionalContext\n"
+    PASS=$((PASS + 1))
+else
+    printf "  FAIL  real payload: the instruction reaches Claude as PostToolUse additionalContext\n"
+    FAIL=$((FAIL + 1))
+fi
+rm -f "$CLEAN_MARKER" "$PENDING_MARKER"
+# Payloads that name no created PR: an existing PR's URL on stderr, a URL split across fields,
+# and the string form of tool_response (which does name one).
+pr_created_case() {
+    # want: none (no instruction, clean marker kept), multi (clean marker cleared, every URL listed),
+    # or the one URL the instruction must list. The pending marker is never touched.
+    local name="$1" payload="$2" want="$3" out rc
+    echo "old-pr" > "$CLEAN_MARKER"; echo "https://github.com/owner/repo/pull/4" > "$PENDING_MARKER"
+    out=$(CLAUDE_PLUGIN_ROOT="$(pwd)" node -e "const r = require('./$HOOK_SCRIPT').run(process.argv[1]); process.stdout.write(typeof r === 'string' ? '' : r.stdout)" "$payload" 2>/dev/null)
+    rc=$?
+    TOTAL=$((TOTAL + 1))
+    local got=none
+    [ -f "$PENDING_MARKER" ] && got=$(cat "$PENDING_MARKER")
+    if [ "$rc" -eq 0 ] && {
+         { [ "$want" = none ] && [ "$got" = https://github.com/owner/repo/pull/4 ] && [ -f "$CLEAN_MARKER" ] && [ -z "$out" ]; } \
+      || { [ "$want" = multi ] && [ "$got" = https://github.com/owner/repo/pull/4 ] && [ ! -f "$CLEAN_MARKER" ] \
+           && printf '%s' "$out" | grep -q 'printed: https://[^ ]* https://'; } \
+      || { [ "$want" != none ] && [ "$want" != multi ] && [ "$got" = https://github.com/owner/repo/pull/4 ] && [ ! -f "$CLEAN_MARKER" ] \
+           && printf '%s' "$out" | grep -q "printed: $want"; }
+       }; then
+        printf "  PASS  %s\n" "$name"; PASS=$((PASS + 1))
+    else
+        printf "  FAIL  %s (rc=%s pending=%s)\n" "$name" "$rc" "$got"; FAIL=$((FAIL + 1))
+    fi
+    rm -f "$CLEAN_MARKER" "$PENDING_MARKER"
+}
+pr_created_case "an existing PR's URL on stderr is not a created PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":{"stdout":"","stderr":"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/owner/repo/pull/5\n"}}' none
+pr_created_case "a URL split across stdout and stderr is not assembled" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":{"stdout":"see https://github.com/owner/repo","stderr":"/pull/77\n"}}' none
+pr_created_case "a URL split across lines of one field is not matched" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":{"stdout":"https://github.com/owner\n/repo/pull/77\n"}}' none
+pr_created_case "a string tool_response carrying gh's already-exists error is not a created PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/owner/repo/pull/5\n"}' none
+pr_created_case "a legacy merged tool_output carrying the already-exists error is not a created PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_output":{"output":"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/owner/repo/pull/5\n"}}' none
+pr_created_case "an unrelated 'already exists' line does not hide a printed PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"mkdir -p x; gh pr create"},"tool_response":{"stdout":"cache already exists\nhttps://github.com/owner/repo/pull/79\n","stderr":""}}' https://github.com/owner/repo/pull/79
+pr_created_case "an already-exists error beside another URL leaves only that URL" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create -B a; gh pr create -B b"},"tool_output":{"output":"a pull request for branch \"x\" into branch \"a\" already exists:\nhttps://github.com/owner/repo/pull/5\nhttps://github.com/owner/repo/pull/80\n"}}' https://github.com/owner/repo/pull/80
+pr_created_case "a CRLF already-exists error is cut out too" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_output":{"output":"a pull request for branch \"x\" into branch \"main\" already exists:\r\nhttps://github.com/owner/repo/pull/5\r\n"}}' none
+pr_created_case "a listed URL before gh pr create is listed too, and no pending marker is guessed" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr list --json url && gh pr create"},"tool_response":{"stdout":"[{\"url\":\"https://github.com/owner/repo/pull/5\"}]\nhttps://github.com/owner/repo/pull/80\n","stderr":""}}' multi
+pr_created_case "a listed URL after gh pr create is listed too, and no pending marker is guessed" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create && gh pr list --json url"},"tool_response":{"stdout":"https://github.com/owner/repo/pull/80\n[{\"url\":\"https://github.com/owner/repo/pull/5\"}]\n","stderr":""}}' multi
+TWO_PR='{"tool_name":"Bash","tool_input":{"command":"gh pr create -B a; gh pr create -B b"},"tool_response":{"stdout":"https://github.com/owner/repo/pull/81\nhttps://github.com/owner/repo/pull/82\n","stderr":""}}'
+echo "old-pr" > "$CLEAN_MARKER"; echo "https://github.com/owner/repo/pull/5" > "$PENDING_MARKER"
+TWO_OUT=$(CLAUDE_PLUGIN_ROOT="$(pwd)" node -e "const r = require('./$HOOK_SCRIPT').run(process.argv[1]); process.stdout.write((r && r.stdout) || '')" "$TWO_PR" 2>/dev/null) || true
+TOTAL=$((TOTAL + 1))
+if [ "$(cat "$PENDING_MARKER")" = https://github.com/owner/repo/pull/5 ] && [ ! -f "$CLEAN_MARKER" ] \
+   && printf '%s' "$TWO_OUT" | grep -q 'pull/81' && printf '%s' "$TWO_OUT" | grep -q 'pull/82' \
+   && printf '%s' "$TWO_OUT" | grep -q 'For each PR this command created'; then
+    printf "  PASS  two PR URLs: clean marker cleared, both listed, pending marker untouched\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  two PR URLs: clean marker cleared, both listed, pending marker untouched\n"; FAIL=$((FAIL + 1))
+fi
+rm -f "$CLEAN_MARKER" "$PENDING_MARKER"
+pr_created_case "gh pr create || gh pr view: the printed URL is listed, not called created" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create || gh pr view --json url --jq .url"},"tool_response":{"stdout":"https://github.com/owner/repo/pull/5\n","stderr":""}}' https://github.com/owner/repo/pull/5
+pr_created_case "a labeled URL from a captured gh pr create still clears the clean marker" \
+    '{"tool_name":"Bash","tool_input":{"command":"url=$(gh pr create) && printf \"Created PR: %s\\n\" \"$url\""},"tool_response":{"stdout":"Created PR: https://github.com/owner/repo/pull/83\n","stderr":""}}' https://github.com/owner/repo/pull/83
+pr_created_case "a real-shaped create (cd, scoped title, heredoc body) lists its PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"cd /w && gh pr create --base main --title \"fix(hooks): x (#1335)\" --body \"$(cat <<'"'"'EOF'"'"'\nbody\nEOF\n)\""},"tool_response":{"stdout":"https://github.com/owner/repo/pull/90\n","stderr":""}}' https://github.com/owner/repo/pull/90
+pr_created_case "already-exists text in structured stdout does not hide the next line's PR" \
+    '{"tool_name":"Bash","tool_input":{"command":"cat log; gh pr create"},"tool_response":{"stdout":"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/owner/repo/pull/91\n","stderr":""}}' https://github.com/owner/repo/pull/91
+pr_created_case "a string tool_response naming a PR is read" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":"https://github.com/owner/repo/pull/78\n"}' https://github.com/owner/repo/pull/78
 
 # ═══════════════════════════════════════════════════════════════════════
 # REQUIRED-CHECKS ALLOWLIST TESTS

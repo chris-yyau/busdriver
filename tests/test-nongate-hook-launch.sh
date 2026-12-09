@@ -45,18 +45,16 @@ starts() { grep -c . "$tmp/node-calls" || true; }
 
 for c in 'gh pr create --title t' 'cd x && gh  pr create' $'gh\tpr\tcreate' $'gh pr\ncreate -f'; do
   run_reg "$(payload "$c" "$url")" || fail "registration exited non-zero for: $c"
-  [ "$(cat "$tmp/proj/.claude/pr-pending-grind.local" 2>/dev/null)" = "${url%$'\n'}" ] \
-    || fail "no pending marker for: $(printf %q "$c")"
   grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for: $(printf %q "$c")"
 done
 # A JSON \u escape inside "create" decodes to the same command; the filter must not miss it.
 esc='{"tool_name":"Bash","tool_input":{"command":"gh pr cr\u0065\u0061te"},"tool_output":{"output":"https://github.com/o/r/pull/7\n"}}'
 run_reg "$esc" || fail "registration exited non-zero for the escaped payload"
-[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "no pending marker for an escaped create"
+grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for an escaped create"
 # perl's own startup variables (perlrun ENVIRONMENT) are cleared, so a bad inherited one cannot stop it.
 run_reg "$(payload 'gh pr create' "$url")" PERL_UNICODE=bogus PERL5OPT=-Mnonexistent::module || fail "an inherited perl variable broke the filter"
-[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "an inherited perl variable lost the PR marker"
-ok "gh pr create (spacing, tab, newline, compound, JSON escapes) still writes the marker and instruction"
+grep -q 'PR Grind Required' "$tmp/out" || fail "an inherited perl variable lost the pr-grind instruction"
+ok "gh pr create (spacing, tab, newline, compound, JSON escapes) still emits the instruction"
 
 if [ -n "$have_perl" ]; then
   # Past the runner's 1 MiB cap the registration must hand over 1 MiB + 1 bytes, even when that
@@ -72,7 +70,7 @@ fi
 # A raw NUL makes the event invalid JSON; the filter must hand it over byte for byte, not repair it.
 { printf '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_output":{"output":"https://github.com/o/r/pull/7"}}'; printf '\000'; } > "$tmp/nul"
 run_reg "@$tmp/nul" || fail "registration exited non-zero for the NUL payload"
-[ ! -e "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "a payload with a raw NUL was repaired into a valid event"
+! grep -q 'PR Grind Required' "$tmp/out" || fail "a payload with a raw NUL was repaired into a valid event"
 run_reg "@$tmp/nul" STUB_CAPTURE=1 || fail "registration exited non-zero for the NUL payload (capture)"
 cmp -s "$tmp/nul" "$tmp/stdin" || fail "the NUL payload changed on the way to the runner"
 ok "a payload with a raw NUL reaches the runner byte for byte"
@@ -87,11 +85,11 @@ full_cmd=$cmd; cmd=${cmd//\/usr\/bin\/perl//nonexistent/no-perl}
 [ "$cmd" != "$full_cmd" ] || fail "the registration no longer names /usr/bin/perl"
 run_reg "$(payload 'gh pr create' "$url")" || { cmd=$full_cmd; fail "the no-perl fallback exited non-zero"; }
 cmd=$full_cmd
-[ -s "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "the no-perl fallback lost the PR marker"
+grep -q 'PR Grind Required' "$tmp/out" || fail "the no-perl fallback lost the pr-grind instruction"
 ok "without perl the registration falls back to the direct launch"
 
 run_reg "$(payload 'gh pr create' "$url")" ECC_DISABLED_HOOKS=post:bash:pr-created || fail "disabled run exited non-zero"
-[ ! -e "$tmp/proj/.claude/pr-pending-grind.local" ] || fail "ECC_DISABLED_HOOKS did not disable the hook"
+! grep -q 'PR Grind Required' "$tmp/out" || fail "ECC_DISABLED_HOOKS did not disable the hook"
 ok "a matching payload still goes through run-with-flags (ECC_DISABLED_HOOKS applies)"
 
 if [ -n "$have_perl" ]; then

@@ -17,7 +17,7 @@ trap 'rm -rf "$T"' EXIT
 CAN_DENY=0; : >"$T/deny"; chmod 000 "$T/deny"; [ -r "$T/deny" ] || CAN_DENY=1; rm -f "$T/deny"
 P="$T/plugin"
 mkdir -p "$P/scripts" "$P/hooks/gate-scripts" "$T/bin"
-cp "$ROOT/scripts/pr-grind-clean-marker.sh" "$ROOT/scripts/design-clear.sh" "$P/scripts/"
+cp "$ROOT/scripts/pr-grind-clean-marker.sh" "$ROOT/scripts/design-clear.sh" "$ROOT/scripts/pr-grind-drop-pending.sh" "$P/scripts/"
 cp -R "$ROOT/hooks/gate-scripts/lib" "$P/hooks/gate-scripts/lib"
 cat >"$P/scripts/completion-ack-requery.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -262,7 +262,7 @@ rm -f "$MK"
 
 echo "── the writer fence, extracted from completion.md ──"
 # Exit 0 alone certifies nothing: only an exact kody: verdict lets the pending marker go.
-P4="$T/plugin4"; mkdir -p "$P4/scripts" "$P4/hooks/gate-scripts"; cp -R "$ROOT/hooks/gate-scripts/lib" "$P4/hooks/gate-scripts/lib"
+P4="$T/plugin4"; mkdir -p "$P4/scripts" "$P4/hooks/gate-scripts"; cp -R "$ROOT/hooks/gate-scripts/lib" "$P4/hooks/gate-scripts/lib"; cp "$ROOT/scripts/pr-grind-drop-pending.sh" "$P4/scripts/"
 WF1=$(awk '/^\*\*Write the pr-grind-clean marker/ {on=1} on && /^```bash$/ {f=1; next} f && /^```$/ {exit} f' "$ROOT/skills/pr-grind/references/completion.md")
 WF1=$(printf '%s\n' "$WF1" | sed -E -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
   -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
@@ -281,7 +281,7 @@ echo "── the --no-merge fence, extracted from completion.md, under bash -e �
 # A second root whose writer refuses: the session checkout's marker must be withdrawn and the
 # refusal status kept, even with errexit on and GIT_* overrides inherited from the caller.
 P2="$T/plugin2"; mkdir -p "$P2/scripts" "$P2/hooks/gate-scripts"
-cp "$ROOT/scripts/design-clear.sh" "$P2/scripts/"; cp -R "$ROOT/hooks/gate-scripts/lib" "$P2/hooks/gate-scripts/lib"
+cp "$ROOT/scripts/design-clear.sh" "$P2/scripts/"; cp -R "$ROOT/hooks/gate-scripts/lib" "$P2/hooks/gate-scripts/lib"; cp "$ROOT/scripts/pr-grind-drop-pending.sh" "$P2/scripts/"
 printf '#!/bin/bash\necho "pr-grind-clean-marker: acks: stale" >&2\nexit 1\n' >"$P2/scripts/pr-grind-clean-marker.sh"
 WT2="$T/orig"; G -C "$MAIN" worktree add -q "$WT2" -b orig
 FENCE=$(awk '/^\*\*If .--no-merge/ {on=1} on && /^```bash$/ {f=1; next} f && /^```$/ {exit} f' "$ROOT/skills/pr-grind/references/completion.md")
@@ -336,6 +336,19 @@ else
   no "rollback with another PR's marker" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"
 fi
 rm -f "$MK"
+# A certified second writer: the original checkout's untracked pending marker is removed (CHR-48).
+# The worktree cleanup is stubbed out so the later cases keep ../pr-grind-12.
+P5="$T/plugin5"; cp -R "$P2" "$P5"; printf '#!/bin/bash\necho "kody: ack"\n' >"$P5/scripts/pr-grind-clean-marker.sh"
+FENCE_OK=$(printf '%s\n' "$FENCE" | sed 's|^  git worktree remove .*|  :|')
+reset; seed; mkdir -p "$WT2/.claude"; : >"$WT2/.claude/pr-pending-grind.local"
+[ -e "$WT2/.claude/pr-pending-grind.local" ] || { echo "FAIL: could not seed the pending marker"; exit 1; }
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P5" bash -e -c "$FENCE_OK" ) >/dev/null 2>"$T/err"; RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$WT2/.claude/pr-pending-grind.local" ] && [ -d "$T/pr-grind-12" ]; then
+  ok "--no-merge with a certified second writer removes the original checkout's pending marker"
+else
+  no "--no-merge pending marker in the original checkout" "rc=$RC err=$(cat "$T/err")"
+fi
+rm -f "$WT2/.claude/pr-pending-grind.local" "$MK"
 # --no-worktree: the session checkout must resolve before the pending marker is removed.
 FENCE_NW=$(printf '%s\n' "$FENCE" | sed 's/^NO_WORKTREE=0/NO_WORKTREE=1/')
 reset; seed; : >"$MAIN/.claude/pr-pending-grind.local"

@@ -464,7 +464,8 @@
     {
       "path": "scripts/hooks/session-end.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "exports run() so run-with-flags runs it in-process instead of spawning a second node (#1319); upstream has no run()",
       "upstream_path": "scripts/hooks/session-end.js"
     },
     {

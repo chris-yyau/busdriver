@@ -1,3 +1,17 @@
+## [6.4.17](https://github.com/chris-yyau/busdriver/compare/v6.4.16...v6.4.17) (2026-12-09)
+
+
+### Performance Improvements
+
+* **hooks:** run session-end and cost-tracker in-process ([#1319](https://github.com/chris-yyau/busdriver/issues/1319)) ([#1337](https://github.com/chris-yyau/busdriver/issues/1337)) ([dff7787](https://github.com/chris-yyau/busdriver/commit/dff778724c01d62842b0fc09cc38a587125757e6))
+
+## [6.4.16](https://github.com/chris-yyau/busdriver/compare/v6.4.15...v6.4.16) (2026-12-08)
+
+
+### Bug Fixes
+
+* **litmus:** count PR-mode attempts per branch across fix commits ([#1259](https://github.com/chris-yyau/busdriver/issues/1259)) ([#1331](https://github.com/chris-yyau/busdriver/issues/1331)) ([eadc646](https://github.com/chris-yyau/busdriver/commit/eadc6465748b90a72f66a759e61ef61008f14a84))
+
 ## [6.4.15](https://github.com/chris-yyau/busdriver/compare/v6.4.14...v6.4.15) (2026-12-08)
 
 

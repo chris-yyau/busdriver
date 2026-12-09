@@ -52,11 +52,13 @@ const HARNESS_COST_MAX_AGE_SECONDS = 300;
  * @returns {number|null} cost in USD, or null on miss / stale / parse error
  */
 function readHarnessCost(sessionId, maxAgeSeconds) {
-  if (!sessionId) return null;
+  // Callers pass a sanitized id; checking it here too keeps the cache path inside tmpdir.
+  if (!sessionId || !/^[A-Za-z0-9_-]+$/.test(String(sessionId))) return null;
   try {
-    const fp = path.join(os.tmpdir(), `harness-cost-${sessionId}.json`);
-    if (!fs.existsSync(fp)) return null;
-    const obj = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    const fp = `${os.tmpdir()}${path.sep}harness-cost-${sessionId}.json`;
+    const raw = readRegularFile(fp);
+    if (raw === null) return null;
+    const obj = JSON.parse(raw);
     const ts = Number(obj && obj.ts);
     const cost = Number(obj && obj.cost_usd);
     if (!Number.isFinite(ts) || !Number.isFinite(cost) || cost < 0) return null;
@@ -122,18 +124,38 @@ function toNumber(v) {
   return Number.isFinite(n) ? n : 0;
 }
 
+// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
+// transcript_path or the harness-cost cache must not block: open non-blocking and read only a regular file.
+function readRegularFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+  } catch {
+    return null;
+  } finally {
+    // A failed close must not discard what was read: the caller treats an exception as no transcript.
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+  }
+}
+
+// The message of an assistant JSONL entry that carries usage, else null.
+function assistantUsageMessage(line) {
+  if (!line.trim()) return null;
+  let entry;
+  try { entry = JSON.parse(line); } catch { return null; }
+  const msg = entry && entry.type === 'assistant' ? entry.message : null;
+  return msg && msg.usage ? msg : null;
+}
+
 /**
  * Scan the session JSONL and sum token usage across all assistant turns.
  * Returns { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model }
  * or null on read failure.
  */
 function sumUsageFromTranscript(transcriptPath) {
-  let content;
-  try {
-    content = fs.readFileSync(transcriptPath, 'utf8');
-  } catch {
-    return null;
-  }
+  const content = readRegularFile(transcriptPath);
+  if (content === null) return null;
 
   let inputTokens = 0;
   let outputTokens = 0;
@@ -143,13 +165,8 @@ function sumUsageFromTranscript(transcriptPath) {
   let costUsd = 0;
 
   for (const line of content.split('\n')) {
-    if (!line.trim()) continue;
-    let entry;
-    try { entry = JSON.parse(line); } catch { continue; }
-
-    if (entry.type !== 'assistant') continue;
-    const msg = entry.message;
-    if (!msg || !msg.usage) continue;
+    const msg = assistantUsageMessage(line);
+    if (!msg) continue;
 
     if (msg.model && msg.model !== 'unknown') model = msg.model;
 
@@ -167,42 +184,33 @@ function sumUsageFromTranscript(transcriptPath) {
   return { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model, costUsd };
 }
 
-// 1MB, matching the other Stop hooks. The Stop payload carries
-// last_assistant_message, which routinely exceeded the old 64KB cap and
-// made this hook echo a JSON document cut mid-stream (#2090).
-const MAX_STDIN = 1024 * 1024;
-let raw = '';
-let truncated = false;
+function resolveTranscriptPath(input) {
+  return (typeof input.transcript_path === 'string' && input.transcript_path)
+    ? input.transcript_path
+    : process.env.CLAUDE_TRANSCRIPT_PATH || null;
+}
 
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => {
-  if (raw.length < MAX_STDIN) {
-    const remaining = MAX_STDIN - raw.length;
-    raw += chunk.substring(0, remaining);
-    if (chunk.length > remaining) truncated = true;
-  } else {
-    truncated = true;
-  }
-});
+function resolveSessionId(input) {
+  return sanitizeSessionId(input.session_id) ||
+    sanitizeSessionId(process.env.ECC_SESSION_ID) ||
+    sanitizeSessionId(process.env.CLAUDE_SESSION_ID) ||
+    'default';
+}
 
-process.stdin.on('end', () => {
+// Sums the transcript's usage and appends one row to costs.jsonl. Never throws: a Stop hook must not fail.
+function track(raw) {
   try {
     const input = raw.trim() ? JSON.parse(raw) : {};
+    const transcriptPath = resolveTranscriptPath(input);
+    const sessionId = resolveSessionId(input);
 
-    const transcriptPath = (typeof input.transcript_path === 'string' && input.transcript_path)
-      ? input.transcript_path
-      : process.env.CLAUDE_TRANSCRIPT_PATH || null;
-
-    const sessionId =
-      sanitizeSessionId(input.session_id) ||
-      sanitizeSessionId(process.env.ECC_SESSION_ID) ||
-      sanitizeSessionId(process.env.CLAUDE_SESSION_ID) ||
-      'default';
-
-    let usageTotals = null;
-    if (transcriptPath && fs.existsSync(transcriptPath)) {
-      usageTotals = sumUsageFromTranscript(transcriptPath);
-    }
+    // Missing, unreadable or not a regular file all read as null.
+    const usageTotals = transcriptPath ? sumUsageFromTranscript(transcriptPath) : null;
+    const harnessCost = readHarnessCost(sessionId, HARNESS_COST_MAX_AGE_SECONDS);
+    // Rows are cumulative (last row per session wins): when a named transcript cannot be read and
+    // there is no fresh harness cost either, a zeroed row would erase the session's total.
+    const transcriptUnreadable = transcriptPath && usageTotals === null;
+    if (transcriptUnreadable && harnessCost === null) return;
 
     const {
       inputTokens = 0,
@@ -220,7 +228,6 @@ process.stdin.on('end', () => {
     // the file header). The harness number reflects API-billed truth
     // (correct rates, 1h-cache 2x, >200K tier 2x) and is per-process so it
     // does not drift across `--resume`. Cache miss → transcript-sum.
-    const harnessCost = readHarnessCost(sessionId, HARNESS_COST_MAX_AGE_SECONDS);
     const estimatedCostUsd = harnessCost !== null
       ? Math.round(harnessCost * 1e6) / 1e6
       : transcriptCostUsd;
@@ -244,12 +251,42 @@ process.stdin.on('end', () => {
   } catch {
     // Non-blocking — never fail the Stop hook.
   }
+}
 
+const TRUNCATED_NOTE = '[Hook] cost-tracker: stdin exceeded 1MB; suppressing pass-through (fail-open)';
+
+// run-with-flags calls run() in-process (#1319) and passes whether it cut the payload at its 1MB cap.
+function run(raw, ctx = {}) {
+  track(raw);
   // Pass stdin through (ECC hook convention) — but never echo truncated
   // stdin: invalid JSON on stdout is reported as a Stop hook failure (#2090).
-  if (truncated) {
-    process.stderr.write('[Hook] cost-tracker: stdin exceeded 1MB; suppressing pass-through (fail-open)\n');
-    return;
-  }
-  process.stdout.write(raw);
-});
+  return ctx.truncated ? { stdout: '', stderr: TRUNCATED_NOTE } : { stdout: raw };
+}
+
+// Direct CLI. 1MB, matching the other Stop hooks. The Stop payload carries
+// last_assistant_message, which routinely exceeded the old 64KB cap and
+// made this hook echo a JSON document cut mid-stream (#2090).
+if (require.main === module) {
+  const MAX_STDIN = 1024 * 1024;
+  let raw = '';
+  let truncated = false;
+
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    if (raw.length < MAX_STDIN) {
+      const remaining = MAX_STDIN - raw.length;
+      raw += chunk.substring(0, remaining);
+      if (chunk.length > remaining) truncated = true;
+    } else {
+      truncated = true;
+    }
+  });
+
+  process.stdin.on('end', () => {
+    const result = run(raw, { truncated });
+    if (result.stderr) process.stderr.write(`${result.stderr}\n`);
+    process.stdout.write(result.stdout);
+  });
+}
+
+module.exports = { run };

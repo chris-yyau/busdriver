@@ -185,8 +185,10 @@ set_yaml_value() {
   local value="$2"
   local file="$3"
 
-  # Create temp file
-  local temp_file="${file}.tmp"
+  # Create temp file. mktemp, not a predictable "${file}.tmp": a pre-created symlink there would
+  # have the redirect below truncate its target (same fix as write_terminal_status).
+  local temp_file
+  temp_file=$(mktemp "${file}.XXXXXX") || return 1
 
   # Extract frontmatter, update value, write back
   # NOTE: Uses ENVIRON instead of -v for 'value' because awk -v interprets
@@ -207,10 +209,10 @@ set_yaml_value() {
     }
     { print }
     END { if (updated == 0 && in_fm > 0) print key ": " value }
-  ' "$file" > "$temp_file"
+  ' "$file" > "$temp_file" || { rm -f "$temp_file"; return 1; }  # explicit: callers under ! or || run with errexit off
 
-  # Replace original with updated
-  mv "$temp_file" "$file"
+  # Replace original with updated; a failed mv must not leave the uniquely named temp behind
+  mv "$temp_file" "$file" || { rm -f "$temp_file"; return 1; }
 }
 
 # Check if there are uncommitted changes

@@ -346,6 +346,15 @@ _t_adopt() {
     # disagree in the first place.
     _T_JLK=$(printf '%s' "$_T_JOURNAL" | PATH="$_PR_HISTORY_PATH" /usr/bin/env python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("lineage_key") or "")' 2>/dev/null || true)
     _T_MYLK=$(lineage_key || true)
+    # #1259: a keyless journal into PR mode (written before PR cycles needed a key) would install
+    # a PR cycle no branch key counts. Here, at the one point every adoption passes through.
+    if [ "$_T_TARGET" = pr ] && { [ -z "$_T_MYLK" ] || [ -z "$_T_JLK" ]; }; then
+        # A journal that carries its key is still adoptable from that branch: say so, not --force.
+        [ -n "$_T_JLK" ] \
+            && _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle journalled on $_T_JLK, and this checkout has no branch key ($(lineage_key_cause)). Check that branch out and re-run this init there to finish it"
+        # A keyless journal can never be adopted, from any checkout: --force is the only route.
+        _t_refuse "the interrupted retirement of $_T_CYCLE installs a PR-mode cycle with no branch key, and a PR cycle cannot be counted without one. From the PR branch, LITMUS_MODE=pr init-review-loop.sh --force opens a new cycle"
+    fi
     [ "$_T_JLK" = "$_T_MYLK" ] \
         || _t_refuse "cycle $_T_CYCLE has an interrupted retirement journalled on ${_T_JLK:-a checkout with no provable (root commit, branch)}, not on ${_T_MYLK:-this checkout, which can prove none}; only the checkout that journalled it installs its successor"
     # AND ONLY WHILE THAT SUCCESSOR IS STILL LIVE. A journal names its successor as of the
@@ -408,6 +417,7 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
         # around a guard becomes a way around the guard.
         if [ -z "$_T_JOURNAL" ] && [ -n "$(ledger_query successor_of "$_T_CYCLE")" ] \
            && [ "$(ledger_query birth_key "$_T_CYCLE")" = "$(lineage_key || true)" ] \
+           && { [ "$_T_REQ" != pr ] || [ -n "$(lineage_key || true)" ]; } \
            && _t_live "$_T_CYCLE" \
            && [ "$(ledger_query cycle_attempts "$_T_CYCLE")" = "0" ] \
            && [ "$(get_yaml_value review_mode "$STATE_FILE" 2>/dev/null)" = "$_T_REQ" ] \
@@ -461,6 +471,22 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
             fi
             _T_SUCC=$(mint_litmus_id) || _t_refuse "could not mint a successor cycle id"
             _T_LK=$(lineage_key || true)
+            # #1259: PR attempts are counted per (root commit, branch) key, so a PR cycle that
+            # no key names would be counted by nothing. Refused before the retire is appended.
+            if [ "$_T_REQ" = pr ] && [ -z "$_T_LK" ]; then
+                _t_refuse "a PR-mode cycle needs a branch key and this checkout has none: $(lineage_key_cause)"
+            fi
+            # A FAIL left by another branch is that branch's to retire: retired here it would become
+            # a PR cycle of this branch carrying the other branch's lineage, iteration and ceiling.
+            if [ "$_T_REQ" = pr ]; then
+                _T_BK=$(ledger_query birth_key "$_T_CYCLE") \
+                    || _t_refuse "could not read cycle $_T_CYCLE's birth key from $LINEAGE_LEDGER_FILE"
+                # A keyless birth (started detached, or before #1259) belongs to no branch: no checkout can retire it.
+                [ -n "$_T_BK" ] \
+                    || _t_refuse "cycle $_T_CYCLE was started with no branch key (detached HEAD, or before #1259), so no branch can retire it into PR mode; LITMUS_MODE=pr init-review-loop.sh --force here discards it"
+                [ "$_T_BK" = "$_T_LK" ] \
+                    || _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or LITMUS_MODE=pr init-review-loop.sh --force here to discard it"
+            fi
             ledger_append retire "lineage_id=$_T_LINEAGE" "cycle_id=$_T_CYCLE" "successor_cycle_id=$_T_SUCC" \
                 "target_mode=$_T_REQ" "max_iterations=$_T_MAX" "iteration=$_T_ITER" "reviewed_diff_hash=$_O_HASH" \
                 ${_T_LK:+"lineage_key=$_T_LK"} ${_O_FP:+"retired_from=$_T_MODE" "fingerprint=$_O_FP" "reviewed_head_sha=$_O_HEAD"} \
@@ -719,6 +745,13 @@ else
                    exit 1 ;;
             esac
         fi
+    fi
+    # #1259: PR attempts are counted per (root commit, branch) key; a keyless PR cycle would be
+    # counted by nothing. Refused before the open is appended, so nothing is changed.
+    if [ "$_ID_MODE" = pr ] && [ -z "$_LK" ]; then
+        echo "❌ Cannot start a PR-mode review cycle: it needs a branch key and this checkout has none: $(lineage_key_cause)" >&2
+        echo "   Nothing was changed." >&2
+        exit 1
     fi
     ledger_append open "lineage_id=$_ID_LINEAGE" "cycle_id=$_ID_CYCLE" "review_mode=$_ID_MODE" \
         "max_iterations=$MAX_ITERATIONS" ${_LK:+"lineage_key=$_LK"} \

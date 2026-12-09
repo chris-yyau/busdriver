@@ -654,6 +654,14 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # redirection prefix (>, >>, 2>, &>, N<, >file, 2>/dev/null, ...)
             i += _redirection_span(t, toks, i)
             prev_dash = False
+        elif (fold is True and saw_env and prev_dash and is_target
+                and not _is_target_word(base, targets)
+                and _env_opt_takes_separate_value(_env_canon_long(toks[i - 1]))):
+            # A word that spells the target only when folded, owned by env's own
+            # value option (`env -u GIT git status`): env(1)'s arity is known, so it
+            # is the NAME, as the exact reading already takes it (#1326).
+            i += 1
+            prev_dash = False
         elif (saw_wrap and prev_dash and not is_target
                 and (t == '--' or not t.startswith('-'))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
@@ -4485,6 +4493,18 @@ def _takes_separate_value(tok):
     return False
 
 
+def _git_argvs(chunks):
+    """Every git argv in the chunks, under each reading of its segment: exact, plus the
+    folded ones when a git or launcher word is re-cased, as APFS runs it (#1326). A
+    union, so a re-cased spelling is read at least as its lower-case one is."""
+    for chunk in chunks:
+        for _op, seg in split_segments(chunk):
+            for fold in _case_readings(seg, 'git'):
+                argv = _command_argv(seg, 'git', wrapper_operands=True, fold=fold)
+                if argv and _is_exe(argv[0], 'git', fold):
+                    yield argv
+
+
 def _alias_candidates(chunks):
     """Subcommand names in the command that could be config-defined aliases.
 
@@ -4500,17 +4520,13 @@ def _alias_candidates(chunks):
     dropped rather than risking the gate's line-delimited protocol. Sorted for a
     stable emission, and capped — see REF_OP_MAX_ALIAS_CANDIDATES."""
     out = set()
-    for chunk in chunks:
-        for _op, seg in split_segments(chunk):
-            argv = _command_argv(seg, 'git', wrapper_operands=True)
-            if not argv or not _is_exe(argv[0], 'git'):
-                continue
-            sub = _git_subcommand(argv)[0]
-            if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
-                continue
-            if re.search(r'\s', sub):
-                continue
-            out.add(sub)
+    for argv in _git_argvs(chunks):
+        sub = _git_subcommand(argv)[0]
+        if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
+            continue
+        if re.search(r'\s', sub):
+            continue
+        out.add(sub)
     return sorted(out)[:REF_OP_MAX_ALIAS_CANDIDATES + 1]
 
 
@@ -4551,7 +4567,10 @@ def _env_assignment_toks(seg):
             # made `env git merge PATH=reviewed` treat a legitimate ref as an
             # assignment. It falls through to the wrapper branch instead.
             return toks
-        if base in _WRAPPERS or base in _OPERAND_WRAPPERS or t.startswith('-'):
+        # A wrapper in any case (`ENV GIT_DIR=… git`): APFS runs it (#1326). The
+        # persist verbs above are shell builtins, which bash matches exactly.
+        wbase = _wrapper_base(t, True)
+        if wbase in _WRAPPERS or wbase in _OPERAND_WRAPPERS or t.startswith('-'):
             # A wrapper or one of its options — `command env GIT_DIR=… git merge`
             # is still an assignment prefix, and stopping at `command` hid it.
             i += 1
@@ -4632,7 +4651,7 @@ def _attached_global_value_may_vanish(tok, raw=None):
     return _raw_has_expandable_dollar(raw)
 
 
-def _git_pre_subcmd_may_ifs_split(argv, raw_argv):
+def _git_pre_subcmd_may_ifs_split(argv, raw_argv, fold=False):
     """True when a git argv's pre-subcommand valued globals may IFS-split.
 
     Shared by the direct `_any_git_c_may_ifs_split` walk and by the env -S
@@ -4647,7 +4666,7 @@ def _git_pre_subcmd_may_ifs_split(argv, raw_argv):
     closed: that flips `-CVAL` into separate-value `-C` and hands it the next
     word, with no word-splitting involved (#838 attached-empty HIGH).
     """
-    if not argv or not _is_exe(argv[0], 'git'):
+    if not argv or not _is_exe(argv[0], 'git', fold):
         return False
     _sub, sub_idx = _git_subcommand(argv)
     if sub_idx is None:
@@ -4725,7 +4744,7 @@ def _assignment_value_may_ifs_split(raw):
     return _c_operand_may_ifs_split(raw)
 
 
-def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None):
+def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold=False):
     """True when env(1) option/assignment argv may IFS-split an assignment value.
 
     Same ownership walk as `_env_commands_from_opt_argv`: `-S` / `--split-string`
@@ -4834,7 +4853,7 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None):
                                 break
                 return _env_argv_may_ifs_split(
                     inserted, combined_raws, _depth + 1,
-                    trust_git_raws=child_trust)
+                    trust_git_raws=child_trust, fold=fold)
             if a.startswith('--') or not (
                     _ASSIGN_TOK_RE.match(a) or _ENV_ASSIGN_TOK_RE.match(a)):
                 # Shared with `_env_split_string_payloads`: clustered `-iu X`
@@ -4892,38 +4911,39 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None):
     if k < len(toks):
         util = toks[k:]
         util_raws = raws[k:] if raws is not None else None
-        if _is_exe(util[0], 'env'):
+        if _wrapper_base(util[0], fold) == 'env':
             nested_raws = (util_raws[1:] if util_raws is not None else None)
             if _env_argv_may_ifs_split(
                     util[1:], nested_raws, _depth + 1,
-                    trust_git_raws=trust_git_raws):
+                    trust_git_raws=trust_git_raws, fold=fold):
                 return True
         else:
-            base0 = util[0].rsplit('/', 1)[-1]
+            base0 = _wrapper_base(util[0], fold)
             if ((base0 in _WRAPPERS and base0 != 'env')
                     or base0 in _OPERAND_WRAPPERS
                     or base0 in _SCOPED_WRAPPERS):
                 peel_seg = (' '.join(util_raws) if util_raws is not None
                             else ' '.join(util))
                 to_git = _command_argv(
-                    peel_seg, 'git', with_raw=True, wrapper_operands=True)
+                    peel_seg, 'git', with_raw=True, wrapper_operands=True,
+                    fold=fold)
                 # Nested env only in the peel prefix — never Git operands after
                 # the command word (`git log -- env X=$D`; #838 env-operand).
                 git_idx = None
                 if to_git[0]:
                     for i, t in enumerate(util):
-                        if (_is_exe(t, 'git')
-                                and _is_exe(to_git[0][0], 'git')):
+                        if (_is_exe(t, 'git', fold)
+                                and _is_exe(to_git[0][0], 'git', fold)):
                             git_idx = i
                             break
                 prefix = util if git_idx is None else util[:git_idx]
                 for i, t in enumerate(prefix):
-                    if _is_exe(t, 'env'):
+                    if _wrapper_base(t, fold) == 'env':
                         nested_raws = (util_raws[i + 1:]
                                        if util_raws is not None else None)
                         if _env_argv_may_ifs_split(
                                 util[i + 1:], nested_raws, _depth + 1,
-                                trust_git_raws=trust_git_raws):
+                                trust_git_raws=trust_git_raws, fold=fold):
                             return True
                         break
                 if to_git[0]:
@@ -4949,12 +4969,12 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None):
                         return True
                 break
         if trust_git_raws or raws is None:
-            if _git_pre_subcmd_may_ifs_split(util, util_raws):
+            if _git_pre_subcmd_may_ifs_split(util, util_raws, fold):
                 return True
     return False
 
 
-def _scope_env_may_ifs_split(seg):
+def _scope_env_may_ifs_split(seg, fold=False):
     """True when an `env` utility assignment ARG may IFS-split a merge in.
 
     Bare `GIT_DIR=$D git …` is a shell assignment prefix — no word-split — so
@@ -4989,9 +5009,9 @@ def _scope_env_may_ifs_split(seg):
             if _ASSIGN_TOK_RE.match(t) or _ENV_ASSIGN_TOK_RE.match(t):
                 i += 1
                 continue
-            if _is_exe(t, 'git'):
+            if _is_exe(t, 'git', fold):
                 return True
-            if _bn_tok(t) == 'env':
+            if _wrapper_base(t, fold) == 'env':
                 # Walk this env's options so `-u git` is not a git command.
                 i += 1
                 while i < idx:
@@ -5029,24 +5049,43 @@ def _scope_env_may_ifs_split(seg):
         # (#858 Codex false-positive over-block on `X=/env GIT_DIR=$D git log`).
         if _ASSIGN_TOK_RE.match(tok) or _ENV_ASSIGN_TOK_RE.match(tok):
             continue
-        if _bn_tok(tok) != 'env':
+        if _wrapper_base(tok, fold) != 'env':
             continue
         if _nonassign_git_before(start):
             continue
         sub_raws = raws[start + 1:] if raws is not None else None
-        if _env_argv_may_ifs_split(toks[start + 1:], sub_raws, _depth=0):
+        if _env_argv_may_ifs_split(toks[start + 1:], sub_raws, _depth=0, fold=fold):
             return True
     return False
 
 
-def _env_split_packs_git(seg):
+def _env_split_packs_git(seg, fold=False):
     """True when an `env -S` insertion resolves to a git utility argv."""
     for packed in _env_split_string_payloads(seg):
         argv, _raw = _command_argv(packed, 'git', with_raw=True,
-                                   wrapper_operands=True)
-        if argv and _is_exe(argv[0], 'git'):
+                                   wrapper_operands=True, fold=fold)
+        if argv and _is_exe(argv[0], 'git', fold):
             return True
     return False
+
+
+def _ifs_readings(chunk):
+    """(op, seg, fold) for each reading of each segment, or a (op, seg, None) refusal.
+
+    Each folded reading repeats _scope_env_may_ifs_split, whose walk is quadratic in
+    the env words of a segment (#1351), so a re-cased segment with many of them is
+    refused instead of walked again: the gate must finish inside its timeout."""
+    for op, seg in split_segments(chunk):
+        readings = _case_readings(seg, 'git')
+        if (len(readings) > 1 and sum(_wrapper_base(t, True) == 'env'
+                                      for t in toks_once(seg)) > _IFS_FOLD_MAX_ENV):
+            yield op, seg, None
+            return
+        for fold in readings:
+            yield op, seg, fold
+
+
+_IFS_FOLD_MAX_ENV = 256   # no real command carries this many env words
 
 
 def _any_git_c_may_ifs_split(cmd):
@@ -5059,19 +5098,23 @@ def _any_git_c_may_ifs_split(cmd):
     outer `env -S` packing where `_command_argv` is empty but the insertion
     runs git with an IFS-splitting assignment (#838)."""
     for chunk in _all_chunks(cmd):
-        for _op, seg in split_segments(chunk):
+        # Every reading the ref-op walk takes, so a re-cased git or launcher is
+        # refused as its lowercase spelling is (#1326).
+        for _op, seg, fold in _ifs_readings(chunk):
+            if fold is None:
+                return True
             argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
-                                           wrapper_operands=True)
-            runs_git = bool(argv) and _is_exe(argv[0], 'git')
+                                           wrapper_operands=True, fold=fold)
+            runs_git = bool(argv) and _is_exe(argv[0], 'git', fold)
             if not runs_git:
                 # Packed `env -S "GIT_DIR=$D git …"`: utility is inside -S.
-                if (_scope_env_may_ifs_split(seg)
-                        and _env_split_packs_git(seg)):
+                if (_scope_env_may_ifs_split(seg, fold)
+                        and _env_split_packs_git(seg, fold)):
                     return True
                 continue
-            if _scope_env_may_ifs_split(seg):
+            if _scope_env_may_ifs_split(seg, fold):
                 return True
-            if _git_pre_subcmd_may_ifs_split(argv, raw_argv):
+            if _git_pre_subcmd_may_ifs_split(argv, raw_argv, fold):
                 return True
     return False
 
@@ -5184,10 +5227,12 @@ def _static_alias_scope(chunks, cd_poisons=True):
     for depth, chunk in enumerate(chunks):
         if _all_cds(chunk) and not lead:
             return None
-        for _op, seg in split_segments(chunk):
+        for _op, seg, fold in ((o, s, f) for o, s in split_segments(chunk)
+                               for f in _case_readings(s, 'git')):
+            # Every reading of a re-cased git or launcher word, as APFS runs it (#1326).
             argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
-                                           wrapper_operands=True)
-            if not argv or not _is_exe(argv[0], 'git'):
+                                           wrapper_operands=True, fold=fold)
+            if not argv or not _is_exe(argv[0], 'git', fold):
                 continue
             sub, sub_idx = _git_subcommand(argv)
             # The same three tests the MERGE path applies to this exemption
@@ -5262,9 +5307,10 @@ def _alias_scope_exec_override(chunks):
     # which statements persist PATH needs subshell-scope tracking — see the
     # follow-up issue linked from #858.
     for chunk in chunks:
-        for _op, seg in split_segments(chunk):
-            argv = _command_argv(seg, 'git', wrapper_operands=True)
-            if not argv or not _is_exe(argv[0], 'git'):
+        for _op, seg, fold in ((o, s, f) for o, s in split_segments(chunk)
+                               for f in _case_readings(s, 'git')):
+            argv = _command_argv(seg, 'git', wrapper_operands=True, fold=fold)
+            if not argv or not _is_exe(argv[0], 'git', fold):
                 continue
             toks = toks_once(seg)
             raws = _raw_tokens(seg)
@@ -5324,13 +5370,8 @@ def _has_ref_op_candidate(chunks):
     behind any name. Paired with _has_git_scope_env this is what keeps the
     fail-closed refusal off ordinary inspection: `GIT_DIR=/other git log` stays
     allowed, `GIT_CONFIG_KEY_0=alias.m … git m topic` does not."""
-    for chunk in chunks:
-        for _op, seg in split_segments(chunk):
-            argv = _command_argv(seg, 'git', wrapper_operands=True)
-            if argv and _is_exe(argv[0], 'git') \
-               and _git_subcommand(argv)[0] not in _REF_SAFE_SUBS:
-                return True
-    return False
+    return any(_git_subcommand(argv)[0] not in _REF_SAFE_SUBS
+               for argv in _git_argvs(chunks))
 
 
 def _has_unaccounted_global(argv, sub_idx):
@@ -5369,7 +5410,7 @@ def _is_wrapper_chdir_opt(tok):
 
     Identity wrappers are matched by NAME too: `sudo git merge` needs no option to
     give git a different HOME, and therefore different config and aliases."""
-    if _bn_tok(tok) in _IDENTITY_WRAPPERS:
+    if _wrapper_base(tok, True) in _IDENTITY_WRAPPERS:   # SUDO is sudo on APFS (#1326)
         return True
     return tok.startswith('-') and tok != '-'
 
@@ -5623,77 +5664,86 @@ def _iter_ref_op(chunk, allow_cd):
             pending_cd = cd           # strict form only: feeds the TRUSTED path
             pending_cd_op = op
             continue
-        argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
-                                       wrapper_operands=True)
-        # Recovery FIRST, with the same ordering, windowing and rationale as
-        # _scan_commit: a tear anywhere in the prefix makes every argv POSITION
-        # untrustworthy, so neither the repo scope nor the operands can be read.
-        # Report _TORN_SCOPE and an unresolvable operand; the gate then stalls
-        # rather than acting on a fabricated repo or ref.
-        _hits = list(_torn_direct_hits(seg, 'git', argv))
-        _all = _hits[0][0] if _hits else ()
-        _starts = [_k for _t, _k in _hits]
-        for _i, _k in enumerate(_starts):
-            _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-            _sub = _git_subcommand(_all[_k:_end])[0]
-            if _sub in _REF_OP_SUBS:
-                yield (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
-                _torn = True
+        r = None
+        for fold in _case_readings(seg, 'git'):
+            # Exact first, as main reads it; a re-cased git or launcher adds the folded
+            # readings APFS runs (#1326). Readings that both match but disagree leave the
+            # gate unable to tell which merge runs, so the scope is torn (#1284).
+            f = _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd)
+            if r is None:
+                r = f
+            elif f and f[:4] != r[:4]:
+                r = (r[0], '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
                 break
-        else:
-            _torn = False
-        if _torn:
-            pending_cd = None
-            continue
-        if argv and _bn_tok(argv[0]) in _IDENTITY_WRAPPERS \
-           and any(_is_exe(t, 'git') for t in argv[1:]):
-            # `_command_argv` walks past the wrappers IT knows; runuser, setpriv
-            # and su are not among them, so `setpriv --no-new-privs git merge
-            # topic` never reached the prefix check and produced NO operation at
-            # all — a fail-OPEN, not an over-block. Their grammars are not
-            # re-implemented here, so a git command behind one is unresolvable.
-            yield ('merge', '', [REF_OP_UNRESOLVABLE], '', False)
-            pending_cd = None
-            continue
-        if not argv or not _is_exe(argv[0], 'git'):
-            pending_cd = None
-            continue
-        sub, sub_idx = _git_subcommand(argv)
-        if sub not in _REF_OP_SUBS:
-            # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
-            # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
-            # took the merge-operand arm for `git -c "$CFG" branch` — a builtin
-            # git will not alias-shadow (#838 / #858). Unknown words still fail
-            # via empty kind + alias-scope; unquoted `-C`/`-c` via argv IFS-split.
-            # A real merge/pull carrying those globals is handled below.
-            pending_cd = None
-            continue
-        ops, in_scope = _ref_op_operands(argv, raw_argv, sub_idx, sub)
-        if not in_scope:
-            pending_cd = None
-            continue
-        if isinstance(in_scope, str) and in_scope.startswith(REF_OP_FF_PREFIX):
-            ops = list(ops) + [in_scope]
-        # A pre-subcommand global — or a GIT_* environment assignment — that
-        # redirects the repo or rewrites the config the gate is about to read
-        # makes every answer it computes describe the WRONG repository. Report it
-        # as unresolvable rather than resolving the cwd's refs and calling that an
-        # authorization. Both option spellings are checked (`--git-dir /d` and
-        # `--git-dir=/d`), and the env form is read from the raw segment because
-        # _command_argv has already stripped it out of argv.
-        if _has_unaccounted_global(argv, sub_idx) \
-           or _wrapper_chdir_in_prefix(seg, argv) or _seg_env_scope(seg):
-            ops = [REF_OP_UNRESOLVABLE]
-        base = _trusted_cd(pending_cd, op) if allow_cd else ''
-        base, authoritative, tilde_c, nested_c = _apply_global_c(
-            argv, raw_argv, sub_idx, base,
-            _cd_authoritative(base, pending_cd_op, cds), allow_cd)
-        # 5th element is git_ref_op's nested-payload suppression flag, exactly as
-        # in _scan_commit; no caller outside this module sees it.
-        yield (sub, base, ops,
-               _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c),
-               authoritative)
+        if r:
+            yield r
         pending_cd = None
+
+
+def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
+    """_iter_ref_op's reading of one segment: its result tuple, or None. `fold` reads
+    the git and launcher words in any case, as APFS runs them (#1326)."""
+    argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
+                                   wrapper_operands=True, fold=fold)
+    # Recovery FIRST, with the same ordering, windowing and rationale as
+    # _scan_commit: a tear anywhere in the prefix makes every argv POSITION
+    # untrustworthy, so neither the repo scope nor the operands can be read.
+    # Report _TORN_SCOPE and an unresolvable operand; the gate then stalls
+    # rather than acting on a fabricated repo or ref.
+    _hits = list(_torn_direct_hits(seg, 'git', argv, fold))
+    _all = _hits[0][0] if _hits else ()
+    _starts = [_k for _t, _k in _hits]
+    for _i, _k in enumerate(_starts):
+        _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
+        _sub = _git_subcommand(_all[_k:_end])[0]
+        if _sub in _REF_OP_SUBS:
+            return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
+    # Folded only where no reading walks past the name (su, runuser, setpriv): a
+    # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
+    if argv and (_bn_tok(argv[0]) in _IDENTITY_WRAPPERS
+                 or _wrapper_base(argv[0], True) in _IDENTITY_WRAPPERS - _ANY_WRAPPERS) \
+       and any(_is_exe(t, 'git', fold) for t in argv[1:]):
+        # `_command_argv` walks past the wrappers IT knows; runuser, setpriv
+        # and su are not among them, so `setpriv --no-new-privs git merge
+        # topic` never reached the prefix check and produced NO operation at
+        # all — a fail-OPEN, not an over-block. Their grammars are not
+        # re-implemented here, so a git command behind one is unresolvable.
+        return ('merge', '', [REF_OP_UNRESOLVABLE], '', False)
+    if not argv or not _is_exe(argv[0], 'git', fold):
+        return None
+    sub, sub_idx = _git_subcommand(argv)
+    if sub not in _REF_OP_SUBS:
+        # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
+        # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
+        # took the merge-operand arm for `git -c "$CFG" branch` — a builtin
+        # git will not alias-shadow (#838 / #858). Unknown words still fail
+        # via empty kind + alias-scope; unquoted `-C`/`-c` via argv IFS-split.
+        # A real merge/pull carrying those globals is handled below.
+        return None
+    ops, in_scope = _ref_op_operands(argv, raw_argv, sub_idx, sub)
+    if not in_scope:
+        return None
+    if isinstance(in_scope, str) and in_scope.startswith(REF_OP_FF_PREFIX):
+        ops = list(ops) + [in_scope]
+    # A pre-subcommand global — or a GIT_* environment assignment — that
+    # redirects the repo or rewrites the config the gate is about to read
+    # makes every answer it computes describe the WRONG repository. Report it
+    # as unresolvable rather than resolving the cwd's refs and calling that an
+    # authorization. Both option spellings are checked (`--git-dir /d` and
+    # `--git-dir=/d`), and the env form is read from the raw segment because
+    # _command_argv has already stripped it out of argv.
+    if _has_unaccounted_global(argv, sub_idx) \
+       or _wrapper_chdir_in_prefix(seg, argv) or _seg_env_scope(seg):
+        ops = [REF_OP_UNRESOLVABLE]
+    base = _trusted_cd(pending_cd, op) if allow_cd else ''
+    base, authoritative, tilde_c, nested_c = _apply_global_c(
+        argv, raw_argv, sub_idx, base,
+        _cd_authoritative(base, pending_cd_op, cds), allow_cd)
+    # 5th element is git_ref_op's nested-payload suppression flag, exactly as
+    # in _scan_commit; no caller outside this module sees it.
+    return (sub, base, ops,
+            _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c),
+            authoritative)
 
 
 def _scan_ref_op(chunk, allow_cd):

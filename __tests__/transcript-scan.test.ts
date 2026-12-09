@@ -248,7 +248,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       const c = JSON.parse(readFileSync(cache, 'utf8'));
       // Re-summed, so only the shape check stands between this record and the totals.
       const bad = { ...c, state: {} };
-      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.offset, bad.runs, bad.head, bad.tail, bad.state])).digest('hex');
+      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.size, bad.mtimeMs, bad.offset, bad.fullAt, bad.head, bad.tail, bad.state])).digest('hex');
       writeFileSync(cache, JSON.stringify(bad));
       runHook(COST, home, transcript);
       expect(lastCostRow(home).input_tokens).toBe(1230);
@@ -363,19 +363,18 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
     chmodSync(cacheDir, 0o700);
     expect(scanTranscript(t, opts).n).toBe(1);
-    appendFileSync(t, text(['b']));
     if (process.getuid?.() !== 0) {   // root can write a 0500 directory
-      chmodSync(cacheDir, 0o500);   // records that could not be replaced are not reused either
+      chmodSync(cacheDir, 0o500);   // a record that could not be replaced is not read either
       const seen: string[] = [];
-      expect(scanTranscript(t, { ...opts, reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } }).n).toBe(2);
-      expect(seen).toEqual(['a', 'b']);
+      expect(scanTranscript(t, { ...opts, reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } }).n).toBe(1);
+      expect(seen).toEqual(['a']);
       chmodSync(cacheDir, 0o700);
     }
     const [rec] = records(cacheDir);
     const c = JSON.parse(readFileSync(join(cacheDir, rec), 'utf8'));
     // An extra state key too deep to re-serialize must not reach the caller as an error.
     writeFileSync(join(cacheDir, rec), JSON.stringify(c).replace('"state":{', '"state":{"x":' + '['.repeat(20000) + '0' + ']'.repeat(20000) + ','));
-    expect(scanTranscript(t, opts)?.n).toBe(2);
+    expect(scanTranscript(t, opts)?.n).toBe(1);
   });
 
   it('without a cache identity it still scans; a running session prunes too, at most hourly', () => {
@@ -420,34 +419,42 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(child.stdout).toBe('2');
   });
 
-  it('a record over the size cap is never written, and an unreadable one is pruned', () => {
+  it('a record over the size cap is never written or left behind, and an unreadable one is pruned', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ s: '' }), reduce: (st: { s: string }, line: string) => { st.s += line; } };
     const big = join(dir, 'big.jsonl'); writeFileSync(big, text(['x']));
-    expect(scanTranscript(big, opts).s.length).toBe(1);
-    expect(records(cacheDir).length).toBe(1);
-    appendFileSync(big, text(['x'.repeat(2 * 1024 * 1024)]));   // the next record would be too big
-    expect(scanTranscript(big, opts).s.length).toBe(2 * 1024 * 1024 + 1);
-    expect(records(cacheDir)).toEqual([]);   // and the old one is dropped, not reused
-
-    // A record a concurrent run wrote in the meantime (a different sum) is left alone.
-    const other = join(dir, 'other.jsonl'); writeFileSync(other, text(['y']));
-    expect(scanTranscript(other, opts).s).toBe('y');
-    const [kept] = records(cacheDir);
-    const keptBody = readFileSync(join(cacheDir, kept), 'utf8');
-    const reduceAndRace = (st: { s: string }, line: string) => { st.s += line; if (line === 'z'.repeat(2 * 1024 * 1024)) writeFileSync(join(cacheDir, kept), keptBody.replace('"sum":"', '"sum":"0')); };
-    appendFileSync(other, text(['z'.repeat(2 * 1024 * 1024)]));
-    expect(scanTranscript(other, { ...opts, reduce: reduceAndRace }).s.length).toBe(1 + 2 * 1024 * 1024);
-    expect(records(cacheDir)).toEqual([kept]);
+    expect(scanTranscript(big, opts).s).toBe('x');
+    const [rec] = records(cacheDir);
+    appendFileSync(big, text(['y'.repeat(2 * 1024 * 1024)]));
+    expect(scanTranscript(big, opts).s.length).toBe(1 + 2 * 1024 * 1024);
+    expect(readFileSync(join(cacheDir, rec), 'utf8')).toBe('{"oversized":true}');   // the old record is not left to reuse
+    appendFileSync(big, text(['z']));
+    expect(scanTranscript(big, opts).s.length).toBe(2 + 2 * 1024 * 1024);
 
     const junk = join(cacheDir, 'n-' + 'c'.repeat(32) + '.json'); writeFileSync(junk, 'not json');
     utimesSync(join(cacheDir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));
     const small = join(dir, 'small.jsonl'); writeFileSync(small, text(['a']));
     expect(scanTranscript(small, opts).s).toBe('a');
     expect(existsSync(junk)).toBe(false);
+  });
+
+  it('an over-long model id is priced as before', () => {
+    const home = newHome();
+    const transcript = join(home, SID + '.jsonl');
+    const turn = (model: string) => JSON.stringify({ type: 'assistant', message: { model, usage: { input_tokens: 1000000, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+    const long = 'x'.repeat(5000) + '/claude-haiku-5-5';
+    writeFileSync(transcript, text([turn(long)]));
+    runHook(COST, home, transcript);
+    const viaLong = lastCostRow(home);
+    const home2 = newHome();
+    const t2 = join(home2, SID + '.jsonl');
+    writeFileSync(t2, text([turn('claude-haiku-5-5')]));
+    runHook(COST, home2, t2);
+    expect(viaLong.model).toBe(long);
+    expect(viaLong.estimated_cost_usd).toBe(lastCostRow(home2).estimated_cost_usd);
   });
 
   it('a tool name or path that is not a string costs nothing else from the summary', () => {
@@ -520,6 +527,29 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(records(cacheDir).length).toBe(101);   // the live ones and t's own record
   });
 
+  it('a failed cache write drops the old record', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('node:fs');
+    const dir = newHome();
+    const cacheDir = join(dir, 'cache', 'transcript-scan');
+    const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n++; } };
+    const t = join(dir, 't.jsonl'); writeFileSync(t, text(['a']));
+    scanTranscript(t, opts);
+    expect(records(cacheDir).length).toBe(1);
+    const rename = fs.renameSync;
+    fs.renameSync = () => { throw new Error('ENOSPC'); };   // say, a full disk
+    try {
+      appendFileSync(t, text(['b']));
+      expect(scanTranscript(t, opts).n).toBe(2);
+    } finally {
+      fs.renameSync = rename;
+    }
+    expect(records(cacheDir)).toEqual([]);
+    expect(readdirSync(cacheDir).filter(n => n.endsWith('.tmp'))).toEqual([]);
+  });
+
   it('a cache record edited after it was written is not used', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
@@ -536,24 +566,51 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(scanTranscript(t, opts).n).toBe(4);
   });
 
-  it('a same-size rewrite the fingerprints miss is picked up by the periodic full scan', () => {
+  it('a rewrite without growth is caught by the modification time', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
-    const opts = (cacheDir: string) => ({ cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ sum: 0 }), reduce: (s: { sum: number }, line: string) => { s.sum += Number(line) || 0; } });
+    const opts = { cacheDir: join(dir, 'cache', 'transcript-scan'), name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ sum: 0 }), reduce: (s: { sum: number }, line: string) => { s.sum += Number(line) || 0; } };
     const pad = 'x'.repeat(300);
     const t = join(dir, 't.jsonl'); writeFileSync(t, text([pad, '1000', pad]));
-    const cacheDir = join(dir, 'cache', 'transcript-scan');
-    expect(scanTranscript(t, opts(cacheDir)).sum).toBe(1000);
+    expect(scanTranscript(t, opts).sum).toBe(1000);
     writeFileSync(t, readFileSync(t, 'utf8').replace('1000', '9000'));   // same inode, length, fingerprints
-    let runs = 0;
-    for (; runs < 70; runs++) {
-      if (runs % 2) appendFileSync(t, text(['1']));   // runs with nothing new count too
-      const got = scanTranscript(t, opts(cacheDir)).sum;
-      if (got === scanTranscript(t, opts(join(dir, 'fresh' + runs))).sum) break;
-      expect(got).toBe(1000 + Math.floor((runs + 1) / 2));   // the cache is in use until then
-    }
-    expect(runs + 1).toBe(64);   // the 64th run after the last full scan is a full scan again
+    utimesSync(t, new Date(), new Date(Date.now() + 5000));   // a later mtime, whatever the clock resolution
+    expect(scanTranscript(t, opts).sum).toBe(9000);
+
+    // A partial line in one run, then a same-size rewrite in the next: still caught.
+    appendFileSync(t, '5');
+    expect(scanTranscript(t, opts).sum).toBe(9005);
+    writeFileSync(t, readFileSync(t, 'utf8').replace('9000', '7000'));
+    utimesSync(t, new Date(), new Date(Date.now() + 10000));
+    expect(scanTranscript(t, opts).sum).toBe(7005);
+  });
+
+  it('a record whose last full scan is too old, or in the future, is not used', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    const dir = newHome();
+    const cacheDir = join(dir, 'cache', 'transcript-scan');
+    const seen: string[] = [];
+    const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } };
+    const t = join(dir, 't.jsonl'); writeFileSync(t, text(['a']));
+    scanTranscript(t, opts);
+    const [rec] = records(cacheDir);
+    const setFullAt = (ms: number) => {
+      const c = JSON.parse(readFileSync(join(cacheDir, rec), 'utf8'));
+      c.fullAt = ms;
+      c.sum = createHash('sha256').update(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.size, c.mtimeMs, c.offset, c.fullAt, c.head, c.tail, c.state])).digest('hex');
+      writeFileSync(join(cacheDir, rec), JSON.stringify(c));
+    };
+    const step = (line: string) => { appendFileSync(t, text([line])); seen.length = 0; return scanTranscript(t, opts).n; };
+    const nineAgo = Date.now() - 9 * 60 * 1000;
+    setFullAt(nineAgo);
+    expect(step('b')).toBe(2); expect(seen).toEqual(['b']);   // recent enough: incremental
+    expect(JSON.parse(readFileSync(join(cacheDir, rec), 'utf8')).fullAt).toBe(nineAgo);   // carried, not renewed
+    setFullAt(Date.now() - 11 * 60 * 1000);
+    expect(step('c')).toBe(3); expect(seen).toEqual(['a', 'b', 'c']);   // too old: full scan
+    setFullAt(Date.now() + 60 * 1000);
+    expect(step('d')).toBe(4); expect(seen).toEqual(['a', 'b', 'c', 'd']);   // in the future: full scan
   });
 
   it('reads only the appended lines', () => {

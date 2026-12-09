@@ -511,6 +511,29 @@ def rows_1260(repo, check):
                 "echo $" + BS + NL + BS + NL + "(case x in x) true;; esac)[[ y" + t):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
                    lambda: bool(check(cmd)), True)
+    # In an unquoted `${…}` a `<(…)` runs its body, after a continued `$` too: its `>` writes.
+    for cmd in ("cat ${v:-<(echo hi" + t + ")}", "cat $" + BS + NL + "{v:-<(echo " + '"it' + SQ + 's"' + t + ")}",
+                "cat ${v:-<" + BS + NL + "(echo hi" + t + ")}"):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    # In double quotes a pattern's `<(…)` runs too: the view keeps its `>`.
+    import cmdword
+    for cmd in ('v=xx; echo "${v#<(echo hi' + t + ')}"', 'v=xx; echo "${v/x/<(echo hi' + t + ')}"',
+                'v=xx; echo "${v,,<(echo hi' + t + ')}"', 'v=x; echo "${v/x/${u:-<(echo hi' + t + ')}}"'):
+        proved_row("redirect view: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: "hi >" in cmdword.redirect_view(cmd), True)
+    # ...while a default's, alternate's or error's is text there, as before.
+    for cmd in ('echo "it' + SQ + 's ${v:-<(echo hi > out)} here' + SQ + 's"',):
+        proved_row("redirect view passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    # Each spelling of a default's name and operator, continuations anywhere: its `>` stays text.
+    import itertools
+    for name, op in itertools.product(("v", "!ref", "v[0]", "#", "1", "@", "v" + BS + NL + "w"),
+                                      (":-", "-", "+", ":+", ":" + BS + NL + "-", BS + NL + ":-")):
+        cmd = "ref=v; echo " + chr(34) + "${" + name + op + "<(echo hi > out)}" + chr(34)   # `:?` and `1:=` fail in bash
+        proved_row("redirect view, default text: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control",
+                   lambda: "hi >" in cmdword.redirect_view(cmd), False)
     # The lexer read a nested substitution's `)` as a word's end, so `#tag` after one began a
     # comment and no end was found (bash finds one): it is mid-word there now (shell_lex).
     for cmd in ("echo $(echo $(true)#tag)" + t, "$(echo $(true)#tag); echo x" + t,

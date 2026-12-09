@@ -5313,6 +5313,16 @@ def _redirect_view(cmd):
             stack.pop()
             i, word = i + 1, False
             continue
+        if ch in "<>" and kind == "param" and not (top[1] and top[2]):
+            # `${v:-<(echo x > f)}` runs its body, continued opener too; in double quotes a pattern's
+            # does (`"${v#<(echo x > f)}"`) but a default's is text (`"${v:-<(x)}"`).
+            p = i + 1
+            while cmd.startswith(chr(92) + chr(10), p):
+                p += 2
+            if cmd.startswith("(", p):
+                out[i] = "_"
+                i, word, cmdpos, kw0 = _redirect_view_sub(cmd, p, stack, ends, budget, True), True, True, p + 1
+                continue
         if ch in "<>" and kind in ("param", "cond", "arith"):
             out[i] = "_"                  # `${v#'>'}`, `[[ a > b ]]`, `(( 4 > 3 ))`: never a redirect
             i, word = i + 1, False
@@ -5496,32 +5506,49 @@ def _dq_close(cmd, k):
     return min(k + 1, len(cmd))
 
 
+_C = r"(?:\\\n)*"                      # continuations, which bash joins anywhere here
+_PARAM_DEFAULT_RE = re.compile("!?" + _C + r"(?:[A-Za-z_](?:" + _C + r"[A-Za-z0-9_])*|[0-9](?:" + _C
+                               + r"[0-9])*|[#@*?$!-])" + _C + r"(?:\[[^]]{0,64}\]" + _C + ")?(?::" + _C + ")?[-=+?]")
+
+
+def _param_default(cmd, start):
+    """True when the `${` whose name starts at cmd[start] takes a default, alternate or error word
+    (`:-`, `=`, `+`, `?`; `${!ref:-…}` too): in double quotes bash keeps a `<(` there as text.
+    Any other spelling is read as a pattern, whose `<(` runs: a nested or 64-character-plus subscript
+    (`${a[b[0]]:-…}`) too, which only blocks. Matched once, when a quoted frame opens: linear."""
+    return bool(_PARAM_DEFAULT_RE.match(cmd, start))
+
+
 def _redirect_view_open(cmd, i, stack, ends, budget, count=False):
     """Push the context a `$(`, `${` or backtick at cmd[i] opens; the index after its opener,
     0 when there is none, or None when a `$(` has no end. A `sub` frame holds the index of
     its `)` (also on `ends`), or counts parens where the lexer finds none (_redirect_view_sub); a
     backtick frame ends at the next backtick. A `param` frame records whether it sits in double quotes, where its `'`
     is literal: a fresh `$(` or backtick resets that, a nested `${` inherits it."""
-    p = i + 1                            # bash joins continuations: `$\<nl>(` opens one too
-    while cmd[i] == "$" and cmd.startswith(chr(92) + chr(10), p):
-        p += 2
-    if cmd[i] == "$" and cmd.startswith("$", p):
-        return p + 1                     # the PID: its second `$` opens nothing (`"$${"`)
-    if cmd[i] == "$" and cmd.startswith("((", p) and _plain_arith_end(cmd, p):
-        stack.append(["arith", _plain_arith_end(cmd, p), 0, "))"])   # `$(( 4 > 3 ))`
-        return p + 2
-    if cmd[i] == "$" and cmd.startswith("[", p):
-        stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
-        return p + 1
-    if cmd[i] == "$" and cmd.startswith("(", p):
-        return _redirect_view_sub(cmd, p, stack, ends, budget, count)
-    if cmd[i] == "$" and cmd.startswith("{", p):
-        top = stack[-1]
-        stack.append(["param", top[0] == "dq" or (top[0] == "param" and top[1])])
-        return p + 1
     if cmd[i] == chr(96):
         stack.append(["bt", 0])
         return i + 1
+    if cmd[i] != "$":
+        return 0
+    p = i + 1                            # bash joins continuations: `$\<nl>(` opens one too
+    while cmd.startswith(chr(92) + chr(10), p):
+        p += 2
+    if cmd.startswith("$", p):
+        return p + 1                     # the PID: its second `$` opens nothing (`"$${"`)
+    if cmd.startswith("((", p) and _plain_arith_end(cmd, p):
+        stack.append(["arith", _plain_arith_end(cmd, p), 0, "))"])   # `$(( 4 > 3 ))`
+        return p + 2
+    if cmd.startswith("[", p):
+        stack.append(["arith", None, 0, "]"])   # `$[4 > 3]`, bash's old arithmetic: counted
+        return p + 1
+    if cmd.startswith("(", p):
+        return _redirect_view_sub(cmd, p, stack, ends, budget, count)
+    if cmd.startswith("{", p):
+        top = stack[-1]
+        dq = top[0] == "dq" or (top[0] == "param" and top[1])
+        # Only one directly in "…" keeps a default's `<(` as text: a nested one runs (`"${v/x/${u:-<(…)}}"`).
+        stack.append(["param", dq, top[0] == "dq" and _param_default(cmd, p + 1)])
+        return p + 1
     return 0
 
 

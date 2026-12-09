@@ -837,8 +837,9 @@ fi
 # A fresh init keeps the same no-alias contract: nothing is created or written through a
 # symlinked review path, and a special state.md (a FIFO would block) is never opened.
 if [[ -L docs || -L docs/reviews || -L "$REVIEW_DIR" || -L "$REVIEW_DIR/state.md" ]] \
-   || [[ -e "$REVIEW_DIR/state.md" && ! -f "$REVIEW_DIR/state.md" ]]; then
-  log_error "$REVIEW_DIR, docs/reviews or docs is a symlink, or its state.md is not a regular file; refusing to follow it."
+   || [[ -e "$REVIEW_DIR/state.md" && ! -f "$REVIEW_DIR/state.md" ]] \
+   || [[ -e "$REVIEW_DIR" && ! -d "$REVIEW_DIR" ]]; then
+  log_error "$REVIEW_DIR, docs/reviews or docs is a symlink, $REVIEW_DIR is not a directory, or its state.md is not a regular file; refusing to follow it."
   exit 1
 fi
 trap '_CONT_SIG=1' INT TERM HUP
@@ -867,18 +868,7 @@ if loop_alive "$REVIEW_DIR"; then
   log_error "A loop is running on $REVIEW_DIR (pid $({ [[ -f "$REVIEW_DIR/.loop.pid" ]] && head -n 1 "$REVIEW_DIR/.loop.pid"; } 2>/dev/null || echo '?')); refusing to reset it."
   exit 1
 fi
-if [[ $EXISTING -eq 2 ]]; then
-  # No active review — nothing to clean up, proceed to init
-  :
-elif [[ $EXISTING -eq 0 ]]; then
-  STALE_SLUG=$(cat "$STATE_DIR/current-design-review.local" 2>/dev/null)
-  if loop_alive "docs/reviews/$STALE_SLUG"; then
-    log_error "A loop is running on docs/reviews/$STALE_SLUG; it is not stale. Refusing to clean it up."
-    exit 1
-  fi
-  log_info "Cleaning up stale review: $STALE_SLUG (never completed an iteration)"
-  cleanup_stale_review
-elif [[ $EXISTING -eq 1 ]]; then
+if [[ $EXISTING -eq 1 ]]; then
   ACTIVE_SLUG=$(cat "$STATE_DIR/current-design-review.local" 2>/dev/null)
   log_error "Active review loop already exists: $ACTIVE_SLUG"
   log_error "  State: docs/reviews/$ACTIVE_SLUG/state.md"
@@ -886,6 +876,32 @@ elif [[ $EXISTING -eq 1 ]]; then
   log_error "  (A continued review is not reset that way: init refuses its slug, and it resumes"
   log_error "   through --continue once it is stale.)"
   exit 1
+fi
+if [[ $EXISTING -eq 0 ]]; then
+  STALE_SLUG=$(cat "$STATE_DIR/current-design-review.local" 2>/dev/null)
+  if loop_alive "docs/reviews/$STALE_SLUG"; then
+    log_error "A loop is running on docs/reviews/$STALE_SLUG; it is not stale. Refusing to clean it up."
+    exit 1
+  fi
+fi
+
+# #1321: a fresh review re-opens the document, so a PASS it already carries no longer
+# describes it. Downgrade it now, the way the loop's verdict-time downgrade does (same
+# engine, same plugin root), instead of leaving it standing until the first verdict. It runs
+# after every refusal above and before a stale review is cleaned up, so a refusal leaves
+# both the document and the previous review as they were. Fail closed: no state is written
+# for a document that is a symlink or cannot be rewritten.
+_PLUGIN_ROOT="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
+_MARKER_OPS="$_PLUGIN_ROOT/hooks/gate-scripts/lib/marker_ops.py"
+if [[ ! -f "$_MARKER_OPS" ]] || ! python3 -I "$_MARKER_OPS" downgrade-pass "$DESIGN_FILE"; then
+  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+  log_error "  It must be a regular, writable file, not a symlink. Fix that, then run init again."
+  exit 1
+fi
+
+if [[ $EXISTING -eq 0 ]]; then
+  log_info "Cleaning up stale review: $STALE_SLUG (never completed an iteration)"
+  cleanup_stale_review
 fi
 
 # ── Chronic coverage degradation advisory ───────────────────────────

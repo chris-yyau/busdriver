@@ -20,12 +20,13 @@ if [[ ! -d "$root" || ! -x "$root" || ( -e "$root/.claude" && ! -x "$root/.claud
   echo "⚠️  cannot search $root or its .claude, so $p may remain; restore the permissions and inspect it"
   exit 1
 fi
-[[ -e "$p" || -L "$p" ]] || exit 0
-# Git checks the path as written; rm would follow a symlinked .claude to wherever it points.
-if [[ -L "$root/.claude" || ! -d "$root/.claude" ]]; then
-  echo "⚠️  left $p in place: $root/.claude is not a plain directory; inspect it before removing anything"
+# Git checks the path as written; rm would follow a symlinked .claude to wherever it points, and a
+# link into an unsearchable directory would hide the marker. Checked before the absence test.
+if [[ -L "$root/.claude" || ( -e "$root/.claude" && ! -d "$root/.claude" ) ]]; then
+  echo "⚠️  left $p in place if it exists: $root/.claude is not a plain directory; inspect it before removing anything"
   exit 1
 fi
+[[ -e "$p" || -L "$p" ]] || exit 0
 lib="$(cd "$(dirname "$0")/.." && pwd -P)/hooks/gate-scripts/lib/resolve-repo-dir.sh"
 # A helper that cannot be loaded counts as tracked: never remove on doubt.
 # shellcheck disable=SC1090  # the gate lib sits in this script's own plugin tree

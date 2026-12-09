@@ -36,6 +36,9 @@ echo kept >"$T/s/real/pr-pending-grind.local"
 ln -s real "$T/s/.claude"
 run "$T/s"
 t "symlinked .claude: nothing is removed" eval '[[ $rc -eq 1 && -e "$T/s/real/pr-pending-grind.local" ]]'
+# ...and a link into a directory nobody can search is reported, not read as "no marker".
+chmod 000 "$T/s/real"; run "$T/s"; chmod 755 "$T/s/real"
+t "symlinked .claude into an unsearchable dir: exit 1" test "$rc" -eq 1
 
 # An unsearchable checkout must not read as "no marker" either.
 chmod 000 "$T/r"; run "$T/r"; chmod 755 "$T/r"

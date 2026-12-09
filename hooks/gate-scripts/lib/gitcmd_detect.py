@@ -4489,12 +4489,12 @@ def _git_argvs(chunks):
     """Every git argv in the chunks, under each reading of its segment: exact, plus the
     folded ones when a git or launcher word is re-cased, as APFS runs it (#1326). A
     union, so a re-cased spelling is read at least as its lower-case one is."""
-    for chunk in chunks:
-        for _op, seg in split_segments(chunk):
-            for fold in _case_readings(seg, 'git'):
-                argv = _command_argv(seg, 'git', wrapper_operands=True, fold=fold)
-                if argv and _is_exe(argv[0], 'git', fold):
-                    yield argv
+    segs = (seg for chunk in chunks for _op, seg in split_segments(chunk))
+    for seg in segs:
+        for fold in _case_readings(seg, 'git'):
+            argv = _command_argv(seg, 'git', wrapper_operands=True, fold=fold)
+            if argv and _is_exe(argv[0], 'git', fold):
+                yield argv
 
 
 def _alias_candidates(chunks):

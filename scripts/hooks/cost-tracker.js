@@ -209,7 +209,8 @@ function track(raw) {
     const harnessCost = readHarnessCost(sessionId, HARNESS_COST_MAX_AGE_SECONDS);
     // Rows are cumulative (last row per session wins): when a named transcript cannot be read and
     // there is no fresh harness cost either, a zeroed row would erase the session's total.
-    if (transcriptPath && usageTotals === null && harnessCost === null) return;
+    const transcriptUnreadable = transcriptPath && usageTotals === null;
+    if (transcriptUnreadable && harnessCost === null) return;
 
     const {
       inputTokens = 0,

@@ -284,14 +284,14 @@ done
 # Exit 0 alone would pass a hook that threw and swallowed it: both must still do their work,
 # treating the FIFO as an unreadable transcript (cost-tracker by writing no row).
 se_h="$tmp/ff-session-end.js"
-grep -q 'Error' "$se_h.err" && fail "session-end reported an error on a FIFO: $(cat "$se_h.err")"
+grep -qi 'error' "$se_h.err" && fail "session-end reported an error on a FIFO: $(cat "$se_h.err")"
 set -- "$se_h/.claude/session-data/"*-session.tmp
 [ "$#" -eq 1 ] && [ -f "$1" ] || fail "session-end wrote no session file for a FIFO transcript"
 grep -q '^## Current State$' "$1" || fail "session-end did not write the no-summary template: $(cat "$1")"
 ct_rows="$tmp/ff-cost-tracker.js/.claude/metrics/costs.jsonl"
 # Rows are cumulative per session: a zeroed row for an unreadable transcript would erase the session's total.
 [ ! -s "$ct_rows" ] || fail "cost-tracker appended a row for an unreadable (FIFO) transcript: $(cat "$ct_rows")"
-grep -q 'Error' "$tmp/ff-cost-tracker.js.err" && fail "cost-tracker reported an error on a FIFO: $(cat "$tmp/ff-cost-tracker.js.err")"
+grep -qi 'error' "$tmp/ff-cost-tracker.js.err" && fail "cost-tracker reported an error on a FIFO: $(cat "$tmp/ff-cost-tracker.js.err")"
 ok "neither Stop hook blocks on a FIFO at transcript_path or the harness-cost cache, and each handles it as an unreadable transcript"
 
 echo "$pass passed"

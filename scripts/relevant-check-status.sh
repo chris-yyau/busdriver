@@ -108,8 +108,9 @@ fi
 
 # Count-computation logic preserved verbatim from pre-merge-gate.sh:49-101.
 # Single quotes are intentional (python body, no shell expansion).
+# -I keeps the caller's cwd off sys.path: a json.py or re.py planted in the checkout would run (#1279).
 # shellcheck disable=SC2016
-_out=$(python3 -c '
+_out=$(python3 -I -c '
 import sys, os, json, re
 repo_dir = sys.argv[1]
 adv_pat_src = sys.argv[2]

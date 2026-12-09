@@ -18,7 +18,9 @@
 #   11 gh repo view or gh pr view failed, or its merge state did not parse
 #   12 gh pr checks failed
 #   13 required checks still pending after 5 retries
-#   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO
+#   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO; or the
+#      PR head's lock is not a regular file under a .github directory, is over 64 KiB, or
+#      cannot be listed, read or copied to a temporary directory
 #   15 relevant-check-status.sh failed
 #   16 PATH has no absolute directory, or gh is not on it
 #   17 REPO_DIR's HEAD is not the PR head, or the PR head moved while the checks were counted (#1278)
@@ -142,6 +144,11 @@ if [ -n "$_lock_in" ]; then
     "100644 blob "*|"100755 blob "*) ;;
     *) echo "❌ .github/required-checks.lock at $_pr_head is not a regular file: $_lock_in"; exit 14 ;;
   esac
+  # The blob is PR-controlled: cap it before copying it out.
+  _lock_size=$(git -C "$REPO_DIR" cat-file -s "$_pr_head:.github/required-checks.lock") || _lock_size=""
+  if ! [[ "$_lock_size" =~ ^[0-9]{1,9}$ ]] || [ "$_lock_size" -gt 65536 ]; then
+    echo "❌ .github/required-checks.lock at $_pr_head is over 64 KiB or unreadable (size ${_lock_size:-?})"; exit 14
+  fi
   mkdir "$LOCK_DIR/.github" \
     && git -C "$REPO_DIR" show "$_pr_head:.github/required-checks.lock" > "$LOCK_DIR/.github/required-checks.lock" \
     || { echo "❌ cannot read .github/required-checks.lock at $_pr_head"; exit 14; }

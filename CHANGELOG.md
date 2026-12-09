@@ -1,3 +1,10 @@
+## [6.4.21](https://github.com/chris-yyau/busdriver/compare/v6.4.20...v6.4.21) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ultraoracle:** accept the classless break J-send's clear leaves ([#1207](https://github.com/chris-yyau/busdriver/issues/1207)) ([#1350](https://github.com/chris-yyau/busdriver/issues/1350)) ([16dea68](https://github.com/chris-yyau/busdriver/commit/16dea68091db2fc7b86862376483f85fabf04224))
+
 ## [6.4.20](https://github.com/chris-yyau/busdriver/compare/v6.4.19...v6.4.20) (2026-12-09)
 
 

@@ -134,7 +134,7 @@ for R in "${ROOTS[@]}"; do
   fi
   # Only a pending marker proven untracked is removed (#1167): rm would delete repository contents.
   # A script, not fence text (CHR-48): an rm Claude Code cannot resolve stalls the grind.
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$R" || CLEAN_FAIL=1
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$R" || CLEAN_FAIL=1
 done
 [ "$CLEAN_FAIL" = 0 ] || exit 1
 if [ "$NO_WORKTREE" != "1" ]; then
@@ -255,7 +255,7 @@ fi
 printf '%s' "$W1" || exit 1
 # Only a pending marker proven untracked is removed: rm would delete repository contents.
 # The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
 ```
 Accepted residual (single-operator repo): another local actor changing a checkout or a marker between these Bash calls (a second pr-grind run in this clone, a moved worktree, a swapped-in symlink, a later call running in a sibling worktree of the same clone) is not defended against. Each such race leaves the pre-merge gate refusing, or a marker for a head whose acks the writer re-checked.
 
@@ -717,7 +717,7 @@ if [ "$NO_WORKTREE" = "1" ]; then
     || { echo "pr-grind-clean-marker: repo: the session checkout is not a checkout of the grind's clone" >&2; exit 1; }
   # Only a pending marker proven untracked is removed: rm would delete repository contents.
   # The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
 else
   # Same "<PR> <REVIEWED_HEAD>" contract as the marker-write block above (#505): the
   # CLASSIFIED head (REVIEWED_HEAD), never a fresh headRefOid query.
@@ -793,7 +793,7 @@ else
   fi
   # Only a pending marker proven untracked is removed: rm would delete repository contents.
   # The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$ORIGINAL_REPO_ROOT" || true
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$ORIGINAL_REPO_ROOT" || true
   cd "<original-worktree-path>"
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi

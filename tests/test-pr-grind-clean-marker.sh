@@ -336,6 +336,19 @@ else
   no "rollback with another PR's marker" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"
 fi
 rm -f "$MK"
+# A certified second writer: the original checkout's untracked pending marker is removed (CHR-48).
+# The worktree cleanup is stubbed out so the later cases keep ../pr-grind-12.
+P5="$T/plugin5"; cp -R "$P2" "$P5"; printf '#!/bin/bash\necho "kody: ack"\n' >"$P5/scripts/pr-grind-clean-marker.sh"
+FENCE_OK=$(printf '%s\n' "$FENCE" | sed 's|^  git worktree remove .*|  :|')
+reset; seed; mkdir -p "$WT2/.claude"; : >"$WT2/.claude/pr-pending-grind.local"
+[ -e "$WT2/.claude/pr-pending-grind.local" ] || { echo "FAIL: could not seed the pending marker"; exit 1; }
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P5" bash -e -c "$FENCE_OK" ) >/dev/null 2>"$T/err"; RC=$?
+if [ "$RC" -eq 0 ] && [ ! -e "$WT2/.claude/pr-pending-grind.local" ] && [ -d "$T/pr-grind-12" ]; then
+  ok "--no-merge with a certified second writer removes the original checkout's pending marker"
+else
+  no "--no-merge pending marker in the original checkout" "rc=$RC err=$(cat "$T/err")"
+fi
+rm -f "$WT2/.claude/pr-pending-grind.local" "$MK"
 # --no-worktree: the session checkout must resolve before the pending marker is removed.
 FENCE_NW=$(printf '%s\n' "$FENCE" | sed 's/^NO_WORKTREE=0/NO_WORKTREE=1/')
 reset; seed; : >"$MAIN/.claude/pr-pending-grind.local"

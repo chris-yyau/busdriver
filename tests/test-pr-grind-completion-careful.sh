@@ -80,6 +80,7 @@ if ! awk -v dir="$T" '
 fi
 
 fences=0
+: >"$T/calls"
 for f in "$T"/f/*; do
   [[ -f "$f" ]] || continue
   fences=$((fences + 1))
@@ -90,11 +91,34 @@ for f in "$T"/f/*; do
   # merge just as an "ask" does (CHR-48): a fence removes files only through a script.
   # rm by name or by path (/bin/rm); a quoted mention fails too, which is the safe side.
   # Only whole-line comments are skipped: a # inside a line can be data ("${#a[@]}").
-  if grep -vE '^[[:space:]]*#' "$f" | grep -qE '(^|[;&|({[:space:]])["'"'"']?(/[^[:space:]"'"'"']*/)?rm["'"'"']?([[:space:]]|$)'; then
+  # Captured, not grep -q: under pipefail an early-exiting reader can SIGPIPE the writer and hide a hit.
+  code=$(grep -vE '^[[:space:]]*#' "$f")
+  if grep -qE '(^|[;&|({[:space:]])["'"'"']?(/[^[:space:]"'"'"']*/)?rm["'"'"']?([[:space:]]|$)' <<<"$code"; then
     echo "FAIL: fence at line $((10#${f##*/})) runs rm; use scripts/pr-grind-drop-pending.sh"
     fail=$((fail + 1))
   fi
+  # shellcheck disable=SC2016  # the literal ${CLAUDE_PLUGIN_ROOT} text is what the fence must carry
+  # -p: the child imports no exported function or BASH_ENV that could misread a tracked marker.
+  # Each mention is a call that starts its line, so an echo or a commented-out call cannot pass.
+  call='^[[:space:]]*/bin/bash -p "[$][{]CLAUDE_PLUGIN_ROOT[}]/scripts/pr-grind-drop-pending[.]sh" "[$][A-Z_]+" [|][|] '
+  if grep -F 'pr-grind-drop-pending.sh' <<<"$code" | grep -vE "$call" >/dev/null; then
+    echo "FAIL: fence at line $((10#${f##*/})) mentions pr-grind-drop-pending.sh other than as a /bin/bash -p call"
+    fail=$((fail + 1))
+  fi
+  grep -E "$call" "$f" | sed 's/^[[:space:]]*//' >>"$T/calls"
 done
+# Pinned in document order: the Shipping block, the marker write, then the --no-merge block's
+# session-checkout and original-checkout branches. A call dropped, commented out or pointed at
+# another checkout changes this list; which branch runs each is tested by running the blocks
+# (test-pr-grind-clean-marker.sh, test-needs-shipping.sh).
+# shellcheck disable=SC2016  # the literal $-names are what the fences must carry
+want_calls=$(printf '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" %s\n' \
+  '"$R" || CLEAN_FAIL=1' '"$REPO_ROOT" || true' '"$REPO_ROOT" || true' '"$ORIGINAL_REPO_ROOT" || true')
+if [[ "$(cat "$T/calls" 2>/dev/null)" != "$want_calls" ]]; then
+  echo "FAIL: $DOC calls pr-grind-drop-pending.sh differently from the four pinned calls:"
+  cat "$T/calls" 2>/dev/null
+  fail=$((fail + 1))
+fi
 want=$(cat "$T/count" 2>/dev/null) || want=missing
 if [[ $fences -eq 0 || "$fences" != "$want" ]]; then
   echo "FAIL: checked $fences fences, the extraction counted $want"

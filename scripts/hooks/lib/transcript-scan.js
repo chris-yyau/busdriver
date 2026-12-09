@@ -61,6 +61,10 @@ function readAt(fd, start, length) {
 // state keeps (session-end's summary excerpts) stays until the record is pruned.
 const sha = buf => crypto.createHash('sha256').update(buf).digest('hex');
 
+function closeQuietly(fd) {
+  if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+}
+
 // Opened non-blocking and without following a symlink, and read only if it is a small regular
 // file: a FIFO or device planted at the cache path must not hang the hook.
 function readCacheFile(cacheFile) {
@@ -73,7 +77,7 @@ function readCacheFile(cacheFile) {
   } catch {
     return null;
   } finally {
-    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+    closeQuietly(fd);
   }
 }
 
@@ -359,7 +363,7 @@ function scanTranscript(transcriptPath, opts) {
     if (reducing) throw err;
     return null;
   } finally {
-    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+    closeQuietly(fd);
   }
 }
 

@@ -29,6 +29,7 @@ _uora_sig_ok() {
     and (.disconnect | type == "string" and length > 0)
     and (.disconnect_record | IN("result", "tool_result"))
     and (.auth | type == "string" and length > 0)
+    and (.tab_group | type == "string" and length > 0)
     and .deny_marker == "uora-guard: deny"
     and (.permission_refusal | type == "string" and length > 0)
     and (.stream_js_text | IN("opcode", "snippet"))

@@ -66,4 +66,4 @@ a4eb75cc89537a961b32a1c266a3f1d03df9f7e135704fd20281fb23e5583002  scripts/hooks/
 59cb9573853d7430aceab6321731fba89a8a1b64255057bf729f585323370e7b  scripts/hooks/ultra-oracle-child/j-id.js
 8f4c4b513d95507648fe96493ff45075b179b4f2a28fa889995167713ff46b76  scripts/hooks/ultra-oracle-child/j-poll.js
 ce41bcd72793a699024b7273d9e7ff04cdc74df21a5dc34292fb7a35886eb787  scripts/hooks/ultra-oracle-child/j-send.js
-dc75f9327a5a7a5dad3c0f4f3b2dcd439402077e0d65ea1eb8ce89128223dc3a  scripts/hooks/ultra-oracle-child/signatures.json
+4ab00532fa432f01a920eb9ad68c1800fa3a6003033eb4a7f887a77ef809ae1c  scripts/hooks/ultra-oracle-child/signatures.json

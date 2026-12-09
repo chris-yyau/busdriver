@@ -1,3 +1,10 @@
+## [6.4.18](https://github.com/chris-yyau/busdriver/compare/v6.4.17...v6.4.18) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** report a second connected browser as tab-group, not child-died ([#1310](https://github.com/chris-yyau/busdriver/issues/1310)) ([#1344](https://github.com/chris-yyau/busdriver/issues/1344)) ([c9974a3](https://github.com/chris-yyau/busdriver/commit/c9974a337cfcf9b7767bac50ec294304703fa753))
+
 ## [6.4.17](https://github.com/chris-yyau/busdriver/compare/v6.4.16...v6.4.17) (2026-12-09)
 
 

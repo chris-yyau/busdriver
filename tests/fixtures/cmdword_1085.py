@@ -512,12 +512,13 @@ def rows_1260(repo, check):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
                    lambda: bool(check(cmd)), True)
     # In an unquoted `${…}` a `<(…)` runs its body, after a continued `$` too: its `>` writes.
+    # The view must keep that `>`: the check alone matches `> )}` after its quote strip (Kody).
+    import cmdword
     for cmd in ("cat ${v:-<(echo hi" + t + ")}", "cat $" + BS + NL + "{v:-<(echo " + '"it' + SQ + 's"' + t + ")}",
                 "cat ${v:-<" + BS + NL + "(echo hi" + t + ")}"):
         proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
-                   lambda: bool(check(cmd)), True)
+                   lambda: bool(check(cmd)) and " > " in cmdword.redirect_view(cmd), True)
     # In double quotes a pattern's `<(…)` runs too: the view keeps its `>`.
-    import cmdword
     for cmd in ('v=xx; echo "${v#<(echo hi' + t + ')}"', 'v=xx; echo "${v/x/<(echo hi' + t + ')}"',
                 'v=xx; echo "${v,,<(echo hi' + t + ')}"', 'v=x; echo "${v/x/${u:-<(echo hi' + t + ')}}"'):
         proved_row("redirect view: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
@@ -547,6 +548,11 @@ def rows_1260(repo, check):
                 (": $(echo $(true)#tag)" + NL + "printf %s " + SQ + ">" + SQ + NL) * 40):
         proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    rows_1260_extglob(repo, check, t, cmp)
+    rows_1260_budget(repo, check, t, cmp)
+
+
+def rows_1260_extglob(repo, check, t, cmp):
     # Where the lexer still finds no end (an extglob's `)`, read as a word's end), the view counts
     # parens as before #1260, and from there no `)` outside a substitution starts a command: a
     # counted end may be a case pattern's, and the substitution's own `)` then follows.
@@ -572,7 +578,6 @@ def rows_1260(repo, check):
                 "i" + BS + NL + "f " + cmp + "; then :; fi", "arr=(x); " + cmp):
         proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
-    rows_1260_budget(repo, check, t, cmp)
 
 
 def rows_1260_budget(repo, check, t, cmp):

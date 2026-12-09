@@ -136,6 +136,36 @@ mkrun @disc
 [ "$(pr)" = "setup unavailable extension-not-connected" ] && pass "disconnect fixture at setup" || fail "disconnect: $(pr)"
 mkrun @auth
 [ "$(pr)" = "setup unavailable claude-unavailable" ] && pass "signed-out fixture at setup" || fail "auth: $(pr)"
+# §7 revision 19 (E28): the tab-group tool error, matched on the joined Chrome call only
+mkrun ctx @tabgroup close exit0
+[ "$(pr)" = "setup unavailable tab-group" ] && pass "tab-group fixture on navigate at setup (E28)" || fail "tab-group: $(pr)"
+$JQ -c 'if .type == "user" then .message.content |= map(if .is_error == true then .content = (.content[0].text) else . end) else . end' \
+  "$RD/stream.jsonl" > "$RD/s" && mv "$RD/s" "$RD/stream.jsonl"
+[ "$(pr)" = "setup unavailable tab-group" ] && pass "...and the captured record's string-shaped content matches too" || fail "string content: $(pr)"
+mkrun ctx @tabgroup @tgclose exit0
+[ "$(fx '.phase + " " + .presult + " " + (.closed | tostring)')" = "setup unavailable tab-group false" ] \
+  && pass "...and with the tab close failing too, the close is left unclosed" || fail "tab-group + close: $(fx '[.presult, .closed]')"
+mkrun ctx "nav=$UORA_TG_TEXT" close exit0
+[ "$(pr)" = "setup error child-died" ] && pass "the phrase without is_error -> child-died" || fail "no is_error: $(pr)"
+mkrun ctx @tabgroup close exit0
+$JQ -c 'if .type == "user" then .message.content |= map(if .is_error == true then .is_error = "true" else . end) else . end' \
+  "$RD/stream.jsonl" > "$RD/s" && mv "$RD/s" "$RD/stream.jsonl"
+[ "$(pr)" = "setup error child-died" ] && pass "a string-valued is_error -> child-died" || fail "string is_error: $(pr)"
+mkrun ctx @tabgroup close exit0
+$JQ -c 'if .type == "assistant" then .message.content |= map(if .name == "mcp__claude-in-chrome__navigate" then .name = "ToolSearch" else . end) else . end' \
+  "$RD/stream.jsonl" > "$RD/s" && mv "$RD/s" "$RD/stream.jsonl"
+[ "$(fx .tabgroup)" = false ] && pass "the phrase on a non-Chrome tool's error never matches" || fail "ToolSearch matched"
+mkrun ctx nav home find exit0
+$JQ -cn --arg t "$UORA_TG_TEXT" '{type: "user", message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_orphan", content: [{type: "text", text: $t}], is_error: true}]}}' >> "$RD/stream.jsonl"
+[ "$(pr)" = "setup error child-died" ] && pass "a tab-group result with no tool_use -> child-died" || fail "orphan: $(pr)"
+mkrun ctx nav home find=x @tgclose exit0
+[ "$(pr)" = "setup error child-died" ] && pass "a zero-match find, then only the close hits the tab-group error -> child-died" || fail "find0 close: $(pr)"
+mkrun ctx nav 'home=ERR draft' @tgclose exit0
+[ "$(pr)" = "setup error draft" ] && pass "J-home ERR draft, then the close hits the tab-group error -> draft" || fail "draft close: $(pr)"
+mkrun ctx nav home find recheck upload "attached=$UORA_TG_TEXT" exit0
+$JQ -c 'if .type == "user" then .message.content |= map(if (.content | tostring | contains("tab group")) then .is_error = true else . end) else . end' \
+  "$RD/stream.jsonl" > "$RD/s" && mv "$RD/s" "$RD/stream.jsonl"
+[ "$(pr)" = "submitting error upload" ] && pass "the tab-group error after the upload keeps the submitting reason" || fail "submitting tab-group: $(pr)"
 mkrun ctx nav home find recheck upload exit0;       [ "$(pr)" = "submitting error upload" ] && pass "upload, no J-send -> upload" || fail "no jsend: $(pr)"
 mkrun ctx nav home find recheck upload 'attached=ERR upload' exit0; [ "$(pr)" = "submitting error upload" ] && pass "J-attached ERR upload" || fail "attached err: $(pr)"
 mkrun ctx nav home find recheck upload attached 'send=ERR focus' exit0; [ "$(pr)" = "submitting error send" ] && pass "J-send ERR focus -> send" || fail "focus: $(pr)"

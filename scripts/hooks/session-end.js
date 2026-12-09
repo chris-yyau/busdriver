@@ -108,6 +108,7 @@ function extractSessionSummary(transcriptPath) {
     cacheDir: path.join(getClaudeDir(), 'cache', 'transcript-scan'),
     name: 'session-end',
     callerFile: __filename,
+    deps: [require.resolve('../lib/utils')],   // stripAnsi
     init: () => ({ lines: 0, parseErrors: 0, totalMessages: 0, userMessages: [], toolsUsed: [], filesModified: [] }),
     reduce: addSummaryLine
   });

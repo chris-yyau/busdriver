@@ -31,14 +31,17 @@ const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const CACHE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 const NEWLINE = 0x0a;
 
+// The caller, the helpers its reducer calls (deps), and this file.
 const codeHashes = new Map();
-function codeHash(callerFile) {
-  if (!codeHashes.has(callerFile)) {
+function codeHash(files) {
+  const key = files.join('\0');
+  if (!codeHashes.has(key)) {
     const h = crypto.createHash('sha256');
-    for (const f of [callerFile, __filename]) h.update(fs.readFileSync(f));
-    codeHashes.set(callerFile, h.digest('hex'));
+    // Each file hashed apart, with its path, so moving code between them changes the key.
+    for (const f of files) h.update(`${f}\0${sha(fs.readFileSync(f))}\0`);
+    codeHashes.set(key, h.digest('hex'));
   }
-  return codeHashes.get(callerFile);
+  return codeHashes.get(key);
 }
 
 function readAt(fd, start, length) {
@@ -192,19 +195,25 @@ function pruneOld(dir) {
   }
 }
 
-function saveCache(dir, cacheFile, record) {
+function saveCache(dir, cacheFile, record, prevSum) {
   pruneOld(dir);
   const tmp = `${cacheFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   try {
     record.sum = recordSum(record);
     const json = JSON.stringify(record);
     // One the reader would refuse is not written: a full scan each time, as without a cache.
-    if (Buffer.byteLength(json) > CACHE_MAX_BYTES) return;
+    if (Buffer.byteLength(json) > CACHE_MAX_BYTES) throw new Error('record over the size cap');
     fs.writeFileSync(tmp, json, { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, cacheFile);
   } catch {
-    // A cache that cannot be written only costs a full scan next time; never leave the copy.
+    // A cache that cannot be written only costs a full scan next time. Never leave the copy,
+    // and drop the record this run started from, so its offset and run count are not reused;
+    // one a concurrent run has written since is left alone.
     try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    try {
+      const onDisk = JSON.parse(readCacheFile(cacheFile));
+      if (onDisk && onDisk.sum === prevSum) fs.unlinkSync(cacheFile);
+    } catch { /* none, or unreadable: never reused anyway */ }
   }
 }
 
@@ -216,12 +225,13 @@ function saveCache(dir, cacheFile, record) {
  * opts.cacheDir   directory for cache files (the user's own data dir, never a shared tmp)
  * opts.name       the caller's name, part of the cache file name
  * opts.callerFile the caller's __filename, hashed with this file to key the cache
+ * opts.deps       optional files of helpers the reducer calls, hashed too
  * opts.name       must match /^[a-z][a-z0-9-]*$/
  * opts.init()     a fresh state of numbers, strings and string arrays (a cached state must match its shape)
  * opts.reduce(state, line)  folds one line (without its newline) into state, in place
  *
- * A final line without its newline is reduced into a copy of the state for this result
- * only, as a full read would, and read again once it is complete.
+ * A final line without its newline is reduced into the state after it is cached, so it
+ * counts in this result only, as a full read would, and is read again once complete.
  */
 function scanTranscript(transcriptPath, opts) {
   let fd;
@@ -232,7 +242,7 @@ function scanTranscript(transcriptPath, opts) {
 
     if (!NAME_RE.test(opts.name)) return null;
     let code = null;
-    try { code = codeHash(opts.callerFile); } catch { /* no cache identity: scan without a cache */ }
+    try { code = codeHash([opts.callerFile, ...(opts.deps || []), __filename]); } catch { /* no cache identity: scan without a cache */ }
     // Claude Code passes an absolute transcript path; the key only has to be stable for it.
     const key = crypto.createHash('sha256').update(String(transcriptPath)).digest('hex').slice(0, 32);
     const cacheFile = `${opts.cacheDir}${path.sep}${opts.name}-${key}.json`;
@@ -269,7 +279,7 @@ function scanTranscript(transcriptPath, opts) {
       const head = start === 0 ? sha(buf.subarray(0, len)) : cached.head;
       const tail = sha(buf.subarray(newOffset - len - start, newOffset - start));
       const runs = cached ? cached.runs + 1 : 1;   // the full scan is run 1 of FULL_SCAN_EVERY
-      saveCache(opts.cacheDir, cacheFile, { code, transcript: String(transcriptPath), dev: st.dev, ino: st.ino, offset: newOffset, runs, head, tail, state });
+      saveCache(opts.cacheDir, cacheFile, { code, transcript: String(transcriptPath), dev: st.dev, ino: st.ino, offset: newOffset, runs, head, tail, state }, cached ? cached.sum : undefined);
     }
 
     // The state is already saved, so the unterminated last line can go straight into it.

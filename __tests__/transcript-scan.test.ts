@@ -190,6 +190,47 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       const fresh = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
       expect(fresh.scanTranscript(transcript, opts(10)).n).toBe(30);
     });
+    it('moving code between the caller and a helper changes the key', () => {
+      const dir = newHome();
+      const transcript = join(dir, 't.jsonl');
+      writeFileSync(transcript, text(['a', 'b']));
+      const caller = join(dir, 'caller.js'); const helper = join(dir, 'helper.js');
+      const opts = (weight: number) => ({ cacheDir: join(dir, 'cache'), name: 'n', callerFile: caller, deps: [helper],
+        init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n += weight; } });
+      const load = () => {
+        delete require.cache[require.resolve(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'))];
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        return require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+      };
+      writeFileSync(caller, '// one\n// two\n'); writeFileSync(helper, '');
+      expect(load().scanTranscript(transcript, opts(1)).n).toBe(2);
+      appendFileSync(transcript, text(['c']));
+      writeFileSync(caller, '// one\n'); writeFileSync(helper, '// two\n');   // same bytes, end to end
+      expect(load().scanTranscript(transcript, opts(10)).n).toBe(30);
+    });
+
+    it('changed helper code the reducer calls (deps): old state is never reused either', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+      const dir = newHome();
+      const transcript = join(dir, 't.jsonl');
+      writeFileSync(transcript, text(['a', 'b']));
+      const caller = join(dir, 'caller.js'); writeFileSync(caller, '// unchanged');
+      const helper = join(dir, 'helper.js');
+      const opts = (weight: number) => ({ cacheDir: join(dir, 'cache'), name: 'n', callerFile: caller, deps: [helper],
+        init: () => ({ n: 0 }), reduce: (s: { n: number }) => { s.n += weight; } });
+      writeFileSync(helper, '// v1');
+      expect(scanTranscript(transcript, opts(1)).n).toBe(2);
+      appendFileSync(transcript, text(['c']));
+      expect(scanTranscript(transcript, opts(10)).n).toBe(12);   // unchanged helper: cache used
+      appendFileSync(transcript, text(['d']));
+      writeFileSync(helper, '// v2');
+      delete require.cache[require.resolve(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'))];
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const fresh = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+      expect(fresh.scanTranscript(transcript, opts(10)).n).toBe(40);
+    });
+
   });
 
   describe('a damaged or hostile cache costs only a full scan', () => {
@@ -322,12 +363,14 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
 
     chmodSync(cacheDir, 0o700);
     expect(scanTranscript(t, opts).n).toBe(1);
-    chmodSync(cacheDir, 0o500);   // records that could not be replaced are not reused either
     appendFileSync(t, text(['b']));
-    const seen: string[] = [];
-    expect(scanTranscript(t, { ...opts, reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } }).n).toBe(2);
-    expect(seen).toEqual(['a', 'b']);
-    chmodSync(cacheDir, 0o700);
+    if (process.getuid?.() !== 0) {   // root can write a 0500 directory
+      chmodSync(cacheDir, 0o500);   // records that could not be replaced are not reused either
+      const seen: string[] = [];
+      expect(scanTranscript(t, { ...opts, reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } }).n).toBe(2);
+      expect(seen).toEqual(['a', 'b']);
+      chmodSync(cacheDir, 0o700);
+    }
     const [rec] = records(cacheDir);
     const c = JSON.parse(readFileSync(join(cacheDir, rec), 'utf8'));
     // An extra state key too deep to re-serialize must not reach the caller as an error.
@@ -383,9 +426,22 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     const dir = newHome();
     const cacheDir = join(dir, 'cache', 'transcript-scan');
     const opts = { cacheDir, name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ s: '' }), reduce: (st: { s: string }, line: string) => { st.s += line; } };
-    const big = join(dir, 'big.jsonl'); writeFileSync(big, text(['x'.repeat(2 * 1024 * 1024)]));
-    expect(scanTranscript(big, opts).s.length).toBe(2 * 1024 * 1024);
-    expect(records(cacheDir)).toEqual([]);
+    const big = join(dir, 'big.jsonl'); writeFileSync(big, text(['x']));
+    expect(scanTranscript(big, opts).s.length).toBe(1);
+    expect(records(cacheDir).length).toBe(1);
+    appendFileSync(big, text(['x'.repeat(2 * 1024 * 1024)]));   // the next record would be too big
+    expect(scanTranscript(big, opts).s.length).toBe(2 * 1024 * 1024 + 1);
+    expect(records(cacheDir)).toEqual([]);   // and the old one is dropped, not reused
+
+    // A record a concurrent run wrote in the meantime (a different sum) is left alone.
+    const other = join(dir, 'other.jsonl'); writeFileSync(other, text(['y']));
+    expect(scanTranscript(other, opts).s).toBe('y');
+    const [kept] = records(cacheDir);
+    const keptBody = readFileSync(join(cacheDir, kept), 'utf8');
+    const reduceAndRace = (st: { s: string }, line: string) => { st.s += line; if (line === 'z'.repeat(2 * 1024 * 1024)) writeFileSync(join(cacheDir, kept), keptBody.replace('"sum":"', '"sum":"0')); };
+    appendFileSync(other, text(['z'.repeat(2 * 1024 * 1024)]));
+    expect(scanTranscript(other, { ...opts, reduce: reduceAndRace }).s.length).toBe(1 + 2 * 1024 * 1024);
+    expect(records(cacheDir)).toEqual([kept]);
 
     const junk = join(cacheDir, 'n-' + 'c'.repeat(32) + '.json'); writeFileSync(junk, 'not json');
     utimesSync(join(cacheDir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));

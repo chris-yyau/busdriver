@@ -56,7 +56,7 @@ fresh() {
   REPO="$(mktemp -d "$T/repo.XXXX")" || exit 1
   git init -q "$REPO" || exit 1; FX="$(mktemp -d "$T/fx.XXXX")" || exit 1; export FX
   if [ -n "$1" ]; then mkdir -p "$REPO/.github"; printf '%s' "$1" > "$REPO/.github/required-checks.lock"; fi
-  git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init || exit 1
+  git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q --allow-empty -m init || exit 1
   HEAD_OID="$(git -C "$REPO" rev-parse HEAD)" || exit 1
   if printf '%s' "$2" | jq -e 'type == "object"' >/dev/null 2>&1; then
     printf '%s' "$2" | jq -c --arg h "$HEAD_OID" '. + {headRefOid: $h}' > "$FX/view" || exit 1
@@ -131,12 +131,12 @@ mkdir -p "$REPO/.github" && printf '%s' "$LOCK" > "$REPO/.github/required-checks
 run 7 o/r "$REPO"; expect "an untracked lock in the checkout is ignored" 0 'MODE=all'
 fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 mkdir -p "$REPO/.github" && ln -s ../lockdata "$REPO/.github/required-checks.lock" && printf '%s' "$LOCK" > "$REPO/lockdata" || exit 1
-git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -q -m link || exit 1
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m link || exit 1
 jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
 run 7 o/r "$REPO"; expect "a committed symlink lock is exit 14" 14
 fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 mkdir -p "$REPO/meta" && printf '%s' "$LOCK" > "$REPO/meta/required-checks.lock" && ln -s meta "$REPO/.github" || exit 1
-git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t commit -q -m link || exit 1
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m link || exit 1
 jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
 run 7 o/r "$REPO"; expect "a committed .github symlink is exit 14" 14
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
@@ -145,7 +145,7 @@ run 7 o/r "$REPO"; expect "a moved head is exit 17 even while checks are pending
 fresh "$LOCK" "$CLEAN"; { row shellcheck fail; row other pass; } > "$FX/checks.1"
 REAL="$(git -C "$REPO" rev-parse HEAD)" || exit 1
 printf '%s' '{"required":[{"name":"other"}]}' > "$REPO/.github/required-checks.lock" || exit 1
-git -C "$REPO" -c user.name=t -c user.email=t@t commit -qam swap && git -C "$REPO" replace "$REAL" HEAD && git -C "$REPO" reset -q --hard "$REAL" || exit 1
+git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -qam swap && git -C "$REPO" replace "$REAL" HEAD && git -C "$REPO" reset -q --hard "$REAL" || exit 1
 run 7 o/r "$REPO"; expect "a refs/replace swap does not change the PR head's lock" 0 'FAILED=1' 'MODE=required'
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
 echo 0123456789abcdef0123456789abcdef01234567 > "$FX/head2"
@@ -349,7 +349,7 @@ expect "a direct call from the checkout with a relative PATH entry" 0 'FAILED=0'
 # heredoc plumbing runs, started from inside a checkout whose path has a space and a quote.
 WT="$T/it's a & repo" && git init -q "$WT" && mkdir -p "$WT/.github" && cp "$REPO/.github/required-checks.lock" "$WT/.github/" || exit 1
 cp "$REPO/gh" "$WT/gh" || exit 1
-git -C "$WT" add .github && git -C "$WT" -c user.name=t -c user.email=t@t commit -q -m init || exit 1
+git -C "$WT" add .github && git -C "$WT" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m init || exit 1
 jq -c --arg h "$(git -C "$WT" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
 BLOCK="$(awk '/^### Step 1 /{s=1} s && /^```bash$/{f=1; next} f && /^```$/{exit} f' "$ROOT/agents/pr-grinder.md")"
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: '&' in $WT would expand

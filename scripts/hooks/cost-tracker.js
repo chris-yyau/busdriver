@@ -121,7 +121,8 @@ function getRates(model, promptTokens = 0) {
 }
 
 function toNumber(v) {
-  const n = Number(v);
+  let n;
+  try { n = Number(v); } catch { return 0; }   // a value Number() cannot convert counts as 0, like NaN
   return Number.isFinite(n) ? n : 0;
 }
 
@@ -154,8 +155,12 @@ function addUsage(t, line) {
   const msg = assistantUsageMessage(line);
   if (!msg) return;
 
-  // Strings only: the total is cached as JSON.
-  if (typeof msg.model === 'string' && !['', 'unknown'].includes(msg.model)) t.model = msg.model;
+  // Kept as a string, since the total is cached as JSON; any other truthy id is converted, as getRates did before #1336.
+  // Converted before the check, so a wrapped 'unknown' or an empty array keeps the previous model too;
+  // an id String() cannot convert (an object whose toString is not callable) reads as absent.
+  let id = '';
+  if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
+  if (id && id !== 'unknown') t.model = id;
 
   // Priced per turn: a session can switch models, and a tier can depend on one request's prompt size.
   const u = msg.usage;

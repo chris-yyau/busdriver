@@ -457,6 +457,47 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(viaLong.estimated_cost_usd).toBe(lastCostRow(home2).estimated_cost_usd);
   });
 
+  it('a model id that is not a string is priced as its string, as before', () => {
+    const turn = (model: unknown) => JSON.stringify({ type: 'assistant', message: { model, usage: { input_tokens: 1000000, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+    const cost = (models: unknown[]) => {
+      const home = newHome();
+      const transcript = join(home, SID + '.jsonl');
+      writeFileSync(transcript, text(models.map(turn)));
+      runHook(COST, home, transcript);
+      return lastCostRow(home).estimated_cost_usd;
+    };
+    expect(cost(['claude-opus-5-5', ['claude-haiku-5-5']])).toBe(cost(['claude-opus-5-5', 'claude-haiku-5-5']));
+    // An id String() cannot convert still leaves a priced row, at the previous turn's model.
+    expect(cost(['claude-opus-5-5', { toString: 1 }])).toBe(cost(['claude-opus-5-5', 'claude-opus-5-5']));
+    // A wrapped 'unknown' or an empty array keeps the previous model, as 'unknown' and '' do.
+    expect(cost(['claude-opus-5-5', ['unknown']])).toBe(cost(['claude-opus-5-5', 'claude-opus-5-5']));
+    expect(cost(['claude-opus-5-5', []])).toBe(cost(['claude-opus-5-5', 'claude-opus-5-5']));
+  });
+
+  it('a token count Number() cannot convert counts as zero and still leaves a row', () => {
+    const home = newHome();
+    const transcript = join(home, SID + '.jsonl');
+    const turn = (input: unknown, output: number) => JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-5', usage: { input_tokens: input, output_tokens: output, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } });
+    writeFileSync(transcript, text([turn(1000000, 0), turn({ toString: 1 }, 1000)]));
+    runHook(COST, home, transcript);
+    // The second turn still counts: its output tokens are summed, its unconvertible input as zero.
+    const row = lastCostRow(home);
+    expect([row.input_tokens, row.output_tokens]).toEqual([1000000, 1000]);
+  });
+
+  it('a reducer exception reaches the caller instead of reading as an unreadable transcript', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    const dir = newHome();
+    const opts = { cacheDir: join(dir, 'cache'), name: 'n', callerFile: COST, init: () => ({ s: '' }), reduce: () => { throw new Error('reducer'); } };
+    const t = join(dir, 't.jsonl');
+    writeFileSync(t, text(['a']));
+    expect(() => scanTranscript(t, opts)).toThrow('reducer');
+    writeFileSync(t, 'a');   // the unterminated final line goes through the reducer too
+    expect(() => scanTranscript(t, opts)).toThrow('reducer');
+    expect(scanTranscript(join(dir, 'missing.jsonl'), opts)).toBeNull();
+  });
+
   it('a tool name or path that is not a string costs nothing else from the summary', () => {
     const home = newHome();
     const transcript = join(home, SID + '.jsonl');

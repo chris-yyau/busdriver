@@ -332,9 +332,13 @@ function makeRecord(r) {
  *
  * A final line without its newline is reduced into the state after it is cached, so it
  * counts in this result only, as a full read would, and is read again once complete.
+ *
+ * An exception from opts.reduce is thrown to the caller: it is not an unreadable transcript.
  */
 function scanTranscript(transcriptPath, opts) {
   let fd;
+  let reducing = false;
+  const reduce = (state, line) => { reducing = true; opts.reduce(state, line); reducing = false; };
   try {
     fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const st = fs.fstatSync(fd);
@@ -346,12 +350,13 @@ function scanTranscript(transcriptPath, opts) {
     const read = readFrom(fd, st.size, loaded);
     const { offset, state } = resumePoint(read, fresh);
     const data = read.buf.subarray(offset - read.start);
-    const end = reduceComplete(data, state, opts.reduce);
+    const end = reduceComplete(data, state, reduce);
     persist(opts, { id, transcriptPath, st, read, newOffset: offset + end, now, state });
     // The state is already saved, so the unterminated last line can go straight into it.
-    if (end < data.length) opts.reduce(state, data.subarray(end).toString('utf8'));
+    if (end < data.length) reduce(state, data.subarray(end).toString('utf8'));
     return state;
-  } catch {
+  } catch (err) {
+    if (reducing) throw err;
     return null;
   } finally {
     if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }

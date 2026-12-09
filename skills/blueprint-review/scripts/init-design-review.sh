@@ -893,7 +893,15 @@ fi
 # for a document that is a symlink or cannot be rewritten.
 _PLUGIN_ROOT="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
 _MARKER_OPS="$_PLUGIN_ROOT/hooks/gate-scripts/lib/marker_ops.py"
-if [[ ! -f "$_MARKER_OPS" ]] || ! python3 -I "$_MARKER_OPS" downgrade-pass "$DESIGN_FILE"; then
+if [[ ! -f "$_MARKER_OPS" ]]; then
+  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+  log_error "  The marker engine is missing: $_MARKER_OPS (check BUSDRIVER_PLUGIN_ROOT/CLAUDE_PLUGIN_ROOT)."
+  exit 1
+elif ! command -v python3 >/dev/null 2>&1; then
+  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+  log_error "  python3 is not on PATH; the marker engine needs it."
+  exit 1
+elif ! python3 -I "$_MARKER_OPS" downgrade-pass "$DESIGN_FILE"; then
   log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
   log_error "  It must be a regular, writable file, not a symlink. Fix that, then run init again."
   exit 1

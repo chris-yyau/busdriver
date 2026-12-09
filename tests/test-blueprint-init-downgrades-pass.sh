@@ -4,7 +4,6 @@
 # verdict. A document whose marker cannot be normalized gets no review state.
 # shellcheck disable=SC2312  # $(tail ...) only feeds a failure message
 set -uo pipefail
-# shellcheck source=tests/lib/git-env-isolation.sh disable=SC1091
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 REPO=$PWD
@@ -91,6 +90,14 @@ W=$(fixture nostate '# Demo\n<!-- design-reviewed: PASS -->\n')
 printf 'x' > "$W/docs/reviews/demo"
 if run_init "$W"; then no "7 init refuses" "exited 0"; else ok "7 init refuses"; fi
 if honored "$W/spec/demo.md"; then ok "7 PASS untouched on refusal"; else no "7 PASS untouched on refusal"; fi
+
+# 9. A missing marker engine is reported as such, not as a document problem.
+W=$(fixture noengine '# Demo\n<!-- design-reviewed: PASS -->\n')
+if ( cd "$W" && env HOME="$W/home" BUSDRIVER_STATE_DIR=.claude BUSDRIVER_PLUGIN_ROOT="$ROOT/nowhere" \
+      CLAUDE_PLUGIN_ROOT="$ROOT/nowhere" BLUEPRINT_COVERAGE_PROVENANCE=0 \
+      /bin/bash -p "$INIT" spec/demo.md >"$W/init.log" 2>&1 ); then no "9 init refuses" "exited 0"; else ok "9 init refuses"; fi
+if grep -q 'marker engine is missing' "$W/init.log"; then ok "9 refusal names the missing engine"; else no "9 refusal names the missing engine" "$(tail -n 3 "$W/init.log")"; fi
+if honored "$W/spec/demo.md"; then ok "9 PASS untouched"; else no "9 PASS untouched"; fi
 
 echo ""
 echo "Results: $PASSED passed, $FAILED failed"

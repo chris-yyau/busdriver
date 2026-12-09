@@ -1,3 +1,17 @@
+## [6.4.19](https://github.com/chris-yyau/busdriver/compare/v6.4.18...v6.4.19) (2026-12-09)
+
+
+### Bug Fixes
+
+* **gate:** fold launcher names in the gate walks ([#1257](https://github.com/chris-yyau/busdriver/issues/1257)) ([#1332](https://github.com/chris-yyau/busdriver/issues/1332)) ([5a35560](https://github.com/chris-yyau/busdriver/commit/5a35560f184339a17def456d5f5d83edb45ac170)), closes [#1326](https://github.com/chris-yyau/busdriver/issues/1326) [#1340](https://github.com/chris-yyau/busdriver/issues/1340)
+
+## [6.4.18](https://github.com/chris-yyau/busdriver/compare/v6.4.17...v6.4.18) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** report a second connected browser as tab-group, not child-died ([#1310](https://github.com/chris-yyau/busdriver/issues/1310)) ([#1344](https://github.com/chris-yyau/busdriver/issues/1344)) ([c9974a3](https://github.com/chris-yyau/busdriver/commit/c9974a337cfcf9b7767bac50ec294304703fa753))
+
 ## [6.4.17](https://github.com/chris-yyau/busdriver/compare/v6.4.16...v6.4.17) (2026-12-09)
 
 

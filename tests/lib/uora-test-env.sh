@@ -33,6 +33,10 @@ uora_fake_home() {
     select(.type == "user") | .message.content[]? | select(.type == "tool_result")
     | (.content | if type == "string" then . else map(select(.type == "text") | .text) | join("") end)
     | select(contains($d))' "$fx/stream-disconnected.jsonl" | head -1)"
+  # §7 revision 19 (E28): the navigate tool error a second connected browser produced, verbatim.
+  UORA_TG_TEXT="$($UORA_JQ -r 'select(.type == "user") | .message.content[]? | select(.type == "tool_result")
+    | (.content | if type == "string" then . else map(select(.type == "text") | .text) | join("") end)' \
+    "$fx/stream-tab-group.jsonl" | head -1)"
 }
 
 # uora_shims <bindir>: uname (Darwin), open and claude for out-of-process callers, which cannot
@@ -88,7 +92,8 @@ _uora_std() { # <step> [<result override>] -> one scenario line
 }
 
 # uora_scenario <step…>: a step is a standard name, name=RESULT, name! (the call dies after its
-# PreToolUse hook), @disc or @auth (the captured disconnect or signed-out record, §7), or a raw JSON
+# PreToolUse hook), @disc or @auth (the captured disconnect or signed-out record, §7), @tabgroup or
+# @tgclose (navigate or the tab close returning the captured tab-group tool error, E28), or a raw JSON
 # scenario line.
 uora_scenario() {
   local s
@@ -99,6 +104,8 @@ uora_scenario() {
       @disc) if [ "$UORA_DISC_FORM" = tool_result ]; then _uora_std ctx "$UORA_DISC_TEXT"; printf '{"exit":1}\n'
              else printf '{"record":"disc-result.jsonl"}\n'; fi ;;
       @auth) printf '{"record":"auth-result.jsonl"}\n' ;;
+      @tabgroup) _uora_std nav "$UORA_TG_TEXT" | $UORA_JQ -c '. + {error: true}' ;;
+      @tgclose) _uora_std close "$UORA_TG_TEXT" | $UORA_JQ -c '. + {error: true}' ;;
       *'!') _uora_std "${s%!}" | $UORA_JQ -c '. + {die: true}' ;;
       *=*) _uora_std "${s%%=*}" "${s#*=}" ;;
       *) _uora_std "$s" ;;

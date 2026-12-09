@@ -90,7 +90,14 @@ $S[0] as $s | $L[0] as $l | $G[0] as $g | $SIG[0] as $sig
     closed: any($calls[]; .tool == "tabs_close_mcp" and .cls == "executed" and (.err | not)),
     disconnect: (if $sig.disconnect_record == "result" then (($final // {}) | tojson | contains($sig.disconnect))
                  else any($tr[]; .text | contains($sig.disconnect)) end),
-    auth: (($final // {}) | tojson | contains($sig.auth))
+    auth: (($final // {}) | tojson | contains($sig.auth)),
+    # §7 revision 19 (E28): an allowed, executed Chrome call other than the abort step's tab close whose
+    # result is a tool error (is_error exactly true) naming the tab group. Two connected browsers split
+    # the calls, so a tab made in one is unknown to the other.
+    tabgroup: any($calls[]; (.full | type) == "string" and .full != C + "tabs_close_mcp"
+                  and (.full as $n | [six[] | C + .] | index($n)) != null
+                  and .log == "allow" and .cls == "executed" and .ie == true
+                  and ((.text // "") | contains($sig.tab_group)))
   }
 # §2 "Step trace" (revision 18, #1296): closed-set values only, never stream text; _uora_finish keeps
 # it on a run that does not end ok.
@@ -135,6 +142,7 @@ def presult($ph):
     elif .auth then "unavailable claude-unavailable"
     elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and .err.code == "pro" then "error pro-unavailable"
     elif .err != null and (.err.op == "j-home" or .err.op == "j-recheck") and (.err.code == "not-home" or .err.code == "origin" or .err.code == "draft" or .err.code == "schema") then "error " + .err.code
+    elif .tabgroup then "unavailable tab-group"
     else "error child-died" end
   elif $ph == "submitting" then
     if .jsend == null then "error upload"
@@ -213,6 +221,7 @@ _uora_hint() { # <reason> [<detail>]
       if [ "${2:-}" = jq ]; then printf 'The browser guard needs /usr/bin/jq, which is missing (macOS 15 or later ships it).'
       else printf 'Claude Code is missing, too old, or not signed in.'; fi ;;
     extension-not-connected) printf 'Open a Chrome window, reconnect Claude in Chrome, and re-run the consult. If Chrome opens on its profile picker, choose the profile and turn off "Show on startup".' ;;
+    tab-group) printf "Claude in Chrome could not use the consult's own tab. This usually means more than one browser has the Claude in Chrome extension connected; keep it connected in Google Chrome only and re-run the consult." ;;
     not-macos) printf "The Chrome transport runs only on the operator's Mac." ;;
     pro-unavailable) printf "ChatGPT is not set to Pro; select Pro once in Chrome. The consult also needs ChatGPT's UI in English." ;;
     upload) printf 'The prompt attachment could not be uploaded.' ;;

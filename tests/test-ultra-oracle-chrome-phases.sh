@@ -146,6 +146,17 @@ uora_run blocking @auth
 chk "signed-out child, blocking -> skipped:unavailable" skipped:unavailable claude-unavailable "not signed in"
 uora_run background @auth
 chk "signed-out child after dispatch -> .rc 3, claude-unavailable" rc=3 claude-unavailable "not signed in"
+uora_run blocking ctx @tabgroup close exit0
+chk "tab-group error on navigate, blocking -> skipped:unavailable (E28, revision 19)" skipped:unavailable tab-group "Google Chrome only"
+[[ "$HINT" != *"could not be closed"* ]] && pass "...and a tab that closed adds no tab-cleanup notice" || fail "tab-group closed hint: $HINT"
+uora_run background ctx @tabgroup close exit0
+chk "tab-group error on navigate, background -> .rc 3 + browser hint" rc=3 tab-group "Google Chrome only"
+uora_run blocking ctx @tabgroup @tgclose exit0
+chk "tab-group error, then a failed close -> tab-group plus the tab-cleanup notice" skipped:unavailable tab-group "could not be closed"
+uora_run blocking ctx nav home find=x @tgclose exit0
+chk "zero-match find, then only the close hits tab-group -> child-died with the English-UI hint" error child-died "UI must be in English"
+uora_run blocking ctx nav home find recheck "$(_uora_std upload "$UORA_TG_TEXT" | $JQ -c '. + {error: true}')" close exit0
+chk "file_upload returning the tab-group error -> upload: the guard latched submitting" error upload ""
 printf 'fail\n' > "$F/open-mode"; uora_run blocking $UORA_HAPPY; rm -f "$F/open-mode"
 chk "a failing reopen -> extension-not-connected, no child" skipped:unavailable extension-not-connected "" 0
 printf 'fail\n' > "$F/open-mode"; uora_run background $UORA_HAPPY; rm -f "$F/open-mode"

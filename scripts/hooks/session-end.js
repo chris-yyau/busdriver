@@ -13,6 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const {
   getSessionsDir,
+  getClaudeDir,
   getDateString,
   getTimeString,
   getSessionIdShort,
@@ -25,103 +26,104 @@ const {
   stripAnsi,
   log
 } = require('../lib/utils');
+const { scanTranscript } = require('../lib/transcript-scan');
 
 const SUMMARY_START_MARKER = '<!-- ECC:SUMMARY:START -->';
 const SUMMARY_END_MARKER = '<!-- ECC:SUMMARY:END -->';
 const SESSION_SEPARATOR = '\n---\n';
 
-// run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
-// transcript_path must not block: open non-blocking and read only a regular file.
-function readRegularFile(filePath) {
-  let fd;
+const MAX_USER_MESSAGES = 10;
+const MAX_TOOLS = 20;
+const MAX_FILES = 30;
+
+// Distinct values in first-seen order, capped: later values never displace earlier ones.
+// Names and paths are kept only as strings: the state is cached as JSON.
+const str = v => (typeof v === 'string' ? v : '');
+
+function addFirstSeen(list, value, cap) {
+  if (list.length < cap && !list.includes(value)) list.push(value);
+}
+
+// Folds one transcript line into the running summary state.
+function addSummaryLine(s, line) {
+  if (!line) return;
+  s.lines++;
   try {
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
-    return fs.fstatSync(fd).isFile() ? fs.readFileSync(fd, 'utf8') : null;
+    const entry = JSON.parse(line);
+
+    // Collect user messages (first 200 chars each)
+    if (entry.type === 'user' || entry.role === 'user' || entry.message?.role === 'user') {
+      // Support both direct content and nested message.content (Claude Code JSONL format)
+      const rawContent = entry.message?.content ?? entry.content;
+      const text = typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent.map(c => (c && c.text) || '').join(' ')
+          : '';
+      const cleaned = stripAnsi(text).trim();
+      if (cleaned) {
+        s.userMessages.push(cleaned.slice(0, 200));
+        if (s.userMessages.length > MAX_USER_MESSAGES) s.userMessages.shift();
+        s.totalMessages++;
+      }
+    }
+
+    // Collect tool names and modified files (direct tool_use entries)
+    if (entry.type === 'tool_use' || entry.tool_name) {
+      const toolName = str(entry.tool_name) || str(entry.name);
+      if (toolName) addFirstSeen(s.toolsUsed, toolName, MAX_TOOLS);
+
+      const filePath = str(entry.tool_input?.file_path) || str(entry.input?.file_path);
+      if (filePath && (toolName === 'Edit' || toolName === 'Write')) {
+        addFirstSeen(s.filesModified, filePath, MAX_FILES);
+      }
+    }
+
+    // Extract tool uses from assistant message content blocks (Claude Code JSONL format)
+    if (entry.type === 'assistant' && Array.isArray(entry.message?.content)) {
+      for (const block of entry.message.content) {
+        if (block.type === 'tool_use') {
+          const toolName = str(block.name);
+          if (toolName) addFirstSeen(s.toolsUsed, toolName, MAX_TOOLS);
+
+          const filePath = str(block.input?.file_path);
+          if (filePath && (toolName === 'Edit' || toolName === 'Write')) {
+            addFirstSeen(s.filesModified, filePath, MAX_FILES);
+          }
+        }
+      }
+    }
   } catch {
-    return null;
-  } finally {
-    // A failed close must not discard what was read: the caller treats an exception as no transcript.
-    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* nothing to clean up */ }
+    s.parseErrors++;
   }
 }
 
 /**
- * Extract a meaningful summary from the session transcript.
- * Reads the JSONL transcript and pulls out key information:
- * - User messages (tasks requested)
- * - Tools used
- * - Files modified
+ * Extract a meaningful summary from the session transcript: the user messages
+ * (tasks requested), tools used and files modified. Reads only the lines appended
+ * since the last run (#1336).
  */
 function extractSessionSummary(transcriptPath) {
-  const content = readRegularFile(transcriptPath);
-  if (!content) return null;
+  const s = scanTranscript(transcriptPath, {
+    cacheDir: path.join(getClaudeDir(), 'cache', 'transcript-scan'),
+    name: 'session-end',
+    callerFile: __filename,
+    init: () => ({ lines: 0, parseErrors: 0, totalMessages: 0, userMessages: [], toolsUsed: [], filesModified: [] }),
+    reduce: addSummaryLine
+  });
+  if (!s) return null;
 
-  const lines = content.split('\n').filter(Boolean);
-  const userMessages = [];
-  const toolsUsed = new Set();
-  const filesModified = new Set();
-  let parseErrors = 0;
-
-  for (const line of lines) {
-    try {
-      const entry = JSON.parse(line);
-
-      // Collect user messages (first 200 chars each)
-      if (entry.type === 'user' || entry.role === 'user' || entry.message?.role === 'user') {
-        // Support both direct content and nested message.content (Claude Code JSONL format)
-        const rawContent = entry.message?.content ?? entry.content;
-        const text = typeof rawContent === 'string'
-          ? rawContent
-          : Array.isArray(rawContent)
-            ? rawContent.map(c => (c && c.text) || '').join(' ')
-            : '';
-        const cleaned = stripAnsi(text).trim();
-        if (cleaned) {
-          userMessages.push(cleaned.slice(0, 200));
-        }
-      }
-
-      // Collect tool names and modified files (direct tool_use entries)
-      if (entry.type === 'tool_use' || entry.tool_name) {
-        const toolName = entry.tool_name || entry.name || '';
-        if (toolName) toolsUsed.add(toolName);
-
-        const filePath = entry.tool_input?.file_path || entry.input?.file_path || '';
-        if (filePath && (toolName === 'Edit' || toolName === 'Write')) {
-          filesModified.add(filePath);
-        }
-      }
-
-      // Extract tool uses from assistant message content blocks (Claude Code JSONL format)
-      if (entry.type === 'assistant' && Array.isArray(entry.message?.content)) {
-        for (const block of entry.message.content) {
-          if (block.type === 'tool_use') {
-            const toolName = block.name || '';
-            if (toolName) toolsUsed.add(toolName);
-
-            const filePath = block.input?.file_path || '';
-            if (filePath && (toolName === 'Edit' || toolName === 'Write')) {
-              filesModified.add(filePath);
-            }
-          }
-        }
-      }
-    } catch {
-      parseErrors++;
-    }
+  if (s.parseErrors > 0) {
+    log(`[SessionEnd] Skipped ${s.parseErrors}/${s.lines} unparseable transcript lines`);
   }
 
-  if (parseErrors > 0) {
-    log(`[SessionEnd] Skipped ${parseErrors}/${lines.length} unparseable transcript lines`);
-  }
-
-  if (userMessages.length === 0) return null;
+  if (s.totalMessages === 0) return null;
 
   return {
-    userMessages: userMessages.slice(-10), // Last 10 user messages
-    toolsUsed: Array.from(toolsUsed).slice(0, 20),
-    filesModified: Array.from(filesModified).slice(0, 30),
-    totalMessages: userMessages.length
+    userMessages: s.userMessages, // Last 10 user messages
+    toolsUsed: s.toolsUsed,
+    filesModified: s.filesModified,
+    totalMessages: s.totalMessages
   };
 }
 

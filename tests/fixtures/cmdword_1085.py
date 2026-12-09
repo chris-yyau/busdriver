@@ -361,13 +361,29 @@ STATED_OVER_BLOCK = [": $(" + NL + "# " + BS + NL + "echo hi)",   # spec Residua
                      ': "$((1 + $(case x in x) :;; esac)' + BS + NL + '))"; printf %s ' + SQ + "a > b" + SQ,
                      # #1101: redirect_view does not track `function NAME`, so a `[[` in its `{ … }` body
                      # reads as an argument and its `>` as a redirect. Read-only; tracked in #1260.
-                     'function f { [[ "it' + SQ + 's" > "don' + SQ + 't" ]]; }']
+                     'function f { [[ "it' + SQ + 's" > "don' + SQ + 't" ]]; }',
+                     # #1260: after a substitution the lexer cannot end (an extglob's `)`) whose body
+                     # holds a `case` word, a case pattern's `)` starts no command, so a `[[` there
+                     # reads as an argument. Read-only.
+                     "shopt -s extglob" + NL + ': $(echo @(a)#x case x); case x in x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]];; esac',
+                     # #1260: in a substitution a `)` may close a case pattern or an extglob, so no
+                     # `[[` after one masks its `>`. Read-only; is_file_mod blocks it on main too.
+                     'cat <(case x in (x) [[ "it' + SQ + 's" > "don' + SQ + 't" ]] ;; esac)',
+                     # #1329: with extglob off this defines a function; on, it runs `f+()` and its `>`
+                     # writes. The gate cannot see the setting, so it reads the extglob. Read-only here.
+                     'f+() [[ "it' + SQ + 's" > "don' + SQ + 't" ]]',
+                     'function f+() [[ "it' + SQ + 's" > "don' + SQ + 't" ]]']
 
 
 LEX = [  # shell_lex._subst_bodies directly: shapes the hook rows cannot isolate
     ("echo <(true)#$(echo HI)", (["true", "echo HI"], True)),     # `#` after `)` is mid-word
     ("cat <(echo ${v%)}; ls)", (["echo ${v%)}; ls"], True)),     # `)` inside ${…} closes nothing
     ("((true); cat <(rm -rf src))", (["rm -rf src"], True)),     # a bare `((` bash runs as subshells
+    ("echo $(echo $(true)#tag)", (["echo $(true)#tag"], True)),   # ...after a nested `)` too (#1260)
+    ("cat <(echo <(true)#x; ls)", (["echo <(true)#x; ls"], True)),
+    # ...but not after a function's `()`, though `f+` is a name an extglob could end with
+    ("echo $(f+()# c" + NL + "{ :; }; f+; echo ok)", (["f+()# c" + NL + "{ :; }; f+; echo ok"], True)),
+    ("echo $(f" + BS + "$()# c)" + NL + "{ :; }; echo ok)", (["f" + BS + "$()# c)" + NL + "{ :; }; echo ok"], True)),   # ...or an escaped `$`
 ]
 
 DQ_BUILT = [  # cmdword._dq_built directly (#1094): what the outer shell hands on, or None
@@ -484,6 +500,120 @@ def rows_1248(repo, check):
         proved_row("redirect check: " + repr(cmd), True, "", lambda: bool(check(cmd)), True)
 
 
+def rows_1260(repo, check):
+    # #1260: a `$(`, `<(` or `>(` ends where the lexer says, not at a case pattern's `)`, and the text
+    # after it is mid-word: a `[[` there tests nothing, so its `>` is a redirect bash runs.
+    t = " > " + SQ + "src/f" + SQ
+    for cmd in ("cat $(case x in x) true;; esac)[[ y" + t, "$(case x in x) true;; esac)[[ y" + t,
+                "$(true; )[[ y" + t, "cat <(case x in x) true;; esac)[[ y" + t,
+                "cat <(case x in x) true;; esac) [[ y" + t, "tee >(case x in x) cat;; esac)[[ y" + t,
+                "echo $" + BS + NL + "(case x in x) true;; esac)[[ y" + t,   # a continued `$(`
+                "echo $" + BS + NL + BS + NL + "(case x in x) true;; esac)[[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    rows_1260_view(check, t)
+    # The lexer read a nested substitution's `)` as a word's end, so `#tag` after one began a
+    # comment and no end was found (bash finds one): it is mid-word there now (shell_lex).
+    for cmd in ("echo $(echo $(true)#tag)" + t, "$(echo $(true)#tag); echo x" + t,
+                ": $(echo $(true)#tag); cat <(case x in x) true;; esac)[[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    # ...so a later `[[` compares, as on main.
+    cmp = '[[ "it' + SQ + 's" > "don' + SQ + 't" ]]'
+    for cmd in (": $(echo $(true)#tag); " + cmp, ": $(echo case $(true)#tag); " + cmp,
+                ": " + "$(echo " * 40 + "x" + ")" * 40 + "; " + cmp,
+                (": $(echo $(true)#tag)" + NL + "printf %s " + SQ + ">" + SQ + NL) * 40):
+        proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    rows_1260_extglob(repo, check, t, cmp)
+    rows_1260_budget(repo, check, t, cmp)
+
+
+def rows_1260_view(check, t):
+    # In an unquoted `${…}` a `<(…)` runs its body, after a continued `$` too: its `>` writes.
+    # The view must keep that `>`: the check alone matches `> )}` after its quote strip (Kody).
+    import cmdword
+    for cmd in ("cat ${v:-<(echo hi" + t + ")}", "cat $" + BS + NL + "{v:-<(echo " + '"it' + SQ + 's"' + t + ")}",
+                "cat ${v:-<" + BS + NL + "(echo hi" + t + ")}"):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)) and " > " in cmdword.redirect_view(cmd), True)
+    # In double quotes a pattern's `<(…)` runs too: the view keeps its `>`.
+    for cmd in ('v=xx; echo "${v#<(echo hi' + t + ')}"', 'v=xx; echo "${v/x/<(echo hi' + t + ')}"',
+                'v=xx; echo "${v,,<(echo hi' + t + ')}"', 'v=x; echo "${v/x/${u:-<(echo hi' + t + ')}}"'):
+        proved_row("redirect view: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: "hi >" in cmdword.redirect_view(cmd), True)
+    # ...while a default's, alternate's or error's is text there, as before.
+    for cmd in ('echo "it' + SQ + 's ${v:-<(echo hi > out)} here' + SQ + 's"',):
+        proved_row("redirect view passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+    # Each spelling of a default's name and operator, continuations anywhere: its `>` stays text.
+    import itertools
+    for name, op in itertools.product(("v", "!ref", "v[0]", "#", "1", "@", "v" + BS + NL + "w"),
+                                      (":-", "-", "+", ":+", ":" + BS + NL + "-", BS + NL + ":-")):
+        cmd = "ref=v; echo " + chr(34) + "${" + name + op + "<(echo hi > out)}" + chr(34)   # `:?` and `1:=` fail in bash
+        proved_row("redirect view, default text: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control",
+                   lambda: "hi >" in cmdword.redirect_view(cmd), False)
+
+
+def rows_1260_extglob(repo, check, t, cmp):
+    # Where the lexer still finds no end (an extglob's `)`, read as a word's end), the view counts
+    # parens as before #1260, and from there no `)` outside a substitution starts a command: a
+    # counted end may be a case pattern's, and the substitution's own `)` then follows.
+    x = "shopt -s extglob" + NL + ": $(echo @(a)#x"
+    for cmd in (x + "; case x in x) true;; esac)[[ y" + t, x + "; case x in x) true;; esac) [[ y" + t,
+                x + "); cat $(case x in x) true;; esac)[[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    # An extglob's `)` outside a substitution is mid-word too (#1329), after such a miss or not.
+    for cmd in ("shopt -s extglob" + NL + "echo @(a)[[ y" + t, x + "); echo @(a)[[ y" + t,
+                "shopt -s extglob" + NL + "echo +(a) @(b)[[ y" + t,
+                "shopt -s extglob" + NL + "echo @" + BS + NL + "(a)[[ y" + t, "shopt -s extglob" + NL + "echo @()[[ y" + t,
+                "shopt -s extglob" + NL + "@()[[ y" + t, "shopt -s extglob" + NL + "f+() [[ y" + t + " ]]",
+                "shopt -s extglob" + NL + "echo function @(a)[[ y" + t,
+                "shopt -s extglob" + NL + "case function in function) @(a)[[ y" + t + ";; esac",
+                "arr=(x) [[ y" + t, x + "); arr=(x) [[ y" + t):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+    # ...while a `[[` after a separator still compares.
+    for cmd in (x + "); " + cmp, x + ")" + NL + cmp, x + "; case x in x) :;; esac); " + cmp,
+                x + "); case x in x) " + cmp + ";; esac", "shopt -s extglob" + NL + "echo @(a); " + cmp,
+                "(true) && " + cmp, "case x in x) " + cmp + ";; esac",
+                "i" + BS + NL + "f " + cmp + "; then :; fi", "arr=(x); " + cmp):
+        proved_row("redirect check passes: " + repr(cmd), made(cmd, "*", clean=True) is False,
+                   "bash writes a file, fails or hangs -- not a control", lambda: bool(check(cmd)), False)
+
+
+def rows_1260_budget(repo, check, t, cmp):
+    import cmdword
+    cmd, label = (": $(:)" + NL) * 4097 + cmp, "redirect_view: 4,097 flat substitutions compare"
+    try:
+        got = ">" in cmdword.redirect_view(cmd)
+    except ValueError:
+        got = "raised"
+    ok(label) if got is False else no(label, repr(got))
+    # The view reads each nested substitution again inside its parent: past 16 command lengths
+    # (and a floor) it raises, which blocks, before the scan can run the hook past its deadline.
+    deep = "echo " + "$(echo " * 100 + "a" * 20000 + ")" * 100 + t
+    try:
+        cmdword.redirect_view(deep)
+        got = "returned"
+    except ValueError:
+        got = "raised"
+    label = "redirect_view budget: 100 nested substitutions over 20 KB raise"
+    ok(label) if got == "raised" else no(label, got)
+    # No other layer blocked this one: the hook allowed it on main.
+    cmd = "cat $(case x in x) true;; esac)[[ y" + t
+    proved_row("block: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+               lambda: hook(repo, cmd)[0], "block")
+    # A `)` inside a substitution may close an extglob, after which a `[[` is an argument: it
+    # starts no command there, so the `>` stays a redirect.
+    for cmd in ("shopt -s extglob" + NL + "cat <(echo @(a)[[ y" + t + ")",
+                "shopt -s extglob" + NL + "echo $(echo @(a)[[ y" + t + ")"):
+        proved_row("redirect check: " + repr(cmd), writes(cmd), "bash does not write -- not a reproducer",
+                   lambda: bool(check(cmd)), True)
+
+
 def rows(repo):
     sys.path.insert(0, LIB)
     import shell_lex
@@ -525,6 +655,11 @@ def rows(repo):
             shell_lex._cmdword_on[0] = False
         label = "lex: " + repr(cmd)
         ok(label) if got == want else no(label, "got " + repr(got))
+    # A continuation between `$` or `<` and `(` still opens a substitution: its `)` ends no word.
+    for cmd in ("echo $(cat <" + BS + NL + "(true)#x)", "echo $(echo $" + BS + NL + "(true)#tag)"):
+        got = shell_lex._subst_body_end(cmd, 6, continued_words=True)
+        label = "lex end, continued opener: " + repr(cmd)
+        ok(label) if got == len(cmd) - 1 else no(label, "got %d" % got)
     check_dq_built(cmdword)
     for cmd in repro():
         label = "block: " + repr(cmd)[:90]
@@ -560,6 +695,7 @@ def rows(repo):
         ok("bash writes: " + repr(cmd)) if writes(cmd) else no("bash writes: " + repr(cmd), "not a reproducer")
     check = gate_redirect_check()   # the redirect check alone: other layers also block these
     rows_1248(repo, check)
+    rows_1260(repo, check)
     for cmd in ("$$" + BS + NL + "[[ x > " + SQ + "src/f" + SQ, "echo $(x $$" + BS + NL + "[[ y > " + SQ + "src/f" + SQ + ")",
                 "cat <(true)[[ x > " + SQ + "src/f" + SQ, "cat <(true)" + BS + NL + "[[ x > " + SQ + "src/f" + SQ,
                 "case function in (function) echo [[ x > " + SQ + "src/f" + SQ + " ;; esac",   # a `function` pattern names nothing

@@ -1,3 +1,10 @@
+## [6.4.27](https://github.com/chris-yyau/busdriver/compare/v6.4.26...v6.4.27) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** count Step 1 checks against the PR head commit ([#1278](https://github.com/chris-yyau/busdriver/issues/1278)) ([#1357](https://github.com/chris-yyau/busdriver/issues/1357)) ([39815e2](https://github.com/chris-yyau/busdriver/commit/39815e266b9fbe610aca4d6dc8f4dfa8395c7683))
+
 ## [6.4.26](https://github.com/chris-yyau/busdriver/compare/v6.4.25...v6.4.26) (2026-12-09)
 
 

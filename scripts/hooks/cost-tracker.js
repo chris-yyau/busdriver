@@ -42,6 +42,7 @@ const os = require('os');
 const path = require('path');
 const { ensureDir, appendFile, getClaudeDir } = require('../lib/utils');
 const { sanitizeSessionId } = require('../lib/session-bridge');
+const { scanTranscript } = require('./lib/transcript-scan');
 
 const HARNESS_COST_MAX_AGE_SECONDS = 300;
 
@@ -120,12 +121,13 @@ function getRates(model, promptTokens = 0) {
 }
 
 function toNumber(v) {
-  const n = Number(v);
+  let n;
+  try { n = Number(v); } catch { return 0; }   // a value Number() cannot convert counts as 0, like NaN
   return Number.isFinite(n) ? n : 0;
 }
 
 // run() executes in-process, outside the legacy spawn's 30 s timeout, so a FIFO or device at
-// transcript_path or the harness-cost cache must not block: open non-blocking and read only a regular file.
+// the harness-cost cache must not block: open non-blocking and read only a regular file.
 function readRegularFile(filePath) {
   let fd;
   try {
@@ -148,40 +150,42 @@ function assistantUsageMessage(line) {
   return msg && msg.usage ? msg : null;
 }
 
+// Folds one transcript line into the running usage totals.
+function addUsage(t, line) {
+  const msg = assistantUsageMessage(line);
+  if (!msg) return;
+
+  // Kept as a string, since the total is cached as JSON; any other truthy id is converted, as getRates did before #1336.
+  // Converted before the check, so a wrapped 'unknown' or an empty array keeps the previous model too;
+  // an id String() cannot convert (an object whose toString is not callable) reads as absent.
+  let id = '';
+  if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
+  if (id && id !== 'unknown') t.model = id;
+
+  // Priced per turn: a session can switch models, and a tier can depend on one request's prompt size.
+  const u = msg.usage;
+  const inp = toNumber(u.input_tokens);
+  const out = toNumber(u.output_tokens);
+  const cw = toNumber(u.cache_creation_input_tokens);
+  const cr = toNumber(u.cache_read_input_tokens);
+  t.inputTokens += inp; t.outputTokens += out; t.cacheWriteTokens += cw; t.cacheReadTokens += cr;
+  const rates = getRates(t.model, inp + cw + cr);
+  t.costUsd += (inp * rates.in + out * rates.out + cw * rates.cacheWrite + cr * rates.cacheRead) / 1e6;
+}
+
 /**
- * Scan the session JSONL and sum token usage across all assistant turns.
- * Returns { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model }
- * or null on read failure.
+ * Sum token usage across all assistant turns in the session JSONL, reading only the
+ * lines appended since the last run (#1336). Returns { inputTokens, outputTokens,
+ * cacheWriteTokens, cacheReadTokens, model, costUsd }, or null on read failure.
  */
 function sumUsageFromTranscript(transcriptPath) {
-  const content = readRegularFile(transcriptPath);
-  if (content === null) return null;
-
-  let inputTokens = 0;
-  let outputTokens = 0;
-  let cacheWriteTokens = 0;
-  let cacheReadTokens = 0;
-  let model = 'unknown';
-  let costUsd = 0;
-
-  for (const line of content.split('\n')) {
-    const msg = assistantUsageMessage(line);
-    if (!msg) continue;
-
-    if (msg.model && msg.model !== 'unknown') model = msg.model;
-
-    // Priced per turn: a session can switch models, and a tier can depend on one request's prompt size.
-    const u = msg.usage;
-    const inp = toNumber(u.input_tokens);
-    const out = toNumber(u.output_tokens);
-    const cw = toNumber(u.cache_creation_input_tokens);
-    const cr = toNumber(u.cache_read_input_tokens);
-    inputTokens += inp; outputTokens += out; cacheWriteTokens += cw; cacheReadTokens += cr;
-    const rates = getRates(model, inp + cw + cr);
-    costUsd += (inp * rates.in + out * rates.out + cw * rates.cacheWrite + cr * rates.cacheRead) / 1e6;
-  }
-
-  return { inputTokens, outputTokens, cacheWriteTokens, cacheReadTokens, model, costUsd };
+  return scanTranscript(transcriptPath, {
+    cacheDir: path.join(getClaudeDir(), 'cache', 'transcript-scan'),
+    name: 'cost-tracker',
+    callerFile: __filename,
+    init: () => ({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, model: 'unknown', costUsd: 0 }),
+    reduce: addUsage
+  });
 }
 
 function resolveTranscriptPath(input) {

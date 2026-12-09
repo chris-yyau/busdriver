@@ -2,7 +2,6 @@
 # test-pr-grind-drop-pending.sh — scripts/pr-grind-drop-pending.sh removes the pending marker
 # only when git proves the checkout does not track it (#1167, CHR-48).
 set -uo pipefail
-# shellcheck source=tests/lib/git-env-isolation.sh
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 _HERE=$(cd "$(dirname "$0")" && pwd) || exit 1
 S="$_HERE/../scripts/pr-grind-drop-pending.sh"
@@ -52,6 +51,13 @@ run "$T/u"
 chmod 755 "$T/u/.claude"
 if [[ $(id -u) -eq 0 ]]; then echo "SKIP: unsearchable .claude (root can search it)"
 else t "unsearchable .claude: reported, exit 1" eval '[[ $rc -eq 1 && $out == *"cannot search"* ]]'; fi
+
+# An exported CDPATH must not redirect the helper lookup for a relative script path.
+mkdir -p "$T/a/p/scripts" "$T/a/p/hooks/gate-scripts/lib" "$T/cdp/p/scripts" || exit 1
+cp "$S" "$T/a/p/scripts/" && cp "$_HERE/../hooks/gate-scripts/lib/resolve-repo-dir.sh" "$T/a/p/hooks/gate-scripts/lib/" || exit 1
+git init -q "$T/c" && mkdir "$T/c/.claude" && echo 187 >"$T/c/.claude/pr-pending-grind.local" || exit 1
+(cd "$T/a" && CDPATH="$T/cdp" bash p/scripts/pr-grind-drop-pending.sh "$T/c") >/dev/null; rc=$?
+t "exported CDPATH: the untracked marker is still removed" eval '[[ $rc -eq 0 && ! -e "$T/c/.claude/pr-pending-grind.local" ]]'
 
 run
 t "no argument: usage exit 2" test "$rc" -eq 2

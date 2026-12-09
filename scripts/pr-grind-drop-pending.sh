@@ -7,7 +7,11 @@
 # Exit 0: absent or removed. 1: left in place, with the reason on stdout. 2: usage.
 set -u
 # Git must check the checkout at <repo-root>, not one an inherited variable points at.
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE \
+      GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+      GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM \
+      GIT_EXEC_PATH GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT \
+      GIT_CONFIG_PARAMETERS
 if [[ $# -ne 1 || -z "$1" ]]; then
   echo "usage: pr-grind-drop-pending.sh <repo-root>" >&2
   exit 2
@@ -27,7 +31,7 @@ if [[ -L "$root/.claude" || ( -e "$root/.claude" && ! -d "$root/.claude" ) ]]; t
   exit 1
 fi
 [[ -e "$p" || -L "$p" ]] || exit 0
-lib="$(cd "$(dirname "$0")/.." && pwd -P)/hooks/gate-scripts/lib/resolve-repo-dir.sh"
+lib="$(CDPATH='' cd "$(dirname "$0")/.." && pwd -P)/hooks/gate-scripts/lib/resolve-repo-dir.sh"
 # A helper that cannot be loaded counts as tracked: never remove on doubt.
 # shellcheck disable=SC1090  # the gate lib sits in this script's own plugin tree
 if ( . "$lib" && { gate_skip_file_repo_controlled "$root" .claude/pr-pending-grind.local; [[ $? -eq 1 ]]; } ); then

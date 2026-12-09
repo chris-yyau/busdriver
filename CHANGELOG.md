@@ -1,3 +1,10 @@
+## [6.4.22](https://github.com/chris-yyau/busdriver/compare/v6.4.21...v6.4.22) (2026-12-09)
+
+
+### Performance Improvements
+
+* **hooks:** read only appended transcript lines in the Stop hooks ([#1336](https://github.com/chris-yyau/busdriver/issues/1336)) ([#1345](https://github.com/chris-yyau/busdriver/issues/1345)) ([4496d6d](https://github.com/chris-yyau/busdriver/commit/4496d6d88ac79bba3436b46b329b5579373ccaf8))
+
 ## [6.4.21](https://github.com/chris-yyau/busdriver/compare/v6.4.20...v6.4.21) (2026-12-09)
 
 

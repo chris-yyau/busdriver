@@ -1,3 +1,17 @@
+## [6.4.26](https://github.com/chris-yyau/busdriver/compare/v6.4.25...v6.4.26) (2026-12-09)
+
+
+### Bug Fixes
+
+* **gate:** fold git and launcher names in the fast-forward detector ([#1326](https://github.com/chris-yyau/busdriver/issues/1326)) ([#1354](https://github.com/chris-yyau/busdriver/issues/1354)) ([d20d7a5](https://github.com/chris-yyau/busdriver/commit/d20d7a5d69f041e86e276f5965ef476743b10202)), closes [#1284](https://github.com/chris-yyau/busdriver/issues/1284) [#1257](https://github.com/chris-yyau/busdriver/issues/1257) [#1351](https://github.com/chris-yyau/busdriver/issues/1351)
+
+## [6.4.25](https://github.com/chris-yyau/busdriver/compare/v6.4.24...v6.4.25) (2026-12-09)
+
+
+### Performance Improvements
+
+* **hooks:** withdraw the evaluate-session Stop hook ([#1336](https://github.com/chris-yyau/busdriver/issues/1336)) ([#1356](https://github.com/chris-yyau/busdriver/issues/1356)) ([0f64502](https://github.com/chris-yyau/busdriver/commit/0f64502ab559819335ef9499a383ef0280ee574b))
+
 ## [6.4.24](https://github.com/chris-yyau/busdriver/compare/v6.4.23...v6.4.24) (2026-12-09)
 
 

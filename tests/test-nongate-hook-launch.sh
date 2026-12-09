@@ -155,9 +155,16 @@ head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
   || fail "console-warn's direct CLI no longer caps a large event at its old 1,048,576 characters"
 ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
 
+# ADR 0066 withdrew evaluate-session: its stderr never reached Claude. Nothing registers it again.
+es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/hooks.json) \
+  || fail "cannot read hooks/hooks.json to check that evaluate-session stays withdrawn"
+[ "$es" = 0 ] && [ ! -e scripts/hooks/evaluate-session.js ] \
+  || fail "evaluate-session is registered or present again (withdrawn by ADR 0066)"
+ok "evaluate-session stays withdrawn (ADR 0066)"
+
 # Every run-with-flags registration, on any event, names a script that exports run(). The
 # exceptions run at most once per turn or session and are listed here so a new one is caught.
-no_run='scripts/hooks/evaluate-session.js scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
+no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
 # Every mention of run-with-flags.js in a command (shell or perl list form, but not a [ -f ... ]
 # existence test) must parse; one that does not prints "!unparsed", which no script path can
 # equal, and fails the check.

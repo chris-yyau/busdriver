@@ -28,10 +28,12 @@ case "$*" in
   "repo view --json nameWithOwner,url -q .nameWithOwner + \" \" + .url")
     echo "warning: a diagnostic on stderr" >&2
     r=$(cat "$FX/repo" 2>/dev/null || echo o/r); echo "$r ${GH_URL_HOST:-https://github.com}/$r" ;;
-  "pr view 7 -R github.com/o/r --json mergeable,mergeStateStatus")
+  "pr view 7 -R github.com/o/r --json mergeable,mergeStateStatus,headRefOid")
     echo "warning: a diagnostic on stderr" >&2
     if [ -e "$FX/view.fail" ]; then echo "HTTP 401: Bad credentials" >&2; exit 1; fi
     cat "$FX/view" ;;
+  "pr view 7 -R github.com/o/r --json headRefOid -q .headRefOid")
+    if [ -e "$FX/head2" ]; then cat "$FX/head2"; else jq -r .headRefOid "$FX/view"; fi ;;
   "pr checks 7 -R github.com/o/r --watch") echo x >> "$FX/watches"; echo "WATCH-NOISE" ;;
   "pr checks 7 -R github.com/o/r")
     n=$(( $(cat "$FX/calls" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FX/calls"
@@ -44,15 +46,26 @@ esac
 STUB
 printf '#!/usr/bin/env bash\necho x >> "$FX/sleeps"\n' > "$T/bin/sleep"
 printf '#!/usr/bin/env bash\necho "$1" >> "$FX/timeouts"; shift; exec "$@"\n' > "$T/bin/timeout"
-chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout"
+# mktemp as GNU behaves: a relative TMPDIR resolves against the cwd (macOS's falls back silently).
+REAL_MKTEMP="$(command -v mktemp)" || exit 1
+printf '#!/usr/bin/env bash\ncase "${TMPDIR:-/}" in /*) exec %q "$@" ;; esac\nexit 1\n' "$REAL_MKTEMP" > "$T/bin/mktemp"
+chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout" "$T/bin/mktemp"
 
 row() { printf '%s\t%s\t1s\thttps://x\n' "$1" "$2"; }
-# fresh <lock-json or ""> <view-json>: new repo dir + fixture dir, exported as REPO/FX
+# fresh <lock-json or ""> <view-json>: new repo dir + fixture dir, exported as REPO/FX.
+# The lock is committed, and a view that is one JSON object gets the commit as its
+# headRefOid (#1278); a malformed view is served as written.
 fresh() {
   REPO="$(mktemp -d "$T/repo.XXXX")" || exit 1
   git init -q "$REPO" || exit 1; FX="$(mktemp -d "$T/fx.XXXX")" || exit 1; export FX
   if [ -n "$1" ]; then mkdir -p "$REPO/.github"; printf '%s' "$1" > "$REPO/.github/required-checks.lock"; fi
-  printf '%s' "$2" > "$FX/view"
+  git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q --allow-empty -m init || exit 1
+  HEAD_OID="$(git -C "$REPO" rev-parse HEAD)" || exit 1
+  if printf '%s' "$2" | jq -e 'type == "object"' >/dev/null 2>&1; then
+    printf '%s' "$2" | jq -c --arg h "$HEAD_OID" '. + {headRefOid: $h}' > "$FX/view" || exit 1
+  else
+    printf '%s' "$2" > "$FX/view"
+  fi
 }
 CLEAN='{"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED"}'
 LOCK='{"required":[{"name":"shellcheck"}]}'
@@ -107,6 +120,55 @@ expect "a relative PATH entry naming a directory" 0 'FAILED=0'
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; OTHER="$(mktemp -d "$T/other.XXXX")" && git init -q "$OTHER" || exit 1
 OUT="$(GIT_DIR="$OTHER/.git" GIT_WORK_TREE="$OTHER" GIT_COMMON_DIR="$OTHER/.git" PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "an inherited GIT_DIR/GIT_WORK_TREE does not redirect the worktree check" 0 'FAILED=0'
+
+echo "== the checkout must hold the PR head and its lock (#1278)"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+jq -c '.headRefOid = "0123456789abcdef0123456789abcdef01234567"' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
+run 7 o/r "$REPO"; expect "a checkout behind the PR head is exit 17" 17
+[ ! -e "$FX/calls" ] && ok "no check is counted from a stale checkout" || no "no check is counted from a stale checkout"
+fresh "$LOCK" "$CLEAN"; { row shellcheck fail; row other pass; } > "$FX/checks.1"
+printf '%s' '{"required":[{"name":"other"}]}' > "$REPO/.github/required-checks.lock" || exit 1
+run 7 o/r "$REPO"; expect "a lock edited in the checkout is ignored: the PR head's lock decides" 0 'FAILED=1' 'MODE=required'
+fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+mkdir -p "$REPO/.github" && printf '%s' "$LOCK" > "$REPO/.github/required-checks.lock" || exit 1
+run 7 o/r "$REPO"; expect "an untracked lock in the checkout is ignored" 0 'MODE=all'
+fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+mkdir -p "$REPO/.github" && ln -s ../lockdata "$REPO/.github/required-checks.lock" && printf '%s' "$LOCK" > "$REPO/lockdata" || exit 1
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m link || exit 1
+jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
+run 7 o/r "$REPO"; expect "a committed symlink lock is exit 14" 14
+fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+mkdir -p "$REPO/meta" && printf '%s' "$LOCK" > "$REPO/meta/required-checks.lock" && ln -s meta "$REPO/.github" || exit 1
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m link || exit 1
+jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
+run 7 o/r "$REPO"; expect "a committed .github symlink is exit 14" 14
+fresh "" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+mkdir -p "$REPO/.github" && head -c 70000 /dev/zero | tr '\0' ' ' > "$REPO/.github/required-checks.lock" || exit 1
+git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m big || exit 1
+jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
+run 7 o/r "$REPO"; expect "a lock over 64 KiB is exit 14" 14
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(umask 0400; PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>/dev/null)"; RC=$?
+expect "an inherited umask 0400 still leaves the copied lock readable" 0 'MODE=required'
+fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
+echo 0123456789abcdef0123456789abcdef01234567 > "$FX/head2"
+run 7 o/r "$REPO"; expect "a moved head is exit 17 even while checks are pending" 17
+[ "$(sleeps)" = 0 ] && ok "a moved head exits before the first 60s wait" || no "a moved head exits before the first 60s wait" "sleeps=$(sleeps)"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo null > "$FX/head2"
+run 7 o/r "$REPO"; expect "a re-read head that is not an OID is exit 11, not a move" 11
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+TMPDIR=rel-tmp-$$ run 7 o/r "$REPO"; expect "a relative TMPDIR falls back to /tmp" 0 'FAILED=0'
+fresh "$LOCK" "$CLEAN"; { row shellcheck fail; row other pass; } > "$FX/checks.1"
+REAL="$(git -C "$REPO" rev-parse HEAD)" || exit 1
+printf '%s' '{"required":[{"name":"other"}]}' > "$REPO/.github/required-checks.lock" || exit 1
+git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -qam swap && git -C "$REPO" replace "$REAL" HEAD && git -C "$REPO" reset -q --hard "$REAL" || exit 1
+run 7 o/r "$REPO"; expect "a refs/replace swap does not change the PR head's lock" 0 'FAILED=1' 'MODE=required'
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+echo 0123456789abcdef0123456789abcdef01234567 > "$FX/head2"
+run 7 o/r "$REPO"; expect "a PR head that moves while the checks are counted is exit 17" 17
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+jq -c 'del(.headRefOid)' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
+run 7 o/r "$REPO"; expect "a view without headRefOid is exit 11" 11
 
 echo "== the checkout must be OWNER/REPO"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo fork/r > "$FX/repo"
@@ -273,7 +335,7 @@ OUT="$(PATH="$T/empty" "$BASH_BIN" "$SCRIPT" 7 o/r "$REPO" 2>"$T/err")"; RC=$?
 expect "gh missing from PATH is exit 16" 16 '❌ gh not found on PATH'
 # A PATH with every tool the run needs except timeout(1): symlinks, not the system dirs.
 mkdir -p "$T/nt" && cp "$T/bin/gh" "$T/bin/sleep" "$T/nt/" || exit 1
-for t in bash env git python3 jq awk sed grep tail head cat tr dirname sort wc mktemp; do
+for t in bash env git python3 jq awk sed grep tail head cat tr dirname sort wc mktemp mkdir rm; do
   p="$(command -v "$t")" || continue
   ln -s "$p" "$T/nt/$t" || exit 1
 done
@@ -303,6 +365,8 @@ expect "a direct call from the checkout with a relative PATH entry" 0 'FAILED=0'
 # heredoc plumbing runs, started from inside a checkout whose path has a space and a quote.
 WT="$T/it's a & repo" && git init -q "$WT" && mkdir -p "$WT/.github" && cp "$REPO/.github/required-checks.lock" "$WT/.github/" || exit 1
 cp "$REPO/gh" "$WT/gh" || exit 1
+git -C "$WT" add .github && git -C "$WT" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m init || exit 1
+jq -c --arg h "$(git -C "$WT" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
 BLOCK="$(awk '/^### Step 1 /{s=1} s && /^```bash$/{f=1; next} f && /^```$/{exit} f' "$ROOT/agents/pr-grinder.md")"
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2+: '&' in $WT would expand
 BLOCK="${BLOCK//"<WORKTREE_DIR>"/$WT}"; BLOCK="${BLOCK//"<PR_NUMBER>"/7}"

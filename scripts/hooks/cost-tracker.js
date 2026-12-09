@@ -155,7 +155,7 @@ function addUsage(t, line) {
   if (!msg) return;
 
   // Strings only: the total is cached as JSON.
-  if (typeof msg.model === 'string' && msg.model && msg.model !== 'unknown') t.model = msg.model;
+  if (typeof msg.model === 'string' && !['', 'unknown'].includes(msg.model)) t.model = msg.model;
 
   // Priced per turn: a session can switch models, and a tier can depend on one request's prompt size.
   const u = msg.usage;

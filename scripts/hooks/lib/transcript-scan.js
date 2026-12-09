@@ -9,8 +9,8 @@
  * offset reached and the reducer's state at that offset.
  *
  * The cache is used only when everything still matches; anything else is a full scan:
- *   - the same file (device and inode), either grown since the record was written or
- *     the same size with the same modification time;
+ *   - the same file (device and inode), grown since the record was written (every
+ *     response appends, so a file of the same size or smaller may have been rewritten);
  *   - the same first bytes, and the same bytes just before the offset;
  *   - the same hook code (the caller, the helpers it names as deps, and this file), so a
  *     change to the reducer, or to the prices it applies, never mixes with old state;
@@ -77,35 +77,57 @@ function readCacheFile(cacheFile) {
   }
 }
 
+const isStringArray = v => Array.isArray(v) && v.every(x => typeof x === 'string');
+
+function sameKind(v, f) {
+  if (Array.isArray(f)) return isStringArray(v);
+  if (typeof f === 'number') return Number.isFinite(v);
+  return typeof v === typeof f;
+}
+
 // The cached state must have the shape of a fresh one: same keys, same kinds, finite numbers.
 function sameShape(state, fresh) {
-  if (!state || typeof state !== 'object' || Array.isArray(state)) return false;
-  return Object.keys(fresh).every(k => {
-    const v = state[k], f = fresh[k];
-    if (Array.isArray(f)) return Array.isArray(v) && v.every(x => typeof x === 'string');
-    if (typeof f === 'number') return Number.isFinite(v);
-    return typeof v === typeof f;
-  });
+  const isObject = state !== null && typeof state === 'object' && !Array.isArray(state);
+  return isObject && Object.keys(fresh).every(k => sameKind(state[k], fresh[k]));
 }
 
 // Catches a record edited or damaged after it was written. Not a signature: a writer able to
 // recompute it can also edit the hooks' own outputs in the same home.
-const recordSum = c => sha(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.size, c.mtimeMs, c.offset, c.fullAt, c.head, c.tail, c.state]));
+const recordSum = c => sha(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.size, c.offset, c.fullAt, c.head, c.tail, c.state]));
+
+const sameFile = (c, ctx) => c.code === ctx.code && c.dev === ctx.st.dev && c.ino === ctx.st.ino;
+
+// Grown since the record was written. One of the same size or smaller may have been rewritten
+// in place, whatever its modification time says, so it is a full scan.
+const grewSince = (c, st) => Number.isSafeInteger(c.size) && c.size < st.size;
+
+const offsetWithin = (offset, size) => Number.isSafeInteger(offset) && offset >= 0 && offset <= size;
+
+// A last full scan in the future (a skewed clock) does not count as recent either.
+function recentFullScan(fullAt, now) {
+  if (!Number.isFinite(fullAt) || fullAt > now) return false;
+  return now - fullAt < FULL_SCAN_MAX_AGE_MS;
+}
+
+function recordMatches(c, ctx) {
+  const checks = [
+    () => sameFile(c, ctx),
+    () => grewSince(c, ctx.st),
+    () => offsetWithin(c.offset, c.size),
+    () => recentFullScan(c.fullAt, ctx.now),
+    () => sameShape(c.state, ctx.fresh),
+    () => c.sum === recordSum(c),
+  ];
+  return checks.every(check => check());
+}
 
 // Any failure here, however the record is malformed, means a full scan, never a lost result.
-function loadCache(cacheFile, st, fd, code, fresh, now) {
+// ctx: { st, fd, code, fresh, now }. The tail is checked by the caller, against the bytes it reduces.
+function loadCache(cacheFile, ctx) {
   try {
     const c = JSON.parse(readCacheFile(cacheFile));
-    if (!c || c.code !== code || c.dev !== st.dev || c.ino !== st.ino) return null;
-    if (!Number.isSafeInteger(c.offset) || c.offset < 0 || c.offset > st.size) return null;
-    // Shrunk, or rewritten in place without growing: the modification time tells.
-    if (!Number.isSafeInteger(c.size) || c.size > st.size) return null;
-    if (c.size === st.size && c.mtimeMs !== st.mtimeMs) return null;
-    // Also a time in the future, so a skewed clock cannot keep a record forever.
-    if (!Number.isFinite(c.fullAt) || c.fullAt > now || now - c.fullAt >= FULL_SCAN_MAX_AGE_MS) return null;
-    if (!sameShape(c.state, fresh) || c.sum !== recordSum(c)) return null;
-    // The tail is checked by the caller, against the same buffer it reduces.
-    return sha(readAt(fd, 0, Math.min(FINGERPRINT_BYTES, c.offset))) === c.head ? c : null;
+    if (!c || !recordMatches(c, ctx)) return null;
+    return sha(readAt(ctx.fd, 0, Math.min(FINGERPRINT_BYTES, c.offset))) === c.head ? c : null;
   } catch {
     return null;
   }
@@ -116,28 +138,86 @@ const TMP_NAME_RE = /^[a-z][a-z0-9-]*-[0-9a-f]{32}\.json\.\d+\.[0-9a-f]{8}\.tmp$
 const PRUNE_EVERY_MS = 3600 * 1000;
 const PRUNE_MAX_ENTRIES = 64;
 const TMP_MAX_AGE_MS = 60 * 1000;
+const STAMP_CLOCK_SLACK_MS = 60 * 1000;
 
-// The cache directory and its parent are used only when both are real directories (not
-// symlinks) owned by this user and writable by no one else, so no read, write or prune is
-// redirected through a link planted in them and no other account can replace a record.
+// A real directory (not a symlink), created if missing, owned by this user and writable by no
+// one else. Windows reports no uid and synthesizes mode bits, so neither is checked there.
+function ownDirectory(d, uid) {
+  let st;
+  try { st = fs.lstatSync(d); } catch { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); st = fs.lstatSync(d); }
+  if (!st.isDirectory()) return false;
+  return uid === null || (st.uid === uid && (st.mode & 0o022) === 0);
+}
+
+// The cache directory and its parent must both be own directories, so no read, write or prune
+// is redirected through a link planted in them and no other account can replace a record.
 // Accepted residual: the data home above them may itself be a link (a dotfiles setup), and
 // it is the user's own.
 function cacheDirUsable(dir) {
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   try {
-    for (const d of [path.dirname(dir), dir]) {   // parent first: never create inside a link
-      let st;
-      try { st = fs.lstatSync(d); } catch { fs.mkdirSync(d, { recursive: true, mode: 0o700 }); st = fs.lstatSync(d); }
-      // Windows reports no uid and synthesizes mode bits, so neither is checked there.
-      if (!st.isDirectory() || (uid !== null && (st.uid !== uid || (st.mode & 0o022)))) return false;
-    }
-    // A record this run could not replace (say, after a full scan that corrected it) must not
-    // be read again either.
+    // Parent first: never create inside a link.
+    if (!ownDirectory(path.dirname(dir), uid) || !ownDirectory(dir, uid)) return false;
+    // A record this run could not replace must not be read again either.
     fs.accessSync(dir, fs.constants.W_OK | fs.constants.X_OK);
     return true;
   } catch {
     return false;
   }
+}
+
+// Due an hour after the last sweep. A stamp dated well in the future (a clock set back) is due
+// too; the slack covers file times that run slightly ahead of Date.now().
+function sweepDue(stamp) {
+  let age;
+  try { age = Date.now() - fs.lstatSync(stamp).mtimeMs; } catch { return true; }
+  return age <= -STAMP_CLOCK_SLACK_MS || age >= PRUNE_EVERY_MS;
+}
+
+const ownName = n => CACHE_NAME_RE.test(n) || TMP_NAME_RE.test(n);
+
+// The PRUNE_MAX_ENTRIES smallest own names after the cursor, without holding the whole listing.
+function nextBatch(dir, cursor) {
+  const names = [];
+  let more = false;
+  const d = fs.opendirSync(dir);
+  try {
+    for (let e; (e = d.readSync()) !== null;) {
+      if (e.name > cursor && ownName(e.name)) names.push(e.name);
+      if (names.length > 2 * PRUNE_MAX_ENTRIES) { names.sort(); names.length = PRUNE_MAX_ENTRIES; more = true; }
+    }
+  } finally {
+    d.closeSync();
+  }
+  names.sort();
+  if (names.length > PRUNE_MAX_ENTRIES) { names.length = PRUNE_MAX_ENTRIES; more = true; }
+  return { names, more };
+}
+
+// Replaced, never written through: a link at the stamp's name is swapped out, not followed.
+function writeStamp(stamp, cursor) {
+  const tmp = `${stamp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.writeFileSync(tmp, cursor, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, stamp);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    throw err;
+  }
+}
+
+// A record whose transcript is gone, or that cannot be read, is no use to any session.
+function orphaned(p) {
+  let t = null;
+  try { t = JSON.parse(readCacheFile(p)).transcript; } catch { /* unreadable */ }
+  return typeof t !== 'string' || !fs.existsSync(t);
+}
+
+function pruneEntry(p, isTmp, now) {
+  const st = fs.lstatSync(p);
+  if (!st.isFile()) return;
+  const stale = isTmp ? st.mtimeMs < now - TMP_MAX_AGE_MS : st.mtimeMs < now - CACHE_MAX_AGE_MS || orphaned(p);
+  if (stale) fs.unlinkSync(p);
 }
 
 // Drops this module's own cache files untouched for two weeks or whose transcript is gone,
@@ -148,61 +228,19 @@ function cacheDirUsable(dir) {
 // sweeps for N records. Never deletes a symlink's target.
 function pruneOld(dir) {
   const stamp = dir + path.sep + '.pruned';
-  try {
-    // A stamp dated well in the future (a clock set back) does not hold the sweep off either;
-    // a minute of slack covers file times that run slightly ahead of Date.now().
-    const age = Date.now() - fs.lstatSync(stamp).mtimeMs;
-    if (age > -60 * 1000 && age < PRUNE_EVERY_MS) return;
-  } catch { /* never pruned */ }
+  if (!sweepDue(stamp)) return;
   let cursor = readCacheFile(stamp) || '';
-  if (!CACHE_NAME_RE.test(cursor) && !TMP_NAME_RE.test(cursor)) cursor = '';
-  // The PRUNE_MAX_ENTRIES smallest names after the cursor, without holding the whole listing.
-  let names = [], more = false, d;
+  if (!ownName(cursor)) cursor = '';
+  let batch;
   try {
-    d = fs.opendirSync(dir);
-    for (let e; (e = d.readSync()) !== null;) {
-      const n = e.name;
-      if (n <= cursor || !(CACHE_NAME_RE.test(n) || TMP_NAME_RE.test(n))) continue;
-      names.push(n);
-      if (names.length > 2 * PRUNE_MAX_ENTRIES) { names.sort(); names.length = PRUNE_MAX_ENTRIES; more = true; }
-    }
-    names.sort();
-    if (names.length > PRUNE_MAX_ENTRIES) { names.length = PRUNE_MAX_ENTRIES; more = true; }
-    // Replaced, never written through: a link at the stamp's name is swapped out, not followed.
-    const tmp = `${stamp}.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
-    try {
-      fs.writeFileSync(tmp, more ? names[names.length - 1] : '', { mode: 0o600, flag: 'wx' });
-      fs.renameSync(tmp, stamp);
-    } catch (err) {
-      try { fs.unlinkSync(tmp); } catch { /* already gone */ }
-      throw err;
-    }
+    batch = nextBatch(dir, cursor);
+    writeStamp(stamp, batch.more ? batch.names[batch.names.length - 1] : '');
   } catch {
     return;
-  } finally {
-    if (d) try { d.closeSync(); } catch { /* nothing to clean up */ }
   }
   const now = Date.now();
-  const cutoff = now - CACHE_MAX_AGE_MS;
-  for (const n of names) {
-    const tmp = TMP_NAME_RE.test(n);
-    const p = dir + path.sep + n;
-    try {
-      const st = fs.lstatSync(p);
-      if (!st.isFile()) continue;
-      if (tmp) {
-        if (st.mtimeMs < now - TMP_MAX_AGE_MS) fs.unlinkSync(p);
-        continue;
-      }
-      let orphan = false;
-      if (st.mtimeMs >= cutoff) {
-        // A record that cannot be read is no use to any session and is dropped too.
-        let t = null;
-        try { t = JSON.parse(readCacheFile(p)).transcript; } catch { /* unreadable */ }
-        orphan = typeof t !== 'string' || !fs.existsSync(t);
-      }
-      if (st.mtimeMs < cutoff || orphan) fs.unlinkSync(p);
-    } catch { /* best effort */ }
+  for (const n of batch.names) {
+    try { pruneEntry(dir + path.sep + n, TMP_NAME_RE.test(n), now); } catch { /* best effort */ }
   }
 }
 
@@ -225,16 +263,61 @@ function saveCache(dir, cacheFile, record) {
   }
 }
 
+// The cache key for this transcript and caller, and whether a cache may be used at all.
+function cacheIdentity(transcriptPath, opts) {
+  let code = null;
+  try { code = codeHash([opts.callerFile, ...(opts.deps || []), __filename]); } catch { /* no cache identity: scan without a cache */ }
+  // Claude Code passes an absolute transcript path; the key only has to be stable for it.
+  const key = crypto.createHash('sha256').update(String(transcriptPath)).digest('hex').slice(0, 32);
+  // A relative path names a different file from another project's directory, so only an
+  // absolute one (what Claude Code passes) is cached and checked by the prune.
+  const usable = code !== null && path.isAbsolute(String(transcriptPath)) && cacheDirUsable(opts.cacheDir);
+  return { code, usable, cacheFile: `${opts.cacheDir}${path.sep}${opts.name}-${key}.json` };
+}
+
+// One read covers the cached tail and everything after it, so the tail check, the reduction
+// and the new fingerprints all come from the same bytes. A changed tail drops the record.
+function readFrom(fd, size, cached) {
+  if (cached) {
+    const start = cached.offset - Math.min(FINGERPRINT_BYTES, cached.offset);
+    const buf = readAt(fd, start, size - start);
+    if (sha(buf.subarray(0, cached.offset - start)) === cached.tail) return { cached, start, buf };
+  }
+  return { cached: null, start: 0, buf: readAt(fd, 0, size) };
+}
+
+// Reduces the complete lines in data; returns the byte length they cover.
+function reduceComplete(data, state, reduce) {
+  const end = data.lastIndexOf(NEWLINE) + 1;
+  // A newline byte never occurs inside a multi-byte UTF-8 sequence, so splitting here is safe.
+  const complete = data.subarray(0, end).toString('utf8').split('\n');
+  complete.pop();   // the empty string after the final newline
+  for (const line of complete) reduce(state, line);
+  return end;
+}
+
+// Also when only the size moved (a partial line), so the next run compares against it.
+const needsSave = (cached, size, newOffset) => !cached || newOffset !== cached.offset || size !== cached.size;
+
+function makeRecord(r) {
+  const len = Math.min(FINGERPRINT_BYTES, r.newOffset);
+  // A head shorter than FINGERPRINT_BYTES grows with the offset; buf starts at 0 whenever it can.
+  const head = r.read.start === 0 ? sha(r.read.buf.subarray(0, len)) : r.read.cached.head;
+  const tail = sha(r.read.buf.subarray(r.newOffset - len - r.read.start, r.newOffset - r.read.start));
+  // Carried forward, so overlapping runs cannot extend it.
+  const fullAt = r.read.cached ? r.read.cached.fullAt : r.now;
+  return { code: r.id.code, transcript: String(r.transcriptPath), dev: r.st.dev, ino: r.st.ino, size: r.st.size, offset: r.newOffset, fullAt, head, tail, state: r.state };
+}
+
 /**
  * Reduce a transcript's lines into a state, reading only what was appended since the
  * cached run. Returns the state, or null when the transcript is missing, unreadable or
  * not a regular file. It is opened non-blocking, so a FIFO cannot hang the caller.
  *
  * opts.cacheDir   directory for cache files (the user's own data dir, never a shared tmp)
- * opts.name       the caller's name, part of the cache file name
+ * opts.name       the caller's name, part of the cache file name; must match /^[a-z][a-z0-9-]*$/
  * opts.callerFile the caller's __filename, hashed with this file to key the cache
  * opts.deps       optional files of helpers the reducer calls, hashed too
- * opts.name       must match /^[a-z][a-z0-9-]*$/
  * opts.init()     a fresh state of numbers, strings and string arrays (a cached state must match its shape)
  * opts.reduce(state, line)  folds one line (without its newline) into state, in place
  *
@@ -246,51 +329,20 @@ function scanTranscript(transcriptPath, opts) {
   try {
     fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
     const st = fs.fstatSync(fd);
-    if (!st.isFile()) return null;
-
-    if (!NAME_RE.test(opts.name)) return null;
-    let code = null;
-    try { code = codeHash([opts.callerFile, ...(opts.deps || []), __filename]); } catch { /* no cache identity: scan without a cache */ }
-    // Claude Code passes an absolute transcript path; the key only has to be stable for it.
-    const key = crypto.createHash('sha256').update(String(transcriptPath)).digest('hex').slice(0, 32);
-    const cacheFile = `${opts.cacheDir}${path.sep}${opts.name}-${key}.json`;
-    const fresh = opts.init();
-    // A relative path names a different file from another project's directory, so only an
-    // absolute one (what Claude Code passes) is cached and checked by the prune.
-    const usable = code !== null && path.isAbsolute(String(transcriptPath)) && cacheDirUsable(opts.cacheDir);
+    if (!st.isFile() || !NAME_RE.test(opts.name)) return null;
+    const id = cacheIdentity(transcriptPath, opts);
     const now = Date.now();
-    let cached = usable ? loadCache(cacheFile, st, fd, code, fresh, now) : null;
-    // One read covers the cached tail and everything after it, so the tail check, the reduction
-    // and the new fingerprints all come from the same bytes.
-    let start = cached ? cached.offset - Math.min(FINGERPRINT_BYTES, cached.offset) : 0;
-    let buf = readAt(fd, start, st.size - start);
-    if (cached && sha(buf.subarray(0, cached.offset - start)) !== cached.tail) {
-      cached = null;
-      start = 0;
-      buf = readAt(fd, 0, st.size);
-    }
-    const offset = cached ? cached.offset : 0;
-    const state = cached ? cached.state : fresh;
-
-    const data = buf.subarray(offset - start);
-    const end = data.lastIndexOf(NEWLINE) + 1;   // bytes up to the last complete line
-    // A newline byte never occurs inside a multi-byte UTF-8 sequence, so splitting here is safe.
-    const complete = data.subarray(0, end).toString('utf8').split('\n');
-    complete.pop();   // the empty string after the final newline
-    for (const line of complete) opts.reduce(state, line);
+    const fresh = opts.init();
+    const loaded = id.usable ? loadCache(id.cacheFile, { st, fd, code: id.code, fresh, now }) : null;
+    const read = readFrom(fd, st.size, loaded);
+    const offset = read.cached ? read.cached.offset : 0;
+    const state = read.cached ? read.cached.state : fresh;
+    const data = read.buf.subarray(offset - read.start);
+    const end = reduceComplete(data, state, opts.reduce);
     const newOffset = offset + end;
-
-    // Also when only the size or modification time moved (a partial line), so the next run
-    // compares against what this one saw.
-    if (usable && (!cached || newOffset !== offset || st.size !== cached.size || st.mtimeMs !== cached.mtimeMs)) {
-      const len = Math.min(FINGERPRINT_BYTES, newOffset);
-      // A head shorter than FINGERPRINT_BYTES grows with the offset; buf starts at 0 whenever it can.
-      const head = start === 0 ? sha(buf.subarray(0, len)) : cached.head;
-      const tail = sha(buf.subarray(newOffset - len - start, newOffset - start));
-      const fullAt = cached ? cached.fullAt : now;   // carried forward, so overlapping runs cannot extend it
-      saveCache(opts.cacheDir, cacheFile, { code, transcript: String(transcriptPath), dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, offset: newOffset, fullAt, head, tail, state });
+    if (id.usable && needsSave(read.cached, st.size, newOffset)) {
+      saveCache(opts.cacheDir, id.cacheFile, makeRecord({ id, transcriptPath, st, read, newOffset, now, state }));
     }
-
     // The state is already saved, so the unterminated last line can go straight into it.
     if (end < data.length) opts.reduce(state, data.subarray(end).toString('utf8'));
     return state;

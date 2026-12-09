@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync, renameSync, unlinkSync, symlinkSync, linkSync, utimesSync, lutimesSync, chmodSync, rmSync } from 'node:fs';
+import { statSync, mkdtempSync, mkdirSync, writeFileSync, appendFileSync, readFileSync, readdirSync, existsSync, renameSync, unlinkSync, symlinkSync, linkSync, utimesSync, lutimesSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { join, basename } from 'node:path';
@@ -248,7 +248,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       const c = JSON.parse(readFileSync(cache, 'utf8'));
       // Re-summed, so only the shape check stands between this record and the totals.
       const bad = { ...c, state: {} };
-      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.size, bad.mtimeMs, bad.offset, bad.fullAt, bad.head, bad.tail, bad.state])).digest('hex');
+      bad.sum = createHash('sha256').update(JSON.stringify([bad.code, bad.transcript, bad.dev, bad.ino, bad.size, bad.offset, bad.fullAt, bad.head, bad.tail, bad.state])).digest('hex');
       writeFileSync(cache, JSON.stringify(bad));
       runHook(COST, home, transcript);
       expect(lastCostRow(home).input_tokens).toBe(1230);
@@ -566,7 +566,21 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(scanTranscript(t, opts).n).toBe(4);
   });
 
-  it('a rewrite without growth is caught by the modification time', () => {
+  it('a rewrite without growth is caught, even with the old modification time put back', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    const dir = newHome();
+    const opts = { cacheDir: join(dir, 'cache', 'transcript-scan'), name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ sum: 0 }), reduce: (s: { sum: number }, line: string) => { s.sum += Number(line) || 0; } };
+    const pad = 'x'.repeat(300);
+    const t = join(dir, 't.jsonl'); writeFileSync(t, text([pad, '1000', pad]));
+    expect(scanTranscript(t, opts).sum).toBe(1000);
+    const { atime, mtime } = statSync(t);
+    writeFileSync(t, readFileSync(t, 'utf8').replace('1000', '9000'));   // same inode, length, fingerprints
+    utimesSync(t, atime, mtime);   // and the modification time it had
+    expect(scanTranscript(t, opts).sum).toBe(9000);
+  });
+
+  it('a rewrite without growth is caught by the modification time too', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
     const dir = newHome();
@@ -599,7 +613,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     const setFullAt = (ms: number) => {
       const c = JSON.parse(readFileSync(join(cacheDir, rec), 'utf8'));
       c.fullAt = ms;
-      c.sum = createHash('sha256').update(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.size, c.mtimeMs, c.offset, c.fullAt, c.head, c.tail, c.state])).digest('hex');
+      c.sum = createHash('sha256').update(JSON.stringify([c.code, c.transcript, c.dev, c.ino, c.size, c.offset, c.fullAt, c.head, c.tail, c.state])).digest('hex');
       writeFileSync(join(cacheDir, rec), JSON.stringify(c));
     };
     const step = (line: string) => { appendFileSync(t, text([line])); seen.length = 0; return scanTranscript(t, opts).n; };

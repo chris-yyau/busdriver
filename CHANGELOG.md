@@ -1,3 +1,10 @@
+## [6.4.24](https://github.com/chris-yyau/busdriver/compare/v6.4.23...v6.4.24) (2026-12-09)
+
+
+### Bug Fixes
+
+* **gate:** end substitutions where the lexer says in the redirect check ([#1260](https://github.com/chris-yyau/busdriver/issues/1260)) ([#1334](https://github.com/chris-yyau/busdriver/issues/1334)) ([7560cf5](https://github.com/chris-yyau/busdriver/commit/7560cf584501226ebed7c3d0338fbbc79c1b0814)), closes [#tag](https://github.com/chris-yyau/busdriver/issues/tag) [#1328](https://github.com/chris-yyau/busdriver/issues/1328) [#1329](https://github.com/chris-yyau/busdriver/issues/1329) [#1329](https://github.com/chris-yyau/busdriver/issues/1329)
+
 ## [6.4.23](https://github.com/chris-yyau/busdriver/compare/v6.4.22...v6.4.23) (2026-12-09)
 
 

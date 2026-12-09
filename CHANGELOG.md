@@ -1,3 +1,10 @@
+## [6.4.20](https://github.com/chris-yyau/busdriver/compare/v6.4.19...v6.4.20) (2026-12-09)
+
+
+### Bug Fixes
+
+* **hooks:** read tool_response in post-bash-pr-created ([#1335](https://github.com/chris-yyau/busdriver/issues/1335)) ([#1346](https://github.com/chris-yyau/busdriver/issues/1346)) ([94217b4](https://github.com/chris-yyau/busdriver/commit/94217b4b087080b667e8e2352261862d8de0e178))
+
 ## [6.4.19](https://github.com/chris-yyau/busdriver/compare/v6.4.18...v6.4.19) (2026-12-09)
 
 

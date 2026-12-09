@@ -59,6 +59,11 @@ git init -q "$T/c" && mkdir "$T/c/.claude" && echo 187 >"$T/c/.claude/pr-pending
 (cd "$T/a" && CDPATH="$T/cdp" bash p/scripts/pr-grind-drop-pending.sh "$T/c") >/dev/null; rc=$?
 t "exported CDPATH: the untracked marker is still removed" eval '[[ $rc -eq 0 && ! -e "$T/c/.claude/pr-pending-grind.local" ]]'
 
+# A regular .claude file cannot hold a marker: nothing to remove, exit 0.
+git init -q "$T/f" && echo x >"$T/f/.claude" && chmod 600 "$T/f/.claude" || exit 1
+run "$T/f"
+t "regular .claude file: no marker, exit 0" eval '[[ $rc -eq 0 && -f "$T/f/.claude" ]]'
+
 run
 t "no argument: usage exit 2" test "$rc" -eq 2
 

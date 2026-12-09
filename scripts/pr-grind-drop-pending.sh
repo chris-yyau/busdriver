@@ -20,14 +20,15 @@ root=$1
 p="$root/.claude/pr-pending-grind.local"
 # An unsearchable checkout or state dir hides the marker from the tests below: say so rather
 # than report none.
-if [[ ! -d "$root" || ! -x "$root" || ( -e "$root/.claude" && ! -x "$root/.claude" ) ]]; then
+if [[ ! -d "$root" || ! -x "$root" || ( -d "$root/.claude" && ! -x "$root/.claude" ) ]]; then
   echo "⚠️  cannot search $root or its .claude, so $p may remain; restore the permissions and inspect it"
   exit 1
 fi
 # Git checks the path as written; rm would follow a symlinked .claude to wherever it points, and a
 # link into an unsearchable directory would hide the marker. Checked before the absence test.
-if [[ -L "$root/.claude" || ( -e "$root/.claude" && ! -d "$root/.claude" ) ]]; then
-  echo "⚠️  left $p in place if it exists: $root/.claude is not a plain directory; inspect it before removing anything"
+# A regular .claude file cannot hold the marker, so the absence test below reads it as none.
+if [[ -L "$root/.claude" ]]; then
+  echo "⚠️  left $p in place if it exists: $root/.claude is a symlink; inspect it before removing anything"
   exit 1
 fi
 [[ -e "$p" || -L "$p" ]] || exit 0

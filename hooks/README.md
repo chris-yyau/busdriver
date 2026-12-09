@@ -41,7 +41,6 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | Stop | `*` | `session-end.js` | Persist session state after each response |
 | Stop | `*` | `cost-tracker.js` | Track token and cost metrics per session |
 | Stop | `*` | `desktop-notify.js` | Native desktop notification when session ends |
-| Stop | `*` | `evaluate-session.js` | Evaluate session for extractable patterns (continuous learning) |
 | SessionEnd | `*` | `session-end-marker.js` | Session end lifecycle marker |
 
 `observe.sh` (continuous-learning-v2 capture) is opt-in and not registered here: install its two hooks in `~/.claude/settings.json` as [`skills/continuous-learning-v2/SKILL.md`](../skills/continuous-learning-v2/SKILL.md) describes (#1315).
@@ -103,3 +102,5 @@ What an operator can notice:
 - **post-bash-build-complete**: the stderr notice after build commands.
 
 The ECC upstream paths are recorded in `.upstream-sources.json` `rejected[]` (ADR 0062). The upstream sync still reports each one as a new candidate; that record is the answer to it.
+
+**evaluate-session** (Stop) was withdrawn later by [ADR 0066](../docs/adr/0066-withdraw-evaluate-session.md). It counted the transcript's user lines on every turn and wrote two stderr lines that Claude never received. What an operator can notice: its `[ContinuousLearning]` lines (the message count and learned-skills path, or "Session too short" below the threshold) no longer appear in the transcript's hook records.

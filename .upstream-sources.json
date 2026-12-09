@@ -389,12 +389,6 @@
       "upstream_path": "scripts/hooks/desktop-notify.js"
     },
     {
-      "path": "scripts/hooks/evaluate-session.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/evaluate-session.js"
-    },
-    {
       "path": "scripts/hooks/gateguard-fact-force.js",
       "source": "ecc",
       "status": "custom",
@@ -2519,6 +2513,12 @@
       "upstream_path": "scripts/hooks/stop-format-typecheck.js",
       "reason": "hook-runtime perf part 1a: non-gate registration deleted (docs/specs/2026-12-06-hook-runtime-perf-design.md)",
       "date": "2026-12-06"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/evaluate-session.js",
+      "reason": "its stderr never reaches Claude from an async Stop hook and its v1 config is gone; withdrawn by ADR 0066 (#1336)",
+      "date": "2026-12-09"
     }
   ]
 }

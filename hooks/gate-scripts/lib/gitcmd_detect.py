@@ -2124,6 +2124,62 @@ def _env_opt_takes_separate_value(tok):
     return idx == len(tok) - 2
 
 
+def _env_chain_has_split(toks, i):
+    """True when a -S sits in the options of the env chain that starts at toks[i]."""
+    while i < len(toks):
+        a = _env_canon_long(toks[i])
+        if a in ('--', '-'):   # `-` ends the options as well (and empties the environment)
+            # Options end: what follows the assignments is the utility, even `-S`.
+            i += 1
+            while i < len(toks) and _ENV_ASSIGN_TOK_RE.match(toks[i]):
+                i += 1
+            if i >= len(toks) or _wrapper_base(toks[i], True) != 'env':
+                return False
+            i += 1
+        elif a.startswith('-') and a != '-':
+            idx = _env_first_value_opt_index(a)
+            if a in ('--help', '--version', '--null') or (
+                    not a.startswith('--') and '0' in a[1:None if idx is None else idx + 1]):
+                return False    # env exits without its utility
+            if a.startswith('--split') or _env_S_payload(a, toks, i) is not None:
+                return True
+            i += 2 if _env_opt_takes_separate_value(a) else 1
+        elif _ENV_ASSIGN_TOK_RE.match(a):
+            # Assignments end the options too: the next other word is the utility,
+            # even one spelling env in its value (`TOOL=/usr/bin/env`).
+            while i < len(toks) and _ENV_ASSIGN_TOK_RE.match(toks[i]):
+                i += 1
+            if i >= len(toks) or _wrapper_base(toks[i], True) != 'env':
+                return False
+            i += 1
+        elif _wrapper_base(a, True) == 'env':
+            i += 1
+        else:
+            return False
+    return False
+
+
+def _env_lead(toks):
+    """Index of the env that leads `toks`, past assignments and bare launcher names
+    (`command env`, `nohup env`). None when anything else comes first: a launcher's
+    options and operands need its arity, which the walk does not model (#1272)."""
+    launcher = False
+    for i, t in enumerate(toks):
+        # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
+        # that launcher's utility (`nohup X=1 env` runs `X=1`).
+        if _ASSIGN_TOK_RE.match(t):
+            if launcher:
+                return None
+            continue
+        base = _wrapper_base(t, True)
+        if base == 'env':
+            return i
+        if base not in _ANY_WRAPPERS:
+            return None
+        launcher = True
+    return None
+
+
 def _env_split_string_payloads(seg):
     r"""Commands packed into an `env -S` / `env --split-string=` argument.
 
@@ -2140,26 +2196,74 @@ def _env_split_string_payloads(seg):
     """
     toks = _tokenize(seg)
     raws = _raw_tokens(seg)
-    # `env` need not be token zero: `command env -S …`, `X=1 env -S …`,
-    # `/usr/bin/env -S …` all reach it behind launcher prefixes, and anchoring on
-    # token zero missed every one of them (fail-OPEN, verified). Scan from the
-    # first `env` token instead; a stray later `env` argument only over-scans.
-    # The first exact `env` as before, plus the first one in any case: the one the
-    # lower-case spelling reads (ENV is env, #1257). Every re-cased env as a start
-    # over-read beyond that, and each start's payload held the later ones, so the
-    # work grew as C(n, 6) and a long run outlasted the hook timeout (Codex, #1332).
-    first = next((k for k, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'env'), None)
-    first_any = next((k for k, t in enumerate(toks) if _wrapper_base(t, True) == 'env'), None)
-    out, visited = [], set()
-    starts = {k for k in (first, first_any) if k is not None}
-    for start in sorted(starts):
-        # A start whose first word an earlier walk already read as a new item would
-        # repeat that walk exactly: skipped, so a run of `-u ENV` pairs stays linear.
-        if start + 1 in visited:
+    # The shell takes its unquoted redirections out of argv before env sees it, so
+    # `env 2>/dev/null -i env -S …` walks as `env -i env -S …` (#1340). The raw
+    # spelling tells `'>x'` (an argument) from `>x` and `2>"log"`; -S payloads are
+    # never touched. Without a raw spelling (`2>"a b"` splits apart in raw mode) a
+    # quoted `'>x'` cannot be told from a redirection: both readings are walked.
+    have_raws = raws is not None and len(raws) == len(toks)
+    spell = raws if have_raws else toks
+    def span(op):
+        # A bare operator (`>`, `2>&`, `<<<`) takes the next word as its target.
+        bare = re.match(r'(\d*|\{\w+\})(<<<|<<-?|<>|>\||[<>]&|&>>?|>>?|<)$', op)
+        return 2 if bare and i + 1 < len(toks) else 1
+    kt, kr, i = [], [], 0
+    while i < len(toks):
+        if _REDIR_RE.match(spell[i]):    # the operator itself unquoted
+            i += span(spell[i])         # `2>'&'` is a file named &, not a dup
             continue
-        out += [c for c in _env_commands_from_opt_argv(toks, _depth=0, raws=raws,
-                                                       start=start + 1, visited=visited)
-                if c not in out]
+        # One attached to a word (`-i>log`, `env>log`) leaves the word. An all-digit
+        # or {name} prefix makes the whole word a redirection.
+        m = re.match(r'([^<>\'"\\$`]+)([<>].*)$', raws[i]) if have_raws else None
+        if m:
+            if not re.match(r'(\d+|\{\w+\})$', m.group(1)):
+                kt.append(m.group(1))
+                kr.append(m.group(1))
+            i += span(m.group(2))
+            continue
+        kt.append(toks[i])
+        kr.append(raws[i] if have_raws else None)
+        i += 1
+    readings = [(kt, kr if have_raws else None)]
+    if not have_raws and kt != toks:
+        readings.append((toks, None))
+    out = []
+    for toks, raws in readings:
+        # `env` need not be token zero: `command env -S …`, `X=1 env -S …`,
+        # `/usr/bin/env -S …` all reach it behind launcher prefixes, and anchoring on
+        # token zero missed every one of them (fail-OPEN, verified). Scan from the
+        # first `env` token instead; a stray later `env` argument only over-scans.
+        # The first exact `env` as before, plus the first one in any case: the one the
+        # lower-case spelling reads (ENV is env, #1257). Every re-cased env as a start
+        # over-read beyond that, and each start's payload held the later ones, so the
+        # work grew as C(n, 6) and a long run outlasted the hook timeout (Codex, #1332).
+        first = next((k for k, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'env'), None)
+        first_any = next((k for k, t in enumerate(toks) if _wrapper_base(t, True) == 'env'), None)
+        # The env that leads the segment is the one launched; only its walk follows a
+        # nested env (#1340). A later env token may be an operand, and following it
+        # would invent a payload (`env --version env env -S`). It is a start too: an
+        # earlier assignment value can spell env (`TOOL=/usr/bin/env command env -S …`).
+        lead = _env_lead(toks)
+        visited = set()
+        starts = {k for k in (first, first_any, lead) if k is not None}
+        for start in sorted(starts):
+            # A start whose first word an earlier walk already read as a new item would
+            # repeat that walk exactly: skipped, so a run of `-u ENV` pairs stays linear.
+            if start + 1 in visited:
+                continue
+            out += [c for c in _env_commands_from_opt_argv(toks, _depth=0, raws=raws,
+                                                           start=start + 1, visited=visited,
+                                                           follow=start == lead)
+                    if c not in out]
+    # Neither reading is exact when a quoted redirection-like word and a redirection
+    # both lose their spelling: a split option either reading misses is refused.
+    if not have_raws and not out and any(c in t for t in toks for c in '<>'):
+        e = next((k for k, t in enumerate(toks)
+                  if _wrapper_base(re.split(r'[<>]', t, 1)[0], True) == 'env'), None)
+        if e is not None and any(
+                (len(t.split('=', 1)[0]) > 2 and '--split-string'.startswith(t.split('=', 1)[0]))
+                or re.match(r'-[^-]*S', t) for t in toks[e + 1:]):
+            out.extend(_env_commands_from_S_insertion(['git', 'merge', REF_OP_UNRESOLVABLE], 0))
     return out
 
 
@@ -3081,7 +3185,8 @@ def _env_S_rejoin(toks, raws=None):
     return ' '.join(parts)
 
 
-def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None):
+def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None,
+                                follow=False):
     """Walk tokens as env(1) options; return command strings produced by -S.
 
     Depth-bounded to match `_all_chunks`. After a -S value is consumed, env
@@ -3091,73 +3196,100 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
     a trailing utility after those options is still the -S-inserted command
     (`env -S '-u X git merge topic'`). `raws` carries quote provenance for
     `_env_S_rejoin` when aligned with `toks`.
+
+    With `follow`, a nested env launched as the utility walks on (#1340); the
+    caller sets it only for the env that leads its segment.
     """
     if _depth >= 6 or not toks:
         return []
     out = []
     skip_value = False
     k = start    # toks and raws stay whole; `start` is where the options begin (#1257)
-    while k < len(toks):
-        a = _env_canon_long(toks[k])
-        if skip_value:
-            skip_value = False
+    for _hop in range(7):
+        runs_utility = True
+        while k < len(toks):
+            a = _env_canon_long(toks[k])
+            if skip_value:
+                skip_value = False
+                k += 1
+                continue
+            if visited is not None:
+                visited.add(k)      # read as a new item: a walk starting here is this one
+            if a == '--':
+                k += 1
+                break
+            # Standalone `-` clears the environment; keep scanning options /
+            # assignments after it (`env -S '- GIT_DIR=$D git …'`; #838 env-dash).
+            if a == '-':
+                k += 1
+                continue
+            if not a.startswith('-'):
+                break
+            # Attached / separate / long -S all share one insertion path: extract the
+            # payload string via `_env_S_payload`, then split-string tokenize it the
+            # same way env(1) does before walking nested options (`-S"-u X git …"`
+            # must match `-S "-u X git …"`). Never insert the raw attached blob as a
+            # single argv word — that skipped ownership and missed the utility.
+            payload = _env_S_payload(a, toks, k)
+            if payload is not None:
+                if a == '--split-string' or _env_opt_takes_separate_value(a):
+                    rest = list(toks[k + 2:])
+                    rest_raws = (list(raws[k + 2:])
+                                 if raws is not None else None)
+                else:
+                    rest = list(toks[k + 1:])
+                    rest_raws = (list(raws[k + 1:])
+                                 if raws is not None else None)
+                inserted_base = _env_S_tokenize(payload)
+                if inserted_base is None:
+                    # No collision-free embed placeholders — refuse rather than
+                    # rewrite literal PUAs (#838 exhausted-PUA HIGH).
+                    out.extend(_env_commands_from_S_insertion(
+                        ['git', 'merge', REF_OP_UNRESOLVABLE], _depth))
+                    return out
+                inserted = inserted_base + rest
+                # Outer-shell spelling of the -S operand carries quote context that
+                # `_raw_tokens(payload)` alone drops (#838 PR outer-quote HIGH).
+                ins_raws = _env_S_ins_raws(payload, _env_S_operand_raw(a, k, raws))
+                if ins_raws is not None and rest_raws is not None:
+                    combined_raws = list(ins_raws) + rest_raws
+                elif ins_raws is not None and not rest:
+                    combined_raws = list(ins_raws)
+                else:
+                    combined_raws = None
+                out.extend(_env_commands_from_S_insertion(
+                    inserted, _depth, raws=combined_raws))
+                return out
+            if a == '--split-string':
+                # Operand missing: nothing to insert.
+                return out
+            # --help, --version and a null-terminated listing exit without the utility.
+            idx = _env_first_value_opt_index(a)
+            if a in ('--help', '--version', '--null') or (
+                    not a.startswith('--') and '0' in a[1:None if idx is None else idx + 1]):
+                runs_utility = False
+            if _env_opt_takes_separate_value(a):
+                skip_value = True
+                k += 1
+                continue
             k += 1
-            continue
-        if visited is not None:
-            visited.add(k)      # read as a new item: a walk starting here is this one
-        if a == '--':
-            k += 1
+        # A nested env launched as this one's utility walks its own options, so
+        # `env -i env -S …` reads as `env -S …` does (#1340). Its assignments come
+        # first. One pass over the tokens, 6 hops at most.
+        j = k
+        while j < len(toks) and _ENV_ASSIGN_TOK_RE.match(toks[j]):
+            j += 1
+        if not (follow and runs_utility) or j >= len(toks) or _wrapper_base(toks[j], True) != 'env':
             break
-        # Standalone `-` clears the environment; keep scanning options /
-        # assignments after it (`env -S '- GIT_DIR=$D git …'`; #838 env-dash).
-        if a == '-':
-            k += 1
-            continue
-        if not a.startswith('-'):
-            break
-        # Attached / separate / long -S all share one insertion path: extract the
-        # payload string via `_env_S_payload`, then split-string tokenize it the
-        # same way env(1) does before walking nested options (`-S"-u X git …"`
-        # must match `-S "-u X git …"`). Never insert the raw attached blob as a
-        # single argv word — that skipped ownership and missed the utility.
-        payload = _env_S_payload(a, toks, k)
-        if payload is not None:
-            if a == '--split-string' or _env_opt_takes_separate_value(a):
-                rest = list(toks[k + 2:])
-                rest_raws = (list(raws[k + 2:])
-                             if raws is not None else None)
-            else:
-                rest = list(toks[k + 1:])
-                rest_raws = (list(raws[k + 1:])
-                             if raws is not None else None)
-            inserted_base = _env_S_tokenize(payload)
-            if inserted_base is None:
-                # No collision-free embed placeholders — refuse rather than
-                # rewrite literal PUAs (#838 exhausted-PUA HIGH).
+        if _hop == 6:
+            # Deeper than the walk follows: a -S in a later env's options is refused,
+            # never missed. The utility's own arguments are not env's.
+            if _env_chain_has_split(toks, j):
                 out.extend(_env_commands_from_S_insertion(
                     ['git', 'merge', REF_OP_UNRESOLVABLE], _depth))
-                return out
-            inserted = inserted_base + rest
-            # Outer-shell spelling of the -S operand carries quote context that
-            # `_raw_tokens(payload)` alone drops (#838 PR outer-quote HIGH).
-            ins_raws = _env_S_ins_raws(payload, _env_S_operand_raw(a, k, raws))
-            if ins_raws is not None and rest_raws is not None:
-                combined_raws = list(ins_raws) + rest_raws
-            elif ins_raws is not None and not rest:
-                combined_raws = list(ins_raws)
-            else:
-                combined_raws = None
-            out.extend(_env_commands_from_S_insertion(
-                inserted, _depth, raws=combined_raws))
             return out
-        if a == '--split-string':
-            # Operand missing: nothing to insert.
-            return out
-        if _env_opt_takes_separate_value(a):
-            skip_value = True
-            k += 1
-            continue
-        k += 1
+        k = j + 1
+        skip_value = False
     # Trailing utility belongs to an -S insertion (`env -S '-u X git merge'`),
     # not to the outer `env` argv (`env git merge` must stay a non-S miss).
     if _depth > 0 and k < len(toks):

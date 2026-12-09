@@ -299,6 +299,15 @@ function reduceComplete(data, state, reduce) {
 // Also when only the size moved (a partial line), so the next run compares against it.
 const needsSave = (cached, size, newOffset) => !cached || newOffset !== cached.offset || size !== cached.size;
 
+// Where the reduction resumes: the cached offset and state, or the start with a fresh state.
+const resumePoint = (read, fresh) => (read.cached ? read.cached : { offset: 0, state: fresh });
+
+// The record is written only for a usable cache, and only when this run moved it.
+function persist(opts, r) {
+  if (!r.id.usable || !needsSave(r.read.cached, r.st.size, r.newOffset)) return;
+  saveCache(opts.cacheDir, r.id.cacheFile, makeRecord(r));
+}
+
 function makeRecord(r) {
   const len = Math.min(FINGERPRINT_BYTES, r.newOffset);
   // A head shorter than FINGERPRINT_BYTES grows with the offset; buf starts at 0 whenever it can.
@@ -335,14 +344,10 @@ function scanTranscript(transcriptPath, opts) {
     const fresh = opts.init();
     const loaded = id.usable ? loadCache(id.cacheFile, { st, fd, code: id.code, fresh, now }) : null;
     const read = readFrom(fd, st.size, loaded);
-    const offset = read.cached ? read.cached.offset : 0;
-    const state = read.cached ? read.cached.state : fresh;
+    const { offset, state } = resumePoint(read, fresh);
     const data = read.buf.subarray(offset - read.start);
     const end = reduceComplete(data, state, opts.reduce);
-    const newOffset = offset + end;
-    if (id.usable && needsSave(read.cached, st.size, newOffset)) {
-      saveCache(opts.cacheDir, id.cacheFile, makeRecord({ id, transcriptPath, st, read, newOffset, now, state }));
-    }
+    persist(opts, { id, transcriptPath, st, read, newOffset: offset + end, now, state });
     // The state is already saved, so the unterminated last line can go straight into it.
     if (end < data.length) opts.reduce(state, data.subarray(end).toString('utf8'));
     return state;

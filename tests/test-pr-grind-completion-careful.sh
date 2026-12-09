@@ -86,6 +86,14 @@ for f in "$T"/f/*; do
   cmd=$(cat "$f" && printf x) || { echo "FAIL: cannot read $f"; fail=$((fail + 1)); continue; }
   cmd=${cmd%x}  # keeps the trailing newline a line continuation needs
   check "fence at line $((10#${f##*/}))" allow "$cmd"
+  # Claude Code refuses a Bash call that runs rm on a path it cannot resolve, which stalls the
+  # merge just as an "ask" does (CHR-48): a fence removes files only through a script.
+  # rm by name or by path (/bin/rm); a quoted mention fails too, which is the safe side.
+  # Only whole-line comments are skipped: a # inside a line can be data ("${#a[@]}").
+  if grep -vE '^[[:space:]]*#' "$f" | grep -qE '(^|[;&|({[:space:]])["'"'"']?(/[^[:space:]"'"'"']*/)?rm["'"'"']?([[:space:]]|$)'; then
+    echo "FAIL: fence at line $((10#${f##*/})) runs rm; use scripts/pr-grind-drop-pending.sh"
+    fail=$((fail + 1))
+  fi
 done
 want=$(cat "$T/count" 2>/dev/null) || want=missing
 if [[ $fences -eq 0 || "$fences" != "$want" ]]; then

@@ -47,8 +47,8 @@ function run(rawInput) {
       // Only in a merged text can gh's own "a pull request for branch ... already exists:" error
       // appear; there it is cut out together with the existing PR's URL it names.
       .flatMap(texts)
-      .map(([t, merged]) => (merged ? t.replace(/^a pull request for branch [^\n]* already exists:?\s*https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/gim, '') : t))
-      .flatMap(t => t.match(/https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/g) || []))];
+      .map(([t, merged]) => (merged ? t.replace(/^a pull request for branch [^\n]* already exists:?\s*https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/gim, '') : t))
+      .flatMap(t => t.match(/https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/g) || []))];
 
     if (prUrls.length === 0) {
       return rawInput;

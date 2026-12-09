@@ -204,10 +204,12 @@ function track(raw) {
     const transcriptPath = resolveTranscriptPath(input);
     const sessionId = resolveSessionId(input);
 
-    let usageTotals = null;
-    if (transcriptPath && fs.existsSync(transcriptPath)) {
-      usageTotals = sumUsageFromTranscript(transcriptPath);
-    }
+    // Missing, unreadable or not a regular file all read as null.
+    const usageTotals = transcriptPath ? sumUsageFromTranscript(transcriptPath) : null;
+    const harnessCost = readHarnessCost(sessionId, HARNESS_COST_MAX_AGE_SECONDS);
+    // Rows are cumulative (last row per session wins): when a named transcript cannot be read and
+    // there is no fresh harness cost either, a zeroed row would erase the session's total.
+    if (transcriptPath && usageTotals === null && harnessCost === null) return;
 
     const {
       inputTokens = 0,
@@ -225,7 +227,6 @@ function track(raw) {
     // the file header). The harness number reflects API-billed truth
     // (correct rates, 1h-cache 2x, >200K tier 2x) and is per-process so it
     // does not drift across `--resume`. Cache miss → transcript-sum.
-    const harnessCost = readHarnessCost(sessionId, HARNESS_COST_MAX_AGE_SECONDS);
     const estimatedCostUsd = harnessCost !== null
       ? Math.round(harnessCost * 1e6) / 1e6
       : transcriptCostUsd;

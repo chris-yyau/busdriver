@@ -232,6 +232,21 @@ jq -e '.estimated_cost_usd == 1.2345' "$tmp/ct-hc/.claude/metrics/costs.jsonl" >
   || fail "cost-tracker ignored the harness-cost cache: $(cat "$tmp/ct-hc/.claude/metrics/costs.jsonl")"
 ok "cost-tracker prefers a fresh harness-cost cache over the transcript estimate"
 
+# Rows are cumulative, so a named transcript that cannot be read (here: missing) writes no zeroed
+# row, unless a fresh harness-cost cache still gives the session's billed total.
+sp_ok=$sp
+sp=$(jq -cn --arg t "$tmp/tr/missing.jsonl" '{session_id:"s1319",transcript_path:$t,hook_event_name:"Stop"}')
+stop_hook runner scripts/hooks/cost-tracker.js "$tmp/ct-miss" || fail "cost-tracker exited non-zero on a missing transcript"
+[ ! -s "$tmp/ct-miss/.claude/metrics/costs.jsonl" ] \
+  || fail "cost-tracker wrote a zeroed row for a missing transcript: $(cat "$tmp/ct-miss/.claude/metrics/costs.jsonl")"
+stop_hook runner scripts/hooks/cost-tracker.js "$tmp/ct-misshc" "{\"ts\":$(date +%s),\"cost_usd\":2.5}" \
+  || fail "cost-tracker exited non-zero on a missing transcript with a harness-cost cache"
+[ "$(grep -c . "$tmp/ct-misshc/.claude/metrics/costs.jsonl" 2>/dev/null)" = 1 ] \
+  && jq -e '.estimated_cost_usd == 2.5' "$tmp/ct-misshc/.claude/metrics/costs.jsonl" > /dev/null \
+  || fail "cost-tracker dropped the harness cost for a missing transcript: $(cat "$tmp/ct-misshc/.claude/metrics/costs.jsonl" 2>&1)"
+sp=$sp_ok
+ok "a missing transcript writes no zeroed row, but a fresh harness cost is still recorded"
+
 # A Stop payload over the runner's 1 MiB cap is never echoed cut mid-JSON, and the hook still exits 0.
 head -c 1100000 /dev/zero | tr '\0' a > "$tmp/pad"
 jq -cn --arg t "$tr_file" --rawfile p "$tmp/pad" '{session_id:"s1319",transcript_path:$t,last_assistant_message:$p}' > "$tmp/bigstop"
@@ -267,16 +282,16 @@ for s in scripts/hooks/session-end.js scripts/hooks/cost-tracker.js; do
   [ "$(cat "$h.out")" = "$(cat "$tmp/fifostop")" ] || fail "$s did not pass the FIFO event through"
 done
 # Exit 0 alone would pass a hook that threw and swallowed it: both must still do their work,
-# treating the FIFO as an unreadable transcript.
+# treating the FIFO as an unreadable transcript (cost-tracker by writing no row).
 se_h="$tmp/ff-session-end.js"
 grep -q 'Error' "$se_h.err" && fail "session-end reported an error on a FIFO: $(cat "$se_h.err")"
 set -- "$se_h/.claude/session-data/"*-session.tmp
 [ "$#" -eq 1 ] && [ -f "$1" ] || fail "session-end wrote no session file for a FIFO transcript"
 grep -q '^## Current State$' "$1" || fail "session-end did not write the no-summary template: $(cat "$1")"
 ct_rows="$tmp/ff-cost-tracker.js/.claude/metrics/costs.jsonl"
-[ -f "$ct_rows" ] && [ "$(grep -c . "$ct_rows")" -eq 1 ] || fail "cost-tracker did not append exactly one row for a FIFO transcript"
-jq -e '.session_id == "s1319" and .input_tokens == 0 and .output_tokens == 0 and .estimated_cost_usd == 0' "$ct_rows" > /dev/null \
-  || fail "cost-tracker row for a FIFO transcript is wrong: $(cat "$ct_rows")"
-ok "neither Stop hook blocks on a FIFO at transcript_path or the harness-cost cache, and both still write their output"
+# Rows are cumulative per session: a zeroed row for an unreadable transcript would erase the session's total.
+[ ! -s "$ct_rows" ] || fail "cost-tracker appended a row for an unreadable (FIFO) transcript: $(cat "$ct_rows")"
+grep -q 'Error' "$tmp/ff-cost-tracker.js.err" && fail "cost-tracker reported an error on a FIFO: $(cat "$tmp/ff-cost-tracker.js.err")"
+ok "neither Stop hook blocks on a FIFO at transcript_path or the harness-cost cache, and each handles it as an unreadable transcript"
 
 echo "$pass passed"

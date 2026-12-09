@@ -147,6 +147,9 @@ mkdir -p "$REPO/.github" && head -c 70000 /dev/zero | tr '\0' ' ' > "$REPO/.gith
 git -C "$REPO" add -A && git -C "$REPO" -c user.name=t -c user.email=t@t -c commit.gpgSign=false commit -q -m big || exit 1
 jq -c --arg h "$(git -C "$REPO" rev-parse HEAD)" '.headRefOid = $h' "$FX/view" > "$FX/view.new" && mv "$FX/view.new" "$FX/view" || exit 1
 run 7 o/r "$REPO"; expect "a lock over 64 KiB is exit 14" 14
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+OUT="$(umask 0400; PATH="$T/bin:$PATH" bash "$SCRIPT" 7 o/r "$REPO" 2>/dev/null)"; RC=$?
+expect "an inherited umask 0400 still leaves the copied lock readable" 0 'MODE=required'
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
 echo 0123456789abcdef0123456789abcdef01234567 > "$FX/head2"
 run 7 o/r "$REPO"; expect "a moved head is exit 17 even while checks are pending" 17

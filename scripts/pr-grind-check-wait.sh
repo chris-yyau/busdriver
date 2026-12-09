@@ -128,6 +128,7 @@ fi
 # cannot change which checks are required.
 # We run from /, so a relative TMPDIR would resolve there rather than in the caller's directory.
 case "${TMPDIR:-}" in /*) ;; *) TMPDIR=/tmp ;; esac
+umask 077   # an inherited umask (e.g. 0400) must not leave the copied lock unreadable
 LOCK_DIR=$(mktemp -d) || { echo "❌ mktemp failed"; exit 14; }
 trap 'rm -rf "$LOCK_DIR"' EXIT
 # .github itself must be a directory (or absent): through a committed symlink, ls-tree below

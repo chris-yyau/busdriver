@@ -137,17 +137,27 @@ check(list(g.write_anchors("sudo -n tee /r/git")) == ["/r/git"], "anchor  sudo -
       list(g.write_anchors("sudo -n tee /r/git")))
 
 # A re-cased option value ahead of the real env does not hide its -S payload.
-for c in ("sudo -u ENV env -S 'gh pr merge 1'", "sudo -u ENV ENV -S 'gh pr merge 1'",
-          "sudo -u ENV -g ENV ENV -S 'gh pr merge 1'", "SUDO -u BASH bash -c 'gh pr merge 1'",
+for c in ("sudo -u ENV env -S 'gh pr merge 1'", "SUDO -u BASH bash -c 'gh pr merge 1'",
           "timeout 5 ENV -S 'gh pr merge 1'", "TIMEOUT 5 ENV -S 'gh pr merge 1'",
+          "ENV -u ENV env -S 'gh pr merge 1'", "find . -exec ENV -S 'gh pr merge 1' \\;",
+          # An inert ENV -S argument does not hide a later real env (Codex, #1332).
+          "find . -maxdepth 0 -exec printf %s ENV -S '-S -S -S -S -S -S' \\; "
+          "-exec env -S 'gh pr merge 1' \\;"):
+    check(g.gh_pr(c, "merge")[0], "payload  " + c, g.gh_pr(c, "merge"))
+# An env -S reached only through another env is a gap in every spelling (#1340): a
+# re-cased spelling reads exactly as its lower-case one, no less and no more.
+for c in ("sudo -u ENV ENV -S 'gh pr merge 1'", "sudo -u ENV -g ENV ENV -S 'gh pr merge 1'",
           "env -i ENV -S 'gh pr merge 1'", " ".join(["ENV"] * 12) + " -S 'gh pr merge 1'",
           "ENV nice ENV -S 'gh pr merge 1'", "sudo -u ENV -u X ENV -S 'gh pr merge 1'",
           "env X=1 ENV -S 'gh pr merge 1'", "sudo -u ENV -g staff ENV -S 'gh pr merge 1'",
-          "env -- X=1 ENV -S 'gh pr merge 1'", "ENV -u ENV env -S 'gh pr merge 1'",
-          "env </dev/null ENV -S 'gh pr merge 1'", "env 2>/dev/null ENV -S 'gh pr merge 1'",
+          "env -- X=1 ENV -S 'gh pr merge 1'", "env </dev/null ENV -S 'gh pr merge 1'",
+          "env 2>/dev/null ENV -S 'gh pr merge 1'",
           "env -u </dev/null NAME ENV -S 'gh pr merge 1'",
-          "sudo -u ENV </dev/null -P ENV -S 'gh pr merge 1'"):
-    check(g.gh_pr(c, "merge")[0], "payload  " + c, g.gh_pr(c, "merge"))
+          "sudo -u ENV </dev/null -P ENV -S 'gh pr merge 1'",
+          "env -i find . -exec ENV -S 'gh pr merge 1' \\;",
+          " ".join(["ENV -S env"] * 6) + " ENV -S 'gh pr merge 1'"):
+    low = c.replace("ENV", "env")
+    check(readings(c) == readings(low), "as lowercase  " + c, (readings(c), readings(low)))
 # A run of re-cased env words: a start inside an earlier -S payload's arguments is read
 # with that payload, not again from every start at every level, C(n, 6) (Codex, #1332).
 c = "printf '%s' " + "ENV -S echo " * 12 + "; git commit -m x"
@@ -167,13 +177,15 @@ if k <= 12:    # unbounded, a long run would hang the suite instead of failing i
         work.append(calls[0])
     g._command_argv = walk
     check(work[1] == work[0], "same walks for 12 and 400 starts", work)
+# Two starts a segment, the exact env and the first in any case: alternating spellings
+# stay bounded as well (at most two readings a level, six levels).
+for n in (10, 80):    # 80 only once 10 is bounded, so a regression fails, not hangs
+    k = len(g._all_chunks("printf x " + "ENV -S echo env -S echo " * n + "; gh pr merge 1"))
+    check(k <= 64, "bounded  alternating x%d" % n, k)
+    if k > 64:
+        break
 # A utility's ENV argument is not a launcher, as a lowercase one is not.
-# env's own arity reads the utility, so its arguments are not launchers.
-# Over-read, pinned: a re-cased ENV after an ordinary utility is still read as a launcher,
-# since a utility like find runs its arguments (fail-closed).
-for c in ("env -i printf ENV -S 'gh pr merge 1'", "env -i find . -exec ENV -S 'gh pr merge 1' \\;"):
-    check(g.gh_pr(c, "merge")[0], "over-read  " + c, g.gh_pr(c, "merge"))
-for c in ("env printf x env -S 'gh pr merge 1'",
+for c in ("env -i printf ENV -S 'gh pr merge 1'", "env printf x env -S 'gh pr merge 1'",
           "env " + "-u ENV " * 50 + "printf x",
           "ENV --split-string='printf %s' env env -S 'gh pr merge 1'",
           "ENV --version env env -S 'gh pr merge 1'", "ENV --help env env -S 'gh pr merge 1'",

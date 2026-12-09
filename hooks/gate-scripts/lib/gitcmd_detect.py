@@ -2144,10 +2144,14 @@ def _env_split_string_payloads(seg):
     # `/usr/bin/env -S …` all reach it behind launcher prefixes, and anchoring on
     # token zero missed every one of them (fail-OPEN, verified). Scan from the
     # first `env` token instead; a stray later `env` argument only over-scans.
-    # The first exact `env` as before, plus the re-cased ones (ENV is env, #1257).
+    # The first exact `env` as before, plus the first one in any case: the one the
+    # lower-case spelling reads (ENV is env, #1257). Every re-cased env as a start
+    # over-read beyond that, and each start's payload held the later ones, so the
+    # work grew as C(n, 6) and a long run outlasted the hook timeout (Codex, #1332).
     first = next((k for k, t in enumerate(toks) if t.rsplit('/', 1)[-1] == 'env'), None)
+    first_any = next((k for k, t in enumerate(toks) if _wrapper_base(t, True) == 'env'), None)
     out, visited = [], set()
-    starts = set(_env_recased_starts(toks)) | ({first} if first is not None else set())
+    starts = {k for k in (first, first_any) if k is not None}
     for start in sorted(starts):
         # A start whose first word an earlier walk already read as a new item would
         # repeat that walk exactly: skipped, so a run of `-u ENV` pairs stays linear.
@@ -2157,18 +2161,6 @@ def _env_split_string_payloads(seg):
                                                        start=start + 1, visited=visited)
                 if c not in out]
     return out
-
-
-def _env_recased_starts(toks):
-    """Re-cased env words (ENV is env, #1257) that may launch an -S payload: every one
-    before the last split-string-shaped option. Which word is the launcher needs each
-    wrapper's arity (#1272), and a guessed-away launcher is a miss, so none is dropped
-    for following an ordinary utility either: `find` runs its `-exec` words, and
-    `env -i printf ENV -S` over-reads a payload instead (fail-closed)."""
-    last_s = max((k for k, t in enumerate(toks) if re.match(r'^(-[^-]*S|--s)', t)),
-                 default=-1)
-    return [k for k, t in enumerate(toks[:max(last_s, 0)])
-            if t.rsplit('/', 1)[-1] != 'env' and _wrapper_base(t, True) == 'env']
 
 
 # Chars that would re-split / re-parse a rejoined -S argv word. Empty and
@@ -3157,11 +3149,6 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
                 combined_raws = None
             out.extend(_env_commands_from_S_insertion(
                 inserted, _depth, raws=combined_raws))
-            if visited is not None:
-                # The rest is the payload's argv, read again when the payload is, so a
-                # start there only repeats that read: each start re-reading every later
-                # one grew as C(n, 6) and outlasted the hook timeout (Codex, #1332).
-                visited.update(range(k, len(toks)))
             return out
         if a == '--split-string':
             # Operand missing: nothing to insert.

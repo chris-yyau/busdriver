@@ -126,6 +126,8 @@ fi
 # The classifier reads the lock from that commit's object, never from the checkout's files,
 # so an edit, an ignored or assume-unchanged file, or a checkout switch during the wait
 # cannot change which checks are required.
+# We run from /, so a relative TMPDIR would resolve there rather than in the caller's directory.
+case "${TMPDIR:-}" in /*) ;; *) TMPDIR=/tmp ;; esac
 LOCK_DIR=$(mktemp -d) || { echo "❌ mktemp failed"; exit 14; }
 trap 'rm -rf "$LOCK_DIR"' EXIT
 # .github itself must be a directory (or absent): through a committed symlink, ls-tree below
@@ -149,9 +151,10 @@ if [ -n "$_lock_in" ]; then
   if ! [[ "$_lock_size" =~ ^[0-9]{1,9}$ ]] || [ "$_lock_size" -gt 65536 ]; then
     echo "❌ .github/required-checks.lock at $_pr_head is over 64 KiB or unreadable (size ${_lock_size:-?})"; exit 14
   fi
-  mkdir "$LOCK_DIR/.github" \
-    && git -C "$REPO_DIR" show "$_pr_head:.github/required-checks.lock" > "$LOCK_DIR/.github/required-checks.lock" \
-    || { echo "❌ cannot read .github/required-checks.lock at $_pr_head"; exit 14; }
+  if ! mkdir "$LOCK_DIR/.github" \
+     || ! git -C "$REPO_DIR" show "$_pr_head:.github/required-checks.lock" > "$LOCK_DIR/.github/required-checks.lock"; then
+    echo "❌ cannot read .github/required-checks.lock at $_pr_head"; exit 14
+  fi
 fi
 
 # Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
@@ -186,6 +189,22 @@ _counts() {
     printf 'helper-error\n'
   fi
 }
+# The rows are counted against the lock of $_pr_head, so the PR must still be at that head.
+# Checked before every wait (a moved head makes the rest of the wait pointless) and after the loop.
+# shortcut: gh pr checks names no commit, so a head that leaves and comes back between the two
+# reads (A->B->A) goes unseen; a commit-pinned check query would close it (#1278 follow-up).
+_check_head() {
+  local now
+  now=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json headRefOid -q .headRefOid) || {
+    echo "❌ gh pr view failed re-reading PR #$PR_NUMBER's head"; exit 11; }
+  if ! [[ "$now" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    echo "❌ PR #$PR_NUMBER has no usable headRefOid on re-read: ${now:-empty}"; exit 11
+  fi
+  if [ "$now" != "$_pr_head" ]; then
+    echo "❌ PR #$PR_NUMBER moved from $_pr_head to $now while its checks were counted."
+    exit 17
+  fi
+}
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do
   GH_EXIT=0
@@ -203,18 +222,11 @@ for i in 1 2 3 4 5 6; do
   read -r _F PENDING _M _K <<<"$COUNTS"
   [ "${PENDING:-1}" -eq 0 ] && break
   [ "$i" -eq 6 ] && break
+  _check_head
   echo "⏳ $PENDING required checks still pending — waiting 60s (attempt $i/5)..." >&2
   sleep 60
 done
-# The rows were counted against the lock of $_pr_head, so the PR must still be at that head.
-# shortcut: gh pr checks names no commit, so a head that leaves and comes back between the two
-# reads (A->B->A) goes unseen; a commit-pinned check query would close it (#1278 follow-up).
-_now_head=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json headRefOid -q .headRefOid) || {
-  echo "❌ gh pr view failed re-reading PR #$PR_NUMBER's head"; exit 11; }
-if [ "$_now_head" != "$_pr_head" ]; then
-  echo "❌ PR #$PR_NUMBER moved from $_pr_head to ${_now_head:-?} while its checks were counted."
-  exit 17
-fi
+_check_head
 if [ "${PENDING:-1}" -gt 0 ]; then
   echo "❌ $PENDING required checks still pending after 5 retries. Cannot proceed."
   exit 13

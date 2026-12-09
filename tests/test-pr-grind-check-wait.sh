@@ -46,7 +46,10 @@ esac
 STUB
 printf '#!/usr/bin/env bash\necho x >> "$FX/sleeps"\n' > "$T/bin/sleep"
 printf '#!/usr/bin/env bash\necho "$1" >> "$FX/timeouts"; shift; exec "$@"\n' > "$T/bin/timeout"
-chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout"
+# mktemp as GNU behaves: a relative TMPDIR resolves against the cwd (macOS's falls back silently).
+REAL_MKTEMP="$(command -v mktemp)" || exit 1
+printf '#!/usr/bin/env bash\ncase "${TMPDIR:-/}" in /*) exec %q "$@" ;; esac\nexit 1\n' "$REAL_MKTEMP" > "$T/bin/mktemp"
+chmod +x "$T/bin/gh" "$T/bin/sleep" "$T/bin/timeout" "$T/bin/mktemp"
 
 row() { printf '%s\t%s\t1s\thttps://x\n' "$1" "$2"; }
 # fresh <lock-json or ""> <view-json>: new repo dir + fixture dir, exported as REPO/FX.
@@ -147,6 +150,11 @@ run 7 o/r "$REPO"; expect "a lock over 64 KiB is exit 14" 14
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
 echo 0123456789abcdef0123456789abcdef01234567 > "$FX/head2"
 run 7 o/r "$REPO"; expect "a moved head is exit 17 even while checks are pending" 17
+[ "$(sleeps)" = 0 ] && ok "a moved head exits before the first 60s wait" || no "a moved head exits before the first 60s wait" "sleeps=$(sleeps)"
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; echo null > "$FX/head2"
+run 7 o/r "$REPO"; expect "a re-read head that is not an OID is exit 11, not a move" 11
+fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"
+TMPDIR=rel-tmp-$$ run 7 o/r "$REPO"; expect "a relative TMPDIR falls back to /tmp" 0 'FAILED=0'
 fresh "$LOCK" "$CLEAN"; { row shellcheck fail; row other pass; } > "$FX/checks.1"
 REAL="$(git -C "$REPO" rev-parse HEAD)" || exit 1
 printf '%s' '{"required":[{"name":"other"}]}' > "$REPO/.github/required-checks.lock" || exit 1

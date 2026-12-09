@@ -13,13 +13,14 @@
       const chips = Array.from(form.querySelectorAll('button[aria-label^="Remove "]'), (b) => b.getAttribute('aria-label'));
       return chips.length === 0 || chips.some((l) => l !== 'Remove uora-__UORA_TAG__.txt') || !!form.querySelector('[role=progressbar]');
     };
+    // One break is allowed, as the paragraph's last child; anywhere else it hides a line break. It must be ProseMirror's
+    // filler unless the composer is empty, where the delete below leaves a classless one (E29, revision 20).
+    const strayBreak = (b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling
+      || (ed.textContent !== '' && !b.classList.contains('ProseMirror-trailingBreak'));
     // textContent hides structure, so "exactly S" also means one plain paragraph (revision 16).
     const plain = () => ed.querySelectorAll('p').length === 1 && ed.querySelectorAll('*:not(p):not(br)').length === 0
       && String((ed.querySelector('p') || {}).textContent || '') === ed.textContent   // no text outside the paragraph
-      // One break is allowed, as the paragraph's last child; anywhere else it hides a line break. It must be ProseMirror's
-      // filler unless the composer is empty, where the delete below leaves a classless one (E29, revision 20).
-      && !Array.from(ed.querySelectorAll('br')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling
-        || (ed.textContent !== '' && !b.classList.contains('ProseMirror-trailingBreak')));
+      && !Array.from(ed.querySelectorAll('br')).some(strayBreak);
     // ChatGPT keeps the home composer's draft across sessions (live r1), so an earlier consult leaves exactly S
     // behind; only that sentence is ours to clear. Every editing command can run page handlers before it
     // returns, so the live editor, its form, focus, content and chips are re-checked before each one, and

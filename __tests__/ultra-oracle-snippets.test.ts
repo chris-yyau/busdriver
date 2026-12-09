@@ -52,17 +52,29 @@ function mockForm(o: DomOpts, sendBtn: unknown) {
 function editorAll(o: DomOpts, P: unknown) {
   const br = (nextSibling: unknown, filler: boolean) => ({ parentNode: P, nextSibling,
     classList: { contains: (c: string) => filler && c === 'ProseMirror-trailingBreak' } })
+  const shapes = { end: (on: boolean) => [br(null, on)], middle: (on: boolean) => [br({}, on)], two: () => [br({}, false), br(null, true)] }
   return (s: string): unknown[] => {
-    const on = o.brClass !== false
-    const brs = o.brk === 'end' ? [br(null, on)] : o.brk === 'middle' ? [br({}, on)] : o.brk === 'two' ? [br({}, false), br(null, true)] : []
+    const brs = o.brk ? shapes[o.brk](o.brClass !== false) : []
     const filler = brs.filter((b) => b.classList.contains('ProseMirror-trailingBreak'))
     const other = new Array(o.other ?? 0).fill({})
-    if (s === 'p') return new Array(o.paras ?? 1).fill({})
-    if (s === 'br') return brs
-    if (s === 'br.ProseMirror-trailingBreak') return filler
-    if (s === '*:not(p):not(br)') return other
-    if (s === '*:not(p):not(br.ProseMirror-trailingBreak)') return [...other, ...brs.filter((b) => !filler.includes(b))]
-    throw new Error(`mock: unmodelled selector ${s}`)
+    const all: Record<string, () => unknown[]> = {
+      p: () => new Array(o.paras ?? 1).fill({}),
+      br: () => brs,
+      'br.ProseMirror-trailingBreak': () => filler,
+      '*:not(p):not(br)': () => other,
+      '*:not(p):not(br.ProseMirror-trailingBreak)': () => [...other, ...brs.filter((b) => !filler.includes(b))],
+    }
+    if (!all[s]) throw new Error(`mock: unmodelled selector ${s}`)
+    return all[s]()
+  }
+}
+// The editing commands J-send runs; insertText and delete change the composer as ChatGPT's editor does.
+function execCommand(o: DomOpts, ed: { textContent: string }, calls: { insert: number }) {
+  return (c: string, _u: boolean, t: string) => {
+    if (c === 'insertText') { calls.insert++; if (o.insertTakes !== false) ed.textContent += t; else ed.textContent += 'X'; if (o.delBr) o.brk = undefined }
+    // delBr: ChatGPT's editor leaves <p><br></p>, a break without the filler class, after the delete (E29)
+    else if (c === 'delete') { ed.textContent = ''; if (o.delBr) { o.brk = 'end'; o.brClass = false } }
+    return true
   }
 }
 function dom(o: DomOpts = {}) {
@@ -87,12 +99,7 @@ function dom(o: DomOpts = {}) {
     : s === 'button[aria-label="Select ChatGPT model"]' ? (o.model === undefined ? null : { textContent: o.model })
     : s === 'button[aria-label="Send"]' ? (o.send === 'outside' ? sendBtn : null) : null
   doc.querySelectorAll = (s: string) => (s === '.ProseMirror' && o.composer !== false ? new Array(o.editors ?? 1).fill(ed) : [])
-  doc.execCommand = (c: string, _u: boolean, t: string) => {
-    if (c === 'insertText') { calls.insert++; if (o.insertTakes !== false) ed.textContent += t; else ed.textContent += 'X'; if (o.delBr) o.brk = undefined }
-    // delBr: ChatGPT's editor leaves <p><br></p>, a break without the filler class, after the delete (E29)
-    else if (c === 'delete') { ed.textContent = ''; if (o.delBr) { o.brk = 'end'; o.brClass = false } }
-    return true
-  }
+  doc.execCommand = execCommand(o, ed, calls)
   doc.getSelection = () => ({ anchorNode: ed, focusNode: ed, toString: () => ed.textContent })   // selectAll selects the whole composer
   doc.createElement = () => { const a: Record<string, unknown> = { remove: () => {} }; a.click = () => { calls.download.push(String(a.download)) }; return a }
   return { doc, calls, ed }

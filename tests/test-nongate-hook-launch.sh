@@ -156,7 +156,9 @@ head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
 ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
 
 # ADR 0066 withdrew evaluate-session: its stderr never reached Claude. Nothing registers it again.
-! grep -q 'evaluate-session' hooks/hooks.json && [ ! -e scripts/hooks/evaluate-session.js ] \
+es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/hooks.json) \
+  || fail "cannot read hooks/hooks.json to check that evaluate-session stays withdrawn"
+[ "$es" = 0 ] && [ ! -e scripts/hooks/evaluate-session.js ] \
   || fail "evaluate-session is registered or present again (withdrawn by ADR 0066)"
 ok "evaluate-session stays withdrawn (ADR 0066)"
 

@@ -582,7 +582,8 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     case_state = None
     while i < len(toks):
         t = toks[i]
-        base, wbase = t.rsplit('/', 1)[-1], _wrapper_base(t, bool(fold))   # wbase: `SUDO` is sudo (#1257)
+        base = t.rsplit('/', 1)[-1]
+        wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
         is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
@@ -3156,6 +3157,11 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
                 combined_raws = None
             out.extend(_env_commands_from_S_insertion(
                 inserted, _depth, raws=combined_raws))
+            if visited is not None:
+                # The rest is the payload's argv, read again when the payload is, so a
+                # start there only repeats that read: each start re-reading every later
+                # one grew as C(n, 6) and outlasted the hook timeout (Codex, #1332).
+                visited.update(range(k, len(toks)))
             return out
         if a == '--split-string':
             # Operand missing: nothing to insert.
@@ -3592,10 +3598,12 @@ def _shell_payloads(cmd):
         if seg != seg.casefold():
             # APFS runs BASH as bash: a reading that matches the names in any case,
             # ADDED so the launcher walk does not consume them as operands (#1247).
-            # The launcher-only one too: `SUDO -u BASH bash -c` (#1257).
+            # The launcher-only one too: `SUDO -u BASH bash -c` (#1257), only when a
+            # launcher is re-cased, since otherwise it is the exact walk.
             for f in (True, _LAUNCHERS):
-                readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
-                                              wrapper_operands=True, fold=f))
+                if f is True or _LAUNCHERS in _case_readings(seg, 'eval'):
+                    readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
+                                                  wrapper_operands=True, fold=f))
         # ...plus a GRAMMAR-FREE reading: every interpreter token, wherever it
         # sits. This is the terminating move (PR #555, 2026-08-06 council).
         #

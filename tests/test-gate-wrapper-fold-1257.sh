@@ -148,6 +148,25 @@ for c in ("sudo -u ENV env -S 'gh pr merge 1'", "sudo -u ENV ENV -S 'gh pr merge
           "env -u </dev/null NAME ENV -S 'gh pr merge 1'",
           "sudo -u ENV </dev/null -P ENV -S 'gh pr merge 1'"):
     check(g.gh_pr(c, "merge")[0], "payload  " + c, g.gh_pr(c, "merge"))
+# A run of re-cased env words: a start inside an earlier -S payload's arguments is read
+# with that payload, not again from every start at every level, C(n, 6) (Codex, #1332).
+c = "printf '%s' " + "ENV -S echo " * 12 + "; git commit -m x"
+k = len(g._all_chunks(c))
+check(k <= 12 and g.git_commit(c)[0], "bounded  ENV -S x12", k)
+if k <= 12:    # unbounded, a long run would hang the suite instead of failing it
+    calls, walk = [0], g._command_argv
+    def counted(*a, **kw):
+        calls[0] += 1
+        return walk(*a, **kw)
+    g._command_argv = counted
+    work = []
+    for n in (12, 400):
+        calls[0] = 0
+        c = "printf '%s' " + "ENV -S echo " * n + "; git commit -m x"
+        check(g.git_commit(c)[0], "bounded  ENV -S x%d" % n)
+        work.append(calls[0])
+    g._command_argv = walk
+    check(work[1] == work[0], "same walks for 12 and 400 starts", work)
 # A utility's ENV argument is not a launcher, as a lowercase one is not.
 # env's own arity reads the utility, so its arguments are not launchers.
 # Over-read, pinned: a re-cased ENV after an ordinary utility is still read as a launcher,

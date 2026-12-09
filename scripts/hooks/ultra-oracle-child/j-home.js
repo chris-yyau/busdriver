@@ -25,10 +25,12 @@
         // paragraph, a line break, a rule, a nested block) or any attachment, even one still loading, is someone else's.
         if ((cur !== '' && cur !== 'Follow the instructions in the attached file.')
             || document.querySelectorAll('.ProseMirror').length !== 1   // a second editor could hold someone's draft
-            || ed.querySelectorAll('p').length !== 1 || ed.querySelectorAll('*:not(p):not(br.ProseMirror-trailingBreak)').length > 0
+            || ed.querySelectorAll('p').length !== 1 || ed.querySelectorAll('*:not(p):not(br)').length > 0
             || String((ed.querySelector('p') || {}).textContent || '') !== cur   // text outside the paragraph
-            // ProseMirror's filler break is allowed once, as the paragraph's last child; anywhere else it hides a line break.
-            || Array.from(ed.querySelectorAll('br.ProseMirror-trailingBreak')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling)
+            // One break is allowed, as the paragraph's last child; anywhere else it hides a line break. It must be ProseMirror's
+            // filler unless the composer is empty, where J-send's delete leaves a classless one (E29, revision 20).
+            || Array.from(ed.querySelectorAll('br')).some((b, i) => i > 0 || b.parentNode !== ed.querySelector('p') || b.nextSibling
+              || (cur !== '' && !b.classList.contains('ProseMirror-trailingBreak')))
             || form.querySelector('button[aria-label^="Remove "]') || form.querySelector('[role=progressbar]')) return 'ERR draft';
         return 'READY';
       }

@@ -1,3 +1,38 @@
+## [6.4.24](https://github.com/chris-yyau/busdriver/compare/v6.4.23...v6.4.24) (2026-12-09)
+
+
+### Bug Fixes
+
+* **gate:** end substitutions where the lexer says in the redirect check ([#1260](https://github.com/chris-yyau/busdriver/issues/1260)) ([#1334](https://github.com/chris-yyau/busdriver/issues/1334)) ([7560cf5](https://github.com/chris-yyau/busdriver/commit/7560cf584501226ebed7c3d0338fbbc79c1b0814)), closes [#tag](https://github.com/chris-yyau/busdriver/issues/tag) [#1328](https://github.com/chris-yyau/busdriver/issues/1328) [#1329](https://github.com/chris-yyau/busdriver/issues/1329) [#1329](https://github.com/chris-yyau/busdriver/issues/1329)
+
+## [6.4.23](https://github.com/chris-yyau/busdriver/compare/v6.4.22...v6.4.23) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** run the check-status parser with python3 -I ([#1279](https://github.com/chris-yyau/busdriver/issues/1279)) ([#1353](https://github.com/chris-yyau/busdriver/issues/1353)) ([e7b64d2](https://github.com/chris-yyau/busdriver/commit/e7b64d2800ad3a8a4b0ea521ba6f78df11de3cc4))
+
+## [6.4.22](https://github.com/chris-yyau/busdriver/compare/v6.4.21...v6.4.22) (2026-12-09)
+
+
+### Performance Improvements
+
+* **hooks:** read only appended transcript lines in the Stop hooks ([#1336](https://github.com/chris-yyau/busdriver/issues/1336)) ([#1345](https://github.com/chris-yyau/busdriver/issues/1345)) ([4496d6d](https://github.com/chris-yyau/busdriver/commit/4496d6d88ac79bba3436b46b329b5579373ccaf8))
+
+## [6.4.21](https://github.com/chris-yyau/busdriver/compare/v6.4.20...v6.4.21) (2026-12-09)
+
+
+### Bug Fixes
+
+* **ultraoracle:** accept the classless break J-send's clear leaves ([#1207](https://github.com/chris-yyau/busdriver/issues/1207)) ([#1350](https://github.com/chris-yyau/busdriver/issues/1350)) ([16dea68](https://github.com/chris-yyau/busdriver/commit/16dea68091db2fc7b86862376483f85fabf04224))
+
+## [6.4.20](https://github.com/chris-yyau/busdriver/compare/v6.4.19...v6.4.20) (2026-12-09)
+
+
+### Bug Fixes
+
+* **hooks:** read tool_response in post-bash-pr-created ([#1335](https://github.com/chris-yyau/busdriver/issues/1335)) ([#1346](https://github.com/chris-yyau/busdriver/issues/1346)) ([94217b4](https://github.com/chris-yyau/busdriver/commit/94217b4b087080b667e8e2352261862d8de0e178))
+
 ## [6.4.19](https://github.com/chris-yyau/busdriver/compare/v6.4.18...v6.4.19) (2026-12-09)
 
 

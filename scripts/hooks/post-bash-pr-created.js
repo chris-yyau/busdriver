@@ -33,16 +33,17 @@ function run(rawInput) {
     // the legacy shape. Only stdout names a created PR: gh prints an existing PR's URL on stderr
     // ("a pull request ... already exists"). Each field is matched on its own, so a URL can never
     // be assembled across two fields.
-    // Each text is [text, merged]: a string container and the legacy tool_output.output can merge
-    // stdout with stderr; tool_response.stdout cannot.
+    // Only the first response container present is read (the canonical tool_response wins over a
+    // legacy copy), and within it stdout wins over output, even when empty. Each text is
+    // [text, merged]: a string container and the legacy output can merge stdout with stderr.
     const texts = c => (typeof c === 'string' ? [[c, true]]
-      : c && typeof c === 'object' ? [['stdout', false], ['output', true]].filter(([k]) => typeof c[k] === 'string').map(([k, m]) => [c[k], m])
+      : c && typeof c === 'object' ? (typeof c.stdout === 'string' ? [[c.stdout, false]] : typeof c.output === 'string' ? [[c.output, true]] : [])
       : []);
     // gh pr create prints the new PR's URL on stdout, but stdout text cannot say which command of a
     // compound line printed a URL, so the hook names no PR as created: it lists what was printed and
     // leaves the attribution to Claude. The merge gate binds pr-grind-clean.local to one PR number and
     // its reviewed head, so a misread URL here cannot authorize merging another PR.
-    const prUrls = [...new Set([input.tool_response, input.toolResponse, input.tool_output, input.toolOutput]
+    const prUrls = [...new Set([[input.tool_response, input.toolResponse, input.tool_output, input.toolOutput].find(c => c != null)]
       // Only in a merged text can gh's own "a pull request for branch ... already exists:" error
       // appear; there it is cut out together with the existing PR's URL it names.
       .flatMap(texts)

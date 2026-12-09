@@ -1948,6 +1948,8 @@ pr_created_case "a real-shaped create (cd, scoped title, heredoc body) lists its
     '{"tool_name":"Bash","tool_input":{"command":"cd /w && gh pr create --base main --title \"fix(hooks): x (#1335)\" --body \"$(cat <<'"'"'EOF'"'"'\nbody\nEOF\n)\""},"tool_response":{"stdout":"https://github.com/owner/repo/pull/90\n","stderr":""}}' https://github.com/owner/repo/pull/90
 pr_created_case "already-exists text in structured stdout does not hide the next line's PR" \
     '{"tool_name":"Bash","tool_input":{"command":"cat log; gh pr create"},"tool_response":{"stdout":"a pull request for branch \"x\" into branch \"main\" already exists:\nhttps://github.com/owner/repo/pull/91\n","stderr":""}}' https://github.com/owner/repo/pull/91
+pr_created_case "an empty canonical stdout is not overridden by a legacy copy" \
+    '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":{"stdout":"","stderr":""},"tool_output":{"output":"https://github.com/owner/repo/pull/92\n"}}' none
 pr_created_case "a string tool_response naming a PR is read" \
     '{"tool_name":"Bash","tool_input":{"command":"gh pr create"},"tool_response":"https://github.com/owner/repo/pull/78\n"}' https://github.com/owner/repo/pull/78
 

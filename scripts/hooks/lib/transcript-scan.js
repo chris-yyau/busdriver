@@ -32,6 +32,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const CACHE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 const NEWLINE = 0x0a;
+const TRANSCRIPT_OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
 
 // The caller, the helpers its reducer calls (deps), and this file.
 const codeHashes = new Map();
@@ -322,6 +323,8 @@ function makeRecord(r) {
   return { code: r.id.code, transcript: String(r.transcriptPath), dev: r.st.dev, ino: r.st.ino, size: r.st.size, offset: r.newOffset, fullAt, head, tail, state: r.state };
 }
 
+const loadUsableCache = (id, ctx) => (id.usable ? loadCache(id.cacheFile, ctx) : null);
+
 /**
  * Reduce a transcript's lines into a state, reading only what was appended since the
  * cached run. Returns the state, or null when the transcript is missing, unreadable or
@@ -344,13 +347,13 @@ function scanTranscript(transcriptPath, opts) {
   let reducing = false;
   const reduce = (state, line) => { reducing = true; opts.reduce(state, line); reducing = false; };
   try {
-    fd = fs.openSync(transcriptPath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+    fd = fs.openSync(transcriptPath, TRANSCRIPT_OPEN_FLAGS);
     const st = fs.fstatSync(fd);
     if (!st.isFile() || !NAME_RE.test(opts.name)) return null;
     const id = cacheIdentity(transcriptPath, opts);
     const now = Date.now();
     const fresh = opts.init();
-    const loaded = id.usable ? loadCache(id.cacheFile, { st, fd, code: id.code, fresh, now }) : null;
+    const loaded = loadUsableCache(id, { st, fd, code: id.code, fresh, now });
     const read = readFrom(fd, st.size, loaded);
     const { offset, state } = resumePoint(read, fresh);
     const data = read.buf.subarray(offset - read.start);

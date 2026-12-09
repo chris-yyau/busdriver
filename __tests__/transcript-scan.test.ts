@@ -343,7 +343,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(records(dir).length).toBe(2);   // within the hour since the last prune: not yet
     const leftover = join(dir, basename(cachePath(home, 'session-end', gone)) + '.123.0badf00d.tmp');   // a killed writer's copy
     writeFileSync(leftover, 'a private prompt'); utimesSync(leftover, new Date(2020, 0, 1), new Date(2020, 0, 1));
-    utimesSync(join(dir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));   // past the hourly throttle
+    utimesSync(join(dir, '.pruned'), new Date(), new Date(Date.now() + 3600 * 1000));   // dated in the future: due all the same
     const next = join(home, 'other.jsonl');
     writeFileSync(next, text([JSON.stringify({ type: 'user', message: { content: 'hi' } })]));
     runHook(SESSION_END, home, next);

@@ -149,7 +149,10 @@ function cacheDirUsable(dir) {
 function pruneOld(dir) {
   const stamp = dir + path.sep + '.pruned';
   try {
-    if (Date.now() - fs.lstatSync(stamp).mtimeMs < PRUNE_EVERY_MS) return;
+    // A stamp dated well in the future (a clock set back) does not hold the sweep off either;
+    // a minute of slack covers file times that run slightly ahead of Date.now().
+    const age = Date.now() - fs.lstatSync(stamp).mtimeMs;
+    if (age > -60 * 1000 && age < PRUNE_EVERY_MS) return;
   } catch { /* never pruned */ }
   let cursor = readCacheFile(stamp) || '';
   if (!CACHE_NAME_RE.test(cursor) && !TMP_NAME_RE.test(cursor)) cursor = '';

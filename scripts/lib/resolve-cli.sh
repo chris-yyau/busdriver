@@ -4100,6 +4100,8 @@ _agy_stream_input_supported() {
 # KNOWN LIMITATION, accepted by the operator 2026-09-14: the guard is best-effort defense in depth, NOT
 # enforced read-only containment — an empty hook reply lets a native write run under the operator's
 # toolPermission always-proceed. BUSDRIVER_AGY_REVIEW_SKIP_PERMS is not forwarded on this rung.
+# `--mode plan` is not passed (#1369): measured 2026-12-10 on agy 1.5.27 it wrote on request without
+# the guard, and a guard deny does not surface as denied_actions with or without it.
 # agy stays argv0 of `_portable_timeout --review agy` via _run_review_with_retries, so #803 trusted-
 # binary admission and the retry/fallback contract are unchanged. stderr is merged into the captured
 # stream, so the helper's strict reduce rejects a timeout partial (exit 0 + warning), an error, an
@@ -4160,7 +4162,7 @@ _agy_stream_review() {
       # The retry loop reduces each clean-exit attempt itself (pipe-agy-stream-review), so exit 0 here
       # is already a complete response that is not a bare transient notice.
       _ASR_OUT="$(cd "$_ASR_DIR" && PATH="$_ASR_DISP" _run_review_with_retries agy "${_ASR_PAYLOAD}"$'\n' "$3" pipe-agy-stream-review \
-        "$_ASR_BIN" --input-format stream-json --output-format stream-json --mode plan --sandbox \
+        "$_ASR_BIN" --input-format stream-json --output-format stream-json --sandbox \
         --add-dir "$_ASR_DIR" --print-timeout "${3}s")" || _ASR_RC=$?
       _BD_AGY_REVIEW_BANK=""
       # Anything else (a non-zero agy exit, spent retries on a notice or empty output) gets one rejection form.

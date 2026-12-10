@@ -120,9 +120,9 @@ def cost(n, unit="-u git "):
     cmd = "sudo " + unit * n + "git commit -m x"
     best = None
     for _ in range(3):
-        t = time.time()
+        t = time.process_time()   # CPU time: scheduler noise on a loaded runner does not count
         g.git_commit(cmd)
-        d = time.time() - t
+        d = time.process_time() - t
         best = d if best is None or d < best else best
     return best
 

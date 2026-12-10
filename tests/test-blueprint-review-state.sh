@@ -500,6 +500,16 @@ echo "test-slug" > .claude/current-design-review.local
 # ── init_state_file reports failed writes (#1371) ─────────────────
 echo "── init_state_file reports failed writes (#1371) ────────────"
 rw_exists() { [[ -e "$1" ]] && echo true || echo false; }
+
+# Opening a directory for output fails for root too, so this case runs everywhere.
+rm -rf docs/reviews/rw-test
+echo "prior-slug" > .claude/current-design-review.local
+mkdir -p docs/reviews/rw-test/state.md
+RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+assert_eq "state.md is a directory → init_state_file fails" "1" "$RW_RC"
+assert_eq "state.md is a directory → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+assert_eq "state.md is a directory → nothing written inside it" "" "$(find docs/reviews/rw-test/state.md -type f)"
+rm -rf docs/reviews/rw-test
 if [[ "$(id -u || true)" -eq 0 ]]; then
   echo "  SKIP  running as root: read-only directories do not refuse writes"
 else
@@ -541,13 +551,6 @@ else
   assert_eq "no prior pointer, state write fails → init_state_file fails" "1" "$RW_RC"
   assert_eq "no prior pointer, state write fails → no pointer left" "false" "$(rw_exists .claude/current-design-review.local)"
 
-  rm -rf docs/reviews/rw-test
-  echo "prior-slug" > .claude/current-design-review.local
-  mkdir -p docs/reviews/rw-test/state.md
-  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
-  assert_eq "state.md is a directory → init_state_file fails" "1" "$RW_RC"
-  assert_eq "state.md is a directory → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
-  assert_eq "state.md is a directory → nothing written inside it" "" "$(find docs/reviews/rw-test/state.md -type f)"
   rm -rf docs/reviews/rw-test
 fi
 

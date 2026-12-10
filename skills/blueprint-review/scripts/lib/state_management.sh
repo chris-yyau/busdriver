@@ -67,15 +67,22 @@ init_state_file() {
   local slug
   slug=$(get_review_slug "$design_file")
   local review_dir="docs/reviews/$slug"
-  mkdir -p "$review_dir"
-
-  # Write pointer so other scripts find the current review
-  mkdir -p "$STATE_DIR"
-  echo "$slug" > "$STATE_DIR/current-design-review.local"
-
   local state_file="$review_dir/state.md"
+  # The pointer lets other scripts find the current review.
+  local pointer_file="$STATE_DIR/current-design-review.local"
+  # #1371: check every write, and put the old pointer back if either write fails, so
+  # init reports the failure instead of a review the loop cannot run. The writes stay
+  # in place and in main's order: the caller (init-design-review.sh) holds
+  # docs/reviews/.continue.lock, which the loop also takes, and has already refused a
+  # symlinked or non-regular pointer, review directory or state.md.
+  local old_pointer="" had_pointer=false
+  mkdir -p "$review_dir" "$STATE_DIR" || { echo "Error: could not create $review_dir or $STATE_DIR" >&2; return 1; }
+  if [[ -f "$pointer_file" ]]; then
+    had_pointer=true
+    old_pointer=$(cat "$pointer_file") || { echo "Error: could not read $pointer_file" >&2; return 1; }
+  fi
 
-  cat > "$state_file" <<EOF
+  if ! echo "$slug" > "$pointer_file" || ! cat > "$state_file" <<EOF
 ---
 active: true
 iteration: 1
@@ -137,6 +144,16 @@ Claude is the arbiter. Convergence = Claude's verdict.
 
 Waiting for first review iteration...
 EOF
+  then
+    if [[ "$had_pointer" == true ]]; then
+      echo "$old_pointer" > "$pointer_file" \
+        || echo "Error: could not restore $pointer_file; it named: $old_pointer" >&2
+    else
+      rm -f "$pointer_file"
+    fi
+    echo "Error: could not write $pointer_file or $state_file" >&2
+    return 1
+  fi
 
   echo "$state_file"
 }

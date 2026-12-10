@@ -1857,10 +1857,47 @@ assert "$(( $? == 0 ? 1 : 0 ))" "a missing locked DIRECTORY fails closed"
 # A helper edit changes what a hook does without touching the hook, so the lock
 # must DETECT one, and must refuse every way of having a different file load in
 # a locked helper's place while the recorded digest still matches.
+# The expected helpers, pinned HERE rather than read back from LOCKED_FILES, so a
+# list that swaps a required helper for an unrelated one fails instead of verifying
+# itself: the scripts/lib modules scripts/hooks/*.js reach through require().
+_expected_files="scripts/lib/agent-data-home.js
+scripts/lib/gateguard-consent.js
+scripts/lib/hook-flags.js
+scripts/lib/llm-summary.js
+scripts/lib/observer-sessions.js
+scripts/lib/package-manager.js
+scripts/lib/path-safety.js
+scripts/lib/project-detect.js
+scripts/lib/resolve-formatter.js
+scripts/lib/session-aliases.js
+scripts/lib/session-bridge.js
+scripts/lib/shell-split.js
+scripts/lib/shell-substitution.js
+scripts/lib/transcript-context.js
+scripts/lib/utils.js"
+_locked_files="$(sed -n '/^LOCKED_FILES=(/,/^)/p' "$GATE_INTEGRITY" | sed '1d;$d' | tr -d ' ' | LC_ALL=C sort)"
+_ok=1
+[[ "$_locked_files" == "$_expected_files" ]] && _ok=0
+assert "$_ok" "LOCKED_FILES is exactly the hook-required scripts/lib helpers"
+
+# Each one: the check must fail NAMING that helper, and pass again once it is
+# restored, so a failed restore cannot let later iterations pass on a stale edit.
 fresh_fixture
-printf '// tampered\n' >> "$_fix/scripts/lib/hook-flags.js"
-"$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
-assert "$(( $? == 0 ? 1 : 0 ))" "an edit to a hook-required scripts/lib helper is DETECTED"
+_n=0
+_missed=""
+while IFS= read -r _lf; do
+    _n=$((_n + 1))
+    cp "$_fix/$_lf" "$_fix/$_lf.orig"
+    printf '// tampered\n' >> "$_fix/$_lf"
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --check 2>&1)"
+    _rc=$?
+    [[ "$_rc" -ne 0 && "$_out" == *"$_lf"* ]] || _missed="$_missed $_lf"
+    mv "$_fix/$_lf.orig" "$_fix/$_lf"
+    "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1 || _missed="$_missed $_lf(restore)"
+done <<<"$_expected_files"
+_ok=1
+[[ "$_n" -eq 15 && -z "$_missed" ]] && _ok=0
+assert "$_ok" "an edit to EACH of the $_n hook-required scripts/lib helpers is DETECTED${_missed:+ (missed:$_missed)}"
 
 fresh_fixture
 rm -f "$_fix/scripts/lib/shell-split.js"

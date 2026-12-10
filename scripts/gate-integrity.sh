@@ -246,12 +246,18 @@ compute_lock() {  # compute_lock <root>
     done
     # The root package.json must be present (else Node keeps looking ABOVE the root)
     # and a regular file (a FIFO would hang the open below).
-    if [[ -L "$base/package.json" || ! -f "$base/package.json" ]] \
-        || ! _GI_PKG="$base/package.json" python3 -I -c '
-import json, os, sys
+    # One open, then fstat on that descriptor: no window for a swap between the type
+    # check and the read. O_NOFOLLOW refuses a symlink; O_NONBLOCK keeps a FIFO from
+    # blocking the open, and fstat then refuses it.
+    if ! _GI_PKG="$base/package.json" python3 -I -c '
+import json, os, stat, sys
+fd = os.open(os.environ["_GI_PKG"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(1)
 def strict(c):  # NaN/Infinity: Python accepts them, Node refuses the whole manifest
     raise ValueError(c)
-d = json.load(open(os.environ["_GI_PKG"], encoding="utf-8"), parse_constant=strict)
+with os.fdopen(fd, encoding="utf-8") as fh:
+    d = json.load(fh, parse_constant=strict)
 sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" else 1)
 ' 2>/dev/null; then
         printf 'gate-integrity: package.json is missing, not a regular file, unreadable, or not "type": "commonjs"; the locked hooks would not load as recorded\n' >&2

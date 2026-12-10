@@ -778,7 +778,7 @@ BLOCK_BASH=$(sed -n "${L_BLOCK},\$p" "$COMP" | awk '/^```bash/{f=1;next} f&&/^``
 t "Shipping block removes the clean marker through the audited drain (#1167)" \
   has "$BLOCK_BASH" '( cd "$R" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) || CLEAN_FAIL=1'
 # shellcheck disable=SC2016
-t "Shipping block removes the pending marker" has "$BLOCK_BASH" 'rm -f "$p" || CLEAN_FAIL=1'
+t "Shipping block removes the pending marker" has "$BLOCK_BASH" '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$R" || CLEAN_FAIL=1'
 writes_marker() { grep -E '(printf|cp|>).*pr-grind-clean\.local|pr-grind-clean-marker\.sh' <<<"$1" | grep -qvE '^[[:space:]]*(rm|\[)'; }
 if writes_marker "$BLOCK_BASH"; then fail "Shipping block never writes or copies the clean marker"
 else pass "Shipping block never writes or copies the clean marker"; fi

@@ -1,3 +1,10 @@
+## [6.4.28](https://github.com/chris-yyau/busdriver/compare/v6.4.27...v6.4.28) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** remove the pending marker through a script, not fence rm (CHR-48) ([#1360](https://github.com/chris-yyau/busdriver/issues/1360)) ([bec1ead](https://github.com/chris-yyau/busdriver/commit/bec1ead0edbc4dce7a61456bb09cb2d0c5ab32a2)), closes [#1167](https://github.com/chris-yyau/busdriver/issues/1167)
+
 ## [6.4.27](https://github.com/chris-yyau/busdriver/compare/v6.4.26...v6.4.27) (2026-12-09)
 
 

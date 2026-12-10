@@ -2200,7 +2200,7 @@ def _env_fallback_has_split(toks, e):
         if _word_may_split(t):
             # Brace/glob words keep their literal prefix: one that already owns the
             # rest as a value (`-u{A,B}`, `--unset=*`) cannot grow a new option.
-            pre = re.split(r'[{*?\[]', t, 1)[0]
+            pre = re.split(r'[{*?\[(]', t, 1)[0]     # `(`: extglob @(..) !(..) +(..)
             if not (pre.startswith('--') and '=' in pre) and _env_first_value_opt_index(pre) is None:
                 return True
         # The cluster's first value letter owns the rest: the S in -uSSH_AUTH_SOCK is data.
@@ -2247,7 +2247,7 @@ def _env_fallback_has_split(toks, e):
             return False
     return False
 
-def _env_lead(toks):
+def _env_lead(toks, raws=None):
     """Index of the env that leads `toks`, past assignments and bare launcher names
     (`command env`, `nohup env`). None when anything else comes first: a launcher's
     options and operands need its arity, which the walk does not model (#1272)."""
@@ -2259,6 +2259,10 @@ def _env_lead(toks):
             if launcher:
                 return None
             continue
+        # A quoted `'if'` is a command name, not a keyword (told only when spelled).
+        if not launcher and (raws is None or raws[i] == t) and (t in _CD_LEAD_WORDS or t == '{'
+                             or (i and toks[i - 1] in ('time', '-p') and t in ('-p', '--'))):
+            continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
         if base == 'env':
             return i
@@ -2293,8 +2297,11 @@ def _env_split_string_payloads(seg):
     spell = raws if have_raws else toks
     def span(op):
         # A bare operator (`>`, `2>&`, `<<<`) takes the next word as its target; the
-        # last operator in a word decides (`2>a>` leaves the next word as its target).
-        bare = re.search(r'(?:[<>]|[<>]&|>\||<<-)$', op)
+        # last operator in a word decides (`2>a>` leaves the next word as its target);
+        # an escaped one is part of the target (`>build\>`, #1372).
+        # Without a raw spelling the backslashes are already halved: parity says nothing.
+        esc = r'(?<!\\)(?:\\\\)*' if have_raws else ''
+        bare = re.search(esc + r'(?:[<>]|[<>]&|>\||<<-)$', op)
         return 2 if bare and i + 1 < len(toks) else 1
     kt, kr, i = [], [], 0
     while i < len(toks):
@@ -2335,7 +2342,7 @@ def _env_split_string_payloads(seg):
         # nested env (#1340). A later env token may be an operand, and following it
         # would invent a payload (`env --version env env -S`). It is a start too: an
         # earlier assignment value can spell env (`TOOL=/usr/bin/env command env -S …`).
-        lead = _env_lead(toks)
+        lead = _env_lead(toks, raws)
         visited = set()
         starts = {k for k in (first, first_any, lead) if k is not None}
         for start in sorted(starts):
@@ -2372,8 +2379,9 @@ def _env_split_string_payloads(seg):
             if op and (re.fullmatch(r'\d*|\{\w+\}', pre) or _ASSIGN_TOK_RE.match(pre)):
                 target = bool(re.search(r'(?:[<>]|[<>]&|>\||<<-)$', op))
                 continue                # a redirection (or assignment) ahead of the command
-            if _ASSIGN_TOK_RE.match(t):
-                continue
+            if (_ASSIGN_TOK_RE.match(t) or t in _CD_LEAD_WORDS or t in ('{', '(')
+                    or (k and toks[k - 1] in ('time', '-p') and t in ('-p', '--'))):
+                continue                # `if env ...`: a keyword ahead of the command word
             if b == 'env':
                 e = k
                 break

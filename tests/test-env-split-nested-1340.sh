@@ -170,9 +170,12 @@ for c in ('env -u{HTTP_PROXY,HTTPS_PROXY} git status 2>"build log"', 'env --unse
           'printf x env --format=$FMT 2>"build log"', 'printf>out env --format=$FMT 2>"build log"',
           'env -uPRICE$ git status 2>"build log"', 'env -uPID$$ git status 2>"build log"', 'env -uERROR$? git status 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "no raws, nothing can split into -S: not refused  " + c, ref(c))
+c = "'if' env -i env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == [], "a quoted 'if' is a command name, not a keyword", g._env_split_string_payloads(c))
 for c in ('> "build log" env -u$S merge feature 2>"error log"', '2> "build log" X=1 env -u$S merge feature 2>"error log"',
           'X=1> "build log" env -u$S merge feature 2>"error log"', 'timeout 5 env -u$S merge feature 2>"build log"',
-          "X='>' env -u$S merge feature 2>\"build log\""):
+          "X='>' env -u$S merge feature 2>\"build log\"", '( env -u$S merge feature 2>"build log" )',
+          'time -p env -u$S merge feature 2>"build log"', 'time -p -- env -u$S merge feature 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE in ref(c)[2], "no raws, a leading redirection does not hide env  " + c, ref(c))
 c = " ".join(["env -i"] * 8) + " env X=1 -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, X=1 then -S is the utility", ref(c))
@@ -192,6 +195,20 @@ check(g._env_split_string_payloads(c) == ["git merge t"], "e\"nv\">log is env", 
 for c in ('env git log -Sneedle 2>"build log"', 'env -i git log -Sneedle 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2] and not g._env_split_string_payloads(c),
           "no raws, git's -S is not env's  " + c, ref(c))
+
+# An escaped < or > ending a redirection's word is part of its target, not a bare
+# operator: the next word stays an argument (Codex, #1372).
+for c in (r"env -S 'bash -c' >build\> 'git commit -m x'", r"env -S 'bash -c' 2>build\> 'git commit -m x'"):
+    check(g._env_split_string_payloads(c) == ["bash -c 'git commit -m x'"], "escaped > is the target  " + c,
+          g._env_split_string_payloads(c))
+c = r"env -S 'bash -c' >build\\> 'git commit -m x'"
+check(g._env_split_string_payloads(c) == ["bash -c"], "an escaped backslash leaves > bare", g._env_split_string_payloads(c))
+# A command-introducing keyword (if, while, !, {) does not hide the env it introduces.
+for kw in ("if", "while", "until", "!", "{", "if command"):
+    c = kw + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"], "keyword lead  " + c, g._env_split_string_payloads(c))
+    c = kw + " env -u '>x' 2>\"a b\" -u Y env -S 'git merge t'"
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2], "no raws, keyword lead refused  " + c, ref(c))
 
 print()
 print("════ env-split-nested-1340 (detector): %d passed, %d failed ════" % (PASS, FAIL))

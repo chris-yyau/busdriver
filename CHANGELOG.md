@@ -1,3 +1,17 @@
+## [6.4.32](https://github.com/chris-yyau/busdriver/compare/v6.4.31...v6.4.32) (2026-12-10)
+
+
+### Bug Fixes
+
+* **gate:** read launcher option values before the command ([#1272](https://github.com/chris-yyau/busdriver/issues/1272)) ([#1377](https://github.com/chris-yyau/busdriver/issues/1377)) ([a40ba39](https://github.com/chris-yyau/busdriver/commit/a40ba391fadf1d65e028f0fb379839d65c59a32e))
+
+## [6.4.31](https://github.com/chris-yyau/busdriver/compare/v6.4.30...v6.4.31) (2026-12-10)
+
+
+### Performance Improvements
+
+* **hooks:** run the dev-server-block gate in-process ([#1339](https://github.com/chris-yyau/busdriver/issues/1339)) ([#1373](https://github.com/chris-yyau/busdriver/issues/1373)) ([0131b2b](https://github.com/chris-yyau/busdriver/commit/0131b2bd9576857fbcf4793caec8014865dd7962))
+
 ## [6.4.30](https://github.com/chris-yyau/busdriver/compare/v6.4.29...v6.4.30) (2026-12-10)
 
 

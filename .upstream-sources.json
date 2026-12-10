@@ -422,7 +422,8 @@
     {
       "path": "scripts/hooks/pre-bash-dev-server-block.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "exports run() so run-with-flags runs it in-process instead of spawning a second node on every Bash call (#1339); upstream has no run()",
       "upstream_path": "scripts/hooks/pre-bash-dev-server-block.js"
     },
     {

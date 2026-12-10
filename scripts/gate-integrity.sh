@@ -232,24 +232,64 @@ compute_lock() {  # compute_lock <root>
     # one appearing, and refuse a root package.json that turns on "type": "module".
     # Node also resolves the helpers at their PHYSICAL path, so the directories
     # holding them must be real directories, not symlinks to another package scope.
-    for f in scripts scripts/lib; do
+    for f in hooks scripts scripts/lib; do
         if [[ -L "$base/$f" ]]; then
             printf 'gate-integrity: %s is a symlink; the locked helpers would load from elsewhere\n' "$f" >&2
             return 1
         fi
     done
-    for f in hooks/package.json scripts/package.json scripts/lib/package.json; do
-        if [[ -e "$base/$f" || -L "$base/$f" ]]; then
-            printf 'gate-integrity: %s would change how the locked hooks load\n' "$f" >&2
-            return 1
-        fi
+    # `CDPATH= cd -P --`: bare `cd` honours an exported CDPATH, so a relative --root
+    # can resolve to a DIFFERENT tree than the one `lock_path` was built from — and cd
+    # then ECHOES the path it chose, which would land in the captured listing. `--`
+    # also stops a root named `-` being read as the previous-directory operand.
+    CDPATH='' cd -P -- "$base" || return 1
+    # LOCKED_FILES keep the listing non-empty, so the empty-lock refusal below no
+    # longer catches a gate surface emptied out: refuse each empty directory here.
+    for dir in "${LOCKED_DIRS[@]}"; do
+        first="$(find "$dir" ! -type d ! -path "$PYC_EXEMPT_PATH" -print -quit)" \
+            || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
+        [[ -n "$first" ]] || { printf 'gate-integrity: locked directory holds no files: %s\n' "$dir" >&2; return 1; }
     done
+    # No package.json between the locked files and the root, nor inside the locked
+    # directories: one re-types every hook below it (CommonJS or ES module) without
+    # changing a recorded digest. Names are compared NFD-normalized and case-folded,
+    # so a spelling a case-insensitive or normalizing volume opens as package.json is
+    # caught even on a volume that stores it apart. At the root only the real
+    # package.json itself is spared.
+    # shellcheck disable=SC2016  # python source, not a shell expansion
+    if ! first="$(python3 -I -c '
+import os, sys, unicodedata
+def key(name):
+    # Format characters (category Cf) dropped too: HFS+ ignores them in a lookup.
+    folded = unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+    return "".join(c for c in folded if unicodedata.category(c) != "Cf")
+want = key("package.json")
+hits = []
+for d in (".", "hooks", "scripts", "scripts/lib"):
+    # And a lookup by the volume itself, whatever folding it does.
+    if d != "." and os.path.lexists(os.path.join(d, "package.json")):
+        hits.append(os.path.join(d, "package.json"))
+    for name in os.listdir(d):
+        if key(name) == want and not (d == "." and name == "package.json"):
+            hits.append(os.path.normpath(os.path.join(d, name)))
+for top in sys.argv[1:]:
+    for dirpath, dirnames, filenames in os.walk(top, onerror=lambda e: (_ for _ in ()).throw(e)):
+        hits += [os.path.join(dirpath, n) for n in dirnames + filenames if key(n) == want]
+print(hits[0] if hits else "")
+' "${LOCKED_DIRS[@]}")"; then
+        printf 'gate-integrity: could not scan for package.json\n' >&2
+        return 1
+    fi
+    if [[ -n "$first" ]]; then
+        printf 'gate-integrity: %s would change how the locked hooks load\n' "$first" >&2
+        return 1
+    fi
     # The root package.json must be present (else Node keeps looking ABOVE the root)
     # and a regular file (a FIFO would hang the open below).
     # One open, then fstat on that descriptor: no window for a swap between the type
     # check and the read. O_NOFOLLOW refuses a symlink; O_NONBLOCK keeps a FIFO from
     # blocking the open, and fstat then refuses it.
-    _GI_PKG="$base/package.json" python3 -I -c '
+    _GI_PKG="./package.json" python3 -I -c '
 import json, os, stat, sys
 fd = os.open(os.environ["_GI_PKG"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -271,27 +311,6 @@ sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" el
         *) printf 'gate-integrity: package.json is missing, not a regular file, unreadable, or not "type": "commonjs"; the locked hooks would not load as recorded\n' >&2
            return 1 ;;
     esac
-    # `CDPATH= cd -P --`: bare `cd` honours an exported CDPATH, so a relative --root
-    # can resolve to a DIFFERENT tree than the one `lock_path` was built from — and cd
-    # then ECHOES the path it chose, which would land in the captured listing. `--`
-    # also stops a root named `-` being read as the previous-directory operand.
-    CDPATH='' cd -P -- "$base" || return 1
-    # LOCKED_FILES keep the listing non-empty, so the empty-lock refusal below no
-    # longer catches a gate surface emptied out: refuse each empty directory here.
-    for dir in "${LOCKED_DIRS[@]}"; do
-        first="$(find "$dir" ! -type d ! -path "$PYC_EXEMPT_PATH" -print -quit)" \
-            || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
-        [[ -n "$first" ]] || { printf 'gate-integrity: locked directory holds no files: %s\n' "$dir" >&2; return 1; }
-        # A package.json inside would be recorded like any file, yet it re-types every
-        # hook below it, so refuse it rather than lock it in. -iname: on a
-        # case-insensitive volume Node opens Package.json through the lowercase name.
-        first="$(find "$dir" -iname package.json -print -quit)" \
-            || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
-        if [[ -n "$first" ]]; then
-            printf 'gate-integrity: %s would change how the locked hooks load\n' "$first" >&2
-            return 1
-        fi
-    done
 
     # EVERY enumeration is captured and its status checked. `find` can emit a PARTIAL
     # listing and THEN exit nonzero — an unreadable or vanishing subtree does exactly

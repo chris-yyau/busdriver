@@ -1937,6 +1937,42 @@ fresh_fixture
 printf '{"type":"module"}\n' > "$_fix/scripts/lib/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a package.json beside the locked helpers is refused"
+_ok=0
+for _pj in scripts/lib/Package.json scripts/lib/PACKAGE.json scripts/lib/pacKage.json \
+    scripts/Package.json scripts/package.JSON scripts/pacKage.json \
+    hooks/Package.json hooks/PACKAGE.JSON hooks/pacKage.json \
+    scripts/lib/pack‌age.json; do
+    fresh_fixture
+    printf '{"type":"module"}\n' > "$_fix/$_pj"
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    if [[ $? -eq 0 || "$_out" != *"would change how the locked hooks load"* ]]; then
+        printf '  ↳ not refused: %s\n' "$_pj"
+        _ok=1
+    fi
+done
+assert "$_ok" "↳ and so is any letter case or Unicode folding of one in hooks/, scripts/ or scripts/lib/"
+# At the root only the real package.json is spared. A second, differently cased one
+# can only exist on a case-sensitive volume (CI); elsewhere the write lands on the
+# real file, so check that the real manifest alone still verifies.
+fresh_fixture
+printf '{"type":"module"}\n' > "$_fix/Package.json"
+if [[ -f "$_fix/package.json" && ! "$_fix/package.json" -ef "$_fix/Package.json" ]]; then
+    "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+    assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a second-cased Package.json at the root is refused (case-sensitive volume)"
+    # fresh_fixture does not clear the root, so the stray must not outlive this case.
+    rm -f "$_fix/Package.json"
+else
+    cp "$REPO_ROOT/package.json" "$_fix/package.json"
+    "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+    assert $? "↳ control: the real root package.json alone verifies (case-insensitive volume)"
+fi
+fresh_fixture
+mv "$_fix/hooks" "$_fix/hooks-elsewhere"
+ln -s "$_fix/hooks-elsewhere" "$_fix/hooks"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a symlinked hooks/ is refused"
+rm -f "$_fix/hooks"
+rm -rf "$_fix/hooks-elsewhere"
 # Inside either locked directory, at any depth and in any letter case.
 _ok=0
 for _pj in scripts/hooks/package.json hooks/gate-scripts/lib/Package.json scripts/hooks/deep/er/PACKAGE.JSON; do
@@ -1951,7 +1987,7 @@ for _pj in scripts/hooks/package.json hooks/gate-scripts/lib/Package.json script
 done
 assert "$_ok" "↳ and one INSIDE a locked directory is refused at any depth or case, not recorded"
 fresh_fixture
-printf '{"type":"module"}\n' > "$_fix/package.json"
+printf '{"name":"x","type":"module"}\n' > "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a root package.json with \"type\": \"module\" is refused"
 printf '{"name":"x"}\n' > "$_fix/package.json"

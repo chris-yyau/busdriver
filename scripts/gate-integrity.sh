@@ -249,20 +249,27 @@ compute_lock() {  # compute_lock <root>
     # One open, then fstat on that descriptor: no window for a swap between the type
     # check and the read. O_NOFOLLOW refuses a symlink; O_NONBLOCK keeps a FIFO from
     # blocking the open, and fstat then refuses it.
-    if ! _GI_PKG="$base/package.json" python3 -I -c '
+    _GI_PKG="$base/package.json" python3 -I -c '
 import json, os, stat, sys
 fd = os.open(os.environ["_GI_PKG"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
     sys.exit(1)
 def strict(c):  # NaN/Infinity: Python accepts them, Node refuses the whole manifest
     raise ValueError(c)
-with os.fdopen(fd, encoding="utf-8") as fh:
-    d = json.load(fh, parse_constant=strict)
+with os.fdopen(fd, "rb") as fh:
+    raw = fh.read((1 << 20) + 1)  # bounded: a 1 MiB manifest is already absurd
+if len(raw) > 1 << 20:
+    sys.exit(3)
+d = json.loads(raw.decode("utf-8-sig"), parse_constant=strict)  # Node accepts a BOM
 sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" else 1)
-' 2>/dev/null; then
-        printf 'gate-integrity: package.json is missing, not a regular file, unreadable, or not "type": "commonjs"; the locked hooks would not load as recorded\n' >&2
-        return 1
-    fi
+' 2>/dev/null
+    case $? in
+        0) ;;
+        3) printf 'gate-integrity: package.json is over 1 MiB, more than this check will parse\n' >&2
+           return 1 ;;
+        *) printf 'gate-integrity: package.json is missing, not a regular file, unreadable, or not "type": "commonjs"; the locked hooks would not load as recorded\n' >&2
+           return 1 ;;
+    esac
     # `CDPATH= cd -P --`: bare `cd` honours an exported CDPATH, so a relative --root
     # can resolve to a DIFFERENT tree than the one `lock_path` was built from — and cd
     # then ECHOES the path it chose, which would land in the captured listing. `--`

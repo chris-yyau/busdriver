@@ -1941,6 +1941,26 @@ assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a root package.json with \"type\": \"mo
 printf '{"name":"x"}\n' > "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert $? "↳ control: a root package.json without \"type\" is accepted"
+printf '\357\273\277{"name":"x","type":"commonjs"}\n' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: so is one with a UTF-8 byte order mark, as Node accepts it"
+printf '{"type":"commonjs","x":NaN}\n' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and one Node would refuse to parse (NaN) is refused"
+# The 1 MiB read bound, at its edge: exactly 1 MiB (BOM included) parses, one byte
+# more is refused by its own message rather than as an unloadable manifest.
+_mk_manifest() {  # _mk_manifest <total-bytes>
+    _N="$1" python3 -I -c 'import os, sys; n = int(os.environ["_N"]); pre = b"\xef\xbb\xbf{\"a\":\""; post = b"\"}"; sys.stdout.buffer.write(pre + b"x" * (n - len(pre) - len(post)) + post)' > "$_fix/package.json"
+}
+_mk_manifest 1048576
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: a manifest of exactly 1 MiB (BOM included) is parsed"
+_mk_manifest 1048577
+_out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"over 1 MiB"* ]] && _ok=0
+assert "$_ok" "↳ and one byte more is refused, saying it is the size"
 rm -f "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a MISSING root package.json is refused (Node would look above the root)"

@@ -58,7 +58,12 @@ copy_locked_dirs() {  # copy_locked_dirs <dest-root>
     mkdir -p "$dest/hooks" "$dest/scripts"
     cp -R "$REPO_ROOT/hooks/gate-scripts" "$dest/hooks/gate-scripts"
     cp -R "$REPO_ROOT/scripts/hooks" "$dest/scripts/hooks"
-    find "$dest/hooks/gate-scripts" "$dest/scripts/hooks" \
+    # The whole of scripts/lib, not just LOCKED_FILES: an unlocked sibling must stay
+    # invisible to the lock.
+    cp -R "$REPO_ROOT/scripts/lib" "$dest/scripts/lib"
+    # The root package.json decides how every locked .js loads, so the lock requires it.
+    cp "$REPO_ROOT/package.json" "$dest/package.json"
+    find "$dest/hooks/gate-scripts" "$dest/scripts/hooks" "$dest/scripts/lib" \
         -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
 }
 
@@ -1387,6 +1392,16 @@ mkdir -p "$_fix/hooks/gate-scripts" "$_fix/scripts/hooks"
 assert "$(( $? == 0 ? 1 : 0 ))" "--update refuses to record an EMPTY listing (two present-but-empty locked dirs)"
 "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and --check on that tree fails closed rather than certifying zero scripts"
+# LOCKED_FILES (#1343) keep the listing non-empty, so emptying ONE directory must be
+# refused on its own rather than recorded as a 15-file lock.
+fresh_fixture
+rm -rf "${_fix:?}/hooks/gate-scripts"
+mkdir -p "$_fix/hooks/gate-scripts"
+_out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"locked directory holds no files: hooks/gate-scripts"* ]] && _ok=0
+assert "$_ok" "↳ and emptying ONE locked directory is refused by name (the locked files do not mask it)"
 
 # ── 3. A locked file DELETED ──────────────────────────────────────────────────
 # Removing a gate script disarms whatever it enforced. That is a content change
@@ -1837,6 +1852,68 @@ fresh_fixture
 rm -rf "$_fix/scripts/hooks"
 "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "a missing locked DIRECTORY fails closed"
+
+# ── 7. The scripts/lib modules the hooks require() are locked too (#1343) ─────
+# A helper edit changes what a hook does without touching the hook, so the lock
+# must DETECT one, and must refuse every way of having a different file load in
+# a locked helper's place while the recorded digest still matches.
+fresh_fixture
+printf '// tampered\n' >> "$_fix/scripts/lib/hook-flags.js"
+"$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "an edit to a hook-required scripts/lib helper is DETECTED"
+
+fresh_fixture
+rm -f "$_fix/scripts/lib/shell-split.js"
+_out="$("$GATE_INTEGRITY" --root "$_fix" --check 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"locked file missing or not a regular file: scripts/lib/shell-split.js"* ]] && _ok=0
+assert "$_ok" "a missing locked FILE fails closed, by name"
+
+# A directory in a locked file's place: `! -type d` would drop an empty one from the
+# listing, so --update must refuse it rather than record a lock without the file.
+fresh_fixture
+rm -f "$_fix/scripts/lib/shell-split.js"
+mkdir "$_fix/scripts/lib/shell-split.js"
+_out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"not a regular file: scripts/lib/shell-split.js"* ]] && _ok=0
+assert "$_ok" "↳ and a DIRECTORY in a locked file's place is refused, not silently dropped"
+
+# require('../lib/hook-flags') tries the exact name before .js, so a stem file beside a
+# locked helper is what would load; --update must refuse it rather than lock around it.
+fresh_fixture
+printf 'module.exports = {};\n' > "$_fix/scripts/lib/hook-flags"
+_out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"scripts/lib/hook-flags would load in place of locked scripts/lib/hook-flags.js"* ]] && _ok=0
+assert "$_ok" "↳ and an extensionless file shadowing a locked helper is refused"
+
+# The nearest package.json "type" decides how a locked .js loads, so a new one in
+# between, or a root one turning on ES modules, must be refused.
+fresh_fixture
+printf '{"type":"module"}\n' > "$_fix/scripts/lib/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a package.json beside the locked helpers is refused"
+fresh_fixture
+printf '{"type":"module"}\n' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a root package.json with \"type\": \"module\" is refused"
+printf '{"name":"x"}\n' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: a root package.json without \"type\" is accepted"
+rm -f "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a MISSING root package.json is refused (Node would look above the root)"
+fresh_fixture
+mv "$_fix/scripts/lib" "$_fix/lib-elsewhere"
+ln -s "$_fix/lib-elsewhere" "$_fix/scripts/lib"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a symlinked scripts/lib is refused"
+rm -f "$_fix/scripts/lib"
+rm -rf "$_fix/lib-elsewhere"
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"

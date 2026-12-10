@@ -33,18 +33,27 @@
 # execution surface therefore arrives in review as an explicit, named line
 # rather than as a body change under an unchanged registration.
 #
-# SCOPE — two whole directories, no extension filter:
+# SCOPE — two whole directories, no extension filter, plus a fixed file list:
 #   hooks/gate-scripts/**   every gate script and its lib/ helpers
 #   scripts/hooks/**        every node hook AND run-with-flags-shell.sh, whose
 #                           registration is likewise shape-pinned while its body
 #                           is pinned by nothing — the same #742 gap one
 #                           directory over
+#   LOCKED_FILES            the scripts/lib modules the node hooks require()
+#                           (#1343). A helper edit changes what a hook does as
+#                           surely as a hook edit, one hop further out. Files, not
+#                           the directory: most of scripts/lib is installer and
+#                           session tooling no hook loads. The list is fixed here,
+#                           never computed from hook source, so widening it is a
+#                           reviewed diff. Nothing yet checks that it stays complete
+#                           when a hook starts loading another helper (#1385).
 # hooks/hooks.json is deliberately NOT locked: the containment suite's shape
 # allowlist already owns it, and double-controlling it is churn with no new
 # invariant.
 #
 # COST, ON THE RECORD: 97 commits touched these two directories in the 90 days
-# before this landed (~1/day). Each such change now needs `--update` recorded
+# before this landed (~1/day). The #1343 files added 2 more in the 90 days before
+# they joined. Each such change now needs `--update` recorded
 # before the branch is reviewed — not necessarily in the same commit, since the
 # check compares the checked-out TREE and a regen later on the same branch still
 # verifies at HEAD. That deliberate maintenance IS the control.
@@ -60,6 +69,23 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOCK_NAME=".gate-integrity.lock"
 LOCKED_DIRS=(hooks/gate-scripts scripts/hooks)
+LOCKED_FILES=(
+    scripts/lib/agent-data-home.js
+    scripts/lib/gateguard-consent.js
+    scripts/lib/hook-flags.js
+    scripts/lib/llm-summary.js
+    scripts/lib/observer-sessions.js
+    scripts/lib/package-manager.js
+    scripts/lib/path-safety.js
+    scripts/lib/project-detect.js
+    scripts/lib/resolve-formatter.js
+    scripts/lib/session-aliases.js
+    scripts/lib/session-bridge.js
+    scripts/lib/shell-split.js
+    scripts/lib/shell-substitution.js
+    scripts/lib/transcript-context.js
+    scripts/lib/utils.js
+)
 # The bytecode exemption, as ONE pattern: `lockable_paths` skips exactly what
 # `unvalidated_bytecode` classifies, so no future edit can widen one without
 # widening the other and leave a file exempt from both.
@@ -167,7 +193,7 @@ sha256_of() {  # sha256_of <file>
 # writes that mode by default, and it would keep executing after every later
 # edit to the locked source.
 lockable_paths() {  # lockable_paths [find-args...]
-    find "${LOCKED_DIRS[@]}" ! -type d ! -path "$PYC_EXEMPT_PATH" "$@"
+    find "${LOCKED_DIRS[@]}" "${LOCKED_FILES[@]}" ! -type d ! -path "$PYC_EXEMPT_PATH" "$@"
 }
 
 # The ONE producer. `--check` and `--update` both call it, so the two can never
@@ -182,11 +208,68 @@ compute_lock() {  # compute_lock <root>
     for dir in "${LOCKED_DIRS[@]}"; do
         [[ -d "$base/$dir" ]] || { printf 'gate-integrity: locked directory missing: %s\n' "$dir" >&2; return 1; }
     done
+    # A deleted locked file must not read as "nothing to enumerate", and a DIRECTORY
+    # in its place must not either: `! -type d` would drop an empty one from the
+    # listing and enumerate a full one's children instead. A symlink passes here so it
+    # is enumerated and then refused by name like any other non-regular file.
+    # The extensionless stem is refused too: the hooks require('../lib/hook-flags'),
+    # and Node tries that exact name BEFORE adding .js, so a file there would be what
+    # loads while the locked .js beside it still verifies.
+    for f in "${LOCKED_FILES[@]}"; do
+        if [[ ! -L "$base/$f" && ! -f "$base/$f" ]]; then
+            printf 'gate-integrity: locked file missing or not a regular file: %s\n' "$f" >&2
+            return 1
+        fi
+        # A directory there is harmless: Node tries name.js before directory resolution.
+        if [[ -L "$base/${f%.js}" || ( -e "$base/${f%.js}" && ! -d "$base/${f%.js}" ) ]]; then
+            printf 'gate-integrity: %s would load in place of locked %s\n' "${f%.js}" "$f" >&2
+            return 1
+        fi
+    done
+    # Node reads a locked .js as CommonJS or as an ES module from the NEAREST
+    # package.json "type", so an unlocked one between the locked files and the root
+    # changes how every locked byte runs without changing a digest. None exists; refuse
+    # one appearing, and refuse a root package.json that turns on "type": "module".
+    # Node also resolves the helpers at their PHYSICAL path, so the directories
+    # holding them must be real directories, not symlinks to another package scope.
+    for f in scripts scripts/lib; do
+        if [[ -L "$base/$f" ]]; then
+            printf 'gate-integrity: %s is a symlink; the locked helpers would load from elsewhere\n' "$f" >&2
+            return 1
+        fi
+    done
+    for f in hooks/package.json scripts/package.json scripts/lib/package.json; do
+        if [[ -e "$base/$f" || -L "$base/$f" ]]; then
+            printf 'gate-integrity: %s would change how the locked hooks load\n' "$f" >&2
+            return 1
+        fi
+    done
+    # The root package.json must be present (else Node keeps looking ABOVE the root)
+    # and a regular file (a FIFO would hang the open below).
+    if [[ -L "$base/package.json" || ! -f "$base/package.json" ]] \
+        || ! _GI_PKG="$base/package.json" python3 -I -c '
+import json, os, sys
+def strict(c):  # NaN/Infinity: Python accepts them, Node refuses the whole manifest
+    raise ValueError(c)
+d = json.load(open(os.environ["_GI_PKG"], encoding="utf-8"), parse_constant=strict)
+sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" else 1)
+' 2>/dev/null; then
+        printf 'gate-integrity: package.json is missing, not a regular file, unreadable, or not "type": "commonjs"; the locked hooks would not load as recorded\n' >&2
+        return 1
+    fi
     # `CDPATH= cd -P --`: bare `cd` honours an exported CDPATH, so a relative --root
     # can resolve to a DIFFERENT tree than the one `lock_path` was built from — and cd
     # then ECHOES the path it chose, which would land in the captured listing. `--`
     # also stops a root named `-` being read as the previous-directory operand.
     CDPATH='' cd -P -- "$base" || return 1
+    # LOCKED_FILES keep the listing non-empty, so the empty-lock refusal below no
+    # longer catches a gate surface emptied out: refuse each empty directory here.
+    local first
+    for dir in "${LOCKED_DIRS[@]}"; do
+        first="$(find "$dir" ! -type d ! -path "$PYC_EXEMPT_PATH" -print -quit)" \
+            || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
+        [[ -n "$first" ]] || { printf 'gate-integrity: locked directory holds no files: %s\n' "$dir" >&2; return 1; }
+    done
 
     # EVERY enumeration is captured and its status checked. `find` can emit a PARTIAL
     # listing and THEN exit nonzero — an unreadable or vanishing subtree does exactly

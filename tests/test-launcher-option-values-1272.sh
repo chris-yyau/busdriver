@@ -57,6 +57,7 @@ for cmd in ("sudo -u git git commit", "env -u git -i git commit", "sudo -n -u gi
             "sudo -u git -- -tools/env -u FOO git commit", "env A-B=/tmp/env env -u git git commit",
             "env -u git -i -- git commit", "sudo -u git A=1 git commit", "env -u git A=1 git commit",
             "env -u git -i A=1 git commit", "env -u git A-B=/tmp/sudo C-D=1 git commit",
+            "sudo --login-class staff -u git git commit", "sudo --auth-type x -u git git commit",
             "sudo -u git A=1 -E git commit", "sudo -u git A=/x/env -u git git commit"):
     check("commit: " + cmd, commit(cmd), True)
 for cmd in ("sudo -u gh gh pr merge 1", "env -u gh gh pr merge 1"):
@@ -72,7 +73,7 @@ check("anchor kept: env -u tee git git -C /r clean -fd",
 # Anything the option tables cannot vouch for between the launcher and the command keeps
 # the old reading, which here is no commit: nested launchers, unknown or attached options,
 # `--`, assignments, and modes that run no command (litmus findings on #1272).
-for cmd in ("doas -L -u git git commit", "sudo -C git git commit", "env -u git nice -n git git commit",
+for cmd in ("doas -L -u git git commit", "env -u git nice -n git git commit",
             "env -i echo -u git git commit", "sudo -l -u git git commit", "sudo -lu git git commit",
             "env -u git -S echo git commit", "env -Su git git commit", "env -S git git commit",
             "env -u git -i echo git commit", "env -u git timeout 5 echo git commit",
@@ -89,7 +90,8 @@ for cmd in ("doas -L -u git git commit", "sudo -C git git commit", "env -u git n
             "env -u git >out< git commit", "sudo -i -s -u git git commit", "sudo -is -u git git commit",
             "env -u git '-Sprintf %s /tmp/env' git commit", "env -u git A-B=/tmp/env -u FOO git commit",
             "sudo --login -s -u git git commit", "sudo -A -S -u git git commit",
-            "env -u git > out< git commit", "env -u git -u A=1 git commit",            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit",
+            "env -u git > out< git commit", "env -u git -u A=1 git commit",            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit", "sudo -C git git commit",
+            "sudo -T git git commit", "sudo --close-from git git commit",
             "sudo -u git -- A=1 git commit", "sudo -u git =value git commit", "env -u git =value git commit"):
     check("not a commit: " + cmd, commit(cmd), False)
 
@@ -101,6 +103,16 @@ for w, o in (("env", "-u"), ("env", "-C"), ("sudo", "-u"), ("sudo", "--user"), (
             check("same commit: " + shaped, commit(shaped), commit(plain))
         plain, shaped = "%s %s FOO git -C /r clean -fd" % (w, o), "%s %s %s git -C /r clean -fd" % (w, o, v)
         check("same anchor: " + shaped, "/r" in anchors(shaped)[0], "/r" in anchors(plain)[0])
+
+
+# A launcher in the value table but missing from the flag table reads its options, not a crash.
+_saved = g._NO_VALUE_OPTS.pop("doas")
+try:
+    check("no flag table: doas -nu", (g._takes_detached_value("doas", "-nu"), g._option_known("doas", "-u"),
+                                      g._option_known("doas", "-n")), (False, True, False))
+    check("no flag table: commit", commit("doas -u git git commit"), True)
+finally:
+    g._NO_VALUE_OPTS["doas"] = _saved
 
 
 # Linear: a run of options and values is walked at most twice, so 8x the options cost about 8x.

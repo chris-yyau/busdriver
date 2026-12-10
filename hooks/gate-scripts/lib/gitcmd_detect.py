@@ -127,9 +127,9 @@ _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
 # word up to the command is something these tables know; see _command_argv.
 _DETACHED_VALUE_OPTS = {
     'env': (frozenset('uCPa'), frozenset(('--unset', '--chdir', '--argv0'))),
-    'sudo': (frozenset('aDghpRrtuc'), frozenset((        # not -U: list mode only
-        '--chdir', '--group', '--host', '--prompt', '--chroot', '--role', '--type',
-        '--user'))),
+    'sudo': (frozenset('acDghpRrtu'), frozenset((        # not -U: list mode only; not -C/-T:
+        '--auth-type', '--chdir', '--group', '--host',          # their value is a number, so
+        '--login-class', '--prompt', '--chroot', '--role', '--type', '--user'))),   # `-C git` runs nothing
     'doas': (frozenset('au'), frozenset()),
 }
 # ...options known to take no value (`env -i`, `sudo -n`).
@@ -140,6 +140,7 @@ _NO_VALUE_OPTS = {
         '--non-interactive', '--preserve-env', '--reset-timestamp', '--set-home'))),
     'doas': (frozenset('n'), frozenset()),
 }
+_NO_OPTS = (frozenset(), frozenset())   # a launcher missing from _NO_VALUE_OPTS knows no flags
 # ...and options that make the launcher run no command at all: `sudo -l -u git git commit`
 # only asks, `doas -C conf` checks a config, `env -0` refuses a command.
 _RUNS_NOTHING_OPTS = {
@@ -152,14 +153,17 @@ _RUNS_NOTHING_OPTS = {
 def _takes_detached_value(wrapper, opt):
     """True when option word `opt` of launcher `wrapper` takes the next word as its value."""
     spec = _DETACHED_VALUE_OPTS.get(wrapper)
-    if spec is None or opt in ('-', '--') or not opt.startswith('-'):
+    if spec is None or opt in ('-', '--'):
+        return False
+    if not opt.startswith('-'):
         return False
     if opt.startswith('--'):
         return opt in spec[1]
+    nov = _NO_VALUE_OPTS.get(wrapper, _NO_OPTS)
     for k, ch in enumerate(opt[1:], 1):     # a cluster: the first value letter takes the rest
         if ch in spec[0]:
             return k == len(opt) - 1
-        if ch not in _NO_VALUE_OPTS[wrapper][0]:
+        if ch not in nov[0]:
             return False                    # unknown (`env -S`): no claim
     return False
 
@@ -168,7 +172,9 @@ def _launcher_assignment(wrapper, word, opts_done=False):
     """True when launcher `wrapper` reads `word` as NAME=VALUE, not as its command: env any
     word with `=`, sudo one whose name has no `/` (`/opt/r=1/bin/env` is a path), doas none."""
     name = word.split('=', 1)[0]
-    if '=' not in word or wrapper == 'doas' or word[:1] == '-' or not name:
+    if '=' not in word or not name:
+        return False
+    if wrapper == 'doas' or word[:1] == '-':
         return False
     if wrapper == 'env':
         return True
@@ -178,8 +184,10 @@ def _launcher_assignment(wrapper, word, opts_done=False):
 def _option_known(wrapper, opt):
     """True when the tables know option word `opt` of `wrapper` exactly: a value taker, a
     flag, or a value attached (`-uFOO`, `--user=x`)."""
-    spec, nov = _DETACHED_VALUE_OPTS.get(wrapper), _NO_VALUE_OPTS.get(wrapper)
-    if spec is None or opt == '--' or not opt.startswith('-'):
+    spec, nov = _DETACHED_VALUE_OPTS.get(wrapper), _NO_VALUE_OPTS.get(wrapper, _NO_OPTS)
+    if spec is None or opt == '--':
+        return False
+    if not opt.startswith('-'):
         return False
     if opt == '-' or opt.startswith('--'):
         name = opt.split('=', 1)[0]

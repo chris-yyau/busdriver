@@ -155,6 +155,16 @@ head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
   || fail "console-warn's direct CLI no longer caps a large event at its old 1,048,576 characters"
 ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
 
+# dev-server-block's run() decides on the same first 1,048,576 characters as its CLI (#1339): past
+# the cap this event is no longer JSON, so both pass the capped text through instead of blocking.
+dsb="$repo_root/scripts/hooks/pre-bash-dev-server-block.js"
+jq -cn '{tool_input:{command:"npm run dev"},pad:("a" * 1100000)}' > "$tmp/dsb-big.json"
+[ "$("$nd" -e 'const r = require(process.argv[1]).run(require("fs").readFileSync(process.argv[2], "utf8"));
+  process.stdout.write(typeof r === "string" ? String(r.length) : "blocked")' "$dsb" "$tmp/dsb-big.json")" = 1048576 ] \
+  || fail "dev-server-block's run() does not cap its input like the CLI"
+[ "$("$nd" "$dsb" < "$tmp/dsb-big.json" | wc -c | tr -d ' ')" = 1048576 ] || fail "dev-server-block's CLI cap changed"
+ok "dev-server-block's run() and CLI cap the event at the same 1,048,576 characters"
+
 # ADR 0066 withdrew evaluate-session: its stderr never reached Claude. Nothing registers it again.
 es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/hooks.json) \
   || fail "cannot read hooks/hooks.json to check that evaluate-session stays withdrawn"
@@ -176,7 +186,7 @@ all=$(jq -r '.hooks[][].hooks[]
       | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
       | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end),
      (select(.command | contains("sanitized-node.sh")) | "!unparsed"),
-     ((.args // []) | select(any(.[]; tostring | contains("sanitized-node.sh"))) | map(tostring) as $a
+     ((.args // []) | select(any(.[]; tostring | test("sanitized-node\\.sh|run-with-flags\\.js"))) | map(tostring) as $a
       | [range($a | length) | select($a[.] | endswith("/sanitized-node.sh"))] as $i
       | if ($i | length) != 1 then "!unparsed" else
           ($a[$i[0] + 1:] | if .[0] == "--fail-open" then .[1:] else . end) as $r

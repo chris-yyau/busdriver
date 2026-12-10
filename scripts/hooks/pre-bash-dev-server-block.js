@@ -203,7 +203,9 @@ const BLOCK_MESSAGE = [
 ].join('\n');
 
 // Exported so run-with-flags runs it in-process instead of spawning a second node on every Bash call (#1339).
-function run(raw) {
+function run(rawInput) {
+  // The same bound the CLI's stdin reader applies, so both entry points decide on the same text.
+  const raw = String(rawInput).substring(0, MAX_STDIN);
   try {
     const input = JSON.parse(raw);
     const cmd = String(input.tool_input?.command || '');

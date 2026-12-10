@@ -204,7 +204,7 @@ lockable_paths() {  # lockable_paths [find-args...]
 # an untracked `hooks/gate-scripts/lib/extra.sh` runs exactly like a tracked one
 # and must show up as an unlocked file rather than be invisible.
 compute_lock() {  # compute_lock <root>
-    local base="$1" dir f
+    local base="$1" dir f first
     for dir in "${LOCKED_DIRS[@]}"; do
         [[ -d "$base/$dir" ]] || { printf 'gate-integrity: locked directory missing: %s\n' "$dir" >&2; return 1; }
     done
@@ -278,11 +278,19 @@ sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" el
     CDPATH='' cd -P -- "$base" || return 1
     # LOCKED_FILES keep the listing non-empty, so the empty-lock refusal below no
     # longer catches a gate surface emptied out: refuse each empty directory here.
-    local first
     for dir in "${LOCKED_DIRS[@]}"; do
         first="$(find "$dir" ! -type d ! -path "$PYC_EXEMPT_PATH" -print -quit)" \
             || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
         [[ -n "$first" ]] || { printf 'gate-integrity: locked directory holds no files: %s\n' "$dir" >&2; return 1; }
+        # A package.json inside would be recorded like any file, yet it re-types every
+        # hook below it, so refuse it rather than lock it in. -iname: on a
+        # case-insensitive volume Node opens Package.json through the lowercase name.
+        first="$(find "$dir" -iname package.json -print -quit)" \
+            || { printf 'gate-integrity: could not enumerate the locked directories\n' >&2; return 1; }
+        if [[ -n "$first" ]]; then
+            printf 'gate-integrity: %s would change how the locked hooks load\n' "$first" >&2
+            return 1
+        fi
     done
 
     # EVERY enumeration is captured and its status checked. `find` can emit a PARTIAL

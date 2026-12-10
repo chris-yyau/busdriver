@@ -1388,8 +1388,11 @@ fi
 fresh_fixture
 rm -rf "${_fix:?}/hooks/gate-scripts" "${_fix:?}/scripts/hooks"
 mkdir -p "$_fix/hooks/gate-scripts" "$_fix/scripts/hooks"
-"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
-assert "$(( $? == 0 ? 1 : 0 ))" "--update refuses to record an EMPTY listing (two present-but-empty locked dirs)"
+_out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+_rc=$?
+_ok=1
+[[ "$_rc" -ne 0 && "$_out" == *"holds no files"* ]] && _ok=0
+assert "$_ok" "--update refuses to record an EMPTY listing (two present-but-empty locked dirs)"
 "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and --check on that tree fails closed rather than certifying zero scripts"
 # LOCKED_FILES (#1343) keep the listing non-empty, so emptying ONE directory must be
@@ -1934,6 +1937,19 @@ fresh_fixture
 printf '{"type":"module"}\n' > "$_fix/scripts/lib/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a package.json beside the locked helpers is refused"
+# Inside either locked directory, at any depth and in any letter case.
+_ok=0
+for _pj in scripts/hooks/package.json hooks/gate-scripts/lib/Package.json scripts/hooks/deep/er/PACKAGE.JSON; do
+    fresh_fixture
+    mkdir -p "$_fix/${_pj%/*}"
+    printf '{"type":"module"}\n' > "$_fix/$_pj"
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    if [[ $? -eq 0 || "$_out" != *"$_pj would change how the locked hooks load"* ]]; then
+        printf '  ↳ not refused: %s\n' "$_pj"
+        _ok=1
+    fi
+done
+assert "$_ok" "↳ and one INSIDE a locked directory is refused at any depth or case, not recorded"
 fresh_fixture
 printf '{"type":"module"}\n' > "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
@@ -1965,6 +1981,9 @@ assert "$_ok" "↳ and one byte more is refused, saying it is the size"
 printf '%b\n' '{ "\\u0074ype" : "module" }' > "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and an escaped \"type\" key set to module is refused like the plain one"
+printf '%b\n' '{ "\\u0074ype" : "commonjs" }' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: the same escaped key set to commonjs is accepted like the plain one"
 # One digit past CPython's 4300-digit int() limit (sys.int_info.default_max_str_digits).
 _big="$(python3 -I -c 'import sys; print("9" * (getattr(sys.int_info, "default_max_str_digits", 4300) + 1))')"
 printf '%b%s}\n' '{"type":"common\\u006as","n":' "$_big" > "$_fix/package.json"

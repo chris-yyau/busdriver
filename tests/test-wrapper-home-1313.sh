@@ -31,8 +31,19 @@ assert() {
 
 # The oracle is passwd itself, never $HOME (the variable under test) and never the
 # wrappers' own getent/dscl ladder.
-REAL_HOME="$(/usr/bin/env python3 -c 'import pwd, os; print(pwd.getpwuid(os.getuid()).pw_dir)')" \
-  || { echo "cannot resolve passwd home" >&2; exit 1; }
+# Only a uid with no passwd entry (exit 3) skips; any other oracle failure is an error.
+REAL_HOME="$(/usr/bin/env python3 -c '
+import os, pwd, sys
+try:
+    print(pwd.getpwuid(os.getuid()).pw_dir)
+except KeyError:
+    sys.exit(3)
+')"
+case $? in
+    0) ;;
+    3) REAL_HOME="" ;;
+    *) echo "cannot resolve passwd home (python3 oracle failed)" >&2; exit 1 ;;
+esac
 # Precondition for every leg: the fast path can only answer on a host whose passwd
 # home is an absolute existing directory other than /.
 if [[ "$REAL_HOME" != /* || "$REAL_HOME" == / || ! -d "$REAL_HOME" ]]; then
@@ -219,10 +230,12 @@ for kind in gate node; do
     # Leg 4: each guard is necessary.
     for inj in rel "'~'" / /nonexistent-1313-home; do
         make_copy "$src" "$TMP/$kind-inj.sh" "$inj"
-        out="$(launch "$kind" "$TMP/$kind-inj.sh" "")"
+        out="$(launch "$kind" "$TMP/$kind-inj.sh" -x)"
         injv="${inj//\'/}"
-        rc=1; [[ "$out" == *"$expected"* && "$out" != *"HOME=[$injv]"* && "$out" == *"RC=0" ]] && rc=0
-        assert "$rc" "$name: injected [$injv] refused, legacy result used ($out)"
+        # Refused means the legacy child ran (trace) and its result reached the probe,
+        # which holds even when today's lookup happens to return the injected value.
+        rc=1; grep -Eq "$SPAWN_RE" <<<"$out" && [[ "$out" == *"$expected"* && "$out" == *"RC=0" ]] && rc=0
+        assert "$rc" "$name: injected [$injv] refused, legacy child ran ($(grep -F 'HOME=[' <<<"$out" | tail -1))"
     done
 
     # Leg 5: the fallback is the pinned legacy block, unchanged.

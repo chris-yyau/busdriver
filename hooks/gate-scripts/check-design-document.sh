@@ -104,9 +104,9 @@ try:
         print(f'{tool}|{_abs(path)}')
     elif tool == 'MultiEdit':
         # MultiEdit's tool_input carries file_path at the top level in the
-        # common case, but mirror the sibling hooks (post-edit-accumulator.js,
-        # gateguard-fact-force.js) that also fall back to the first edit's own
-        # file_path — defensive against harness variants that nest it there.
+        # common case, but mirror the sibling hook (gateguard-fact-force.js)
+        # that also falls back to the edits' own file_path — defensive
+        # against harness variants that nest it there.
         path = inp.get('file_path', inp.get('filePath', ''))
         if not path:
             edits = inp.get('edits', [])

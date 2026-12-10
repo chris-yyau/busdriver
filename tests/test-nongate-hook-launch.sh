@@ -163,16 +163,27 @@ es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/h
 ok "evaluate-session stays withdrawn (ADR 0066)"
 
 # Every run-with-flags registration, on any event, names a script that exports run(). The
-# exceptions run at most once per turn or session and are listed here so a new one is caught.
-no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
+# exceptions are listed here so a new one is caught: pre-compact and session-start run at most
+# once per session; mcp-health-check runs only on MCP tool calls, and its own crash path exits 0,
+# which an in-process run() would turn into a block on its fail-closed registration.
+no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js scripts/hooks/mcp-health-check.js'
 # Every mention of run-with-flags.js in a command (shell or perl list form, but not a [ -f ... ]
 # existence test) must parse; one that does not prints "!unparsed", which no script path can
-# equal, and fails the check.
-all=$(jq -r '.hooks[][].hooks[].command | select(contains("run-with-flags.js"))
-  | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
-  | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end' hooks/hooks.json | sort -u)
+# equal, and fails the check. Gate registrations reach the runner through sanitized-node.sh, as
+# a contained-launch.sh argument list (#1339): after sanitized-node.sh and its one optional --fail-open, ID SCRIPT PROFILES.
+all=$(jq -r '.hooks[][].hooks[]
+  | ((.command | select(contains("run-with-flags.js"))
+      | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
+      | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end),
+     (select(.command | contains("sanitized-node.sh")) | "!unparsed"),
+     ((.args // []) | select(any(.[]; tostring | contains("sanitized-node.sh"))) | map(tostring) as $a
+      | [range($a | length) | select($a[.] | endswith("/sanitized-node.sh"))] as $i
+      | if ($i | length) != 1 then "!unparsed" else
+          ($a[$i[0] + 1:] | if .[0] == "--fail-open" then .[1:] else . end) as $r
+          | if ($r | length) == 3 and ($r[1] | startswith("scripts/hooks/")) and ($r[0] | startswith("scripts/") | not)
+            then $r[1] else "!unparsed" end end))' hooks/hooks.json | sort -u)
 ! printf '%s\n' "$all" | grep -qx '!unparsed' \
-  || fail "a run-with-flags registration does not parse as: run-with-flags.js \"ID\" \"scripts/hooks/...\""
+  || fail "a run-with-flags registration does not parse as: run-with-flags.js \"ID\" \"scripts/hooks/...\", or as sanitized-node.sh args naming one scripts/hooks/ script"
 [ -n "$all" ] || fail "found no run-with-flags registrations"
 n=0
 for s in $all; do

@@ -1,3 +1,10 @@
+## [6.4.29](https://github.com/chris-yyau/busdriver/compare/v6.4.28...v6.4.29) (2026-12-10)
+
+
+### Bug Fixes
+
+* **review:** drop --mode plan from the agy stream-json review rung ([#1369](https://github.com/chris-yyau/busdriver/issues/1369)) ([#1370](https://github.com/chris-yyau/busdriver/issues/1370)) ([63d385b](https://github.com/chris-yyau/busdriver/commit/63d385bd07c08e26f20b4f1510b68676fe6990f3)), closes [#854](https://github.com/chris-yyau/busdriver/issues/854)
+
 ## [6.4.28](https://github.com/chris-yyau/busdriver/compare/v6.4.27...v6.4.28) (2026-12-09)
 
 

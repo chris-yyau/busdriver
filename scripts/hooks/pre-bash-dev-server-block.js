@@ -3,6 +3,7 @@
 
 const MAX_STDIN = 1024 * 1024;
 const path = require('path');
+const vm = require('vm');
 const { splitShellSegments } = require('../lib/shell-split');
 const {
   extractCommandSubstitutions,
@@ -202,6 +203,29 @@ const BLOCK_MESSAGE = [
   '[Hook] Then: tmux attach -t dev'
 ].join('\n');
 
+// Nested substitutions make the parse super-linear, and in-process there is no spawnSync
+// timeout to stop it; a vm timeout interrupts even synchronous code, so a pathological
+// command blocks instead of wedging the hook (#1339).
+const PARSE_TIMEOUT_MS = 5000;
+const PARSE_CONTEXT = vm.createContext({ collectCheckSegments, isBlockedDevSegment });
+const PARSE_SCRIPT = new vm.Script('collectCheckSegments(cmd).some(isBlockedDevSegment)');
+const TIMEOUT_MESSAGE = '[Hook] BLOCKED: dev-server-block could not classify this command within '
+  + PARSE_TIMEOUT_MS + ' ms; simplify or split it';
+const PARSE_ERROR_MESSAGE = '[Hook] BLOCKED: dev-server-block could not classify this command: its parse failed; simplify or split it';
+
+// true: a dev-server launch; false: none; 'timeout' or 'error': undecided (the parse ran past the
+// deadline, or failed, e.g. a stack overflow on deep nesting). The caller blocks an undecided command.
+function classifyWithinDeadline(cmd) {
+  PARSE_CONTEXT.cmd = cmd;
+  try {
+    return PARSE_SCRIPT.runInContext(PARSE_CONTEXT, { timeout: PARSE_TIMEOUT_MS }) === true;
+  } catch (err) {
+    return err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ? 'timeout' : 'error';
+  } finally {
+    PARSE_CONTEXT.cmd = '';
+  }
+}
+
 // Exported so run-with-flags runs it in-process instead of spawning a second node on every Bash call (#1339).
 function run(rawInput) {
   // The same bound the CLI's stdin reader applies, so both entry points decide on the same text.
@@ -210,8 +234,11 @@ function run(rawInput) {
     const input = JSON.parse(raw);
     const cmd = String(input.tool_input?.command || '');
 
-    if (process.platform !== 'win32' && collectCheckSegments(cmd).some(isBlockedDevSegment)) {
-      return { exitCode: 2, stderr: BLOCK_MESSAGE };
+    if (process.platform !== 'win32') {
+      const verdict = classifyWithinDeadline(cmd);
+      if (verdict === 'timeout') return { exitCode: 2, stderr: TIMEOUT_MESSAGE };
+      if (verdict === 'error') return { exitCode: 2, stderr: PARSE_ERROR_MESSAGE };
+      if (verdict) return { exitCode: 2, stderr: BLOCK_MESSAGE };
     }
   } catch {
     // ignore parse errors and pass through

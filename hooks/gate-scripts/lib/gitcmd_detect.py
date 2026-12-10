@@ -2195,6 +2195,14 @@ def _env_fallback_has_split(toks, e):
         p = t.split('=', 1)[0]
         if len(p) > 2 and '--split-string'.startswith(p):
             return True
+        if re.search(r'\$[A-Za-z_0-9{(@*]|`', t):    # not $$ $? $# $! $-: no spaces
+            return True                 # `-u$S` with S='X -Sgit' becomes `-uX -Sgit`
+        if _word_may_split(t):
+            # Brace/glob words keep their literal prefix: one that already owns the
+            # rest as a value (`-u{A,B}`, `--unset=*`) cannot grow a new option.
+            pre = re.split(r'[{*?\[]', t, 1)[0]
+            if not (pre.startswith('--') and '=' in pre) and _env_first_value_opt_index(pre) is None:
+                return True
         # The cluster's first value letter owns the rest: the S in -uSSH_AUTH_SOCK is data.
         idx = _env_first_value_opt_index(t)
         return idx is not None and t[1 + idx] == 'S'
@@ -2342,8 +2350,36 @@ def _env_split_string_payloads(seg):
     # Neither reading is exact when a quoted redirection-like word and a redirection
     # both lose their spelling: a split option either reading misses is refused.
     if not have_raws and not out and any(c in t for t in toks for c in '<>'):
-        e = next((k for k, t in enumerate(toks) if not _ASSIGN_TOK_RE.match(t)
-                  and _wrapper_base(re.split(r'[<>]', t, 1)[0], True) == 'env'), None)
+        # The command word must be env or a launcher (`printf x env ...` passes env as
+        # data); after a launcher its operands are skipped up to the env it runs.
+        # shortcut: the launcher's own utility is not identified, so `timeout 5 printf x env
+        # --format=$FMT` is refused too; that only over-blocks (tracked in #1372).
+        e, target, launched = None, False, False
+        for k, t in enumerate(toks):
+            pre, op = re.match(r'([^<>]*)(.*)', t, re.S).groups()
+            b = _wrapper_base(pre, True)
+            if launched:
+                if b == 'env' and not _ASSIGN_TOK_RE.match(t):
+                    e = k
+                    break
+                continue
+            if target:
+                target = False
+                if b == 'env':
+                    e = k               # `X='>' env` may have been a quoted value
+                    break
+                continue
+            if op and (re.fullmatch(r'\d*|\{\w+\}', pre) or _ASSIGN_TOK_RE.match(pre)):
+                target = bool(re.search(r'(?:[<>]|[<>]&|>\||<<-)$', op))
+                continue                # a redirection (or assignment) ahead of the command
+            if _ASSIGN_TOK_RE.match(t):
+                continue
+            if b == 'env':
+                e = k
+                break
+            if b not in _ANY_WRAPPERS:
+                break
+            launched = True
         if e is not None and _env_fallback_has_split(toks, e):
             out.extend(_env_commands_from_S_insertion(['git', 'merge', REF_OP_UNRESOLVABLE], 0))
     return out

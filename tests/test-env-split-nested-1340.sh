@@ -162,6 +162,18 @@ for c in ('git log --stat 2>"build log"', 'env X=1 git log --stat 2>"build log"'
 # An S in an attached -u/-C value is data; an S that the cluster's first value letter is still splits.
 for c in ('env -iS"git merge t" 2>"build log"', 'env -uX -iS "git merge t" 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, a real -S: not missed  " + c, ref(c))
+# An option word that may split can carry its own -S (`-u$S` with S='X -Sgit').
+for c in ('env -u$S merge feature 2>"build log"', 'env --unset=$S merge feature 2>"build log"', 'env -{u,S}git merge feature 2>"build log"'):
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2], "no raws, a splitting option word is refused  " + c, ref(c))
+# A brace whose prefix already owns the value keeps it; env passed as data is not a start.
+for c in ('env -u{HTTP_PROXY,HTTPS_PROXY} git status 2>"build log"', 'env --unset={A,S} git status 2>"build log"',
+          'printf x env --format=$FMT 2>"build log"', 'printf>out env --format=$FMT 2>"build log"',
+          'env -uPRICE$ git status 2>"build log"', 'env -uPID$$ git status 2>"build log"', 'env -uERROR$? git status 2>"build log"'):
+    check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "no raws, nothing can split into -S: not refused  " + c, ref(c))
+for c in ('> "build log" env -u$S merge feature 2>"error log"', '2> "build log" X=1 env -u$S merge feature 2>"error log"',
+          'X=1> "build log" env -u$S merge feature 2>"error log"', 'timeout 5 env -u$S merge feature 2>"build log"',
+          "X='>' env -u$S merge feature 2>\"build log\""):
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2], "no raws, a leading redirection does not hide env  " + c, ref(c))
 c = " ".join(["env -i"] * 8) + " env X=1 -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, X=1 then -S is the utility", ref(c))
 # No raw spelling (an attached redirection with a quoted space): a quoted '>x' may be

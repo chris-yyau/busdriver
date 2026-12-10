@@ -1314,6 +1314,24 @@ done
   cont other/demo.md
   expect "27 a different document with the same slug is refused" '[[ $RC -ne 0 ]]' "$OUT"
   expect "27 the refused document keeps its PASS" 'reviewed other/demo.md >/dev/null 2>&1' "$(cat other/demo.md)" )
+# A TERM deferred while the marker engine runs is honored before the commit.
+for build in repaired mutant; do
+  ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27s
+    printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+    xinit=$SINIT
+    [[ $build == mutant ]] && mutant_init "  _downgrade_prior_pass || exit 1
+  _checkpoint" "  _downgrade_prior_pass || exit 1"
+    shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+    OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
+    rm -f "$W/shim"/*
+    if [[ $build == repaired ]]; then
+      expect "27 TERM during the marker engine: rolled back, nothing committed" \
+        '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+    else
+      expect "27 regression proof: without the checkpoint the deferred TERM is lost and the continuation commits" \
+        '[[ "$(getf "$S" continuation_count)" == 1 ]]' "$OUT"
+    fi )
+done
 
 P=$(grep -c P "$RES"); F=$(grep -c F "$RES")
 echo ""

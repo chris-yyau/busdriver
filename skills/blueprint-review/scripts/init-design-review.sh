@@ -788,6 +788,7 @@ continue_review() {
   # every refusal (the identity check included), before the commit. A failure exits through
   # _continue_rollback, so nothing is committed.
   _downgrade_prior_pass || exit 1
+  _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 
   # D6 step 3: commit. mv can be killed after its rename (a process-group signal): a
   # temp state that is gone was committed, so only a temp state still there rolls back.

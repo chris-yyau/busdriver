@@ -1,3 +1,17 @@
+## [6.4.31](https://github.com/chris-yyau/busdriver/compare/v6.4.30...v6.4.31) (2026-12-10)
+
+
+### Performance Improvements
+
+* **hooks:** run the dev-server-block gate in-process ([#1339](https://github.com/chris-yyau/busdriver/issues/1339)) ([#1373](https://github.com/chris-yyau/busdriver/issues/1373)) ([0131b2b](https://github.com/chris-yyau/busdriver/commit/0131b2bd9576857fbcf4793caec8014865dd7962))
+
+## [6.4.30](https://github.com/chris-yyau/busdriver/compare/v6.4.29...v6.4.30) (2026-12-10)
+
+
+### Bug Fixes
+
+* **blueprint-review:** downgrade a stale PASS marker when init re-opens review ([#1321](https://github.com/chris-yyau/busdriver/issues/1321)) ([#1368](https://github.com/chris-yyau/busdriver/issues/1368)) ([167915c](https://github.com/chris-yyau/busdriver/commit/167915c4ce937159bfc2d194d44f3ef892e06594)), closes [#1371](https://github.com/chris-yyau/busdriver/issues/1371)
+
 ## [6.4.29](https://github.com/chris-yyau/busdriver/compare/v6.4.28...v6.4.29) (2026-12-10)
 
 

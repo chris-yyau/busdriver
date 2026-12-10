@@ -527,7 +527,8 @@ else
 
   rm -rf docs/reviews/rw-test
   chmod 444 .claude/current-design-review.local
-  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>"$SANDBOX/rw.err") || RW_RC=$?
+  assert_eq "read-only pointer → no restore error" "false" "$(grep -q 'could not restore' "$SANDBOX/rw.err" && echo true || echo false)"
   chmod 644 .claude/current-design-review.local
   assert_eq "read-only pointer → init_state_file fails" "1" "$RW_RC"
   assert_eq "read-only pointer → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"

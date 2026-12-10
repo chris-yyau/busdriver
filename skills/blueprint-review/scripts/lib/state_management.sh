@@ -146,7 +146,9 @@ Waiting for first review iteration...
 EOF
   then
     if [[ "$had_pointer" == true ]]; then
-      echo "$old_pointer" > "$pointer_file" \
+      # A pointer that could not be opened is still intact: rewrite it only if it changed.
+      { [[ -f "$pointer_file" ]] && [[ "$(cat "$pointer_file" 2>/dev/null)" == "$old_pointer" ]]; } \
+        || echo "$old_pointer" > "$pointer_file" \
         || echo "Error: could not restore $pointer_file; it named: $old_pointer" >&2
     else
       rm -f "$pointer_file"

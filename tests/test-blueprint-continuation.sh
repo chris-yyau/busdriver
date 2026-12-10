@@ -1295,6 +1295,26 @@ done
   expect "21 lock held, mkdir that never fails: fresh init refuses, nothing changed" \
     '[[ $RC -eq 1 && "$OUT" == *"docs/reviews/.continue.lock"* && "$a" == "$b" ]]' "$OUT" )
 
+# ── 27. #1321: a continuation re-arms the review, so the document's PASS is downgraded ──
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r22
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  cont "$DESIGN"
+  expect "27 --continue succeeds" '[[ $RC -eq 0 ]]' "$OUT"
+  expect "27 the PASS is no longer honored" '! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
+  expect "27 the marker reads PENDING" 'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN"' "$(cat "$DESIGN")" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  BUSDRIVER_PLUGIN_ROOT="$ROOT/nowhere" CLAUDE_PLUGIN_ROOT="$ROOT/nowhere" cont "$DESIGN"
+  expect "27 no marker engine: --continue exits 1 and names the engine" \
+    '[[ $RC -eq 1 && "$OUT" == *"marker engine is missing"* ]]' "$OUT"
+  expect "27 no marker engine: nothing is committed" '[[ "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]]' "$(head -n 20 "$S")"
+  expect "27 no marker engine: the PASS is left for the loop to refuse" 'reviewed "$DESIGN" >/dev/null 2>&1' )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27b
+  mkdir -p other && printf '# Other\n<!-- design-reviewed: PASS -->\n' > other/demo.md
+  cont other/demo.md
+  expect "27 a different document with the same slug is refused" '[[ $RC -ne 0 ]]' "$OUT"
+  expect "27 the refused document keeps its PASS" 'reviewed other/demo.md >/dev/null 2>&1' "$(cat other/demo.md)" )
+
 P=$(grep -c P "$RES"); F=$(grep -c F "$RES")
 echo ""
 echo "  passed: $P  failed: $F"

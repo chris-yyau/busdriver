@@ -784,6 +784,11 @@ continue_review() {
   echo "$SLUG" > "$POINTER_FILE"
   _checkpoint
 
+  # #1321: a continuation re-arms the review, so downgrade the document's PASS here: after
+  # every refusal (the identity check included), before the commit. A failure exits through
+  # _continue_rollback, so nothing is committed.
+  _downgrade_prior_pass || exit 1
+
   # D6 step 3: commit. mv can be killed after its rename (a process-group signal): a
   # temp state that is gone was committed, so only a temp state still there rolls back.
   if ! mv "$TEMP_STATE" "$TARGET_STATE" && [[ -e "$TEMP_STATE" ]]; then
@@ -824,6 +829,28 @@ continue_review() {
   log_info "  Archive: $C_DEST"
   log_info "  The next round must be a full one (--claude-only is refused until then)."
   log_info "Run: /bin/bash -p scripts/run-design-review-loop.sh"
+}
+
+# #1321: re-arming a review re-opens its document, so a PASS it carries no longer describes
+# it. Downgrade it the way the loop's verdict-time downgrade does (same engine, same plugin
+# root). Returns 1, having said why, when the marker cannot be normalized.
+_downgrade_prior_pass() {
+  local root mo
+  root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
+  mo="$root/hooks/gate-scripts/lib/marker_ops.py"
+  if [[ ! -f "$mo" ]]; then
+    log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+    log_error "  The marker engine is missing: $mo (check BUSDRIVER_PLUGIN_ROOT/CLAUDE_PLUGIN_ROOT)."
+    return 1
+  elif ! command -v python3 >/dev/null 2>&1; then
+    log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+    log_error "  python3 is not on PATH; the marker engine needs it."
+    return 1
+  elif ! python3 -I "$mo" downgrade-pass "$DESIGN_FILE"; then
+    log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
+    log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
+    return 1
+  fi
 }
 
 if [[ "$CONTINUE" == true ]]; then
@@ -886,26 +913,11 @@ if [[ $EXISTING -eq 0 ]]; then
 fi
 
 # #1321: a fresh review re-opens the document, so a PASS it already carries no longer
-# describes it. Downgrade it now, the way the loop's verdict-time downgrade does (same
-# engine, same plugin root), instead of leaving it standing until the first verdict. It runs
-# after every refusal above and before a stale review is cleaned up, so a refusal leaves
+# describes it. Downgrade it now, instead of leaving it standing until the first verdict. It
+# runs after every refusal above and before a stale review is cleaned up, so a refusal leaves
 # both the document and the previous review as they were. Fail closed: no state is written
-# for a document that is a symlink or cannot be rewritten.
-_PLUGIN_ROOT="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
-_MARKER_OPS="$_PLUGIN_ROOT/hooks/gate-scripts/lib/marker_ops.py"
-if [[ ! -f "$_MARKER_OPS" ]]; then
-  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
-  log_error "  The marker engine is missing: $_MARKER_OPS (check BUSDRIVER_PLUGIN_ROOT/CLAUDE_PLUGIN_ROOT)."
-  exit 1
-elif ! command -v python3 >/dev/null 2>&1; then
-  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
-  log_error "  python3 is not on PATH; the marker engine needs it."
-  exit 1
-elif ! python3 -I "$_MARKER_OPS" downgrade-pass "$DESIGN_FILE"; then
-  log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
-  log_error "  It must be a regular, writable file, not a symlink. Fix that, then run init again."
-  exit 1
-fi
+# for a document that is a symlink or whose PASS cannot be rewritten.
+_downgrade_prior_pass || exit 1
 
 if [[ $EXISTING -eq 0 ]]; then
   log_info "Cleaning up stale review: $STALE_SLUG (never completed an iteration)"

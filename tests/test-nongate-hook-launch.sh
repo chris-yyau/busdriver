@@ -165,16 +165,21 @@ jq -cn '{tool_input:{command:"npm run dev"},pad:("a" * 1100000)}' > "$tmp/dsb-bi
 [ "$("$nd" "$dsb" < "$tmp/dsb-big.json" | wc -c | tr -d ' ')" = 1048576 ] || fail "dev-server-block's CLI cap changed"
 ok "dev-server-block's run() and CLI cap the event at the same 1,048,576 characters"
 
-# In-process there is no spawnSync timeout, so deep nesting (super-linear to parse: 1,000 levels
-# runs for minutes) must end on run()'s own 5000 ms deadline instead of hanging the hook (#1339);
-# the message names the deadline, so raising it fails here. A parse that throws blocks rather than
-# passes: the probe stubs the parser to throw, so the case does not depend on the runtime's stack
-# depth. The 12 s SIGKILL bound fails, not hangs, the suite. Every probe must exit 0.
+# In-process there is no spawnSync timeout, so a parse that never finishes (deep nesting is
+# super-linear: 1,000 levels runs for minutes) must end on run()'s own 5000 ms deadline instead of
+# hanging the hook (#1339); the message names the deadline, so raising it fails here. A parse that
+# throws blocks rather than passes. Both probes stub the parser (to spin, or to throw), so neither
+# depends on host speed or stack depth. The 12 s SIGKILL bound fails, not hangs, the suite. Every
+# probe must exit 0. run() skips classification on win32 by design, so the probe does too.
+if [ "$("$nd" -p process.platform)" = win32 ]; then
+  ok "dev-server-block deadline probe skipped on win32 (run() does not classify there)"
+else
 dsb_rc=0
 dsb_out=$("$nd" -e '
   const { spawnSync } = require("child_process");
-  const nest = n => "$(".repeat(n) + "x" + ")".repeat(n);
-  const code = "if (process.argv[3] === \"throw\") require(process.argv[4]).extractCommandSubstitutions = () => { throw new RangeError(\"stub\"); };"
+  const code = "const lib = require(process.argv[4]);"
+    + "if (process.argv[3] === \"spin\") lib.extractCommandSubstitutions = () => { for (;;) {} };"
+    + "if (process.argv[3] === \"throw\") lib.extractCommandSubstitutions = () => { throw new RangeError(\"stub\"); };"
     + "const r = require(process.argv[1]).run(process.argv[2]);"
     + "process.stdout.write(typeof r === \"string\" ? \"pass\" : r.exitCode + \" \" + r.stderr)";
   const lib = require("path").join(require("path").dirname(process.argv[1]), "../lib/shell-substitution.js");
@@ -185,7 +190,7 @@ dsb_out=$("$nd" -e '
     if (r.status === null) return r.signal === "SIGKILL" ? "killed" : "signal " + r.signal;
     return r.status === 0 ? r.stdout : "exit " + r.status;
   };
-  console.log([verdict(nest(1000)), verdict("echo $(date)", "throw"), verdict("echo $(npm run dev)"), verdict("echo $(echo $(echo $(date)))")].join("|"));
+  console.log([verdict("echo $(date)", "spin"), verdict("echo $(date)", "throw"), verdict("echo $(npm run dev)"), verdict("echo $(echo $(echo $(date)))")].join("|"));
 ' "$dsb") || dsb_rc=$?
 [ "$dsb_rc" -eq 0 ] || fail "could not run the dev-server-block deadline probe (exit $dsb_rc)"
 want='2 [Hook] BLOCKED: dev-server-block could not classify this command within 5000 ms; simplify or split it'
@@ -196,6 +201,7 @@ want="$want|2 [Hook] BLOCKED: Dev server must run in tmux for log access
 [ "$dsb_out" = "$want" ] \
   || fail "dev-server-block's run() did not end a deep parse on its 5000 ms deadline, block a failed parse, and decide ordinary commands: $dsb_out"
 ok "dev-server-block's run() ends a too-nested command on its 5000 ms deadline, blocks a failed parse, and still decides ordinary ones"
+fi
 
 # ADR 0066 withdrew evaluate-session: its stderr never reached Claude. Nothing registers it again.
 es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/hooks.json) \

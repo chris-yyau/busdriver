@@ -510,6 +510,15 @@ assert_eq "state.md is a directory → init_state_file fails" "1" "$RW_RC"
 assert_eq "state.md is a directory → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
 assert_eq "state.md is a directory → nothing written inside it" "" "$(find docs/reviews/rw-test/state.md -type f)"
 rm -rf docs/reviews/rw-test
+
+# A state write that fails after the file was opened leaves no partial state.md behind.
+rm -f .claude/current-design-review.local
+RW_RC=0
+( cat() { printf 'partial'; return 1; }; init_state_file "docs/plans/rw-test.md" ) >/dev/null 2>&1 || RW_RC=$?
+assert_eq "state write fails mid-way → init_state_file fails" "1" "$RW_RC"
+assert_eq "state write fails mid-way → no partial state.md" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
+assert_eq "state write fails mid-way → no pointer left" "false" "$(rw_exists .claude/current-design-review.local)"
+rm -rf docs/reviews/rw-test
 if [[ "$(id -u || true)" -eq 0 ]]; then
   echo "  SKIP  running as root: read-only directories do not refuse writes"
 else

@@ -75,7 +75,8 @@ init_state_file() {
   # in place and in main's order: the caller (init-design-review.sh) holds
   # docs/reviews/.continue.lock, which the loop also takes, and has already refused a
   # symlinked or non-regular pointer, review directory or state.md.
-  local old_pointer="" had_pointer=false
+  local old_pointer="" had_pointer=false had_state=false
+  [[ -e "$state_file" ]] && had_state=true
   mkdir -p "$review_dir" "$STATE_DIR" || { echo "Error: could not create $review_dir or $STATE_DIR" >&2; return 1; }
   if [[ -f "$pointer_file" ]]; then
     had_pointer=true
@@ -153,6 +154,8 @@ EOF
     else
       rm -f "$pointer_file"
     fi
+    # A state.md this call created is partial; an older one is left as it is (#1378).
+    [[ "$had_state" == true ]] || rm -f "$state_file"
     echo "Error: could not write $pointer_file or $state_file" >&2
     return 1
   fi

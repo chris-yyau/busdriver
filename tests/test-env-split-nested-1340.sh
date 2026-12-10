@@ -16,6 +16,7 @@ LIB="$REPO_ROOT/hooks/gate-scripts/lib"
 GATE_SCRIPT="$REPO_ROOT/hooks/gate-scripts/ref-ff-gate.sh"
 
 python3 -I - "$LIB" <<'EOF' || exit 1
+import re
 import sys
 import time
 sys.path.insert(0, sys.argv[1])
@@ -37,6 +38,11 @@ def ref(c):
     return g.git_ref_op(c, True)
 
 
+def bare(cmds):
+    # Assignments hopped over on the way to a nested env lead its payload (#1340).
+    return [re.sub(r"^(?:\w+=\S*\s+)+", "", c) for c in cmds]
+
+
 print("=== A. a nested env -S reads as the direct env -S ===")
 PAYLOADS = ['"git merge --ff-only topic"', '"git -C /r pull"', "'git merge topic'",
             '"gh pr merge 1"', '"git commit -m x"']
@@ -52,7 +58,7 @@ for p in PAYLOADS:
     check(want[0], "oracle extracts  " + direct, want)
     for pre in PREFIXES:
         c = pre + " env -S " + p
-        got = (g._env_split_string_payloads(c), ref(c)[:3], bool(g.git_commit(c, True)),
+        got = (bare(g._env_split_string_payloads(c)), ref(c)[:3], bool(g.git_commit(c, True)),
                bool(g.gh_pr(c, "merge", True)))
         check(got == want, "as direct  " + c, (got, want))
 
@@ -75,6 +81,42 @@ for c in ("env --version env env -S 'git merge t'", "env --help env -S 'git merg
 check(g._env_split_string_payloads("env -u0 env -S 'git merge t'") == ["git merge t"],
       "env -u0 is unset 0", g._env_split_string_payloads("env -u0 env -S 'git merge t'"))
 
+# A later env's -i or -u takes the hopped-over assignment away again.
+for c in ("env GIT_DIR=/o env -i -S 'git merge f'", "env GIT_DIR=/o env -u GIT_DIR -S 'git merge f'",
+          "env GIT_DIR=/o env --unset=GIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --un GIT_DIR -S 'git merge f'",
+          "env GIT_DIR=/o env -iuX -S 'git merge f'", "env GIT_DIR=/o env -uGIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --ign -S 'git merge f'", "env GIT_DIR=/o env -S '-u GIT_DIR git merge f'",
+          "env GIT_DIR=/o env -S '-i git merge f'", "env GIT_DIR=/o env -iS 'git merge f'", "env GIT_DIR=/o env - -S 'git merge f'"):
+    check(g._env_split_string_payloads(c) == ["git merge f"], "scope cleared  " + c, g._env_split_string_payloads(c))
+c = "env GIT_DIR=/o env -u X -S 'git merge f'"
+check(g._env_split_string_payloads(c) == ["GIT_DIR=/o git merge f"], "other -u keeps the scope", g._env_split_string_payloads(c))
+# No raws, redirection on the env word itself: its target is not the utility.
+c = "env> \"build log\" -S 'git merge t' 2>\"error log\""
+check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "env> target is not the utility", ref(c))
+c = "env -u 2> \"a b\" NAME -S 'git merge t' 2>\"c d\""
+check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, redirection inside -u's value", ref(c))
+c = "env " + " ".join("V%d=1" % n for n in range(3000)) + " env " + " -u X" * 3000 + " -S 'git merge t'"
+t = time.time()
+got = g._env_split_string_payloads(c)
+check(len(got) == 1 and got[0].endswith("git merge t") and time.time() - t < 2, "3000 assignments x 3000 -u stays fast", time.time() - t)
+# Only shell-identifier names are carried; a dotted one would become the command word.
+c = "env app.mode=dev env -S 'git merge f'"
+check(g._env_split_string_payloads(c) == ["git merge f"], "dotted name not carried", g._env_split_string_payloads(c))
+for c in ("env GIT_DIR=/o env -S '-u' GIT_DIR git merge f", "env GIT_DIR=/o env -S '-S \"-i\"' git merge f",
+          "env GIT_DIR=/o env -S 'env -i git merge f'", "env GIT_DIR=/o env -S 'A=1 env -i git merge f'",
+          "env GIT_DIR=/o env -S '-u X -- env -i git merge f'"):
+    got = g._env_split_string_payloads(c)
+    check(got and not any(x.startswith("GIT_DIR=") for x in got), "payload options read in full  " + c,
+          g._env_split_string_payloads(c))
+c = "TOOL=/usr/bin/env command env> \"build log\" -S 'git merge t' 2>\"error log\""
+check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "fallback skips an assignment spelling env", ref(c))
+c = "env -u> \"a b\" NAME -S 'git merge t' 2>\"c d\""
+check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, -u> target NAME", ref(c))
+c = "env GIT_DIR=/o env -S 'A=1 -i git merge f'"
+check(any(x.startswith("GIT_DIR=") for x in g._env_split_string_payloads(c)), "-i after an assignment is the utility", g._env_split_string_payloads(c))
+c = "env -i env> \"a b\" -S 'git merge t' 2>\"c d\""
+check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, nested env> target", ref(c))
+for c in ("env nohup env -S 'git merge t' 2>\"c d\"", "env 2>a> \"b c\" -S 'git merge t'"):
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, not missed  " + c, ref(c))
 print("=== C. linear, and refused past the hop cap ===")
 for w in ("env", "ENV"):
     c = "env " + " ".join(["-u " + w] * 3000) + " env -S 'git merge t'"
@@ -114,7 +156,7 @@ check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no
 c = "env 2>'&' -u Y env -S 'git merge t'"
 check(g._env_split_string_payloads(c) == ["git merge t"], "2>'&' is a file, not a dup", g._env_split_string_payloads(c))
 for c in ('git log --stat 2>"build log"', 'env X=1 git log --stat 2>"build log"',
-          'git log --grep=environment -Sneedle 2>"build log"'):
+          'git log --grep=environment -Sneedle 2>"build log"', 'env git>log log -Sneedle 2>"build log"', 'env -u -Sneedle git log 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "no raws, nothing split-shaped: not refused  " + c, ref(c))
 c = " ".join(["env -i"] * 8) + " env X=1 -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, X=1 then -S is the utility", ref(c))
@@ -123,6 +165,17 @@ check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, X=1 then -S is the 
 c = "env -u '>x' 2>\"a b\" env -S 'git merge t'"
 check(g._raw_tokens(c) is None and g._env_split_string_payloads(c) == ["git merge t"],
       "no raws, '>x' as -u's value", g._env_split_string_payloads(c))
+# Assignments before a nested env still scope its payload: GIT_DIR is not dropped.
+for c in ("env GIT_DIR=/o/.git env -S 'git merge f'", "env -i GIT_DIR=/o env -S 'git merge f'",
+          "env GIT_DIR=/o env -S '-u Y git merge f'", "env A=1 env GIT_DIR=/o env -S 'git merge f'"):
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2], "GIT_DIR kept  " + c, (g._env_split_string_payloads(c), ref(c)))
+# A partly quoted nested env with an attached redirection is still followed.
+c = "env -i e\"nv\">log -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "e\"nv\">log is env", g._env_split_string_payloads(c))
+# The no-raws refusal reads only env's option positions: a utility's own -S is not env's.
+for c in ('env git log -Sneedle 2>"build log"', 'env -i git log -Sneedle 2>"build log"'):
+    check(g.REF_OP_UNRESOLVABLE not in ref(c)[2] and not g._env_split_string_payloads(c),
+          "no raws, git's -S is not env's  " + c, ref(c))
 
 print()
 print("════ env-split-nested-1340 (detector): %d passed, %d failed ════" % (PASS, FAIL))
@@ -133,7 +186,7 @@ EOF
 #       direct one is, and a nested read-only command is let through.
 PASS=0
 FAIL=0
-ISO_STATE=".claude-test-1340-$"
+ISO_STATE=".claude-test-1340-$$"
 export BUSDRIVER_STATE_DIR="$ISO_STATE"
 TMPROOT=$(mktemp -d) || { echo "  FAIL  mktemp -d"; exit 1; }
 trap 'rm -rf "$TMPROOT"' EXIT

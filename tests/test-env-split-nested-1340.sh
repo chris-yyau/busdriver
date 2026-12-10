@@ -156,8 +156,12 @@ check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no
 c = "env 2>'&' -u Y env -S 'git merge t'"
 check(g._env_split_string_payloads(c) == ["git merge t"], "2>'&' is a file, not a dup", g._env_split_string_payloads(c))
 for c in ('git log --stat 2>"build log"', 'env X=1 git log --stat 2>"build log"',
-          'git log --grep=environment -Sneedle 2>"build log"', 'env git>log log -Sneedle 2>"build log"', 'env -u -Sneedle git log 2>"build log"'):
+          'git log --grep=environment -Sneedle 2>"build log"', 'env git>log log -Sneedle 2>"build log"', 'env -u -Sneedle git log 2>"build log"',
+          'env -uSSH_AUTH_SOCK git status 2>"build log"', 'env -CSrc git log 2>"build log"'):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "no raws, nothing split-shaped: not refused  " + c, ref(c))
+# An S in an attached -u/-C value is data; an S that the cluster's first value letter is still splits.
+for c in ('env -iS"git merge t" 2>"build log"', 'env -uX -iS "git merge t" 2>"build log"'):
+    check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "no raws, a real -S: not missed  " + c, ref(c))
 c = " ".join(["env -i"] * 8) + " env X=1 -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, X=1 then -S is the utility", ref(c))
 # No raw spelling (an attached redirection with a quoted space): a quoted '>x' may be

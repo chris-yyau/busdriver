@@ -2193,7 +2193,11 @@ def _env_fallback_has_split(toks, e):
     target, pending option value) stay at most four."""
     def split_shaped(t):
         p = t.split('=', 1)[0]
-        return (len(p) > 2 and '--split-string'.startswith(p)) or re.match(r'-[^-]*S', t)
+        if len(p) > 2 and '--split-string'.startswith(p):
+            return True
+        # The cluster's first value letter owns the rest: the S in -uSSH_AUTH_SOCK is data.
+        idx = _env_first_value_opt_index(t)
+        return idx is not None and t[1 + idx] == 'S'
 
     def word(t, redir, value):
         # Next states after the plain word `t`; None when it is a split option.

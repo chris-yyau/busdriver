@@ -18,9 +18,12 @@
 #   11 gh repo view or gh pr view failed, or its merge state did not parse
 #   12 gh pr checks failed
 #   13 required checks still pending after 5 retries
-#   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO
+#   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO; or the
+#      PR head's lock is not a regular file under a .github directory, is over 64 KiB, or
+#      cannot be listed, read or copied to a temporary directory
 #   15 relevant-check-status.sh failed
 #   16 PATH has no absolute directory, or gh is not on it
+#   17 REPO_DIR's HEAD is not the PR head, or the PR head moved while the checks were counted (#1278)
 set -u
 unset CDPATH   # a relative cd must not resolve against an inherited CDPATH
 
@@ -46,6 +49,8 @@ unset GH_REPO GH_HOST
 unset BASH_ENV ENV
 # An inherited GIT_DIR / GIT_WORK_TREE / GIT_COMMON_DIR overrides -C and repo discovery.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR
+# The PR head's lock is read from the object store: refs/replace must not swap that commit.
+GIT_NO_REPLACE_OBJECTS=1; export GIT_NO_REPLACE_OBJECTS
 
 _usage() { echo "usage: bash pr-grind-check-wait.sh <PR_NUMBER> <OWNER/REPO> <REPO_DIR>" >&2; exit 2; }
 case "$PR_NUMBER" in ''|*[!0-9]*) _usage ;; esac
@@ -61,7 +66,7 @@ TIMEOUT_BIN=$(command -v timeout) || TIMEOUT_BIN=""
 _gh() { ( cd -- "$REPO_DIR" && "$GH_BIN" "$@" ); }
 # gh picks the repository (and host) from the checkout's remotes; make sure that is
 # the repository the dispatcher meant, then pin it with -R for every PR query.
-# REPO_DIR must be the worktree root: the lock file is read from there.
+# REPO_DIR must be the worktree root; the lock is read from its PR head commit (#1278).
 _top=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null) || _top=""
 _real=$(cd -- "$REPO_DIR" && pwd -P) || _real=""
 _topreal=$( [ -n "$_top" ] && cd -- "$_top" && pwd -P ) || _topreal=""
@@ -83,7 +88,7 @@ REPO_ID="$_host/$GOT_REPO"
 # HEAD; ask merge state before the 900s --watch. `mergeable` and
 # `mergeStateStatus` are distinct fields (CONFLICTING is only a `mergeable`
 # value). A `gh` failure is a loud env bail, never an empty string.
-if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus); then
+if ! MERGE_JSON=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json mergeable,mergeStateStatus,headRefOid); then
   # gh's own error goes to stderr, which is not redirected: it lands just above this line.
   echo "❌ Unable to determine PR #$PR_NUMBER merge state (gh pr view failed; its error is on stderr)${MERGE_JSON:+: $MERGE_JSON}"
   exit 11
@@ -107,6 +112,51 @@ case "$_disp" in
   ok) ;;
   *) echo "❌ PR #$PR_NUMBER merge state is incomplete: $MERGE_JSON"; exit 11 ;;
 esac
+# #1278: the required checks come from the PR head's lock, so REPO_DIR must hold that commit.
+# A stale checkout's lock could omit a required check that now fails.
+_pr_head=$(printf '%s' "$MERGE_JSON" | jq -r '.headRefOid // empty' 2>/dev/null) || _pr_head=""
+if ! [[ "$_pr_head" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+  echo "❌ PR #$PR_NUMBER has no usable headRefOid: $MERGE_JSON"; exit 11
+fi
+_wt_head=$(git -C "$REPO_DIR" rev-parse --verify -q HEAD) || _wt_head=""
+if [ "$_wt_head" != "$_pr_head" ]; then
+  echo "❌ $REPO_DIR is at ${_wt_head:-no commit}, not PR #$PR_NUMBER's head $_pr_head; its required-checks.lock may be stale."
+  exit 17
+fi
+# The classifier reads the lock from that commit's object, never from the checkout's files,
+# so an edit, an ignored or assume-unchanged file, or a checkout switch during the wait
+# cannot change which checks are required.
+# We run from /, so a relative TMPDIR would resolve there rather than in the caller's directory.
+case "${TMPDIR:-}" in /*) ;; *) TMPDIR=/tmp ;; esac
+umask 077   # an inherited umask (e.g. 0400) must not leave the copied lock unreadable
+LOCK_DIR=$(mktemp -d) || { echo "❌ mktemp failed"; exit 14; }
+trap 'rm -rf "$LOCK_DIR"' EXIT
+# .github itself must be a directory (or absent): through a committed symlink, ls-tree below
+# would find no lock and the classifier would fall back to counting every check.
+_gh_dir=$(git -C "$REPO_DIR" ls-tree "$_pr_head" -- .github) || {
+  echo "❌ cannot list .github at $_pr_head"; exit 14; }
+case "$_gh_dir" in
+  ""|"040000 tree "*) ;;
+  *) echo "❌ .github at $_pr_head is not a directory: $_gh_dir"; exit 14 ;;
+esac
+_lock_in=$(git -C "$REPO_DIR" ls-tree "$_pr_head" -- .github/required-checks.lock) || {
+  echo "❌ cannot list .github/required-checks.lock at $_pr_head"; exit 14; }
+if [ -n "$_lock_in" ]; then
+  # Only a regular file: a committed symlink would hand the classifier its target's path.
+  case "$_lock_in" in
+    "100644 blob "*|"100755 blob "*) ;;
+    *) echo "❌ .github/required-checks.lock at $_pr_head is not a regular file: $_lock_in"; exit 14 ;;
+  esac
+  # The blob is PR-controlled: cap it before copying it out.
+  _lock_size=$(git -C "$REPO_DIR" cat-file -s "$_pr_head:.github/required-checks.lock") || _lock_size=""
+  if ! [[ "$_lock_size" =~ ^[0-9]{1,9}$ ]] || [ "$_lock_size" -gt 65536 ]; then
+    echo "❌ .github/required-checks.lock at $_pr_head is over 64 KiB or unreadable (size ${_lock_size:-?})"; exit 14
+  fi
+  if ! mkdir "$LOCK_DIR/.github" \
+     || ! git -C "$REPO_DIR" show "$_pr_head:.github/required-checks.lock" > "$LOCK_DIR/.github/required-checks.lock"; then
+    echo "❌ cannot read .github/required-checks.lock at $_pr_head"; exit 14
+  fi
+fi
 
 # Phase 1: Wait for all GitHub-registered checks (CI + automated reviewers).
 # --watch waits for the FULL check set; lock-aware filtering applies to the
@@ -133,11 +183,27 @@ _looks_like_check_table() {
 # helper's own reserved failure line (failed > kept cannot happen).
 _counts() {
   local out
-  if out=$(printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 /bin/bash -p "$RCS" "$REPO_DIR") \
+  if out=$(printf '%s\n' "$1" | BUSDRIVER_DISABLE_RELEVANT_CHECK_SELF_RESOLVE=1 /bin/bash -p "$RCS" "$LOCK_DIR") \
      && [ "$out" != "1 0 all 0" ]; then
     printf '%s\n' "$out"
   else
     printf 'helper-error\n'
+  fi
+}
+# The rows are counted against the lock of $_pr_head, so the PR must still be at that head.
+# Checked before every wait (a moved head makes the rest of the wait pointless) and after the loop.
+# shortcut: gh pr checks names no commit, so a head that leaves and comes back between the two
+# reads (A->B->A) goes unseen; a commit-pinned check query would close it (#1278 follow-up).
+_check_head() {
+  local now
+  now=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json headRefOid -q .headRefOid) || {
+    echo "❌ gh pr view failed re-reading PR #$PR_NUMBER's head"; exit 11; }
+  if ! [[ "$now" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+    echo "❌ PR #$PR_NUMBER has no usable headRefOid on re-read: ${now:-empty}"; exit 11
+  fi
+  if [ "$now" != "$_pr_head" ]; then
+    echo "❌ PR #$PR_NUMBER moved from $_pr_head to $now while its checks were counted."
+    exit 17
   fi
 }
 # Six queries, five 60 s waits between them.
@@ -157,9 +223,11 @@ for i in 1 2 3 4 5 6; do
   read -r _F PENDING _M _K <<<"$COUNTS"
   [ "${PENDING:-1}" -eq 0 ] && break
   [ "$i" -eq 6 ] && break
+  _check_head
   echo "⏳ $PENDING required checks still pending — waiting 60s (attempt $i/5)..." >&2
   sleep 60
 done
+_check_head
 if [ "${PENDING:-1}" -gt 0 ]; then
   echo "❌ $PENDING required checks still pending after 5 retries. Cannot proceed."
   exit 13

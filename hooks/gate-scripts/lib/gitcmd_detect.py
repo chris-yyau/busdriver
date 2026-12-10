@@ -122,6 +122,105 @@ _SCOPED_WRAPPERS = frozenset(('ionice',))
 _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
 
 
+# #1272: launcher options whose value is the NEXT word (short letters, long words). A
+# target-shaped value of one (`sudo -u git git commit`) is read as that value only when every
+# word up to the command is something these tables know; see _command_argv.
+_DETACHED_VALUE_OPTS = {
+    'env': (frozenset('uCPa'), frozenset(('--unset', '--chdir', '--argv0'))),
+    'sudo': (frozenset('acDghpRrtu'), frozenset((        # not -U: list mode only; not -C/-T:
+        '--auth-type', '--chdir', '--group', '--host',          # their value is a number, so
+        '--login-class', '--prompt', '--chroot', '--role', '--type', '--user'))),   # `-C git` runs nothing
+    'doas': (frozenset('au'), frozenset()),
+}
+# ...options known to take no value (`env -i`, `sudo -n`).
+_NO_VALUE_OPTS = {
+    'env': (frozenset('iv'), frozenset(('--ignore-environment', '--debug'))),   # not `-`: it ends options
+    # sudo: only flags that combine with any other (`-A -S`, `-i -s` are refused together)
+    'sudo': (frozenset('EHkn'), frozenset((
+        '--non-interactive', '--preserve-env', '--reset-timestamp', '--set-home'))),
+    'doas': (frozenset('n'), frozenset()),
+}
+_NO_OPTS = (frozenset(), frozenset())   # a launcher missing from _NO_VALUE_OPTS knows no flags
+# ...and options that make the launcher run no command at all: `sudo -l -u git git commit`
+# only asks, `doas -C conf` checks a config, `env -0` refuses a command.
+_RUNS_NOTHING_OPTS = {
+    'env': ('0', frozenset(('--null',))),
+    'sudo': ('lVvKeh', frozenset(('--list', '--validate', '--remove-timestamp', '--edit'))),
+    'doas': ('CLs', frozenset()),   # `doas -s` runs a shell and refuses a command
+}
+
+
+def _takes_detached_value(wrapper, opt):
+    """True when option word `opt` of launcher `wrapper` takes the next word as its value."""
+    spec = _DETACHED_VALUE_OPTS.get(wrapper)
+    if spec is None or opt in ('-', '--'):
+        return False
+    if not opt.startswith('-'):
+        return False
+    if opt.startswith('--'):
+        return opt in spec[1]
+    nov = _NO_VALUE_OPTS.get(wrapper, _NO_OPTS)
+    for k, ch in enumerate(opt[1:], 1):     # a cluster: the first value letter takes the rest
+        if ch in spec[0]:
+            return k == len(opt) - 1
+        if ch not in nov[0]:
+            return False                    # unknown (`env -S`): no claim
+    return False
+
+
+def _launcher_assignment(wrapper, word, opts_done=False):
+    """True when launcher `wrapper` reads `word` as NAME=VALUE, not as its command: env any
+    word with `=`, sudo one whose name has no `/` (`/opt/r=1/bin/env` is a path), doas none."""
+    name = word.split('=', 1)[0]
+    if '=' not in word or not name:
+        return False
+    if wrapper == 'doas' or word[:1] == '-':
+        return False
+    if wrapper == 'env':
+        return True
+    return wrapper == 'sudo' and not opts_done and '/' not in name   # sudo: `--` ends them
+
+
+def _option_known(wrapper, opt):
+    """True when the tables know option word `opt` of `wrapper` exactly: a value taker, a
+    flag, or a value attached (`-uFOO`, `--user=x`)."""
+    spec, nov = _DETACHED_VALUE_OPTS.get(wrapper), _NO_VALUE_OPTS.get(wrapper, _NO_OPTS)
+    if spec is None or opt == '--':
+        return False
+    if not opt.startswith('-'):
+        return False
+    if opt == '-' or opt.startswith('--'):
+        name = opt.split('=', 1)[0]
+        return (opt in spec[1] or opt in nov[1]
+                or ('=' in opt and (name in spec[1]
+                                    or (wrapper == 'sudo' and name == '--preserve-env'))))
+    for k, ch in enumerate(opt[1:], 1):
+        if ch in spec[0]:
+            return True                     # detached (last) or attached (the rest)
+        if ch not in nov[0]:
+            return False
+    return True
+
+
+def _runs_nothing(wrapper, opt):
+    """True when option word `opt` puts launcher `wrapper` in a mode that runs no command.
+    Any prefix of --help/--version counts (GNU takes abbreviations); erring here only keeps
+    the old reading."""
+    if not opt.startswith('-') or opt in ('-', '--'):
+        return False
+    name = opt.split('=', 1)[0]
+    spec = _RUNS_NOTHING_OPTS.get(wrapper, ('', frozenset()))
+    if opt.startswith('--'):
+        return len(name) > 2 and any(f.startswith(name) for f in spec[1] | {'--help', '--version'})
+    vals = _DETACHED_VALUE_OPTS.get(wrapper, (frozenset(),))[0]
+    for ch in opt[1:]:
+        if ch in spec[0]:
+            return True
+        if ch in vals:
+            return False                    # the rest of the word is a value
+    return False
+
+
 def _wrapper_base(t, fold):
     """The launcher name of token `t`; with `fold`, as APFS looks it up, so `SUDO`
     is sudo (#1257). shell_lex._bn keeps a builtin with no program (`EXEC`) exact."""
@@ -477,6 +576,7 @@ def _next_case_state(case_state, base, t):
 
 
 _REDIR_RE = re.compile(r'^(\d*[<>]{1,2}|&>{1,2})')
+_QUOTED_RE = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.")   # quoted spans, escapes (#1272)
 _REDIR_BARE_RE = re.compile(r'^(\d*[<>]{1,2}|&>{1,2})$')
 
 
@@ -530,7 +630,26 @@ def _strip_group_punct(toks, raw_toks, i):
     return toks, raw_toks
 
 
-def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=False):
+def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=False, arity=True):
+    """_command_argv_walk, reading a target-shaped value of a known value-taking launcher
+    option (`sudo -u git`, `env -u git`, #1272) as that value -- but only when every word
+    from the launcher to the command word is an option or value _DETACHED_VALUE_OPTS and
+    _NO_VALUE_OPTS know, or a redirection, and none of them is a no-command mode
+    (_RUNS_NOTHING_OPTS). Anything else, or a walk that does not then land on a target, keeps
+    the reading from before #1272: `env -u git commit` stays a commit (fail-closed), and no
+    command reads differently from before unless that strict condition holds. `arity`
+    False keeps only the older reading."""
+    out, took, strict_bad = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity)
+    if took:
+        argv = out[0] if with_raw else out
+        cw = argv[0].rsplit('/', 1)[-1] if argv else ''
+        targets = (target,) if isinstance(target, str) else tuple(target)
+        if strict_bad or not _is_target_word(cw.casefold() if fold is True else cw, targets):
+            out = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, False)[0]
+    return out
+
+
+def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
     """Return the argv beginning at the command word, after stripping a leading
     run of launcher tokens: env-assignments, wrapper words (basename-matched),
     wrapper dash-options, and a SINGLE option-argument after a dash-option — but
@@ -551,6 +670,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     # visible, rewordable stall for a silent bypass, which is backwards here. The
     # over-block is the accepted cost; see the gate_classify_target boundary.
     toks = _tokenize(seg)
+    n0 = len(toks)
     # Original per-token spellings, carried alongside and mutated IN LOCKSTEP with
     # `toks`. An INDEX into `toks` cannot be handed to a caller: the branches below
     # DELETE tokens, so a position in the returned argv no longer names the same
@@ -580,8 +700,20 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     opts_done = False
     prev_dash = False
     case_state = None
+    cur_wrap = last_opt = ''              # #1272: the launcher and option a value belongs to
+    took = False                          # a target-shaped word was read as an option value
+    strict_bad = False                    # ...and a word the tables cannot vouch for was walked
+    run_bad = False                       # such a word since the first launcher
+    held = False                          # a redirection sits between an option and its value
+    raw_tried = with_raw
+    asg_seen = False                      # a NAME=VALUE the launcher took
     while i < len(toks):
         t = toks[i]
+        took_prev, ok_step, wrap_step, sw_prev = took, False, False, saw_wrap
+        held_prev, held = held, False
+        # #1272: `--` after a known flag (`env -i --`) ends options rather than being its value
+        dd = (arity and t == '--' and saw_wrap and prev_dash and not opts_done
+              and _option_known(cur_wrap, last_opt) and not _takes_detached_value(cur_wrap, last_opt))
         base = t.rsplit('/', 1)[-1]
         wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
         is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
@@ -604,6 +736,10 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # notices the walk may be lost, and two scans that need no span at
             # all pick it up: `_shell_payloads` for a payload an interpreter runs,
             # `_torn_direct_hits` for a `git`/`gh` the walk lost outright (#593).
+            # #1272: env and sudo take NAME=VALUE before their command; vouched unless a value
+            # was due (`env -u A=1`), and no option may follow one (`env X=1 -i` runs `-i`).
+            ok_step = asg_seen = (arity and sw_prev and _launcher_assignment(cur_wrap, t, opts_done)
+                                  and not (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
             i += 1
             prev_dash = False
         elif t == '!':
@@ -652,9 +788,30 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             prev_dash = False
         elif _REDIR_RE.match(t):
             # redirection prefix (>, >>, 2>, &>, N<, >file, 2>/dev/null, ...)
-            i += _redirection_span(t, toks, i)
-            prev_dash = False
-        elif (saw_wrap and prev_dash and not is_target
+            # #1272: a quote can make a word LOOK like one (`env -u git '>x' git commit` runs
+            # `>x`), and the tokens have lost their quoting: vouch only for a bare operator.
+            # The spellings are read once, and only while still aligned (deletions only).
+            if arity and saw_wrap and not raw_tried:
+                raw_tried = True
+                r = _raw_tokens(seg)
+                if r is not None and len(r) == len(toks) == n0:
+                    raw_toks = r
+            # Only plain file redirections the walk spans whole: not `<<<` (its word is data).
+            m = arity and saw_wrap and raw_toks is not None and _WA_REDIR_RE.match(raw_toks[i])
+            span = _redirection_span(t, toks, i)
+            # ...and one operator in all it spans: not `>out<`, nor `> out<` (its file word too).
+            # A quoted file with a space (`>"a b"`) fails the alignment and keeps main's reading.
+            ok_step = (bool(m) and m.group(2) in ('>', '>>', '<', '&>', '&>>')
+                       and m.group(0) == _REDIR_RE.match(t).group(0) == _WA_REDIR_RE.match(t).group(0)
+                       and not any(re.search(r'[<>&|]', _QUOTED_RE.sub('', w)) for w in
+                                   [raw_toks[i][m.end():]] + raw_toks[i + 1:i + span]))
+            i += span
+            # #1272: `env -u >x git git commit` -- the shell removes the redirection, so the
+            # option still takes the next word. Only on the arity reading, and any value read
+            # across it counts as `took`: the strict check then decides, else main's reading.
+            held = prev_dash = ok_step and prev_dash and _takes_detached_value(cur_wrap, last_opt)
+        elif (saw_wrap and prev_dash and not dd
+                and (not is_target or (arity and _takes_detached_value(cur_wrap, last_opt)))
                 and (t == '--' or not t.startswith('-'))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
             # preceding wrapper option, whatever it is named. Letting the
@@ -690,6 +847,19 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # traded for a miss. Separating the two needs ionice's option arity,
             # which is the ladder #587/#593 exist to stop climbing, so the miss
             # stays and is pinned in tests/test-gitcmd-detect.sh.
+            ok_step = _takes_detached_value(cur_wrap, last_opt)   # a value the tables vouch for
+            if is_target or held_prev:
+                took = True
+                strict_bad = strict_bad or run_bad
+            i += 1
+            prev_dash = False
+        elif (arity and saw_wrap and cur_wrap in _DETACHED_VALUE_OPTS
+                and _launcher_assignment(cur_wrap, t, opts_done)
+                and not (prev_dash and _takes_detached_value(cur_wrap, last_opt))):
+            # #1272: `env A-B=/tmp/env env …` -- an assignment to the launcher, whatever its value
+            # names; the older reading takes it for a launcher, so this reading is vetted (took).
+            took, strict_bad = True, strict_bad or run_bad
+            ok_step = asg_seen = True
             i += 1
             prev_dash = False
         elif (wbase in _WRAPPERS
@@ -709,6 +879,13 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # assignment and walk on to the payload, although `command` exits
             # 127 there and the child never runs (verified).
             saw_env = wbase == 'env'
+            # a launcher the tables know runs this one; `builtin env` does not (#1272)
+            # ...by a word that is a launcher path, not an option or assignment ending in one
+            # (`'-S… /tmp/env'`, `A-B=/tmp/env`)
+            cur_wrap, wrap_step = wbase, (cur_wrap in _DETACHED_VALUE_OPTS
+                                          and wbase in _DETACHED_VALUE_OPTS
+                                          and (t[:1] != '-' or opts_done))   # after `--`, a path
+            asg_seen = False
             # Latched, not reset per wrapper: the operand run belongs to the
             # OUTERMOST operand-taking wrapper still open, and `timeout 5 nice
             # -n 5 git commit` stacks a plain wrapper inside one. Clearing it on
@@ -737,10 +914,18 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # env tries to EXECUTE `-i` and exits 127, so nothing runs). Both are
             # false positives in three fail-CLOSED gates. Operand parsing itself
             # continues, so a `name=value` after `--` is still an assignment.
+            # ...and a dash-shaped word where a value is due (`env -u -u echo`) is that value
+            # to the launcher; the tables cannot say which, so main's reading.
+            strict_bad = (strict_bad or _runs_nothing(cur_wrap, t)
+                          or (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
+            strict_bad = strict_bad or (asg_seen and cur_wrap == 'env')   # sudo reads on; env runs it
+            ok_step = t == '--' or _option_known(cur_wrap, t)   # `--` ends options: the command follows
+            if dd:
+                took, strict_bad = True, strict_bad or run_bad   # read differently from main: vet it
             if t == '--':
                 opts_done, prev_dash = True, False
             else:
-                prev_dash = True
+                prev_dash, last_opt = True, t
         elif saw_env and not is_target and _ENV_ASSIGN_TOK_RE.match(t):
             # An environment assignment by env(1) rules rather than bash ones.
             # `_ASSIGN_TOK_RE` above requires a valid shell identifier, which is
@@ -767,6 +952,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             # here: `_torn_assignment` matches this looser spelling as well, so
             # the fallbacks recover without one -- _shell_payloads the payload,
             # _torn_direct_hits a directly-torn `git`/`gh` (#593).
+            ok_step = asg_seen = arity and _launcher_assignment(cur_wrap, t, opts_done)   # see the first branch
             i += 1
             prev_dash = False
         elif (wrapper_operands and saw_operand_wrap and is_target
@@ -826,9 +1012,13 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
             prev_dash = False
         else:
             break
+        if took_prev and not (ok_step or wrap_step):
+            strict_bad = True
+        if sw_prev and not (ok_step or wrap_step):
+            run_bad = True                # it may be the command (`env -i echo env -u git git`)
     if with_raw:
-        return toks[i:], (raw_toks[i:] if raw_toks is not None else None)
-    return toks[i:]
+        return (toks[i:], (raw_toks[i:] if raw_toks is not None else None)), took, strict_bad
+    return toks[i:], took, strict_bad
 
 
 def _reject_crlf(target, what):
@@ -7430,22 +7620,28 @@ def _cmd_write_anchors(tokens, is_write=None, status=None):
     # The launcher-only reading too (#1257): `SUDO -u TEE tee /r/f` keeps TEE as the value.
     # Each pass only when it can differ: with no re-cased launcher _LAUNCHERS is the exact
     # walk, and with no re-cased tee/git the full fold is the _LAUNCHERS walk.
-    for fold in (((_LAUNCHERS,) if recased_launcher else ())
-                 + ((True,) if recased_target else ())):
-        files, fargv = _wa_argv(tokens, status, fold)
-        if fargv == argv:
+    # A launcher option's value read as the command, as before #1272, is kept as well:
+    # `env -u tee git git -C /r` runs `git git`, which a git alias can turn into `git -C /r`.
+    folds = (False,) + ((_LAUNCHERS,) if recased_launcher else ()) + ((True,) if recased_target else ())
+    valued = any(t[0] == 'w' and _wrapper_base(t[1], True) in _DETACHED_VALUE_OPTS for t in tokens)
+    argvs = [argv]
+    for fold, arity in [(f, a) for f in folds for a in ((True, False) if valued else (True,))][1:]:
+        files, fargv = _wa_argv(tokens, status, fold, arity)
+        if fargv in argvs:
             continue
+        argvs.append(fargv)
         for a in _wa_emit(files, fargv, is_write, status):
             if a not in seen:
                 seen.add(a)
                 yield a
 
 
-def _wa_argv(tokens, status, fold):
+def _wa_argv(tokens, status, fold, arity=True):
     # (redirection targets, argv from the command word) of one command; `fold` matches
-    # git and tee case-insensitively.
+    # git and tee case-insensitively; `arity` False reads a launcher option's value as
+    # the command when it is a target (the reading before #1272).
     files, rest = _wa_split_redirs(tokens)
-    cmd_argv = _command_argv(shlex.join(rest), ('tee', 'git'), fold=fold) if rest else []
+    cmd_argv = _command_argv(shlex.join(rest), ('tee', 'git'), fold=fold, arity=arity) if rest else []
     # `timeout 5 tee /x` and `flock /l git -C /r ...`: the walk stops on the wrapper,
     # which is peeled here by its own arguments, not by searching for a target name
     # (that skipped the real `tee` in `timeout 5 tee /B/git`, and took `tee` for the
@@ -7456,7 +7652,7 @@ def _wa_argv(tokens, status, fold):
         peeled = _wa_peel_operand_wrapper(cmd_argv, fold)
         if peeled is None:
             break
-        cmd_argv = _command_argv(shlex.join(peeled), ('tee', 'git'), fold=fold)
+        cmd_argv = _command_argv(shlex.join(peeled), ('tee', 'git'), fold=fold, arity=arity)
     if cmd_argv and _wrapper_base(cmd_argv[0], fold) in _OPERAND_WRAPPERS:
         if status is not None:
             status['incomplete'] = True

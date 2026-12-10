@@ -151,9 +151,11 @@ _e2e 1.2.2 ok 600000 outside
 [[ "$E2E_RC" == 0 ]] || fail "e1: stream rung rc=$E2E_RC out=[${E2E_OUT:0:200}]"
 [[ "$E2E_OUT" == "REVIEW_OK" ]] || fail "e1: expected exactly the response, got [${E2E_OUT:0:200}]"
 argv=$(cat "$E2E_DIR/log/argv" 2>/dev/null)
-for flag in "--input-format stream-json" "--output-format stream-json" "--mode plan" "--sandbox" "--print-timeout 30s"; do
+for flag in "--input-format stream-json" "--output-format stream-json" "--sandbox" "--print-timeout 30s"; do
     [[ "$argv" == *"$flag"* ]] || fail "e1: agy argv lacks [$flag]: [$argv]"
 done
+# #1369: plan mode is not the write boundary (the guard workspace is) and is not passed.
+[[ "$argv" != *"--mode"* ]] || fail "e1: the stream rung must not pass --mode: [$argv]"
 [[ "$argv" != *"--print "* && "$argv" != *"--dangerously-skip-permissions"* ]] || fail "e1: unexpected argv [$argv]"
 ws=$(printf '%s' "$argv" | sed -n 's/.*--add-dir \([^ ]*\).*/\1/p')
 [[ "$ws" == /tmp/agy-review-guard.* ]] || fail "e1: --add-dir must be the fresh guard workspace, got [$ws]"

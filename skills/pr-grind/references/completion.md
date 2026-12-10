@@ -133,14 +133,8 @@ for R in "${ROOTS[@]}"; do
     [ ! -e "$f" ] && [ ! -L "$f" ] || CLEAN_FAIL=1
   fi
   # Only a pending marker proven untracked is removed (#1167): rm would delete repository contents.
-  p="$R/.claude/pr-pending-grind.local"
-  if [ ! -e "$p" ] && [ ! -L "$p" ]; then
-    :   # none: nothing to remove, so no provenance to check
-  elif ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$R" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
-    rm -f "$p" || CLEAN_FAIL=1
-  else
-    CLEAN_FAIL=1
-  fi
+  # A script, not fence text (CHR-48): an rm Claude Code cannot resolve stalls the grind.
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$R" || CLEAN_FAIL=1
 done
 [ "$CLEAN_FAIL" = 0 ] || exit 1
 if [ "$NO_WORKTREE" != "1" ]; then
@@ -260,13 +254,8 @@ if [ "$W1" != "kody: ack$NL" ] && [ "$W1" != "kody: waived$NL" ]; then
 fi
 printf '%s' "$W1" || exit 1
 # Only a pending marker proven untracked is removed: rm would delete repository contents.
-if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
-  if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
-    rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
-  else
-    echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
-  fi
-fi
+# The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
 ```
 Accepted residual (single-operator repo): another local actor changing a checkout or a marker between these Bash calls (a second pr-grind run in this clone, a moved worktree, a swapped-in symlink, a later call running in a sibling worktree of the same clone) is not defended against. Each such race leaves the pre-merge gate refusing, or a marker for a head whose acks the writer re-checked.
 
@@ -727,13 +716,8 @@ if [ "$NO_WORKTREE" = "1" ]; then
   [ -n "$C0" ] && [ "$(common_dir "$REPO_ROOT")" = "$C0" ] \
     || { echo "pr-grind-clean-marker: repo: the session checkout is not a checkout of the grind's clone" >&2; exit 1; }
   # Only a pending marker proven untracked is removed: rm would delete repository contents.
-  if [ -e "$REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$REPO_ROOT/.claude/pr-pending-grind.local" ]; then
-    if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
-      rm -f "$REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
-    else
-      echo "⚠️  left $REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
-    fi
-  fi
+  # The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$REPO_ROOT" || true
 else
   # Same "<PR> <REVIEWED_HEAD>" contract as the marker-write block above (#505): the
   # CLASSIFIED head (REVIEWED_HEAD), never a fresh headRefOid query.
@@ -808,13 +792,8 @@ else
     exit "$rc"   # before the cd and the worktree removal; route it by the writer exit table
   fi
   # Only a pending marker proven untracked is removed: rm would delete repository contents.
-  if [ -e "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" ] || [ -L "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" ]; then
-    if ( . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" && { gate_skip_file_repo_controlled "$ORIGINAL_REPO_ROOT" .claude/pr-pending-grind.local; [ $? -eq 1 ]; } ); then
-      rm -f "$ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local" || echo "⚠️  could not remove $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local; remove it by hand after inspecting it"
-    else
-      echo "⚠️  left $ORIGINAL_REPO_ROOT/.claude/pr-pending-grind.local in place: the repository tracks it, its state dir holds a submodule, or git could not tell; inspect it with git status before removing anything, since local edits there are not backed up"
-    fi
-  fi
+  # The script prints why it left one in place (CHR-48: rm in fence text stalls the grind).
+  /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-drop-pending.sh" "$ORIGINAL_REPO_ROOT" || true
   cd "<original-worktree-path>"
   git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true
 fi

@@ -1,3 +1,45 @@
+## [6.4.32](https://github.com/chris-yyau/busdriver/compare/v6.4.31...v6.4.32) (2026-12-10)
+
+
+### Bug Fixes
+
+* **gate:** read launcher option values before the command ([#1272](https://github.com/chris-yyau/busdriver/issues/1272)) ([#1377](https://github.com/chris-yyau/busdriver/issues/1377)) ([a40ba39](https://github.com/chris-yyau/busdriver/commit/a40ba391fadf1d65e028f0fb379839d65c59a32e))
+
+## [6.4.31](https://github.com/chris-yyau/busdriver/compare/v6.4.30...v6.4.31) (2026-12-10)
+
+
+### Performance Improvements
+
+* **hooks:** run the dev-server-block gate in-process ([#1339](https://github.com/chris-yyau/busdriver/issues/1339)) ([#1373](https://github.com/chris-yyau/busdriver/issues/1373)) ([0131b2b](https://github.com/chris-yyau/busdriver/commit/0131b2bd9576857fbcf4793caec8014865dd7962))
+
+## [6.4.30](https://github.com/chris-yyau/busdriver/compare/v6.4.29...v6.4.30) (2026-12-10)
+
+
+### Bug Fixes
+
+* **blueprint-review:** downgrade a stale PASS marker when init re-opens review ([#1321](https://github.com/chris-yyau/busdriver/issues/1321)) ([#1368](https://github.com/chris-yyau/busdriver/issues/1368)) ([167915c](https://github.com/chris-yyau/busdriver/commit/167915c4ce937159bfc2d194d44f3ef892e06594)), closes [#1371](https://github.com/chris-yyau/busdriver/issues/1371)
+
+## [6.4.29](https://github.com/chris-yyau/busdriver/compare/v6.4.28...v6.4.29) (2026-12-10)
+
+
+### Bug Fixes
+
+* **review:** drop --mode plan from the agy stream-json review rung ([#1369](https://github.com/chris-yyau/busdriver/issues/1369)) ([#1370](https://github.com/chris-yyau/busdriver/issues/1370)) ([63d385b](https://github.com/chris-yyau/busdriver/commit/63d385bd07c08e26f20b4f1510b68676fe6990f3)), closes [#854](https://github.com/chris-yyau/busdriver/issues/854)
+
+## [6.4.28](https://github.com/chris-yyau/busdriver/compare/v6.4.27...v6.4.28) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** remove the pending marker through a script, not fence rm (CHR-48) ([#1360](https://github.com/chris-yyau/busdriver/issues/1360)) ([bec1ead](https://github.com/chris-yyau/busdriver/commit/bec1ead0edbc4dce7a61456bb09cb2d0c5ab32a2)), closes [#1167](https://github.com/chris-yyau/busdriver/issues/1167)
+
+## [6.4.27](https://github.com/chris-yyau/busdriver/compare/v6.4.26...v6.4.27) (2026-12-09)
+
+
+### Bug Fixes
+
+* **pr-grind:** count Step 1 checks against the PR head commit ([#1278](https://github.com/chris-yyau/busdriver/issues/1278)) ([#1357](https://github.com/chris-yyau/busdriver/issues/1357)) ([39815e2](https://github.com/chris-yyau/busdriver/commit/39815e266b9fbe610aca4d6dc8f4dfa8395c7683))
+
 ## [6.4.26](https://github.com/chris-yyau/busdriver/compare/v6.4.25...v6.4.26) (2026-12-09)
 
 

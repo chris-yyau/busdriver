@@ -3,6 +3,7 @@
 
 const MAX_STDIN = 1024 * 1024;
 const path = require('path');
+const vm = require('vm');
 const { splitShellSegments } = require('../lib/shell-split');
 const {
   extractCommandSubstitutions,
@@ -151,15 +152,6 @@ function getLeadingCommandWord(segment) {
   return null;
 }
 
-let raw = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => {
-  if (raw.length < MAX_STDIN) {
-    const remaining = MAX_STDIN - raw.length;
-    raw += chunk.substring(0, remaining);
-  }
-});
-
 const TMUX_LAUNCHER = /^\s*tmux\s+(new|new-session|new-window|split-window)\b/;
 // Trailing (?![\w-]) rather than \b: \b treats a hyphen as a word boundary, so
 // `dev\b` matches the `dev` prefix of distinct scripts like `dev-setup` /
@@ -205,25 +197,74 @@ function isBlockedDevSegment(segment) {
   return DEV_PATTERN.test(segment) && !TMUX_LAUNCHER.test(segment);
 }
 
-process.stdin.on('end', () => {
+const BLOCK_MESSAGE = [
+  '[Hook] BLOCKED: Dev server must run in tmux for log access',
+  '[Hook] Use: tmux new-session -d -s dev "npm run dev"',
+  '[Hook] Then: tmux attach -t dev'
+].join('\n');
+
+// Nested substitutions make the parse super-linear, and in-process there is no spawnSync
+// timeout to stop it; a vm timeout interrupts even synchronous code, so a pathological
+// command blocks instead of wedging the hook (#1339).
+const PARSE_TIMEOUT_MS = 5000;
+const PARSE_CONTEXT = vm.createContext({ collectCheckSegments, isBlockedDevSegment });
+const PARSE_SCRIPT = new vm.Script('collectCheckSegments(cmd).some(isBlockedDevSegment)');
+const TIMEOUT_MESSAGE = '[Hook] BLOCKED: dev-server-block could not classify this command within '
+  + PARSE_TIMEOUT_MS + ' ms; simplify or split it';
+const PARSE_ERROR_MESSAGE = '[Hook] BLOCKED: dev-server-block could not classify this command: its parse failed; simplify or split it';
+
+// true: a dev-server launch; false: none; 'timeout' or 'error': undecided (the parse ran past the
+// deadline, or failed, e.g. a stack overflow on deep nesting). The caller blocks an undecided command.
+function classifyWithinDeadline(cmd) {
+  PARSE_CONTEXT.cmd = cmd;
+  try {
+    return PARSE_SCRIPT.runInContext(PARSE_CONTEXT, { timeout: PARSE_TIMEOUT_MS }) === true;
+  } catch (err) {
+    return err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ? 'timeout' : 'error';
+  } finally {
+    PARSE_CONTEXT.cmd = '';
+  }
+}
+
+// Exported so run-with-flags runs it in-process instead of spawning a second node on every Bash call (#1339).
+function run(rawInput) {
+  // The same bound the CLI's stdin reader applies, so both entry points decide on the same text.
+  const raw = String(rawInput).substring(0, MAX_STDIN);
   try {
     const input = JSON.parse(raw);
     const cmd = String(input.tool_input?.command || '');
 
     if (process.platform !== 'win32') {
-      const segments = collectCheckSegments(cmd);
-      const hasBlockedDev = segments.some(isBlockedDevSegment);
-
-      if (hasBlockedDev) {
-        console.error('[Hook] BLOCKED: Dev server must run in tmux for log access');
-        console.error('[Hook] Use: tmux new-session -d -s dev "npm run dev"');
-        console.error('[Hook] Then: tmux attach -t dev');
-        process.exit(2);
-      }
+      const verdict = classifyWithinDeadline(cmd);
+      if (verdict === 'timeout') return { exitCode: 2, stderr: TIMEOUT_MESSAGE };
+      if (verdict === 'error') return { exitCode: 2, stderr: PARSE_ERROR_MESSAGE };
+      if (verdict) return { exitCode: 2, stderr: BLOCK_MESSAGE };
     }
   } catch {
     // ignore parse errors and pass through
   }
 
-  process.stdout.write(raw);
-});
+  return raw;
+}
+
+module.exports = { run };
+
+if (require.main === module) {
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    if (raw.length < MAX_STDIN) {
+      const remaining = MAX_STDIN - raw.length;
+      raw += chunk.substring(0, remaining);
+    }
+  });
+  process.stdin.on('end', () => {
+    const result = run(raw);
+    if (typeof result === 'string') {
+      process.stdout.write(result);
+      return;
+    }
+    console.error(result.stderr);
+    process.exit(result.exitCode);
+  });
+}

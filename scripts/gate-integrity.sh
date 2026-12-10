@@ -212,17 +212,9 @@ compute_lock() {  # compute_lock <root>
     # in its place must not either: `! -type d` would drop an empty one from the
     # listing and enumerate a full one's children instead. A symlink passes here so it
     # is enumerated and then refused by name like any other non-regular file.
-    # The extensionless stem is refused too: the hooks require('../lib/hook-flags'),
-    # and Node tries that exact name BEFORE adding .js, so a file there would be what
-    # loads while the locked .js beside it still verifies.
     for f in "${LOCKED_FILES[@]}"; do
         if [[ ! -L "$base/$f" && ! -f "$base/$f" ]]; then
             printf 'gate-integrity: locked file missing or not a regular file: %s\n' "$f" >&2
-            return 1
-        fi
-        # A directory there is harmless: Node tries name.js before directory resolution.
-        if [[ -L "$base/${f%.js}" || ( -e "$base/${f%.js}" && ! -d "$base/${f%.js}" ) ]]; then
-            printf 'gate-integrity: %s would load in place of locked %s\n' "${f%.js}" "$f" >&2
             return 1
         fi
     done
@@ -257,7 +249,7 @@ compute_lock() {  # compute_lock <root>
     # caught even on a volume that stores it apart. At the root only the real
     # package.json itself is spared.
     # shellcheck disable=SC2016  # python source, not a shell expansion
-    if ! first="$(python3 -I -c '
+    if ! first="$(_GI_LOCKED_FILES="${LOCKED_FILES[*]}" python3 -I -c '
 import os, sys, unicodedata
 def key(name):
     # Format characters (category Cf) dropped too: HFS+ ignores them in a lookup.
@@ -275,13 +267,31 @@ for d in (".", "hooks", "scripts", "scripts/lib"):
 for top in sys.argv[1:]:
     for dirpath, dirnames, filenames in os.walk(top, onerror=lambda e: (_ for _ in ()).throw(e)):
         hits += [os.path.join(dirpath, n) for n in dirnames + filenames if key(n) == want]
+hits = [h + " would change how the locked hooks load" for h in hits]
+# The extensionless stem of a locked helper: the hooks require("../lib/hook-flags"),
+# and Node tries that name BEFORE adding .js, so a file there (any spelling the
+# volume folds to it) is what would load. A directory there is harmless: Node
+# tries name.js before directory resolution.
+listed = {}
+for f in os.environ["_GI_LOCKED_FILES"].split():
+    d, b = os.path.split(f)
+    if d not in listed:  # one listing per directory, keyed once
+        listed[d] = [(key(n), os.path.join(d, n)) for n in os.listdir(d)]
+    stem = os.path.join(d, b[:-3])
+    # A lookup by the volume itself first, then every stored name it may fold.
+    cands = [stem] if os.path.lexists(stem) else []
+    cands += [p for k, p in listed[d] if k == key(b[:-3])]
+    for p in cands:
+        if os.path.islink(p) or not os.path.isdir(p):
+            hits.append(p + " would load in place of locked " + f)
+            break
 print(hits[0] if hits else "")
 ' "${LOCKED_DIRS[@]}")"; then
         printf 'gate-integrity: could not scan for package.json\n' >&2
         return 1
     fi
     if [[ -n "$first" ]]; then
-        printf 'gate-integrity: %s would change how the locked hooks load\n' "$first" >&2
+        printf 'gate-integrity: %s\n' "$first" >&2
         return 1
     fi
     # The root package.json must be present (else Node keeps looking ABOVE the root)

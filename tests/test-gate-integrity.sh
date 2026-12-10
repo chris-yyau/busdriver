@@ -1930,6 +1930,22 @@ _rc=$?
 _ok=1
 [[ "$_rc" -ne 0 && "$_out" == *"scripts/lib/hook-flags would load in place of locked scripts/lib/hook-flags.js"* ]] && _ok=0
 assert "$_ok" "↳ and an extensionless file shadowing a locked helper is refused"
+_ok=0
+for _stem in Hook-Flags UTILS Shell-Split hooK-flags sh‌ell-split; do
+    fresh_fixture
+    printf 'module.exports = {};\n' > "$_fix/scripts/lib/$_stem"
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    if [[ $? -eq 0 || "$_out" != *"would load in place of locked"* ]]; then
+        printf '  ↳ not refused: scripts/lib/%s\n' "$_stem"
+        _ok=1
+    fi
+done
+assert "$_ok" "↳ in any letter case of the stem"
+fresh_fixture
+mkdir "$_fix/scripts/lib/hook-flags"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: a DIRECTORY named like the stem is harmless (Node tries name.js first)"
+rmdir "$_fix/scripts/lib/hook-flags"
 
 # The nearest package.json "type" decides how a locked .js loads, so a new one in
 # between, or a root one turning on ES modules, must be refused.

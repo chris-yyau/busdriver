@@ -260,7 +260,8 @@ with os.fdopen(fd, "rb") as fh:
     raw = fh.read((1 << 20) + 1)  # bounded: a 1 MiB manifest is already absurd
 if len(raw) > 1 << 20:
     sys.exit(3)
-d = json.loads(raw.decode("utf-8-sig"), parse_constant=strict)  # Node accepts a BOM
+# Numbers stay strings: only "type" matters, and int() refuses over 4300 digits.
+d = json.loads(raw.decode("utf-8-sig"), parse_constant=strict, parse_int=str, parse_float=str)  # Node accepts a BOM
 sys.exit(0 if isinstance(d, dict) and d.get("type", "commonjs") == "commonjs" else 1)
 ' 2>/dev/null
     case $? in

@@ -1961,6 +1961,44 @@ _rc=$?
 _ok=1
 [[ "$_rc" -ne 0 && "$_out" == *"over 1 MiB"* ]] && _ok=0
 assert "$_ok" "↳ and one byte more is refused, saying it is the size"
+# Equivalent JSON spellings get the same verdict as the plain ones.
+printf '%b\n' '{ "\\u0074ype" : "module" }' > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and an escaped \"type\" key set to module is refused like the plain one"
+# One digit past CPython's 4300-digit int() limit (sys.int_info.default_max_str_digits).
+_big="$(python3 -I -c 'import sys; print("9" * (getattr(sys.int_info, "default_max_str_digits", 4300) + 1))')"
+printf '%b%s}\n' '{"type":"common\\u006as","n":' "$_big" > "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert $? "↳ control: an escaped \"commonjs\" beside a ${#_big}-digit number is accepted"
+# The descriptor checks: a symlinked manifest is refused, and a FIFO is refused
+# without blocking (a regression to a plain open would hang here, so it is bounded).
+ln -sf "$REPO_ROOT/package.json" "$_fix/package.json"
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a symlinked root package.json is refused"
+rm -f "$_fix/package.json"
+if mkfifo "$_fix/package.json" 2>/dev/null; then
+    "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1 &
+    _gi_pid=$!
+    _waited=0
+    while kill -0 "$_gi_pid" 2>/dev/null && [[ "$_waited" -lt 20 ]]; do
+        sleep 0.5
+        _waited=$((_waited + 1))
+    done
+    if kill -0 "$_gi_pid" 2>/dev/null; then
+        # Open and close the FIFO's write side first: that hands any reader blocked in
+        # it an EOF, so a hung python child cannot outlive the killed gate shell.
+        true 9<>"$_fix/package.json"
+        kill "$_gi_pid" 2>/dev/null
+        wait "$_gi_pid" 2>/dev/null
+        assert 1 "↳ and a FIFO root package.json is refused without hanging (it hung)"
+    else
+        wait "$_gi_pid"
+        assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a FIFO root package.json is refused without hanging"
+    fi
+else
+    assert 1 "↳ and a FIFO root package.json is refused without hanging (mkfifo unavailable)"
+fi
+rm -f "$_fix/package.json"
 rm -f "$_fix/package.json"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a MISSING root package.json is refused (Node would look above the root)"

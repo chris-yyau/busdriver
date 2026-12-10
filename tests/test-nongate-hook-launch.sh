@@ -155,6 +155,54 @@ head -c 2000000 /dev/zero | tr '\0' a > "$tmp/cw-big"
   || fail "console-warn's direct CLI no longer caps a large event at its old 1,048,576 characters"
 ok "console-warn's direct CLI keeps its pre-#1319 contract (warn, pass through, same cap)"
 
+# dev-server-block's run() decides on the same first 1,048,576 characters as its CLI (#1339): past
+# the cap this event is no longer JSON, so both pass the capped text through instead of blocking.
+dsb="$repo_root/scripts/hooks/pre-bash-dev-server-block.js"
+jq -cn '{tool_input:{command:"npm run dev"},pad:("a" * 1100000)}' > "$tmp/dsb-big.json"
+[ "$("$nd" -e 'const r = require(process.argv[1]).run(require("fs").readFileSync(process.argv[2], "utf8"));
+  process.stdout.write(typeof r === "string" ? String(r.length) : "blocked")' "$dsb" "$tmp/dsb-big.json")" = 1048576 ] \
+  || fail "dev-server-block's run() does not cap its input like the CLI"
+[ "$("$nd" "$dsb" < "$tmp/dsb-big.json" | wc -c | tr -d ' ')" = 1048576 ] || fail "dev-server-block's CLI cap changed"
+ok "dev-server-block's run() and CLI cap the event at the same 1,048,576 characters"
+
+# In-process there is no spawnSync timeout, so a parse that never finishes (deep nesting is
+# super-linear: 1,000 levels runs for minutes) must end on run()'s own 5000 ms deadline instead of
+# hanging the hook (#1339); the message names the deadline, so raising it fails here. A parse that
+# throws blocks rather than passes. Both probes stub the parser (to spin, or to throw), so neither
+# depends on host speed or stack depth. The 12 s SIGKILL bound fails, not hangs, the suite. Every
+# probe must exit 0. run() skips classification on win32 by design, so the probe does too.
+if [ "$("$nd" -p process.platform)" = win32 ]; then
+  ok "dev-server-block deadline probe skipped on win32 (run() does not classify there)"
+else
+dsb_rc=0
+dsb_out=$("$nd" -e '
+  const { spawnSync } = require("child_process");
+  const code = "const lib = require(process.argv[4]);"
+    + "if (process.argv[3] === \"spin\") lib.extractCommandSubstitutions = () => { for (;;) {} };"
+    + "if (process.argv[3] === \"throw\") lib.extractCommandSubstitutions = () => { throw new RangeError(\"stub\"); };"
+    + "const r = require(process.argv[1]).run(process.argv[2]);"
+    + "process.stdout.write(typeof r === \"string\" ? \"pass\" : r.exitCode + \" \" + r.stderr)";
+  const lib = require("path").join(require("path").dirname(process.argv[1]), "../lib/shell-substitution.js");
+  const verdict = (c, mode) => {
+    const r = spawnSync(process.execPath, ["-e", code, process.argv[1], JSON.stringify({ tool_input: { command: c } }), mode || "", lib],
+      { encoding: "utf8", timeout: 12000, killSignal: "SIGKILL" });
+    if (r.error && r.error.code !== "ETIMEDOUT") return "spawn-error " + r.error.code;
+    if (r.status === null) return r.signal === "SIGKILL" ? "killed" : "signal " + r.signal;
+    return r.status === 0 ? r.stdout : "exit " + r.status;
+  };
+  console.log([verdict("echo $(date)", "spin"), verdict("echo $(date)", "throw"), verdict("echo $(npm run dev)"), verdict("echo $(echo $(echo $(date)))")].join("|"));
+' "$dsb") || dsb_rc=$?
+[ "$dsb_rc" -eq 0 ] || fail "could not run the dev-server-block deadline probe (exit $dsb_rc)"
+want='2 [Hook] BLOCKED: dev-server-block could not classify this command within 5000 ms; simplify or split it'
+want="$want|2 [Hook] BLOCKED: dev-server-block could not classify this command: its parse failed; simplify or split it"
+want="$want|2 [Hook] BLOCKED: Dev server must run in tmux for log access
+[Hook] Use: tmux new-session -d -s dev \"npm run dev\"
+[Hook] Then: tmux attach -t dev|pass"
+[ "$dsb_out" = "$want" ] \
+  || fail "dev-server-block's run() did not end a deep parse on its 5000 ms deadline, block a failed parse, and decide ordinary commands: $dsb_out"
+ok "dev-server-block's run() ends a too-nested command on its 5000 ms deadline, blocks a failed parse, and still decides ordinary ones"
+fi
+
 # ADR 0066 withdrew evaluate-session: its stderr never reached Claude. Nothing registers it again.
 es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/hooks.json) \
   || fail "cannot read hooks/hooks.json to check that evaluate-session stays withdrawn"
@@ -163,16 +211,27 @@ es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/h
 ok "evaluate-session stays withdrawn (ADR 0066)"
 
 # Every run-with-flags registration, on any event, names a script that exports run(). The
-# exceptions run at most once per turn or session and are listed here so a new one is caught.
-no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js'
+# exceptions are listed here so a new one is caught: pre-compact and session-start run at most
+# once per session; mcp-health-check runs only on MCP tool calls, and its own crash path exits 0,
+# which an in-process run() would turn into a block on its fail-closed registration.
+no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js scripts/hooks/mcp-health-check.js'
 # Every mention of run-with-flags.js in a command (shell or perl list form, but not a [ -f ... ]
 # existence test) must parse; one that does not prints "!unparsed", which no script path can
-# equal, and fails the check.
-all=$(jq -r '.hooks[][].hooks[].command | select(contains("run-with-flags.js"))
-  | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
-  | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end' hooks/hooks.json | sort -u)
+# equal, and fails the check. Gate registrations reach the runner through sanitized-node.sh, as
+# a contained-launch.sh argument list (#1339): after sanitized-node.sh and its one optional --fail-open, ID SCRIPT PROFILES.
+all=$(jq -r '.hooks[][].hooks[]
+  | ((.command | select(contains("run-with-flags.js"))
+      | [scan("run-with-flags\\.js\"(?: |, )\"[^\"]+\"(?: |, )\"(scripts/hooks/[^\"]+)\"")[0]] as $s
+      | if ($s | length) == ([scan("run-with-flags\\.js(?!\" \\])")] | length) then $s[] else "!unparsed" end),
+     (select(.command | contains("sanitized-node.sh")) | "!unparsed"),
+     ((.args // []) | select(any(.[]; tostring | test("sanitized-node\\.sh|run-with-flags\\.js"))) | map(tostring) as $a
+      | [range($a | length) | select($a[.] | endswith("/sanitized-node.sh"))] as $i
+      | if ($i | length) != 1 then "!unparsed" else
+          ($a[$i[0] + 1:] | if .[0] == "--fail-open" then .[1:] else . end) as $r
+          | if ($r | length) == 3 and ($r[1] | startswith("scripts/hooks/")) and ($r[0] | startswith("scripts/") | not)
+            then $r[1] else "!unparsed" end end))' hooks/hooks.json | sort -u)
 ! printf '%s\n' "$all" | grep -qx '!unparsed' \
-  || fail "a run-with-flags registration does not parse as: run-with-flags.js \"ID\" \"scripts/hooks/...\""
+  || fail "a run-with-flags registration does not parse as: run-with-flags.js \"ID\" \"scripts/hooks/...\", or as sanitized-node.sh args naming one scripts/hooks/ script"
 [ -n "$all" ] || fail "found no run-with-flags registrations"
 n=0
 for s in $all; do

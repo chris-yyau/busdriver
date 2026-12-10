@@ -497,6 +497,73 @@ assert_eq "flag off → derive_coverage is a no-op" "$COV_STATUS_BEFORE" "$(get_
 rm -rf "docs/reviews/derive" "docs/plans"
 echo "test-slug" > .claude/current-design-review.local
 
+# ── init_state_file reports failed writes (#1371) ─────────────────
+echo "── init_state_file reports failed writes (#1371) ────────────"
+rw_exists() { [[ -e "$1" ]] && echo true || echo false; }
+
+# Opening a directory for output fails for root too, so this case runs everywhere.
+rm -rf docs/reviews/rw-test
+echo "prior-slug" > .claude/current-design-review.local
+mkdir -p docs/reviews/rw-test/state.md
+RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+assert_eq "state.md is a directory → init_state_file fails" "1" "$RW_RC"
+assert_eq "state.md is a directory → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+assert_eq "state.md is a directory → nothing written inside it" "" "$(find docs/reviews/rw-test/state.md -type f)"
+rm -rf docs/reviews/rw-test
+
+# A state write that fails after the file was opened leaves no partial state.md behind.
+rm -f .claude/current-design-review.local
+RW_RC=0
+( cat() { printf 'partial'; return 1; }; init_state_file "docs/plans/rw-test.md" ) >/dev/null 2>&1 || RW_RC=$?
+assert_eq "state write fails mid-way → init_state_file fails" "1" "$RW_RC"
+assert_eq "state write fails mid-way → no partial state.md" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
+assert_eq "state write fails mid-way → no pointer left" "false" "$(rw_exists .claude/current-design-review.local)"
+rm -rf docs/reviews/rw-test
+if [[ "$(id -u || true)" -eq 0 ]]; then
+  echo "  SKIP  running as root: read-only directories do not refuse writes"
+else
+  rm -rf docs/reviews/rw-test
+  echo "prior-slug" > .claude/current-design-review.local
+
+  mkdir -p docs/reviews/rw-test
+  chmod 555 docs/reviews/rw-test
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  chmod 755 docs/reviews/rw-test
+  assert_eq "read-only review dir → init_state_file fails" "1" "$RW_RC"
+  assert_eq "read-only review dir → no state path printed" "" "$RW_OUT"
+  assert_eq "read-only review dir → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+  assert_eq "read-only review dir → no state.md" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
+
+  rm -rf docs/reviews/rw-test
+  chmod 444 .claude/current-design-review.local
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>"$SANDBOX/rw.err") || RW_RC=$?
+  assert_eq "read-only pointer → no restore error" "false" "$(grep -q 'could not restore' "$SANDBOX/rw.err" && echo true || echo false)"
+  chmod 644 .claude/current-design-review.local
+  assert_eq "read-only pointer → init_state_file fails" "1" "$RW_RC"
+  assert_eq "read-only pointer → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+  assert_eq "read-only pointer → no state.md written" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
+
+  mkdir -p docs/reviews/rw-test
+  echo "stale state" > docs/reviews/rw-test/state.md
+  chmod 444 docs/reviews/rw-test/state.md
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  chmod 644 docs/reviews/rw-test/state.md
+  assert_eq "read-only old state.md → init_state_file fails" "1" "$RW_RC"
+  assert_eq "read-only old state.md → old state kept" "stale state" "$(cat docs/reviews/rw-test/state.md || true)"
+  assert_eq "read-only old state.md → old pointer put back" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+
+  rm -rf docs/reviews/rw-test
+  rm -f .claude/current-design-review.local
+  mkdir -p docs/reviews/rw-test
+  chmod 555 docs/reviews/rw-test
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  chmod 755 docs/reviews/rw-test
+  assert_eq "no prior pointer, state write fails → init_state_file fails" "1" "$RW_RC"
+  assert_eq "no prior pointer, state write fails → no pointer left" "false" "$(rw_exists .claude/current-design-review.local)"
+
+  rm -rf docs/reviews/rw-test
+fi
+
 # ── Summary ───────────────────────────────────────────────────────────
 echo ""
 echo "── Summary ──────────────────────────────────────────────────"

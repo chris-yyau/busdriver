@@ -106,9 +106,11 @@ if [[ "$(id -u)" -ne 0 ]]; then
   mkdir -p "$W/docs/reviews/demo" && chmod 555 "$W/docs/reviews/demo"
   if run_init "$W"; then no "10 init fails" "exited 0"; else ok "10 init fails"; fi
   chmod 755 "$W/docs/reviews/demo"
+  if [[ ! -e "$W/docs/reviews/.continue.lock" ]]; then ok "10 lock released"; else no "10 lock released"; fi
   if grep -q 'Could not write the review state' "$W/init.log"; then ok "10 failure names the cause"; else no "10 failure names the cause" "$(tail -n 3 "$W/init.log")"; fi
   if [[ ! -e "$W/docs/reviews/demo/state.md" ]]; then ok "10 no state.md"; else no "10 no state.md"; fi
   if [[ ! -e "$W/.claude/current-design-review.local" ]]; then ok "10 no pointer"; else no "10 no pointer" "$(cat "$W/.claude/current-design-review.local")"; fi
+  if run_init "$W"; then ok "10 a later init succeeds once fixed"; else no "10 later init" "$(tail -n 3 "$W/init.log")"; fi
 else
   echo "  SKIP  10: running as root"
 fi

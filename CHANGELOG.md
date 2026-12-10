@@ -1,3 +1,10 @@
+## [6.4.32](https://github.com/chris-yyau/busdriver/compare/v6.4.31...v6.4.32) (2026-12-10)
+
+
+### Bug Fixes
+
+* **gate:** read launcher option values before the command ([#1272](https://github.com/chris-yyau/busdriver/issues/1272)) ([#1377](https://github.com/chris-yyau/busdriver/issues/1377)) ([a40ba39](https://github.com/chris-yyau/busdriver/commit/a40ba391fadf1d65e028f0fb379839d65c59a32e))
+
 ## [6.4.31](https://github.com/chris-yyau/busdriver/compare/v6.4.30...v6.4.31) (2026-12-10)
 
 

@@ -92,8 +92,8 @@ try:
     fp = inp.get("file_path", inp.get("filePath", ""))
     if not fp and tool == "MultiEdit":
         # MultiEdit carries file_path at the top level in the common case;
-        # fall back to the first edits[] entry, mirroring the sibling hooks
-        # (post-edit-accumulator.js, gateguard-fact-force.js).
+        # fall back to the first edits[] entry, mirroring the sibling hook
+        # gateguard-fact-force.js.
         edits = inp.get("edits", [])
         if isinstance(edits, list) and edits and isinstance(edits[0], dict):
             fp = edits[0].get("file_path", edits[0].get("filePath", ""))

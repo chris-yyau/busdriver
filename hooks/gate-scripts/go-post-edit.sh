@@ -17,8 +17,8 @@ esac
 
 # Extract file path from tool input. MultiEdit carries file_path at the top
 # level in the common case; fall back to the first edit's own file_path,
-# mirroring the sibling hooks (post-edit-accumulator.js, gateguard-fact-force.js)
-# that handle the same MultiEdit shape.
+# mirroring the sibling hook gateguard-fact-force.js, which handles the same
+# MultiEdit shape.
 FILE_PATH=$(printf '%s' "$HOOK_DATA" | python3 -c "
 import sys, json
 try:

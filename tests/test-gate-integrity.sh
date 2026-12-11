@@ -2062,7 +2062,13 @@ for _pair in "hooks/gate-scripts/freeze-guard.sh:hooks/gate-scripts/freeze${_zw}
     # fresh_fixture does not clear the root, so a stray there must not outlive its case.
     rm -rf "$_fix/scr${_zw}ipts"
 done
-assert "$_ok" "two names that fold together are refused: inside a locked dir, beside a locked file, and on the way to one ($_ran ran, $_skipped folded by this volume)"
+# A volume that folds every pair runs nothing: say so instead of reporting a pass
+# (CI's case-sensitive volume always runs every pair).
+if [[ $_ran -eq 0 ]]; then
+    assert 0 "two names that fold together are refused (SKIPPED: this volume folds all $_skipped pairs)"
+else
+    assert "$_ok" "two names that fold together are refused: inside a locked dir, beside a locked file, and on the way to one ($_ran ran, $_skipped folded by this volume)"
+fi
 fresh_fixture
 printf 'x\n' > "$_fix/scripts/unlocked.sh"
 if [[ ! -e "$_fix/scripts/un${_zw}locked.sh" ]]; then

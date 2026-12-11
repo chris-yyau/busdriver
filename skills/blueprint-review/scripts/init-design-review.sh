@@ -438,7 +438,7 @@ _continue_checks() {
   if [[ "$under_lock" != true && -e "$REVIEW_DIR/.continue.lock" ]]; then
     left+=("$REVIEW_DIR/.continue.lock")
   fi
-  for f in "$REVIEW_DIR"/state.md.continue.* "$REVIEW_DIR"/attempts/.staging.*; do
+  for f in "$REVIEW_DIR"/state.md.continue.* "$REVIEW_DIR"/attempts/.staging.* "$REVIEW_DIR"/attempts/.doc.*; do
     if [[ -e "$f" || -L "$f" ]]; then
       left+=("$f")
     fi
@@ -632,9 +632,9 @@ HAD_PTR=false
 SAVED_PTR=""
 CREATED_STATE_DIR=false
 LEDGER_DONE=false
-DOC_DIR=""   # #1374: a copy of the document, and the bytes this run's downgrade writes
-DOC_PRE=""
-DOC_WANT=""
+DOC_DIR=""   # #1374: a copy of the document (saved), and the bytes this run's downgrade writes (want)
+DOC_SAVED=false
+DOC_ARMED=false
 # INT, TERM and HUP are deferred while --continue runs and acted on only here, where
 # every path this run created is already recorded for the rollback.
 _CONT_SIG=""
@@ -642,6 +642,7 @@ _checkpoint() { [[ -z "$_CONT_SIG" ]] || exit 1; }
 # _claim <dir>: mkdir with INT/TERM/HUP ignored in mkdir only (inherited across exec), so
 # a process-group signal cannot kill it after it created <dir> and before it said so.
 _claim() { (trap '' INT TERM HUP; exec mkdir "$1") 2>/dev/null; }
+_mode() { ls -ld -- "$1" | cut -c1-10; }
 # _claim_lock <dir>: _claim for the two mutexes, through Python's os.mkdir. uutils mkdir
 # (ubuntu-26.04) reports success when a racing process created <dir> first, so two
 # claims could both win (#1000, #1047). Every other _claim runs under these locks.
@@ -660,12 +661,15 @@ _continue_rollback() {
     # downgrade wrote; anything else is someone's edit, which is left alone. An edit saved
     # between the hash and the mv is still lost: bash has no compare-and-rename, and the
     # rollback runs moments after the downgrade, under both review locks.
-    if [[ -n "$DOC_WANT" && "$DOC_WANT" != "$DOC_PRE" && -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" \
-          && "$(_hash "$DESIGN_FILE")" == "$DOC_WANT" ]]; then
+    # cmp, not _hash: shasum/sha256sum escape a path holding a backslash. The mode is
+    # compared too, so a concurrent chmod is not undone.
+    if [[ "$DOC_ARMED" == true && -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+          && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/want" \
+          && [[ "$(_mode "$DESIGN_FILE")" == "$(_mode "$DOC_DIR/saved")" ]]; then
       mv -f -- "$DOC_DIR/saved" "$DESIGN_FILE" \
         || doc_note="$DESIGN_FILE could not be put back and reads PENDING"
-    elif [[ -n "$DOC_PRE" ]] && { [[ ! -f "$DESIGN_FILE" || -L "$DESIGN_FILE" ]] \
-           || [[ "$(_hash "$DESIGN_FILE")" != "$DOC_PRE" ]]; }; then
+    elif [[ "$DOC_SAVED" == true ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+           && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
       doc_note="$DESIGN_FILE changed during this run and was left as it is"
     fi
     rm -rf -- "$DOC_DIR"
@@ -809,20 +813,21 @@ continue_review() {
   # _continue_rollback, so nothing is committed.
   # #1374/#1383: first keep a copy and run the engine on a second copy, so the rollback
   # knows the exact bytes the downgrade writes and can undo it.
-  _claim "$REVIEW_DIR/attempts/.doc.$$"
+  _claim "$REVIEW_DIR/attempts/.doc.$$" \
+    || _refuse "$REVIEW_DIR/attempts/.doc.$$ already exists; inspect and remove it first"
   DOC_DIR="$REVIEW_DIR/attempts/.doc.$$"
-  cp -p "$DESIGN_FILE" "$DOC_DIR/saved"
+  # GNU/uutils cp -p drops extended attributes; BSD cp has no --preserve but -p keeps them.
+  cp --preserve=all -- "$DESIGN_FILE" "$DOC_DIR/saved" 2>/dev/null \
+    || cp -p -- "$DESIGN_FILE" "$DOC_DIR/saved"
   cp -p "$DOC_DIR/saved" "$DOC_DIR/want"
-  DOC_PRE=$(_hash "$DOC_DIR/saved")
+  DOC_SAVED=true
   _downgrade_prior_pass "$DOC_DIR/want" || exit 1
-  local want
-  want=$(_hash "$DOC_DIR/want")
   _checkpoint
-  # Armed only now, and only for a document unchanged since the copy: one that changed is
-  # not this run's to put back.
-  if [[ "$(_hash "$DESIGN_FILE")" == "$DOC_PRE" ]]; then
-    DOC_WANT="$want"
-  fi
+  # Armed only now, and only for a document unchanged since the copy. One that changed is
+  # not this run's to put back, and downgrading it would leave it PENDING: refuse instead.
+  cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
+    || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
+  cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=true
   _downgrade_prior_pass || exit 1
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 

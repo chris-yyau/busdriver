@@ -622,7 +622,7 @@ _BP_GUARD_PROGRESS=$(get_state_field "progress_status" || true)
 _BP_GUARD_STATUS=$(get_state_field "status" || true)
 _BP_GUARD_DIR=$(get_review_dir)
 _bp_leftovers=()
-for _bp_f in "$_BP_GUARD_DIR/.continue.lock" "$_BP_GUARD_DIR"/state.md.continue.* "$_BP_GUARD_DIR"/attempts/.staging.*; do
+for _bp_f in "$_BP_GUARD_DIR/.continue.lock" "$_BP_GUARD_DIR"/state.md.continue.* "$_BP_GUARD_DIR"/attempts/.staging.* "$_BP_GUARD_DIR"/attempts/.doc.*; do
   if [[ -e "$_bp_f" || -L "$_bp_f" ]]; then
     _bp_leftovers+=("$_bp_f")
   fi

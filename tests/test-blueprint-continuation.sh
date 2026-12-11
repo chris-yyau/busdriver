@@ -1321,17 +1321,59 @@ for build in repaired mutant; do
     xinit=$SINIT
     [[ $build == mutant ]] && mutant_init "  _downgrade_prior_pass || exit 1
   _checkpoint" "  _downgrade_prior_pass || exit 1"
-    shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+    # The engine also runs on a copy under attempts/.doc.*; TERM only the real document's run.
+    shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
     OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
     rm -f "$W/shim"/*
     if [[ $build == repaired ]]; then
       expect "27 TERM during the marker engine: rolled back, nothing committed" \
         '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+      expect "27 TERM during the marker engine: the document keeps its PASS (#1383)" 'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
     else
       expect "27 regression proof: without the checkpoint the deferred TERM is lost and the continuation commits" \
         '[[ "$(getf "$S" continuation_count)" == 1 ]]' "$OUT"
     fi )
 done
+# #1374: a commit that fails after the downgrade rolls the document back too.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27m
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$2\" in */demo/state.md) exit 1;; esac; exec $REAL_MV \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 failed commit: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 failed commit: the document keeps its PASS (#1374)" 'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# An edit made while the run is going is never overwritten by the rollback.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27e
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) echo edited >> $DESIGN; kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 edited during the run: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 edited during the run: the edit is kept and the PASS is not restored" \
+    '[[ "$(tail -n 1 "$DESIGN")" == edited ]] && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
+  expect "27 edited during the run: the rollback says the document was left" '[[ "$OUT" == *"changed during this run"* ]]' "$OUT" )
+# A PENDING another writer set before this run's downgrade is not turned back into PASS,
+# whether the deferred TERM lands at the checkpoint after the preview or during the live run.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27p
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN; kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 downgraded by another writer, TERM at the preview checkpoint: rolled back" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 downgraded by another writer, TERM at the preview checkpoint: the PENDING stands" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27o
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 downgraded by another writer: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 downgraded by another writer: the PENDING stands" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
 
 P=$(grep -c P "$RES"); F=$(grep -c F "$RES")
 echo ""

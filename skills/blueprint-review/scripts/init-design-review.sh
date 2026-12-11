@@ -632,6 +632,9 @@ HAD_PTR=false
 SAVED_PTR=""
 CREATED_STATE_DIR=false
 LEDGER_DONE=false
+DOC_DIR=""   # #1374: a copy of the document, and the bytes this run's downgrade writes
+DOC_PRE=""
+DOC_WANT=""
 # INT, TERM and HUP are deferred while --continue runs and acted on only here, where
 # every path this run created is already recorded for the rollback.
 _CONT_SIG=""
@@ -651,6 +654,22 @@ _claim_lock() {
 # Single rollback (D6): undoes only what this run recorded creating, in reverse order.
 _continue_rollback() {
   set +e
+  local doc_note=""
+  if [[ -n "$DOC_DIR" ]]; then
+    # #1374/#1383: put the document back only while it holds exactly what this run's
+    # downgrade wrote; anything else is someone's edit, which is left alone. An edit saved
+    # between the hash and the mv is still lost: bash has no compare-and-rename, and the
+    # rollback runs moments after the downgrade, under both review locks.
+    if [[ -n "$DOC_WANT" && "$DOC_WANT" != "$DOC_PRE" && -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" \
+          && "$(_hash "$DESIGN_FILE")" == "$DOC_WANT" ]]; then
+      mv -f -- "$DOC_DIR/saved" "$DESIGN_FILE" \
+        || doc_note="$DESIGN_FILE could not be put back and reads PENDING"
+    elif [[ -n "$DOC_PRE" ]] && { [[ ! -f "$DESIGN_FILE" || -L "$DESIGN_FILE" ]] \
+           || [[ "$(_hash "$DESIGN_FILE")" != "$DOC_PRE" ]]; }; then
+      doc_note="$DESIGN_FILE changed during this run and was left as it is"
+    fi
+    rm -rf -- "$DOC_DIR"
+  fi
   if [[ "$PTR_TOUCHED" == true ]]; then
     if [[ "$HAD_PTR" == true ]]; then
       printf '%s' "$SAVED_PTR" > "$POINTER_FILE"
@@ -666,6 +685,7 @@ _continue_rollback() {
   [[ "$HELD_LOCK" == true ]] && rmdir "$LOCK" 2>/dev/null
   [[ "$HELD_ALL_LOCK" == true ]] && rmdir "$ALL_LOCK" 2>/dev/null
   log_error "--continue did not complete; what this run created was removed (state.md and the pointer are unchanged)."
+  [[ -z "$doc_note" ]] || log_error "  $doc_note."
   exit 1
 }
 
@@ -787,6 +807,22 @@ continue_review() {
   # #1321: a continuation re-arms the review, so downgrade the document's PASS here: after
   # every refusal (the identity check included), before the commit. A failure exits through
   # _continue_rollback, so nothing is committed.
+  # #1374/#1383: first keep a copy and run the engine on a second copy, so the rollback
+  # knows the exact bytes the downgrade writes and can undo it.
+  _claim "$REVIEW_DIR/attempts/.doc.$$"
+  DOC_DIR="$REVIEW_DIR/attempts/.doc.$$"
+  cp -p "$DESIGN_FILE" "$DOC_DIR/saved"
+  cp -p "$DOC_DIR/saved" "$DOC_DIR/want"
+  DOC_PRE=$(_hash "$DOC_DIR/saved")
+  _downgrade_prior_pass "$DOC_DIR/want" || exit 1
+  local want
+  want=$(_hash "$DOC_DIR/want")
+  _checkpoint
+  # Armed only now, and only for a document unchanged since the copy: one that changed is
+  # not this run's to put back.
+  if [[ "$(_hash "$DESIGN_FILE")" == "$DOC_PRE" ]]; then
+    DOC_WANT="$want"
+  fi
   _downgrade_prior_pass || exit 1
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 
@@ -797,6 +833,7 @@ continue_review() {
   fi
   trap _continue_after_commit EXIT
   TEMP_STATE=""
+  rm -rf -- "$DOC_DIR" || true
 
   # D6 step 4: one ledger line, built before the file is opened.
   local ledger="$REVIEW_DIR/continuations.jsonl" seq=1 line msha
@@ -836,7 +873,7 @@ continue_review() {
 # it. Downgrade it the way the loop's verdict-time downgrade does (same engine, same plugin
 # root). Returns 1, having said why, when the marker cannot be normalized.
 _downgrade_prior_pass() {
-  local root mo
+  local root mo doc="${1:-$DESIGN_FILE}"
   root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
   mo="$root/hooks/gate-scripts/lib/marker_ops.py"
   if [[ ! -f "$mo" ]]; then
@@ -847,7 +884,7 @@ _downgrade_prior_pass() {
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  python3 is not on PATH; the marker engine needs it."
     return 1
-  elif ! python3 -I "$mo" downgrade-pass "$DESIGN_FILE"; then
+  elif ! python3 -I "$mo" downgrade-pass "$doc"; then
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
     return 1

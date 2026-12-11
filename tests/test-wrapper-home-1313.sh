@@ -115,8 +115,12 @@ launch() {
     (cd "$CWD" && /usr/bin/env -i PATH=/usr/bin:/bin "$@" CLAUDE_PLUGIN_ROOT="$ROOT" \
         CLAUDE_HOOK_EVENT_NAME=PreToolUse "$BASH_BIN" $flags "$copy" "${args[@]}" 2>&1; echo "RC=$?")
 }
-# Commands the old derivation ran; a trace line starting one of them is a process.
+# Commands the old derivation ran; a trace line starting one of them proves the legacy
+# child ran.
 SPAWN_RE='^\++ (/usr/bin/)?(env|id|getent|dscl)( |$)'
+# The fast-path check is wider: none of those, and no shell started at any depth, with
+# or without exec. The one exemption is an exec at depth 1: the gate's final handoff.
+PROC_RE='^\++ ([^ ]*/)?(env|id|getent|dscl|bash|sh)( |$)|^\+\++ exec ([^ ]*/)?(env|id|getent|dscl|bash|sh)( |$)'
 
 # ── Pinned legacy blocks (base commit 6ac730dc, column 0) ──────────────────
 cat > "$TMP/legacy-gate.txt" <<'LEGACY_GATE'
@@ -211,8 +215,8 @@ for kind in gate node; do
     # Leg 1: no process on the fast path; a HOME present on entry runs the legacy child.
     trace="$(launch "$kind" "$copy" -x)"
     if [[ "$KEEPS_ABSENT" -eq 1 && "$FAST_OK" -eq 1 ]]; then
-        ! grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$REAL_HOME"
-        assert $? "$name: HOME absent — no env/id/getent/dscl process, wrapper runs with the passwd home"
+        ! grep -Eq "$PROC_RE" <<<"$trace" && ended_with "$trace" "$REAL_HOME"
+        assert $? "$name: HOME absent — no lookup process or child shell, wrapper runs with the passwd home"
     else
         grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
         assert $? "$name: HOME absent but fast path unavailable — legacy child runs, wrapper uses its result"
@@ -255,7 +259,7 @@ for kind in gate node; do
     done
 
     # Leg 5: the fallback is the pinned legacy block, unchanged.
-    extracted="$(python3 - "$src" <<'PY'
+    python3 - "$src" > "$TMP/extracted.txt" <<'PY'
 import sys
 lines = open(sys.argv[1]).read().split("\n")
 b = [i for i, l in enumerate(lines) if l.startswith("    # BEGIN legacy passwd-home lookup")]
@@ -269,9 +273,8 @@ for l in lines[b[0] + 1:e[0]]:
     out.append(l[4:])
 sys.stdout.write("\n".join(out) + "\n")
 PY
-)"
     rc=$?
-    [[ $rc -eq 0 ]] && diff <(printf '%s\n' "$extracted") "$pinned" >/dev/null
+    [[ $rc -eq 0 ]] && diff "$TMP/extracted.txt" "$pinned" >/dev/null
     assert $? "$name: legacy block between markers is byte-identical to the pinned copy"
 done
 done

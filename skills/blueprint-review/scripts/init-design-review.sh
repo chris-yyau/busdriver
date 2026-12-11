@@ -438,11 +438,21 @@ _continue_checks() {
   if [[ "$under_lock" != true && -e "$REVIEW_DIR/.continue.lock" ]]; then
     left+=("$REVIEW_DIR/.continue.lock")
   fi
+  local kept=()
   for f in "$REVIEW_DIR"/state.md.continue.* "$REVIEW_DIR"/attempts/.staging.* "$REVIEW_DIR"/attempts/.doc.*; do
     if [[ -e "$f" || -L "$f" ]]; then
       left+=("$f")
+      # A rollback keeps .doc.*/saved when it may be the only copy of the PASS document.
+      # Not probed: an unsearchable directory would hide it.
+      if [[ "$f" == "$REVIEW_DIR"/attempts/.doc.* && ! -L "$f" ]]; then
+        kept+=("$f/saved")
+      fi
     fi
   done
+  if [[ ${#kept[@]} -gt 0 ]]; then
+    _refuse "a killed continuation left these behind:" "${left[@]}" \
+      "These may be the only copy of the PASS document; compare each with $DESIGN_FILE before removing anything:" "${kept[@]}"
+  fi
   [[ ${#left[@]} -eq 0 ]] \
     || _refuse "a killed continuation left these behind; inspect and remove them first:" "${left[@]}"
 
@@ -843,7 +853,9 @@ continue_review() {
   fi
   trap _continue_after_commit EXIT
   TEMP_STATE=""
-  rm -rf -- "$DOC_DIR" || true
+  # Said at once: a later ledger or lock failure ends the run before any closing message.
+  rm -rf -- "$DOC_DIR" \
+    || log_error "  $DOC_DIR could not be removed; the loop refuses until you remove it (the continuation is committed)."
 
   # D6 step 4: one ledger line, built before the file is opened.
   local ledger="$REVIEW_DIR/continuations.jsonl" seq=1 line msha

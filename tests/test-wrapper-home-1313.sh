@@ -92,6 +92,7 @@ CANDS_LINE='_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)'
 # The node wrapper's system candidate list becomes NODE_DIR alone.
 make_copy() {
     local n_tilde n_guard n_cands=1 force=0 val=""
+    rm -f "$2"
     n_tilde="$(grep -c '^    _home=~$' "$1")" || return 1
     n_guard="$(grep -cxF "$GUARD_LINE" "$1")" || return 1
     [[ "$1" == "$NODE_SRC" ]] && { n_cands="$(grep -cxF "$CANDS_LINE" "$1")" || return 1; }
@@ -228,10 +229,10 @@ for kind in gate node; do
     grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
     assert $? "$name: HOME decoy on entry — legacy child runs, wrapper uses its result"
     # Control: the same detector fires when the legacy child runs.
-    make_copy "$src" "$TMP/$kind-forced.sh" /
-    trace="$(launch "$kind" "$TMP/$kind-forced.sh" -x)"
-    grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
-    assert $? "$name: control — the trace detector sees the legacy child when it runs"
+    make_copy "$src" "$TMP/$kind-forced.sh" / &&
+        trace="$(launch "$kind" "$TMP/$kind-forced.sh" -x)" &&
+        grep -Eq "$SPAWN_RE" <<<"$trace" && grep -Eq "$PROC_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
+    assert $? "$name: control — both trace detectors see the legacy child when it runs"
 
     # Leg 2: an inherited HOME is never trusted.
     out="$(launch "$kind" "$copy" "" HOME="$DECOY")"
@@ -242,19 +243,20 @@ for kind in gate node; do
     assert "$rc" "$name: inherited empty HOME ignored ($out)"
 
     # Leg 3: an accepted home is exported intact.
-    make_copy "$src" "$TMP/$kind-spaced.sh" "$(printf '%q' "$SPACED")"
-    out="$(launch "$kind" "$TMP/$kind-spaced.sh" "")"
-    rc=1; ended_with "$out" "$SPACED" && rc=0
+    rc=1
+    make_copy "$src" "$TMP/$kind-spaced.sh" "$(printf '%q' "$SPACED")" &&
+        out="$(launch "$kind" "$TMP/$kind-spaced.sh" "")" && ended_with "$out" "$SPACED" && rc=0
     assert "$rc" "$name: accepted home with spaces exported intact ($out)"
 
     # Leg 4: each guard is necessary.
     for inj in rel "'~'" / /nonexistent-1313-home; do
-        make_copy "$src" "$TMP/$kind-inj.sh" "$inj"
-        out="$(launch "$kind" "$TMP/$kind-inj.sh" -x)"
         injv="${inj//\'/}"
+        rc=1
+        make_copy "$src" "$TMP/$kind-inj.sh" "$inj" || { assert 1 "$name: copy with injected [$injv] generated"; continue; }
+        out="$(launch "$kind" "$TMP/$kind-inj.sh" -x)"
         # Refused means the legacy child ran (trace) and its result reached the probe,
         # which holds even when today's lookup happens to return the injected value.
-        rc=1; grep -Eq "$SPAWN_RE" <<<"$out" && ended_with "$out" "$exp_home" && rc=0
+        grep -Eq "$SPAWN_RE" <<<"$out" && ended_with "$out" "$exp_home" && rc=0
         assert "$rc" "$name: injected [$injv] refused, legacy child ran"
     done
 

@@ -43,23 +43,87 @@ const literal = (n: any): string | null =>
 const isMember = (n: any) => n?.type === 'MemberExpression' || n?.type === 'OptionalMemberExpression';
 const isCall = (n: any) => n?.type === 'CallExpression' || n?.type === 'OptionalCallExpression';
 const isRequireMain = (n: any) => isMember(n) && !n.computed && n.object.type === 'Identifier' && n.object.name === 'require' && n.property.name === 'main';
+const isModuleRef = (n: any) => (n?.type === 'Identifier' && n.name === 'module') || isRequireMain(n);
+
+// Where a node sits: its parent, the parent's key that holds it, and the grandparent.
+type At = { parent: any; key: string; grand: any };
 
 // Every run-with-flags.js call in hooks.json must name a scripts/hooks/*.js
 // target. validate-hooks.js pins the contained registrations; this covers the
 // inline bash and perl ones too.
 function hookTargetViolations(root: string): string[] {
-  const raw = fs.readFileSync(path.join(root, 'hooks/hooks.json'), 'utf8');
   const out: string[] = [];
-  for (const m of raw.matchAll(/run-with-flags\.js/g)) {
-    const after = raw.slice(m.index! + m[0].length);
-    if (/^\\" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
-    const call = after.match(/^\\",? \\"[^"\\]+\\",? \\"([^"\\]+)\\"/);
-    if (!call || !HOOK_TARGET.test(call[1])) {
-      out.push('hooks/hooks.json runs run-with-flags.js on ' + (call ? call[1] : 'a target this check cannot read') + ', not a scripts/hooks/*.js file');
+  const check = (target: unknown) => {
+    if (typeof target === 'string' && HOOK_TARGET.test(target)) return;
+    out.push('hooks/hooks.json runs run-with-flags.js on ' + (typeof target === 'string' ? target : 'a target this check cannot read') + ', not a scripts/hooks/*.js file');
+  };
+  // A command string quotes each argument, in one of the two exact shapes hooks.json uses:
+  // bash "launcher" "id" "target" "profiles", or perl "launcher", "id", "target", "profiles".
+  // Anything else is unreadable: shell quoting can join fragments into one argument.
+  const scanCommand = (cmd: string) => {
+    for (const m of cmd.matchAll(/run-with-flags\.js/g)) {
+      const after = cmd.slice(m.index! + m[0].length);
+      if (/^" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
+      const call = after.match(/^"( |, )"[\w:.-]+"\1"([^"\\\s]+)"(?=\1"|[;)]|'?\s*$)/);
+      check(call ? call[2] : undefined);
     }
-  }
+  };
+  // Decoded JSON, so escapes never change the verdict. A bare launcher path, as in an
+  // exec-form args array, has nothing after it and so fails closed: hooks.json has none.
+  const visit = (v: unknown): void => {
+    if (typeof v === 'string') scanCommand(v);
+    else if (v && typeof v === 'object') Object.values(v).forEach(visit);
+  };
+  visit(JSON.parse(fs.readFileSync(path.join(root, 'hooks/hooks.json'), 'utf8')));
   return out;
 }
+
+// Why a non-relative spec cannot be followed, or null for a builtin.
+function nonRelativeProblem(spec: string): string | null {
+  if (spec === 'module' || spec === 'node:module') return 'loads the module builtin, whose loaders this check cannot follow';
+  if (isBuiltin(spec)) return null;
+  return 'loads ' + JSON.stringify(spec) + ', which is neither a builtin nor a relative path';
+}
+
+// The repository-relative file a relative spec loads, or why it cannot be followed.
+function resolveLocal(root: string, file: string, spec: string): { rel: string } | { problem: string } {
+  let resolved: string;
+  try {
+    resolved = createRequire(path.join(root, file)).resolve(spec);
+  } catch {
+    return { problem: 'loads ' + JSON.stringify(spec) + ', which does not resolve' };
+  }
+  // A directory load picks its file through package.json or index.js; name the file.
+  // An extensionless spec is fine: this runs on the candidate tree, so a new file
+  // that would shadow helper.js resolves here and is reported as unlocked.
+  // Node tries the file before the directory, so a sibling a/ beside a.js changes nothing.
+  const named = path.resolve(root, path.dirname(file), spec);
+  if (spec.endsWith('/') || !['', '.js', '.cjs', '.mjs', '.json'].some((ext) => resolved === named + ext)) {
+    return { problem: 'loads ' + JSON.stringify(spec) + ' through a directory; require the file itself' };
+  }
+  const rel = path.relative(root, resolved).split(path.sep).join('/');
+  return rel.startsWith('../') ? { problem: 'loads ' + rel + ', outside the repository' } : { rel };
+}
+
+// const { 'require': r } = module, or a computed key this check cannot read: a loader under another name.
+// Any source counts, since a local can hold module. A numeric key reads an index, never a loader.
+function readsLoader(p: any): boolean {
+  if (p.type !== 'ObjectProperty' || p.key.type === 'NumericLiteral' || (!p.computed && p.key.type === 'Identifier')) return false;
+  const name = literal(p.key);
+  return name === null ? p.computed : name === 'require' || name === 'createRequire';
+}
+const destructuresLoader = (node: any) => node.type === 'ObjectPattern' && node.properties.some(readsLoader);
+const isModuleRequire = (n: any) => isMember(n) && (n.computed ? literal(n.property) : n.property.name) === 'require' && isModuleRef(n.object);
+const isImport = (n: any) => ['Import', 'ImportExpression', 'ImportDeclaration'].includes(n.type)
+  || ((n.type === 'ExportAllDeclaration' || n.type === 'ExportNamedDeclaration') && !!n.source);
+const isPropertyName = (at: At) => isMember(at.parent) && at.key === 'property' && !at.parent.computed;
+// A key in an object literal names data; a key in a destructuring pattern reads the member.
+const isObjectKey = (at: At) => (at.parent?.type === 'ObjectProperty' || at.parent?.type === 'ObjectMethod') && at.key === 'key'
+  && !at.parent.computed && at.grand?.type === 'ObjectExpression';
+const usesName = (node: any, name: string, at: At) => node.type === 'Identifier' && node.name === name && !isPropertyName(at) && !isObjectKey(at);
+// require.<name> when require is the object of a plain member access, else null.
+const memberOfRequire = (at: At) => (isMember(at.parent) && at.key === 'object' && !at.parent.computed ? at.parent.property.name : null);
+const loneArg = (call: any, callee: any) => (isCall(call) && call.callee === callee && call.arguments.length === 1 ? call.arguments[0] : null);
 
 export function checkClosure(repoRoot: string) {
   const root = fs.realpathSync(repoRoot);
@@ -68,103 +132,73 @@ export function checkClosure(repoRoot: string) {
   const missing = new Set<string>();
   const queue = [...locked].filter((f) => JS.test(f));
   const seen = new Set<string>();
+  let file = '';
   let fn = '';
   let dynamicSites = 0;
 
-  const load = (file: string, spec: string, line: number) => {
-    const where = file + ':' + line;
-    if (spec === 'module' || spec === 'node:module') {
-      violations.push(where + ' loads the module builtin, whose loaders this check cannot follow');
-      return;
-    }
-    if (isBuiltin(spec)) return;
+  const load = (spec: string, where: string) => {
     if (!spec.startsWith('./') && !spec.startsWith('../')) {
-      violations.push(where + ' loads ' + JSON.stringify(spec) + ', which is neither a builtin nor a relative path');
+      const problem = nonRelativeProblem(spec);
+      if (problem) violations.push(where + ' ' + problem);
       return;
     }
-    let resolved: string;
-    try {
-      resolved = createRequire(path.join(root, file)).resolve(spec);
-    } catch {
-      violations.push(where + ' loads ' + JSON.stringify(spec) + ', which does not resolve');
+    const r = resolveLocal(root, file, spec);
+    if ('problem' in r) {
+      violations.push(where + ' ' + r.problem);
       return;
     }
-    // A directory load picks its file through package.json or index.js; name the file.
-    // An extensionless spec is fine: this runs on the candidate tree, so a new file
-    // that would shadow helper.js resolves here and is reported as unlocked.
-    // Node tries the file before the directory, so a sibling a/ beside a.js changes nothing.
-    const named = path.resolve(root, path.dirname(file), spec);
-    if (spec.endsWith('/') || !['', '.js', '.cjs', '.mjs', '.json'].some((ext) => resolved === named + ext)) {
-      violations.push(where + ' loads ' + JSON.stringify(spec) + ' through a directory; require the file itself');
-      return;
-    }
-    const rel = path.relative(root, resolved).split(path.sep).join('/');
-    if (rel.startsWith('../')) {
-      violations.push(where + ' loads ' + rel + ', outside the repository');
-      return;
-    }
-    if (!locked.has(rel)) missing.add(rel);
+    if (!locked.has(r.rel)) missing.add(r.rel);
     // Node runs any non-JSON file, extensionless included, as CommonJS; parse it too.
-    if (!rel.endsWith('.json')) queue.push(rel);
+    if (!r.rel.endsWith('.json')) queue.push(r.rel);
   };
 
-  const walk = (node: any, parent: any, key: string, file: string, grand: any = null) => {
-    if (!node || typeof node.type !== 'string') return;
-    const line = node.loc?.start.line ?? 0;
-    const where = file + ':' + line;
-    const propertyName = isMember(parent) && key === 'property' && !parent.computed;
-    // A key in an object literal names data; a key in a destructuring pattern reads the member.
-    const objectKey = (parent?.type === 'ObjectProperty' || parent?.type === 'ObjectMethod') && key === 'key' && !parent.computed && grand?.type === 'ObjectExpression';
+  const isDynamicOk = (resolveCall: boolean, arg: any) => file === DYNAMIC_OK.file && fn === DYNAMIC_OK.fn && !resolveCall
+    && arg?.type === 'Identifier' && arg.name === DYNAMIC_OK.arg && ++dynamicSites === 1;
 
-    if (node.type === 'ObjectPattern' && node.properties.some((p: any) => p.type === 'ObjectProperty' && (p.computed || p.key.type !== 'Identifier') && ['require', 'createRequire', null].includes(literal(p.key)))) {
-      // const { 'require': r } = module, or a computed key: reads a loader under another name.
-      violations.push(where + ' destructures require through a quoted or computed key');
-    } else if (isMember(node) && (node.computed ? literal(node.property) : node.property.name) === 'require'
-        && ((node.object.type === 'Identifier' && node.object.name === 'module') || isRequireMain(node.object))) {
-      violations.push(where + ' uses module.require, which this check cannot follow');
-    } else if (node.type === 'Identifier' && node.name === 'require' && !propertyName && !objectKey) {
-      const viaMember = isMember(parent) && key === 'object' && !parent.computed;
-      if (viaMember && parent.property.name === 'main') {
-        // require.main reads the entry module; require.main.require is judged above.
-      } else {
-        // require(x) loads x; require.resolve(x) names a file a hook then uses.
-        const resolveCall = viaMember && parent.property.name === 'resolve';
-        const callee = resolveCall ? parent : node;
-        const outer = resolveCall ? grand : parent;
-        const call = isCall(outer) && outer.callee === callee ? outer : null;
-        const arg = call?.arguments.length === 1 ? call.arguments[0] : null;
-        const spec = literal(arg);
-        const dynamicOk = spec === null && file === DYNAMIC_OK.file && fn === DYNAMIC_OK.fn && !resolveCall
-          && arg?.type === 'Identifier' && arg.name === DYNAMIC_OK.arg && ++dynamicSites === 1;
-        if (spec !== null) load(file, spec, line);
-        else if (!dynamicOk) violations.push(where + ' uses require other than as require(<string literal>) or require.resolve(<string literal>)');
-      }
-    } else if (node.type === 'Identifier' && node.name === 'createRequire' && !propertyName && !objectKey) {
-      violations.push(where + ' uses createRequire, which this check cannot follow');
-    } else if (node.type === 'Import' || node.type === 'ImportExpression' || node.type === 'ImportDeclaration' || ((node.type === 'ExportAllDeclaration' || node.type === 'ExportNamedDeclaration') && node.source)) {
-      violations.push(where + ' uses an import, which this check does not follow');
-    }
+  const requireUse = (node: any, at: At, where: string) => {
+    const member = memberOfRequire(at);
+    // require.main reads the entry module; require.main.require is judged in visit.
+    if (member === 'main') return;
+    // require(x) loads x; require.resolve(x) names a file a hook then uses.
+    const resolveCall = member === 'resolve';
+    const arg = resolveCall ? loneArg(at.grand, at.parent) : loneArg(at.parent, node);
+    const spec = literal(arg);
+    if (spec !== null) load(spec, where);
+    else if (!isDynamicOk(resolveCall, arg)) violations.push(where + ' uses require other than as require(<string literal>) or require.resolve(<string literal>)');
+  };
+
+  const visit = (node: any, at: At) => {
+    const where = file + ':' + (node.loc?.start.line ?? 0);
+    if (destructuresLoader(node)) violations.push(where + ' destructures require through a quoted or computed key');
+    else if (isModuleRequire(node)) violations.push(where + ' uses module.require, which this check cannot follow');
+    else if (usesName(node, 'require', at)) requireUse(node, at, where);
+    else if (usesName(node, 'createRequire', at)) violations.push(where + ' uses createRequire, which this check cannot follow');
+    else if (isImport(node)) violations.push(where + ' uses an import, which this check does not follow');
+  };
+
+  const walk = (node: any, at: At) => {
+    if (!node || typeof node.type !== 'string') return;
+    visit(node, at);
     const outerFn = fn;
     // fn names only the innermost function, so a nested function inherits nothing.
     if (/Function|Method/.test(node.type)) fn = node.type === 'FunctionDeclaration' ? node.id?.name ?? '' : '';
     for (const k of Object.keys(node)) {
       if (SKIP_KEYS.has(k)) continue;
       const v = node[k];
-      if (Array.isArray(v)) v.forEach((c) => walk(c, node, k, file, parent));
-      else if (v && typeof v === 'object') walk(v, node, k, file, parent);
+      (Array.isArray(v) ? v : [v]).forEach((c) => walk(c, { parent: node, key: k, grand: at.parent }));
     }
     fn = outerFn;
   };
 
   while (queue.length) {
-    const file = queue.shift()!;
+    file = queue.shift()!;
     if (seen.has(file)) continue;
     seen.add(file);
     const ast = parse(fs.readFileSync(path.join(root, file), 'utf8'), {
       sourceType: 'unambiguous',
       allowReturnOutsideFunction: true,
     });
-    walk(ast.program, null, 'program', file);
+    walk(ast.program, { parent: null, key: 'program', grand: null });
   }
 
   return { missing: [...missing].sort(), violations, seen: seen.size };
@@ -202,8 +236,20 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
 
     it('passes ordinary hook code that loads only locked helpers', () => {
       const hook = "require('fs'); require('../lib/a'); module.exports = { run() {}, require: 1 };\n"
-        + "const pkg = { require: {} }; pkg.require; if (require.main === module) {} typeof module; module.filename;\n";
+        + "const pkg = { require: {} }; pkg.require; if (require.main === module) {} typeof module; module.filename;\n"
+        + "const { 0: first } = ['x']; const { [0]: second } = ['y'];\n";
       expect(fixture({ 'scripts/hooks/h.js': hook })).toMatchObject({ missing: [], violations: [] });
+    });
+
+    it('reads a registration through JSON escapes and a bash -lc quote', () => {
+      // JSON escapes decode before the check, in either direction.
+      const escaped = '{"command": "node \\"run\\u002dwith-flags.js\\" \\"pre:x\\" \\"scripts\\/hooks\\/h.js\\""}\n';
+      expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': escaped })).toMatchObject({ missing: [], violations: [] });
+      const escapedBad = '{"command": "node \\"run\\u002dwith-flags.js\\" \\"pre:x\\" \\"scripts\\/lib\\/b.js\\""}\n';
+      expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': escapedBad }).violations).toEqual([expect.stringContaining('scripts/lib/b.js')]);
+      // The target may be the last argument inside a single-quoted bash -lc body.
+      const lc = '{"command": "bash -lc \'node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\"\'"}\n';
+      expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': lc })).toMatchObject({ missing: [], violations: [] });
     });
 
     it('reports an extensionless file that shadows a locked helper', () => {
@@ -235,6 +281,11 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['an inline call', HOOKS_JSON.replace('scripts/hooks/h.js', 'scripts/lib/b.js')],
       ['a perl call', '{"command": "perl -e \'open(my $p, \\"|-\\", \\"node\\", \\"$ENV{R}/scripts/hooks/run-with-flags.js\\", \\"x\\", \\"scripts/hooks/../lib/b.js\\")\'"}\n'],
       ['an unreadable call', '{"args": ["run-with-flags.js"]}\n'],
+      ['an exec-form call, which hooks.json does not use', '{"command": "node", "args": ["run-with-flags.js", "pre:x", "scripts/lib/b.js"]}\n'],
+      ['a hook id split into adjacent quoted parts', '{"command": "node \\"run-with-flags.js\\" \\"pre\\"\\"scripts/hooks/h.js\\" \\"scripts/lib/b.js\\""}\n'],
+      ['a single-quoted suffix on the target', '{"command": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\"\'x\' \\"standard\\""}\n'],
+      ['a comma-joined hook id', '{"command": "node \\"run-with-flags.js\\",\\"pre\\",\\"scripts/hooks/h.js\\" \\"scripts/lib/b.js\\""}\n'],
+      ['a bash -c command ending in the launcher name', '{"args": ["bash", "-c", "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\" # run-with-flags.js", "pre:x", "scripts/hooks/h.js"]}\n'],
     ])('fails closed on a hooks.json run-with-flags target outside scripts/hooks via %s', (_n, hooksJson) => {
       expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': hooksJson }).violations).not.toEqual([]);
     });
@@ -257,6 +308,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a destructured require', "const { require: r } = module; r('../lib/a');"],
       ['a quoted destructured require', "const { 'require': r } = module; r('../lib/a');"],
       ['a computed destructured require', "const k = 'require'; const { [k]: r } = module; r('../lib/a');"],
+      ['a computed key read off a module alias', "const m = module; const k = 'require'; const { [k]: r } = m; r('../lib/a');"],
       ['a computed argument', "require('../lib/' + 'a');"],
       ['a template with an expression', 'const n = "a"; require(`../lib/${n}`);'],
       ['a computed require.resolve', 'require.resolve(process.argv[2]);'],

@@ -1,3 +1,10 @@
+## [6.4.35](https://github.com/chris-yyau/busdriver/compare/v6.4.34...v6.4.35) (2026-12-11)
+
+
+### Performance Improvements
+
+* **hooks:** derive HOME in-process in the containment wrappers ([#1313](https://github.com/chris-yyau/busdriver/issues/1313)) ([#1391](https://github.com/chris-yyau/busdriver/issues/1391)) ([4208b7e](https://github.com/chris-yyau/busdriver/commit/4208b7e8db6af2206035f42b88ba7bc4e1dfd0e9)), closes [#1389](https://github.com/chris-yyau/busdriver/issues/1389)
+
 ## [6.4.34](https://github.com/chris-yyau/busdriver/compare/v6.4.33...v6.4.34) (2026-12-11)
 
 

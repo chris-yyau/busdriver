@@ -60,7 +60,8 @@ if [[ "${1:-}" == "--fail-open" ]]; then _disposition="open"; _disp_word="OPEN";
 # NOT all root-owned: /usr/local/bin and /opt/homebrew/bin are operator-writable on a
 # default Homebrew install, so this PATH is trusted against REPO injection (a PR cannot
 # write them), not against local code already running as the operator (#660) — which is
-# why the passwd lookup below runs in a sterile `env -i` child instead.
+# why HOME below comes from in-process tilde expansion (no lookup at all), with the passwd
+# lookup in a sterile `env -i` child as the fallback.
 # Unlike the shell gates' tools (git/gh/jq/python3, always in a system
 # prefix), node frequently lives in the OPERATOR's own bin dir (Homebrew symlink,
 # ~/.local/bin, a version manager). The operator-owned dirs are appended AFTER HOME
@@ -80,7 +81,16 @@ export TMPDIR="${TMPDIR:-/tmp}"
 export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_SYSTEM=/dev/null
 export PYTHONNOUSERSITE=1
-# ── HOME from passwd, derived in a STERILE child ───────────────────────────
+# ── HOME from passwd: in-process tilde expansion first (#1313) ─────────────
+# When HOME is ABSENT on entry (every contained-launch.sh registration starts this wrapper
+# that way), bash expands `~` from getpwuid(3) for the real uid. No command runs, so no PATH
+# entry, command name or imported function is consulted, and no process is spawned (the
+# sterile child below costs ~40 ms per launch). A HOME present on entry always takes the
+# legacy lookup: bash 5.3 answers `~` from the HOME it started with even after `unset HOME`,
+# so an injected HOME must never reach the fast path. The fast path accepts only an absolute,
+# existing directory other than `/` (bash substitutes `/` for a uid with no passwd entry).
+# Anything else runs the legacy lookup below, unchanged, and gets its result.
+# ── Legacy fallback: HOME from passwd, derived in a STERILE child ─────────
 # #660: the allowlist above contains /opt/homebrew/bin and /usr/local/bin, BOTH
 # operator-writable on a default Homebrew install — and macOS ships no `getent` at
 # all, so a planted one shadows nothing and its stdout became HOME for every
@@ -99,25 +109,36 @@ export PYTHONNOUSERSITE=1
 # before bash starts. That launch invariant is enforced by a test, not by prose —
 # tests/test-passwd-home-trusted-path.sh (gates) and tests/test-node-hook-containment.sh
 # (node hooks) fail if any registration drops `env -i`.
-# shellcheck disable=SC2016  # the child script is deliberately literal
-_home=$(/usr/bin/env -i /bin/bash -c '
-    u=$(/usr/bin/id -un 2>/dev/null) || exit 0
-    [[ -n "$u" ]] || exit 0
-    h=""
-    if [[ -x /usr/bin/getent ]]; then
-        line=$(/usr/bin/getent passwd "$u" 2>/dev/null) || line=""
-        if [[ "$line" == *:*:*:*:*:*:* ]]; then rest=${line#*:*:*:*:*:}; h=${rest%%:*}; fi
-    fi
-    if [[ ( -z "$h" || ! -d "$h" ) && -x /usr/bin/dscl ]]; then
-        out=$(/usr/bin/dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null) || out=""
-        [[ "$out" == *" "* ]] && h=${out##* }
-    fi
-    [[ -n "$h" && -d "$h" ]] && printf %s "$h"
-' 2>/dev/null || true)
-if [[ -n "$_home" && -d "$_home" ]]; then
+_home=""
+if [[ -z "${HOME+x}" ]]; then
+    _home=~
+fi
+unset HOME
+if [[ "$_home" == /* && "$_home" != / && -d "$_home" ]]; then
     export HOME="$_home"
 else
-    unset HOME
+    # BEGIN legacy passwd-home lookup (#1313 fallback; pinned in tests/test-wrapper-home-1313.sh)
+    # shellcheck disable=SC2016  # the child script is deliberately literal
+    _home=$(/usr/bin/env -i /bin/bash -c '
+        u=$(/usr/bin/id -un 2>/dev/null) || exit 0
+        [[ -n "$u" ]] || exit 0
+        h=""
+        if [[ -x /usr/bin/getent ]]; then
+            line=$(/usr/bin/getent passwd "$u" 2>/dev/null) || line=""
+            if [[ "$line" == *:*:*:*:*:*:* ]]; then rest=${line#*:*:*:*:*:}; h=${rest%%:*}; fi
+        fi
+        if [[ ( -z "$h" || ! -d "$h" ) && -x /usr/bin/dscl ]]; then
+            out=$(/usr/bin/dscl . -read "/Users/$u" NFSHomeDirectory 2>/dev/null) || out=""
+            [[ "$out" == *" "* ]] && h=${out##* }
+        fi
+        [[ -n "$h" && -d "$h" ]] && printf %s "$h"
+    ' 2>/dev/null || true)
+    if [[ -n "$_home" && -d "$_home" ]]; then
+        export HOME="$_home"
+    else
+        unset HOME
+    fi
+    # END legacy passwd-home lookup
 fi
 
 # NOTE on node location: node is resolved from the trusted system allowlist FIRST, then

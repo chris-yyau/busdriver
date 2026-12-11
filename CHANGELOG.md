@@ -1,3 +1,24 @@
+## [6.4.36](https://github.com/chris-yyau/busdriver/compare/v6.4.35...v6.4.36) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** lock the scripts/lib modules the node hooks require ([#1343](https://github.com/chris-yyau/busdriver/issues/1343)) ([#1388](https://github.com/chris-yyau/busdriver/issues/1388)) ([eb72926](https://github.com/chris-yyau/busdriver/commit/eb729265266fa1b1c4168dbbfbb8f72628a387ef))
+
+## [6.4.35](https://github.com/chris-yyau/busdriver/compare/v6.4.34...v6.4.35) (2026-12-11)
+
+
+### Performance Improvements
+
+* **hooks:** derive HOME in-process in the containment wrappers ([#1313](https://github.com/chris-yyau/busdriver/issues/1313)) ([#1391](https://github.com/chris-yyau/busdriver/issues/1391)) ([4208b7e](https://github.com/chris-yyau/busdriver/commit/4208b7e8db6af2206035f42b88ba7bc4e1dfd0e9)), closes [#1389](https://github.com/chris-yyau/busdriver/issues/1389)
+
+## [6.4.34](https://github.com/chris-yyau/busdriver/compare/v6.4.33...v6.4.34) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** follow a nested env to its -S payload ([#1340](https://github.com/chris-yyau/busdriver/issues/1340)) ([#1366](https://github.com/chris-yyau/busdriver/issues/1366)) ([12fdf95](https://github.com/chris-yyau/busdriver/commit/12fdf95b427d76fc2e7866288a3a25e6a614e2a1))
+
 ## [6.4.33](https://github.com/chris-yyau/busdriver/compare/v6.4.32...v6.4.33) (2026-12-10)
 
 

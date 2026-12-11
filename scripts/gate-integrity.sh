@@ -264,9 +264,37 @@ for d in (".", "hooks", "scripts", "scripts/lib"):
     for name in os.listdir(d):
         if key(name) == want and not (d == "." and name == "package.json"):
             hits.append(os.path.normpath(os.path.join(d, name)))
+# Two names that fold to one key (#1387): a case-sensitive volume (CI) keeps them
+# apart and certifies one, while a case-insensitive or normalizing checkout may open
+# the other. Refused inside the locked directories and, on the way down to the locked
+# surface, for any sibling of a path component it passes through.
+# keep-simple(UPGRADE: compare disk and index names, testable with git update-index
+# --add --cacheinfo, if a collapsed checkout must fail locally too): read from disk
+# like the rest of the lock. A case-insensitive checkout holds one spelling, the one
+# that runs there; a case-sensitive checkout of the same commit (CI) holds both and fails.
+folds = []
+def collide(d, names, only=None):
+    seen = {}
+    for n in sorted(names):
+        k = key(n)
+        if only is not None and k not in only:
+            continue
+        if k in seen:
+            folds.append(os.path.normpath(os.path.join(d, seen[k])) + " and "
+                         + os.path.normpath(os.path.join(d, n)) + " fold to one name on a case-insensitive checkout")
+        else:
+            seen[k] = n
+onway = {}
+for p in sys.argv[1:] + os.environ["_GI_LOCKED_FILES"].split():
+    parts = p.split("/")
+    for i, part in enumerate(parts):
+        onway.setdefault("/".join(parts[:i]) or ".", set()).add(key(part))
+for d, keys in sorted(onway.items()):
+    collide(d, os.listdir(d), keys)
 for top in sys.argv[1:]:
     for dirpath, dirnames, filenames in os.walk(top, onerror=lambda e: (_ for _ in ()).throw(e)):
         hits += [os.path.join(dirpath, n) for n in dirnames + filenames if key(n) == want]
+        collide(dirpath, dirnames + filenames)
 hits = [h + " would change how the locked hooks load" for h in hits]
 # The extensionless stem of a locked helper: the hooks require("../lib/hook-flags"),
 # and Node tries that name BEFORE adding .js, so a file there (any spelling the
@@ -286,6 +314,7 @@ for f in os.environ["_GI_LOCKED_FILES"].split():
         if os.path.islink(p) or not os.path.isdir(p):
             hits.append(p + " would load in place of locked " + f)
             break
+hits += folds
 print(hits[0] if hits else "")
 ' "${LOCKED_DIRS[@]}")"; then
         printf 'gate-integrity: could not scan for package.json\n' >&2

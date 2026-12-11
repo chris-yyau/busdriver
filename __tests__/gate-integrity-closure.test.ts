@@ -100,12 +100,14 @@ function resolveLocal(root: string, file: string, spec: string): { rel: string }
   const throughDir = { problem: 'loads ' + JSON.stringify(spec) + ' through a directory; require the file itself' };
   // Node loads a spec ending in /, /. or /.. as a directory, through package.json or index.js.
   if (/(^|\/)\.{0,2}$/.test(spec)) return throughDir;
-  // Replay Node's file step: the spec itself, then .js, .json, .node, first one that is a file.
+  // A native addon is machine code this check cannot read.
+  if (path.extname(resolved) === '.node') return { problem: 'loads ' + JSON.stringify(spec) + ', a native addon this check cannot read' };
+  // Replay Node's file step: the spec itself, then .js, .json, first one that is a file.
   // An extensionless spec is fine: this runs on the candidate tree, so a new file
   // that would shadow helper.js resolves here and is reported as unlocked.
   const named = path.resolve(root, path.dirname(file), spec);
   const isFile = (p: string) => { try { return fs.statSync(p).isFile(); } catch { return false; } };
-  const picked = ['', '.js', '.json', '.node'].map((ext) => named + ext).find(isFile);
+  const picked = ['', '.js', '.json'].map((ext) => named + ext).find(isFile);
   if (!picked) return throughDir;
   // shortcut: a symlink anywhere on the path fails rather than being followed; no locked file uses one.
   if (fs.realpathSync(picked) !== picked) return { problem: 'loads ' + JSON.stringify(spec) + ' through a symlink, which this check does not follow' };
@@ -293,7 +295,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       expect(fixture({ 'scripts/hooks/h.js': "require('../lib/a');\n", 'scripts/lib/a/package.json': '{"main": "../b.js"}' })).toMatchObject({ missing: [], violations: [] });
     });
 
-    it('refuses a symlinked helper rather than following it', () => {
+    it.skipIf(process.platform === 'win32')('refuses a symlinked helper rather than following it', () => {
       const hook = { 'scripts/hooks/h.js': "require('../lib/a');\n" };
       const locked = ['scripts/hooks/h.js', 'scripts/lib/a.js', 'scripts/lib/b.js'];
       expect(fixture(hook, locked, { 'scripts/lib/a.js': 'b.js' }).violations).toEqual([expect.stringContaining('through a symlink')]);
@@ -364,6 +366,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a package', "require('left-pad');"],
       ['an unresolvable path', "require('../lib/nope');"],
       ['a directory load', "require('../lib/d/');", { 'scripts/lib/d/index.js': lib }],
+      ['a native addon', "require('../lib/n.node');", { 'scripts/lib/n.node': 'not js' }],
       ['a directory load spelled /.', "require('../lib/d/.');", { 'scripts/lib/d/index.js': lib, 'scripts/lib/d.js': lib }],
     ])('fails closed on %s', (_n, hook, extra = {}) => {
       expect(fixture({ 'scripts/hooks/h.js': hook + '\n', ...extra }).violations).not.toEqual([]);

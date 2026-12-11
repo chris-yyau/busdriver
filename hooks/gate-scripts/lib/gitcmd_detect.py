@@ -2380,7 +2380,7 @@ def _env_fallback_has_split(toks, e):
     further envs are read past; only a plain utility word ends the scan
     (`env git log -Sneedle 2>"a b"` is git's -S, not env's). A word holding `<`/`>`
     may have been quoted, so it is read both ways; the states (pending redirection
-    target, pending option value) stay at most four."""
+    target, pending option value, after a launcher) stay at most eight."""
     def split_shaped(t):
         p = t.split('=', 1)[0]
         if len(p) > 2 and '--split-string'.startswith(p):
@@ -2397,26 +2397,36 @@ def _env_fallback_has_split(toks, e):
         idx = _env_first_value_opt_index(t)
         return idx is not None and t[1 + idx] == 'S'
 
-    def word(t, redir, value):
+    def word(t, redir, value, launched):
         # Next states after the plain word `t`; None when it is a split option.
         if redir:
-            return [(False, value)]     # the target of a bare operator
+            return [(False, value, launched)]   # the target of a bare operator
         if value:
-            return [(False, False)]     # `-u -Sneedle`: the value, whatever it looks like
+            return [(False, False, False)]  # `-u -Sneedle`: the value, whatever it looks like
+        if launched:
+            # After a launcher its options and operands are read past up to the env it
+            # runs (`timeout 5 env`, #1390); a word that may expand could be that env.
+            # shortcut: the launcher's own utility is not identified, so a later `$X` in
+            # its arguments is refused too; that only over-blocks (tracked in #1372).
+            if _wrapper_base(t, True) == 'env' and not _ASSIGN_TOK_RE.match(t):
+                return [(False, False, False)]
+            if re.search(r'\$[A-Za-z_0-9{(@*]|`', t) or _word_may_split(t):
+                return None
+            return [(False, False, True)]
         a = _env_canon_long(t)
         if a.startswith('-') and a not in ('-', '--'):
-            return None if split_shaped(t) else [(False, _env_opt_takes_separate_value(a))]
+            return None if split_shaped(t) else [(False, _env_opt_takes_separate_value(a), False)]
         if a in ('-', '--') or _ENV_ASSIGN_TOK_RE.match(t) or _wrapper_base(t, True) == 'env':
-            return [(False, False)]
+            return [(False, False, False)]
         if _wrapper_base(t, True) in _ANY_WRAPPERS:
-            return [(False, False)]     # a launcher (`nohup`) may start another env
+            return [(False, False, True)]   # a launcher (`nohup`) may start another env
         return []                       # the utility: env's options end here
 
-    states = {(bool(re.search(r'[<>]$', toks[e])), False)}
+    states = {(bool(re.search(r'[<>]$', toks[e])), False, False)}
     for t in toks[e + 1:]:
         nxt = set()
-        for redir, value in states:
-            readings = [word(t, redir, value)]
+        for redir, value, launched in states:
+            readings = [word(t, redir, value, launched)]
             if '<' in t or '>' in t:
                 # As a redirection: the word before it is read on, and only a bare
                 # operator takes the next word as its target.
@@ -2424,10 +2434,10 @@ def _env_fallback_has_split(toks, e):
                 # The last operator decides (`2>a>` leaves its target to the next word).
                 bare = bool(re.search(r'(?:[<>]|[<>]&|>\||<<-)$', op))
                 if re.fullmatch(r'\d*|\{\w+\}', pre):
-                    readings.append([(redir or bare, value)])
+                    readings.append([(redir or bare, value, launched)])
                 else:
-                    r = word(pre, redir, value)
-                    readings.append(None if r is None else [(s or bare, v) for s, v in r])
+                    r = word(pre, redir, value, launched)
+                    readings.append(None if r is None else [(s or bare, v, l) for s, v, l in r])
             for r in readings:
                 if r is None:
                     return True
@@ -3641,12 +3651,50 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
         j = k
         while j < len(toks) and _ENV_ASSIGN_TOK_RE.match(toks[j]):
             j += 1
-        if not (follow and runs_utility) or j >= len(toks) or _wrapper_base(toks[j], True) != 'env':
+        e = j
+        if j < len(toks) and _wrapper_base(toks[j], True) in _ANY_WRAPPERS - {'env'}:
+            # A launcher between them (`env timeout 5 env -S …`) runs the next env (#1390).
+            # shortcut: its options and operands are skipped up to that env without its
+            # arity, so `env timeout 5 printf x env -S …` reads printf's data as launched;
+            # that only over-blocks. Model each launcher's operands if it proves common.
+            # A launcher option's own value (`sudo -p env`, `sudo -p -u env`) is not the
+            # env it runs (#1272 tables).
+            lb, e, owed = _wrapper_base(toks[j], True), len(toks), False
+            for x in range(j + 1, len(toks)):
+                if owed:
+                    owed = False
+                elif _wrapper_base(toks[x], True) == 'env' and not _ASSIGN_TOK_RE.match(toks[x]):
+                    e = x
+                    break
+                else:
+                    if _wrapper_base(toks[x], True) in _ANY_WRAPPERS:
+                        lb = _wrapper_base(toks[x], True)   # each launcher reads its own options
+                    owed = _takes_detached_value(lb, toks[x])
+        if not (follow and runs_utility) or e >= len(toks) or _wrapper_base(toks[e], True) != 'env':
             break
+        def _bare(x):
+            # The unquoted, unescaped part of a word (`lock\$HOME`, `"$T"` keep none); a
+            # quoted `"$@"` or `"${a[@]}"` is still several words.
+            if raws is None or re.search(r'\$@|\$\{[^}]*\[@\]', raws[x]):
+                return toks[x] if raws is None else '$@'
+            return _QUOTED_RE.sub('', raws[x])
+        if any(re.search(r'\$[A-Za-z_0-9{(@*]|`', _bare(x)) or _word_may_split(_bare(x))
+               for x in range(j + 1, e)):
+            # A word that may expand ahead of that env can change what it reads
+            # (`nice -$X env -S …`): refused, never read as the launcher's data.
+            out.extend(_env_commands_from_S_insertion(['git', 'merge', REF_OP_UNRESOLVABLE], _depth))
+            return out
         if _hop == 6:
             # Deeper than the walk follows: a -S in a later env's options is refused,
             # never missed. The utility's own arguments are not env's.
-            if _env_chain_has_split(toks, j):
+            # A launcher further on can hide another env from the chain check (#1390):
+            # any later env whose own options split is refused too (data only over-blocks).
+            # One linear pass: a launcher there plus any split-shaped word is refused.
+            rest = toks[e:]
+            if _env_chain_has_split(toks, e) or (
+                    any(_wrapper_base(t, True) in _ANY_WRAPPERS - {'env'} for t in rest)
+                    and any(re.match(r'-[^-=]*S', t) or (len(t.split('=', 1)[0]) > 2 and
+                            '--split-string'.startswith(t.split('=', 1)[0])) for t in rest)):
                 out.extend(_env_commands_from_S_insertion(
                     ['git', 'merge', REF_OP_UNRESOLVABLE], _depth))
             return out
@@ -3654,7 +3702,7 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
         # `app.mode=dev`, which prefixed to the payload would become its command word.
         scope.update((toks[x].split('=', 1)[0], x) for x in range(k, j)
                      if re.match(r'[A-Za-z_][A-Za-z0-9_]*=', toks[x]))
-        k = j + 1
+        k = e + 1
         skip_value = False
     # Trailing utility belongs to an -S insertion (`env -S '-u X git merge'`),
     # not to the outer `env` argv (`env git merge` must stay a non-S miss).

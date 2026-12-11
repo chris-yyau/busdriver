@@ -105,7 +105,8 @@ for c in ("env -u '>x' 2>\"a b\" -u Y timeout 5 env -S 'git merge t'",
           # refused even when the env after it reads nothing (fail-closed by design).
           "env timeout $T env git status", 'env nice "$@" env -S "git status"',
           'env nice "${@}" env -S "git status"', 'env nice "${@:1}" env -S "git status"',
-          'env nice "${!p@}" env -S "git status"',
+          'env nice "${!p@}" env -S "git status"', 'env nice "${!y}" env -S "git status"',
+          'env -i flock "${!x}" env -S "git status"',
           'env timeout "${args[@]}" env -S "git status"',
           # A launcher option's value spelled env is read past, as on the raw path.
           "env -u '>x' 2>\"a b\" sudo -p env -g staff env -S 'git merge t'",

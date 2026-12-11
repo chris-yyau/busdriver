@@ -3681,9 +3681,9 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
             break
         def _bare(x):
             # The unquoted, unescaped part of a word (`lock\$HOME`, `"$T"` keep none); a
-            # quoted `"$@"`, `"${@}"`, `"${!p@}"` or `"${a[@]}"` is still several words
-            # (`"${L:-a@b}"` is one).
-            if raws is None or re.search(r'\$@|\$\{(?:@|![A-Za-z_]\w*@|!?[A-Za-z_]\w*\[@\])', raws[x]):
+            # quoted `"$@"`, `"${@}"`, `"${a[@]}"` or any indirect `"${!x}"` (x may name @)
+            # is still several words (`"${L:-a@b}"` is one).
+            if raws is None or re.search(r'\$@|\$\{(?:@|!|[A-Za-z_]\w*\[@\])', raws[x]):
                 return toks[x] if raws is None else '$@'
             return _QUOTED_RE.sub('', raws[x])
         if any(re.search(r'\$[A-Za-z_0-9{(@*]|`', _bare(x)) or _word_may_split(_bare(x))

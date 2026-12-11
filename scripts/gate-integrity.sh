@@ -277,10 +277,10 @@ for f in os.environ["_GI_LOCKED_FILES"].split():
     d, b = os.path.split(f)
     if d not in listed:  # one listing per directory, keyed once
         listed[d] = [(key(n), os.path.join(d, n)) for n in os.listdir(d)]
-    stem = os.path.join(d, b[:-3])
+    stem = os.path.join(d, os.path.splitext(b)[0])
     # A lookup by the volume itself first, then every stored name it may fold.
     cands = [stem] if os.path.lexists(stem) else []
-    cands += [p for k, p in listed[d] if k == key(b[:-3])]
+    cands += [p for k, p in listed[d] if k == key(os.path.splitext(b)[0])]
     for p in cands:
         if os.path.islink(p) or not os.path.isdir(p):
             hits.append(p + " would load in place of locked " + f)

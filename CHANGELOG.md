@@ -1,3 +1,10 @@
+## [6.4.41](https://github.com/chris-yyau/busdriver/compare/v6.4.40...v6.4.41) (2026-12-11)
+
+
+### Bug Fixes
+
+* **blueprint-review:** publish init state and pointer by rename, state first ([#1378](https://github.com/chris-yyau/busdriver/issues/1378)) ([#1402](https://github.com/chris-yyau/busdriver/issues/1402)) ([7b0aab5](https://github.com/chris-yyau/busdriver/commit/7b0aab5ccdb64647d81815cd8367f2b455a69d42))
+
 ## [6.4.40](https://github.com/chris-yyau/busdriver/compare/v6.4.39...v6.4.40) (2026-12-11)
 
 

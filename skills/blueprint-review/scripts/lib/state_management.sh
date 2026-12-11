@@ -66,6 +66,8 @@ get_state_file() {
 _publish_file() {
   local dest="$1" tmp=""
   if [[ -f "$dest" ]]; then
+    # A rename needs no write access to <path>; refuse what an in-place write would have.
+    [[ -O "$dest" && -w "$dest" ]] || return 1
     tmp=$(mktemp "$(dirname -- "$dest")/.$(basename -- "$dest").XXXXXX") \
       && cp -p -- "$dest" "$tmp" && cat > "$tmp" && mv -f -- "$tmp" "$dest" && return 0
   else

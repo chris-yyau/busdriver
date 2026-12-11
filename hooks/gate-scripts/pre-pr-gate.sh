@@ -129,10 +129,24 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 
 # Fast pre-filter: skip if hook data doesn't look like it could contain gh pr create
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
-# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*[Gg][Hh]*pr*create*) ;;
-    *[Gg][Hh]*pr*create*\"Bash\"*) ;;
+    # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
+    # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
+    *\\u00[0-7][0-9A-Fa-f]*) ;;
+    *\"Bash\"*)
+        case "$HOOK_DATA" in
+            *[Gg][Hh]*pr*create*) ;;
+            *[\\\']*)
+                # The shell joins a word from pieces the parser reads (g''it, "g"it, g\it,
+                # a backslash-newline), so match again with quotes, backslashes and
+                # escaped newlines removed (#1287): over-match, never under-match. sed,
+                # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
+                # A failed sed falls through to the parser.
+                if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                    case "$_PF" in *[Gg][Hh]*pr*create*) ;; *) exit 0 ;; esac
+                fi ;;
+            *) exit 0 ;;
+        esac ;;
     *) exit 0 ;;
 esac
 

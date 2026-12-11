@@ -64,9 +64,11 @@ function commandTargets(cmd: string): (string | undefined)[] {
   return out;
 }
 
-// Every string in a decoded JSON value.
+// Every string in a decoded JSON value, except a prompt hook's prompt text: it runs nothing.
+const isPromptText = (owner: any, k: string, c: unknown) => k === 'prompt' && owner.type === 'prompt' && typeof c === 'string';
 const jsonStrings = (v: unknown): string[] =>
-  typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(jsonStrings) : [];
+  typeof v === 'string' ? [v] : v && typeof v === 'object'
+    ? Object.entries(v).flatMap(([k, c]) => (isPromptText(v, k, c) ? [] : jsonStrings(c))) : [];
 
 // Every run-with-flags.js call in hooks.json must name a scripts/hooks/*.js
 // target. validate-hooks.js pins the contained registrations; this covers the
@@ -121,9 +123,11 @@ const isModuleRequire = (n: any) => isMember(n) && (n.computed ? literal(n.prope
 const isImport = (n: any) => ['Import', 'ImportExpression', 'ImportDeclaration'].includes(n.type)
   || ((n.type === 'ExportAllDeclaration' || n.type === 'ExportNamedDeclaration') && !!n.source);
 const isPropertyName = (at: At) => isMember(at.parent) && at.key === 'property' && !at.parent.computed;
-// A key in an object literal names data; a key in a destructuring pattern reads the member.
-const isObjectKey = (at: At) => (at.parent?.type === 'ObjectProperty' || at.parent?.type === 'ObjectMethod') && at.key === 'key'
-  && !at.parent.computed && at.grand?.type === 'ObjectExpression';
+// A key in an object literal or a class body names data; a key in a destructuring pattern reads the member.
+const isObjectKey = (at: At) => ((at.parent?.type === 'ObjectProperty' || at.parent?.type === 'ObjectMethod') && at.key === 'key'
+  && !at.parent.computed && at.grand?.type === 'ObjectExpression')
+  || (/^Class(Private)?(Method|Property|AccessorProperty)$/.test(at.parent?.type) && at.key === 'key' && !at.parent.computed)
+  || at.parent?.type === 'PrivateName';
 const usesName = (node: any, name: string, at: At) => node.type === 'Identifier' && node.name === name && !isPropertyName(at) && !isObjectKey(at);
 // require.<name> when require is the object of a plain member access, else null.
 const memberOfRequire = (at: At) => (isMember(at.parent) && at.key === 'object' && !at.parent.computed ? at.parent.property.name : null);
@@ -166,6 +170,8 @@ export function checkClosure(repoRoot: string) {
   const requireUse = (node: any, at: At, where: string) => {
     const member = memberOfRequire(at);
     // require.main reads the entry module; require.main.require is judged in visit.
+    // shortcut: every other require member is a violation, ordinary ones like require.cache and
+    // require.resolve.paths included (each can reach a loader); no locked file uses one.
     if (member === 'main') return;
     // require(x) loads x; require.resolve(x) names a file a hook then uses.
     const resolveCall = member === 'resolve';
@@ -264,6 +270,16 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       expect(fixture({ 'scripts/hooks/h.js': "require('../lib/a b');\n", 'scripts/lib/a b.js': lib }, ['scripts/hooks/h.js', 'scripts/lib/a b.js'])).toMatchObject({ missing: [], violations: [] });
     });
 
+    it('passes require-named class members', () => {
+      const hook = "class C { require() {} static require = 1; #require() {} get require() { return 1; } }\n";
+      expect(fixture({ 'scripts/hooks/h.js': hook })).toMatchObject({ missing: [], violations: [] });
+    });
+
+    it('ignores the launcher name in a prompt hook', () => {
+      const hooksJson = HOOKS_JSON.slice(0, -2) + ', "hooks": [{"type": "prompt", "prompt": "Inspect run-with-flags.js"}]}\n';
+      expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': hooksJson }).violations).toEqual([]);
+    });
+
     it('follows the file when a directory of the same name sits beside it', () => {
       expect(fixture({ 'scripts/hooks/h.js': "require('../lib/a');\n", 'scripts/lib/a/package.json': '{"main": "../b.js"}' })).toMatchObject({ missing: [], violations: [] });
     });
@@ -289,6 +305,8 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a hook id split into adjacent quoted parts', '{"command": "node \\"run-with-flags.js\\" \\"pre\\"\\"scripts/hooks/h.js\\" \\"scripts/lib/b.js\\""}\n'],
       ['a single-quoted suffix on the target', '{"command": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\"\'x\' \\"standard\\""}\n'],
       ['a comma-joined hook id', '{"command": "node \\"run-with-flags.js\\",\\"pre\\",\\"scripts/hooks/h.js\\" \\"scripts/lib/b.js\\""}\n'],
+      ['a command nested under a prompt key', '{"prompt": {"command": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/lib/b.js\\""}}\n'],
+      ['a prompt field on a command hook', '{"type": "command", "prompt": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/lib/b.js\\""}\n'],
       ['a bash -c command ending in the launcher name', '{"args": ["bash", "-c", "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\" # run-with-flags.js", "pre:x", "scripts/hooks/h.js"]}\n'],
     ])('fails closed on a hooks.json run-with-flags target outside scripts/hooks via %s', (_n, hooksJson) => {
       expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': hooksJson }).violations).not.toEqual([]);
@@ -318,6 +336,10 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a template with an expression', 'const n = "a"; require(`../lib/${n}`);'],
       ['a computed require.resolve', 'require.resolve(process.argv[2]);'],
       ['a computed require member', "require['resolve']('../lib/a');"],
+      ['require.cache', "require.cache[require.resolve('../lib/a')].require('./b');"],
+      ['require.extensions', "require.extensions['.js'](module, __dirname + '/../lib/a.js');"],
+      ['another require member', "require.call(null, '../lib/a');"],
+      ['a computed class key', "class C { [require]() {} }"],
       ['module.require', "module.require('../lib/a');"],
       ["module['require']", "module['require']('../lib/a');"],
       ['require.main.require', "require.main.require('../lib/a');"],

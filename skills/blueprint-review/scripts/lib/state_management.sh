@@ -68,8 +68,11 @@ _publish_file() {
   if [[ -f "$dest" ]]; then
     # A rename needs no write access to <path>; refuse what an in-place write would have.
     [[ -O "$dest" && -w "$dest" ]] || return 1
-    tmp=$(mktemp "$(dirname -- "$dest")/.$(basename -- "$dest").XXXXXX") \
-      && cp -p -- "$dest" "$tmp" && cat > "$tmp" && mv -f -- "$tmp" "$dest" && return 0
+    # mktemp's file is read-only under umask 0222, so cp could not open it. GNU/uutils
+    # cp -p drops extended attributes; BSD cp has no --preserve but -p keeps them.
+    tmp=$(mktemp "$(dirname -- "$dest")/.$(basename -- "$dest").XXXXXX") && chmod u+w "$tmp" \
+      && { cp --preserve=all -- "$dest" "$tmp" 2>/dev/null || cp -p -- "$dest" "$tmp"; } \
+      && cat > "$tmp" && mv -f -- "$tmp" "$dest" && return 0
   else
     tmp="$(dirname -- "$dest")/.$(basename -- "$dest").$$.$RANDOM"
     [[ ! -e "$tmp" && ! -L "$tmp" ]] || return 1

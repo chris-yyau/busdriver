@@ -567,6 +567,34 @@ assert_eq "re-init → pointer names the slug" "rw-test" "$(cat .claude/current-
 assert_eq "re-init → state.md keeps its mode" "-rw-r-----" "$(ls -l docs/reviews/rw-test/state.md | cut -c1-10)"
 assert_eq "re-init → fresh state written" "true" "$(grep -q '^iteration: 1$' docs/reviews/rw-test/state.md && echo true || echo false)"
 rm -rf docs/reviews/rw-test
+
+# A re-init under umask 0222 still replaces an existing writable state.md, as an in-place
+# write did (mktemp's staging file would otherwise be read-only).
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+RW_RC=0; RW_OUT=$( umask 0222; init_state_file "docs/plans/rw-test.md" 2>/dev/null ) || RW_RC=$?
+assert_eq "umask 0222 → re-init succeeds" "0" "$RW_RC"
+assert_eq "umask 0222 → re-init writes fresh state" "true" "$(grep -q '^iteration: 1$' docs/reviews/rw-test/state.md && echo true || echo false)"
+chmod 644 .claude/current-design-review.local 2>/dev/null
+rm -rf docs/reviews/rw-test
+
+# A re-init keeps the old state.md's extended attributes, as an in-place write did.
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+if xattr -w user.bd.test kept docs/reviews/rw-test/state.md 2>/dev/null; then
+  XA_GET() { xattr -p user.bd.test "$1" 2>/dev/null || true; }
+elif setfattr -n user.bd.test -v kept docs/reviews/rw-test/state.md 2>/dev/null; then
+  XA_GET() { getfattr --only-values -n user.bd.test "$1" 2>/dev/null || true; }
+fi
+if [[ "$(type -t XA_GET || true)" == function ]]; then
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  assert_eq "re-init → succeeds with xattrs" "0" "$RW_RC"
+  assert_eq "re-init → state.md keeps its extended attributes" "kept" "$(XA_GET docs/reviews/rw-test/state.md)"
+  unset -f XA_GET
+else
+  echo "  SKIP  no user extended attributes on this filesystem"
+fi
+rm -rf docs/reviews/rw-test
 if [[ "$(id -u || true)" -eq 0 ]]; then
   echo "  SKIP  running as root: read-only directories do not refuse writes"
 else

@@ -2027,6 +2027,74 @@ ln -s "$_fix/hooks-elsewhere" "$_fix/hooks"
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and a symlinked hooks/ is refused"
 rm -f "$_fix/hooks"
 rm -rf "$_fix/hooks-elsewhere"
+
+# Two names that fold together (#1387): CI's case-sensitive volume keeps them apart
+# and certifies one, while a case-insensitive or normalizing checkout may open the
+# other. A pair only exists where the fixture volume stores both names (a format
+# character apart on APFS; every pair on CI), so a pair this volume folds is skipped.
+_zw=$'\xe2\x80\x8c'
+_kelvin=$'\xe2\x84\xaa'  # KELVIN SIGN: canonically decomposes to K
+_ok=0
+_ran=0
+_skipped=0
+for _pair in "hooks/gate-scripts/freeze-guard.sh:hooks/gate-scripts/freeze${_zw}-guard.sh" \
+    "scripts/lib/hook-flags.js:scripts/lib/hook${_zw}-flags.js" \
+    "scripts/lib/hook-flags.js:scripts/lib/hoo${_kelvin}-flags.js" \
+    "scripts/hooks:scr${_zw}ipts/hooks"; do
+    fresh_fixture
+    _src="${_pair%%:*}"
+    _dst="${_pair#*:}"
+    if [[ -e "$_fix/$_dst" ]]; then
+        _skipped=$((_skipped + 1))
+        continue  # this volume already resolves the new name to the old: it folds them
+    fi
+    mkdir -p "$_fix/$(dirname "$_dst")"
+    if ! cp -R "$_fix/$_src" "$_fix/$_dst" || [[ "$_fix/$_src" -ef "$_fix/$_dst" ]]; then
+        printf '  ↳ could not create a distinct %s\n' "$_dst"
+        _ok=1
+    fi
+    _ran=$((_ran + 1))
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    if [[ $? -eq 0 || "$_out" != *"fold to one name on a case-insensitive checkout"* ]]; then
+        printf '  ↳ not refused: %s\n' "$_dst"
+        _ok=1
+    fi
+    # fresh_fixture does not clear the root, so a stray there must not outlive its case.
+    rm -rf "$_fix/scr${_zw}ipts"
+done
+assert "$_ok" "two names that fold together are refused: inside a locked dir, beside a locked file, and on the way to one ($_ran ran, $_skipped folded by this volume)"
+fresh_fixture
+printf 'x\n' > "$_fix/scripts/unlocked.sh"
+if [[ ! -e "$_fix/scripts/un${_zw}locked.sh" ]]; then
+    printf 'y\n' > "$_fix/scripts/un${_zw}locked.sh"
+    _ok=1
+    [[ "$_fix/scripts/unlocked.sh" -ef "$_fix/scripts/un${_zw}locked.sh" ]] \
+        || { "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1 && _ok=0; }
+    assert "$_ok" "↳ control: a folding pair that is neither locked nor on the way to the lock is left alone"
+else
+    assert 0 "↳ control: a folding pair off the lock path (skipped: this volume folds the pair)"
+fi
+# Letter case only folds on a case-insensitive volume, so the pair can only be made
+# on a case-sensitive one (CI).
+fresh_fixture
+printf 'module.exports = {};\n' > "$_fix/scripts/lib/Hook-Flags.js"
+if [[ ! "$_fix/scripts/lib/hook-flags.js" -ef "$_fix/scripts/lib/Hook-Flags.js" ]]; then
+    _ok=0
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    [[ $? -ne 0 && "$_out" == *"fold to one name"* ]] || { printf '  ↳ not refused: scripts/lib/Hook-Flags.js\n'; _ok=1; }
+    fresh_fixture
+    mkdir -p "$_fix/Hooks"
+    cp -R "$_fix/hooks/gate-scripts" "$_fix/Hooks/gate-scripts"
+    _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
+    [[ $? -ne 0 && "$_out" == *"fold to one name"* ]] || { printf '  ↳ not refused: Hooks/gate-scripts\n'; _ok=1; }
+    rm -rf "$_fix/Hooks"
+    assert "$_ok" "↳ and so are two letter cases of one name (case-sensitive volume)"
+else
+    rm -f "$_fix/scripts/lib/Hook-Flags.js"
+    fresh_fixture
+    "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
+    assert $? "↳ control: letter-case pairs cannot exist here (case-insensitive volume); the tree verifies"
+fi
 # Inside either locked directory, at any depth and in any letter case.
 _ok=0
 for _pj in scripts/hooks/package.json hooks/gate-scripts/lib/Package.json scripts/hooks/deep/er/PACKAGE.JSON; do

@@ -73,6 +73,18 @@ printf '%s\n' 'echo "HOME=[${HOME-<unset>}]"' > "$ROOT/hooks/gate-scripts/_probe
 printf '%s\n' 'console.log("HOME=[" + (process.env.HOME === undefined ? "<unset>" : process.env.HOME) + "]");' \
     > "$ROOT/scripts/hooks/run-with-flags.js"
 : > "$ROOT/scripts/hooks/probe.js"
+# in_process <trace>: 0 when the HOME block, from the `_home=""` reset to its closing HOME
+# operation (the export, or the fallback's second `unset HOME`), shows no trace line deeper
+# than depth 1 (no command substitution); 1 when it does; 2 when the trace does not show
+# that whole block. A fork xtrace does not deepen, such as
+# `( : )`, is caught instead by leg 5's pin of the fast-path source.
+in_process() {
+    awk '/^\+ _home=$/ { on = 1; seen = 1 }
+        on && /^\+\+/ { bad = 1 }
+        on && /^\+ export (\$?'"'"')?HOME=/ { done = 1; exit }
+        on && /^\+ unset HOME$/ && ++unsets == 2 { done = 1; exit }
+        END { if (!seen || !done) exit 2; exit bad ? 1 : 0 }' <<<"$1"
+}
 # ended_with <output> <home>: the probe saw HOME=<home> (empty: unset) and the wrapper
 # exited 0.
 ended_with() {
@@ -172,6 +184,19 @@ else
 fi
 LEGACY_NODE
 
+# The fast-path source, from the reset to the else that opens the fallback, identical in
+# both wrappers. Pinned so any change to it, a fork xtrace cannot see included, fails.
+cat > "$TMP/fast.txt" <<'FAST'
+_home=""
+if [[ -z "${HOME+x}" ]]; then
+    _home=~
+fi
+unset HOME
+if [[ "$_home" == /* && "$_home" != / && -d "$_home" ]]; then
+    export HOME="$_home"
+else
+FAST
+
 # legacy_expected <pinned-copy>: today's lookup, run from the pinned copy (not the
 # wrapper's) in the same cwd and sterile env the wrapper sees.
 legacy_expected() {
@@ -216,7 +241,7 @@ for kind in gate node; do
     # Leg 1: no process on the fast path; a HOME present on entry runs the legacy child.
     trace="$(launch "$kind" "$copy" -x)"
     if [[ "$KEEPS_ABSENT" -eq 1 && "$FAST_OK" -eq 1 ]]; then
-        ! grep -Eq "$PROC_RE" <<<"$trace" && ended_with "$trace" "$REAL_HOME"
+        ! grep -Eq "$PROC_RE" <<<"$trace" && in_process "$trace" && ended_with "$trace" "$REAL_HOME"
         assert $? "$name: HOME absent — no lookup process or child shell, wrapper runs with the passwd home"
     else
         grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
@@ -231,8 +256,9 @@ for kind in gate node; do
     # Control: the same detector fires when the legacy child runs.
     make_copy "$src" "$TMP/$kind-forced.sh" / &&
         trace="$(launch "$kind" "$TMP/$kind-forced.sh" -x)" &&
-        grep -Eq "$SPAWN_RE" <<<"$trace" && grep -Eq "$PROC_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
-    assert $? "$name: control — both trace detectors see the legacy child when it runs"
+        grep -Eq "$SPAWN_RE" <<<"$trace" && grep -Eq "$PROC_RE" <<<"$trace" &&
+        { in_process "$trace"; [[ $? -eq 1 ]]; } && ended_with "$trace" "$exp_home"
+    assert $? "$name: control — all three trace detectors see the legacy child when it runs"
 
     # Leg 2: an inherited HOME is never trusted.
     out="$(launch "$kind" "$copy" "" HOME="$DECOY")"
@@ -263,7 +289,7 @@ for kind in gate node; do
     # Leg 5: the fallback is the pinned legacy block, unchanged.
     python3 - "$src" > "$TMP/extracted.txt" <<'PY'
 import sys
-lines = open(sys.argv[1]).read().split("\n")
+lines = open(sys.argv[1], newline="").read().split("\n")
 b = [i for i, l in enumerate(lines) if l.startswith("    # BEGIN legacy passwd-home lookup")]
 e = [i for i, l in enumerate(lines) if l == "    # END legacy passwd-home lookup"]
 if len(b) != 1 or len(e) != 1 or b[0] >= e[0]:
@@ -278,6 +304,23 @@ PY
     rc=$?
     [[ $rc -eq 0 ]] && diff "$TMP/extracted.txt" "$pinned" >/dev/null
     assert $? "$name: legacy block between markers is byte-identical to the pinned copy"
+    # Leg 5b: the fast path is the pinned source, and the fallback's if closes right after
+    # the end marker.
+    python3 - "$src" > "$TMP/fast-extracted.txt" <<'PY'
+import sys
+lines = open(sys.argv[1], newline="").read().split("\n")
+s = [i for i, l in enumerate(lines) if l == '_home=""']
+b = [i for i, l in enumerate(lines) if l.startswith("    # BEGIN legacy passwd-home lookup")]
+e = [i for i, l in enumerate(lines) if l == "    # END legacy passwd-home lookup"]
+if len(s) != 1 or len(b) != 1 or len(e) != 1 or not s[0] < b[0] < e[0]:
+    sys.exit("reset line or markers missing or duplicated")
+if e[0] + 1 >= len(lines) or lines[e[0] + 1] != "fi":
+    sys.exit("fallback does not close right after the end marker")
+sys.stdout.write("\n".join(lines[s[0]:b[0]]) + "\n")
+PY
+    rc=$?
+    [[ $rc -eq 0 ]] && diff "$TMP/fast-extracted.txt" "$TMP/fast.txt" >/dev/null
+    assert $? "$name: fast-path block is byte-identical to the pinned copy"
 done
 done
 

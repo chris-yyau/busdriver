@@ -1345,6 +1345,17 @@ done
   expect "27 failed commit: rolled back, nothing committed" \
     '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
   expect "27 failed commit: the document keeps its PASS (#1374)" 'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# A restore that fails keeps the saved copy and names it (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27f
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$*\" in */demo/state.md|*/.doc.*/saved*) exit 1;; esac; exec $REAL_MV \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 failed restore: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]]' "$OUT"
+  saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
+  expect "27 failed restore: the saved PASS copy is kept and named" \
+    '[[ -f "$saved" && "$OUT" == *"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT" )
 # An edit made while the run is going is never overwritten by the rollback.
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27e
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"

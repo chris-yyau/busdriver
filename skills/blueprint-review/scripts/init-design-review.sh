@@ -666,13 +666,14 @@ _continue_rollback() {
     if [[ "$DOC_ARMED" == true && -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
           && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/want" \
           && [[ "$(_mode "$DESIGN_FILE")" == "$(_mode "$DOC_DIR/saved")" ]]; then
+      # A failed restore keeps the copy: it may be the only one left of the PASS document.
       mv -f -- "$DOC_DIR/saved" "$DESIGN_FILE" \
-        || doc_note="$DESIGN_FILE could not be put back and reads PENDING"
+        || { doc_note="$DESIGN_FILE could not be put back and reads PENDING; the original is at $DOC_DIR/saved"; DOC_DIR=""; }
     elif [[ "$DOC_SAVED" == true ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
            && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
       doc_note="$DESIGN_FILE changed during this run and was left as it is"
     fi
-    rm -rf -- "$DOC_DIR"
+    [[ -z "$DOC_DIR" ]] || rm -rf -- "$DOC_DIR"
   fi
   if [[ "$PTR_TOUCHED" == true ]]; then
     if [[ "$HAD_PTR" == true ]]; then

@@ -28,14 +28,30 @@ export BUSDRIVER_STATE_DIR="$STATE_DIR"
 trap 'exit 0' ERR
 
 HOOK_DATA=$(cat 2>/dev/null || true)
+_PF_OK=
 [ -z "$HOOK_DATA" ] && exit 0
 
 # Fast pre-filter: skip if not a Bash tool call involving git
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
-# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*[Gg][Ii][Tt]*) ;;
-    *[Gg][Ii][Tt]*\"Bash\"*) ;;
+    # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
+    # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
+    *\\u00[0-7][0-9A-Fa-f]*) ;;
+    *\"Bash\"*)
+        case "$HOOK_DATA" in
+            *[Gg][Ii][Tt]*) ;;
+            *[\\\']*)
+                # The shell joins a word from pieces the parser reads (g''it, "g"it, g\it,
+                # a backslash-newline), so match again with quotes, backslashes and
+                # escaped newlines removed (#1287): over-match, never under-match. sed,
+                # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
+                # A failed sed falls through to the parser.
+                if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                    _PF_OK=1
+                    case "$_PF" in *[Gg][Ii][Tt]*) ;; *) exit 0 ;; esac
+                fi ;;
+            *) exit 0 ;;
+        esac ;;
     *) exit 0 ;;
 esac
 
@@ -51,7 +67,10 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # "git rebase" in file content). Uses the raw Bash command text.
 # Stays exact (#1284): no gate reads reviewed-commits.local (scripts/design-clear.sh),
 # and a folded glob would also fire on text that only mentions GIT rebase.
-case "$HOOK_DATA" in
+# Bash calls by the literal tool name, as before #1287: the pre-filter above also admits a
+# payload holding a \u escape. A raw-text scan; parsing it is #1399.
+case "$HOOK_DATA" in *\"Bash\"*) _REBASE_SCAN=$HOOK_DATA ;; *) _REBASE_SCAN= ;; esac
+case "$_REBASE_SCAN" in
     *git*rebase*|*git*commit*--amend*)
         # Anchor to the PreToolUse payload cwd via the shared resolver, NOT the
         # hook process CWD. `git rev-parse` from the process CWD can resolve to a
@@ -77,10 +96,25 @@ esac
 
 # Narrow to git commit specifically (not rebase-only or other git commands)
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
-# A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
-    *\"Bash\"*[Gg][Ii][Tt]*commit*) ;;
-    *[Gg][Ii][Tt]*commit*\"Bash\"*) ;;
+    # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
+    # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
+    *\\u00[0-7][0-9A-Fa-f]*) ;;
+    *\"Bash\"*)
+        case "$HOOK_DATA" in
+            *[Gg][Ii][Tt]*commit*) ;;
+            *[\\\']*)
+                # The shell joins a word from pieces the parser reads (g''it, "g"it, g\it,
+                # a backslash-newline), so match again with quotes, backslashes and
+                # escaped newlines removed (#1287): over-match, never under-match. sed,
+                # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
+                # A failed sed falls through to the parser. The first pre-filter's text is
+                # reused: a PostToolUse payload carries the whole tool output.
+                if [ -n "$_PF_OK" ] || _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                    case "$_PF" in *[Gg][Ii][Tt]*commit*) ;; *) exit 0 ;; esac
+                fi ;;
+            *) exit 0 ;;
+        esac ;;
     *) exit 0 ;;
 esac
 

@@ -1,3 +1,10 @@
+## [6.4.37](https://github.com/chris-yyau/busdriver/compare/v6.4.36...v6.4.37) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** refuse names that fold together on the gate-integrity surface ([#1387](https://github.com/chris-yyau/busdriver/issues/1387)) ([#1395](https://github.com/chris-yyau/busdriver/issues/1395)) ([d76437c](https://github.com/chris-yyau/busdriver/commit/d76437c2f17ee4aa43acf08274a161bcd7522cdd))
+
 ## [6.4.36](https://github.com/chris-yyau/busdriver/compare/v6.4.35...v6.4.36) (2026-12-11)
 
 

@@ -53,7 +53,10 @@ hook entry point (the one place above the scripts), not inside the scripts.
   future lever — in one move. Only a minimal allowlist is re-added.
 - `lib/sanitized-gate.sh` rebuilds a **trusted `PATH`** from a fixed list of absolute
   dirs that exist (never the caller's `PATH`), **re-derives `HOME` from the password
-  database** (`getent`/`dscl` — the real operator's home, not the PR-influenced env),
+  database** (in-process tilde expansion when `HOME` is absent at startup, which bash
+  fills from getpwuid(3) with no command run; a `HOME` present on entry always takes the
+  fallback, because bash 5.3 answers `~` from its startup `HOME` even after `unset`; the sterile `getent`/`dscl` child is the fallback, #1313 —
+  the real operator's home, not the PR-influenced env),
   **neutralizes global + system git config** (`GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_SYSTEM=/dev/null`), sets **`PYTHONNOUSERSITE=1`**, then execs the named gate
   with stdin (the PreToolUse JSON) passed through untouched.
@@ -301,11 +304,13 @@ a solo repo whose hook set changes rarely.
   poisoned `HOME` supplies a `~/.gitconfig` helper, a Python user-site
   `~/.local/.../sitecustomize.py` that runs on every `python3`, or a spoofed `~/.config/gh`
   that feeds a gate fake PR state). Rather than whack-a-mole per tool, the wrapper
-  **re-derives `HOME` from the password database** (`getent`/`dscl`, keyed on `id -un`), so
+  **re-derives `HOME` from the password database** (in-process `~` when `HOME` is absent at
+  startup, i.e. getpwuid(3) for the real uid, with no command run; when `HOME` was present
+  on entry, or `~` is not an absolute existing directory other than `/`, the sterile `getent`/`dscl` child keyed on `id -un`, #1313), so
   git/python3/gh all read the *real* operator's config regardless of the env `HOME`.
-  `GIT_CONFIG_*=/dev/null` and `PYTHONNOUSERSITE=1` are belt-and-suspenders. The only
-  residual is the near-impossible case where `id`/getpwnam yield nothing (no override, so
-  the passed `HOME` stands) — acceptable under the solo-operator bound.
+  `GIT_CONFIG_*=/dev/null` and `PYTHONNOUSERSITE=1` are belt-and-suspenders. When neither
+  derivation yields a directory, the wrapper unsets `HOME` rather than keep the passed
+  value: gates that need it fail closed, never on a PR-supplied home.
 - **Outer-shell `BASH_ENV`** — **verified not a live vector** for the documented hook
   runner. `env -i` protects the gate script, but not the *outer* shell that Claude uses to
   launch the hook command (that shell sources its startup files before parsing our

@@ -198,6 +198,14 @@ big = "echo " + ("a'b\"c\\d " * 250000)
 t = time.time()
 r = run("pre-commit-gate.sh", big, shell="/bin/bash" if os.path.exists("/bin/bash") else "bash")
 check(r == "allow" and time.time() - t < 5, "2 MB quoted payload  %.2fs" % (time.time() - t), r)
+# A marker consumer's payload carries the whole tool output: its two pre-filters strip
+# the payload once between them, not once each.
+p = json.dumps({"tool_name": "Bash", "tool_input": {"command": "g''it commit -m x"},
+                "tool_output": {"output": "a'b " * 1000}})
+r = subprocess.run(["bash", "-p", "-x", "%s/hooks/gate-scripts/post-commit-consume-marker.sh" % ROOT],
+                   input=p, cwd=REPO, capture_output=True, text=True, timeout=60)
+check(r.returncode == 0 and r.stderr.count("sed -e") == 1 and "PYTHONPATH=" in r.stderr,
+      "post-commit-consume-marker.sh strips the payload once", r.stderr.count("sed -e"))
 # The trace copies the payload several times, so trace a 50 KB slice of it.
 check(run("pre-commit-gate.sh", big[:50000], {"cwd": None}, trace=True) == "prefilter",
       "50 KB quoted payload exits early")

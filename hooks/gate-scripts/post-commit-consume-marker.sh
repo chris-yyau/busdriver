@@ -28,6 +28,7 @@ export BUSDRIVER_STATE_DIR="$STATE_DIR"
 trap 'exit 0' ERR
 
 HOOK_DATA=$(cat 2>/dev/null || true)
+_PF_OK=
 [ -z "$HOOK_DATA" ] && exit 0
 
 # Fast pre-filter: skip if not a Bash tool call involving git
@@ -46,6 +47,7 @@ case "$HOOK_DATA" in
                 # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
                 # A failed sed falls through to the parser.
                 if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                    _PF_OK=1
                     case "$_PF" in *[Gg][Ii][Tt]*) ;; *) exit 0 ;; esac
                 fi ;;
             *) exit 0 ;;
@@ -106,8 +108,9 @@ case "$HOOK_DATA" in
                 # a backslash-newline), so match again with quotes, backslashes and
                 # escaped newlines removed (#1287): over-match, never under-match. sed,
                 # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
-                # A failed sed falls through to the parser.
-                if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                # A failed sed falls through to the parser. The first pre-filter's text is
+                # reused: a PostToolUse payload carries the whole tool output.
+                if [ -n "$_PF_OK" ] || _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
                     case "$_PF" in *[Gg][Ii][Tt]*commit*) ;; *) exit 0 ;; esac
                 fi ;;
             *) exit 0 ;;

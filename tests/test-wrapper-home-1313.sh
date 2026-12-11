@@ -44,13 +44,17 @@ case $? in
     3) REAL_HOME="" ;;
     *) echo "cannot resolve passwd home (python3 oracle failed)" >&2; exit 1 ;;
 esac
-# Precondition for every leg: the fast path can only answer on a host whose passwd
-# home is an absolute existing directory other than /.
+# The fast path can only answer when the passwd home is an absolute existing directory
+# other than /. Elsewhere (no passwd entry, a / or relative or missing home) every leg
+# still runs, and a HOME-absent launch is expected to take the legacy child instead.
+FAST_OK=1
 if [[ "$REAL_HOME" != /* || "$REAL_HOME" == / || ! -d "$REAL_HOME" ]]; then
-    echo "SKIP: passwd home [$REAL_HOME] is not an absolute existing dir other than /; the fast path cannot answer here"
-    exit 0
+    FAST_OK=0
+    echo "NOTE: passwd home [$REAL_HOME] cannot take the fast path; expecting the legacy child throughout"
 fi
-NODE_BIN="$(command -v node)" || { echo "node not found" >&2; exit 1; }
+# The real binary behind any version-manager shim: the wrappers run it with an empty env.
+NODE_BIN="$(node -p process.execPath)" && [[ -x "$NODE_BIN" ]] || { echo "node not found" >&2; exit 1; }
+
 TMP="$(mktemp -d)"
 [[ -n "$TMP" && -d "$TMP" ]] || { echo "mktemp -d failed" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
@@ -59,15 +63,21 @@ ROOT="$TMP/root"
 CWD="$TMP/cwd"
 DECOY="$TMP/decoy_home"
 SPACED="$TMP/sp ace/home dir"
-mkdir -p "$ROOT/hooks/gate-scripts" "$ROOT/scripts/hooks" "$CWD/rel" "$CWD/~" "$DECOY" "$SPACED/.local/bin"
-# Node resolves from system dirs first, then $HOME/.local/bin; a synthetic home must
-# still find one so leg 3 exercises HOME, not node resolution.
-ln -s "$NODE_BIN" "$SPACED/.local/bin/node"
+NODE_DIR="$TMP/node bin"
+mkdir -p "$ROOT/hooks/gate-scripts" "$ROOT/scripts/hooks" "$CWD/rel" "$CWD/~" "$DECOY" "$SPACED" "$NODE_DIR"
+# The node wrapper's copies look for node only here (see make_copy), so every launch runs
+# the probe and reports HOME, whatever node layout the host or the derived home has.
+ln -s "$NODE_BIN" "$NODE_DIR/node"
 # shellcheck disable=SC2016  # the probe expands HOME when it runs, not here
 printf '%s\n' 'echo "HOME=[${HOME-<unset>}]"' > "$ROOT/hooks/gate-scripts/_probe.sh"
 printf '%s\n' 'console.log("HOME=[" + (process.env.HOME === undefined ? "<unset>" : process.env.HOME) + "]");' \
     > "$ROOT/scripts/hooks/run-with-flags.js"
 : > "$ROOT/scripts/hooks/probe.js"
+# ended_with <output> <home>: the probe saw HOME=<home> (empty: unset) and the wrapper
+# exited 0.
+ended_with() {
+    [[ "$1" == *"HOME=[${2:-<unset>}]"* && "$1" == *"RC=0" ]]
+}
 
 GATE_SRC="$REPO_ROOT/hooks/gate-scripts/lib/sanitized-gate.sh"
 NODE_SRC="$REPO_ROOT/hooks/gate-scripts/lib/sanitized-node.sh"
@@ -75,19 +85,23 @@ NODE_ARGS=("pre:probe" "scripts/hooks/probe.js" "standard,strict")
 
 # shellcheck disable=SC2016  # the wrapper's guard line, matched literally
 GUARD_LINE='if [[ -z "${HOME+x}" ]]; then'
+# shellcheck disable=SC2016  # the node wrapper's candidate line, matched literally
+CANDS_LINE='_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)'
 # make_copy <src> <dest> [forced _home value]: with a value, the entry guard is opened
 # and the tilde line replaced, so legs 3-4 exercise the acceptance clauses on any bash.
+# The node wrapper's system candidate list becomes NODE_DIR alone.
 make_copy() {
-    local n_tilde n_guard
+    local n_tilde n_guard n_cands=1 force=0 val=""
     n_tilde="$(grep -c '^    _home=~$' "$1")" || return 1
     n_guard="$(grep -cxF "$GUARD_LINE" "$1")" || return 1
-    [[ "$n_tilde" -eq 1 && "$n_guard" -eq 1 ]] || return 1
-    if [[ $# -ge 3 ]]; then
-        REPL="$3" G="$GUARD_LINE" awk '$0 == "    _home=~" { print "    _home=" ENVIRON["REPL"]; next }
-            $0 == ENVIRON["G"] { print "if true; then"; next } { print }' "$1" > "$2"
-    else
-        cp "$1" "$2"
-    fi
+    [[ "$1" == "$NODE_SRC" ]] && { n_cands="$(grep -cxF "$CANDS_LINE" "$1")" || return 1; }
+    [[ "$n_tilde" -eq 1 && "$n_guard" -eq 1 && "$n_cands" -eq 1 ]] || return 1
+    [[ $# -ge 3 ]] && { force=1; val="$3"; }
+    FORCE="$force" REPL="$val" G="$GUARD_LINE" C="$CANDS_LINE" ND="$(printf '%q' "$NODE_DIR")" awk '
+        ENVIRON["FORCE"] == 1 && $0 == "    _home=~" { print "    _home=" ENVIRON["REPL"]; next }
+        ENVIRON["FORCE"] == 1 && $0 == ENVIRON["G"] { print "if true; then"; next }
+        $0 == ENVIRON["C"] { print "_cands=(" ENVIRON["ND"] ")"; next }
+        { print }' "$1" > "$2"
 }
 # launch <kind> <copy> <bash-flags or ""> [env assignments...]: run the wrapper under
 # /usr/bin/env -i from the temp cwd, stdout+stderr combined, then a final RC=<status>
@@ -191,40 +205,42 @@ for kind in gate node; do
     expected="$(legacy_expected "$pinned")"
     rc=1; [[ "$expected" == "HOME=["*"]" ]] && rc=0
     assert "$rc" "$name: legacy oracle produced a value ($expected)"
+    exp_home="${expected#HOME=[}"; exp_home="${exp_home%]}"
+    [[ "$exp_home" == "<unset>" ]] && exp_home=""
 
     # Leg 1: no process on the fast path; a HOME present on entry runs the legacy child.
     trace="$(launch "$kind" "$copy" -x)"
-    if [[ "$KEEPS_ABSENT" -eq 1 ]]; then
-        ! grep -Eq "$SPAWN_RE" <<<"$trace" && grep -qF "HOME=[$REAL_HOME]" <<<"$trace" && [[ "$trace" == *"RC=0" ]]
-        assert $? "$name: HOME absent — no env/id/getent/dscl process, probe sees the passwd home"
+    if [[ "$KEEPS_ABSENT" -eq 1 && "$FAST_OK" -eq 1 ]]; then
+        ! grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$REAL_HOME"
+        assert $? "$name: HOME absent — no env/id/getent/dscl process, wrapper runs with the passwd home"
     else
-        grep -Eq "$SPAWN_RE" <<<"$trace" && grep -qF "$expected" <<<"$trace" && [[ "$trace" == *"RC=0" ]]
-        assert $? "$name: bash sets HOME at startup — legacy child runs, probe sees its result"
+        grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
+        assert $? "$name: HOME absent but fast path unavailable — legacy child runs, wrapper uses its result"
     fi
     trace="$(launch "$kind" "$copy" -x HOME=)"
-    grep -Eq "$SPAWN_RE" <<<"$trace" && grep -qF "$expected" <<<"$trace" && [[ "$trace" == *"RC=0" ]]
-    assert $? "$name: HOME empty on entry — legacy child runs, probe sees its result"
+    grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
+    assert $? "$name: HOME empty on entry — legacy child runs, wrapper uses its result"
     trace="$(launch "$kind" "$copy" -x HOME="$DECOY")"
-    grep -Eq "$SPAWN_RE" <<<"$trace" && grep -qF "$expected" <<<"$trace" && [[ "$trace" == *"RC=0" ]]
-    assert $? "$name: HOME decoy on entry — legacy child runs, probe sees its result"
+    grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
+    assert $? "$name: HOME decoy on entry — legacy child runs, wrapper uses its result"
     # Control: the same detector fires when the legacy child runs.
     make_copy "$src" "$TMP/$kind-forced.sh" /
     trace="$(launch "$kind" "$TMP/$kind-forced.sh" -x)"
-    grep -Eq "$SPAWN_RE" <<<"$trace" && [[ "$trace" == *"RC=0" ]]
+    grep -Eq "$SPAWN_RE" <<<"$trace" && ended_with "$trace" "$exp_home"
     assert $? "$name: control — the trace detector sees the legacy child when it runs"
 
     # Leg 2: an inherited HOME is never trusted.
     out="$(launch "$kind" "$copy" "" HOME="$DECOY")"
-    rc=1; [[ "$out" == *"$expected"* && "$out" != *"HOME=[$DECOY]"* && "$out" == *"RC=0" ]] && rc=0
+    rc=1; ended_with "$out" "$exp_home" && [[ "$out" != *"HOME=[$DECOY]"* ]] && rc=0
     assert "$rc" "$name: inherited HOME=<existing decoy> ignored ($out)"
     out="$(launch "$kind" "$copy" "" HOME=)"
-    rc=1; [[ "$out" == *"$expected"* && "$out" == *"RC=0" ]] && rc=0
+    rc=1; ended_with "$out" "$exp_home" && rc=0
     assert "$rc" "$name: inherited empty HOME ignored ($out)"
 
     # Leg 3: an accepted home is exported intact.
     make_copy "$src" "$TMP/$kind-spaced.sh" "$(printf '%q' "$SPACED")"
     out="$(launch "$kind" "$TMP/$kind-spaced.sh" "")"
-    rc=1; [[ "$out" == *"HOME=[$SPACED]"* && "$out" == *"RC=0" ]] && rc=0
+    rc=1; ended_with "$out" "$SPACED" && rc=0
     assert "$rc" "$name: accepted home with spaces exported intact ($out)"
 
     # Leg 4: each guard is necessary.
@@ -234,8 +250,8 @@ for kind in gate node; do
         injv="${inj//\'/}"
         # Refused means the legacy child ran (trace) and its result reached the probe,
         # which holds even when today's lookup happens to return the injected value.
-        rc=1; grep -Eq "$SPAWN_RE" <<<"$out" && [[ "$out" == *"$expected"* && "$out" == *"RC=0" ]] && rc=0
-        assert "$rc" "$name: injected [$injv] refused, legacy child ran ($(grep -F 'HOME=[' <<<"$out" | tail -1))"
+        rc=1; grep -Eq "$SPAWN_RE" <<<"$out" && ended_with "$out" "$exp_home" && rc=0
+        assert "$rc" "$name: injected [$injv] refused, legacy child ran"
     done
 
     # Leg 5: the fallback is the pinned legacy block, unchanged.

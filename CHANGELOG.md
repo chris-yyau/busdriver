@@ -1,3 +1,17 @@
+## [6.4.39](https://github.com/chris-yyau/busdriver/compare/v6.4.38...v6.4.39) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** follow env through a launcher to a nested env -S ([#1390](https://github.com/chris-yyau/busdriver/issues/1390)) ([#1394](https://github.com/chris-yyau/busdriver/issues/1394)) ([62d210a](https://github.com/chris-yyau/busdriver/commit/62d210a5438761c7247782c7e19dd834b373c78d)), closes [#1340](https://github.com/chris-yyau/busdriver/issues/1340) [#1372](https://github.com/chris-yyau/busdriver/issues/1372)
+
+## [6.4.38](https://github.com/chris-yyau/busdriver/compare/v6.4.37...v6.4.38) (2026-12-11)
+
+
+### Bug Fixes
+
+* **blueprint-review:** put the document back when --continue rolls back ([#1374](https://github.com/chris-yyau/busdriver/issues/1374)) ([#1393](https://github.com/chris-yyau/busdriver/issues/1393)) ([a9f18f5](https://github.com/chris-yyau/busdriver/commit/a9f18f57f6f01ddc019dec86d7967775e2dace4e))
+
 ## [6.4.37](https://github.com/chris-yyau/busdriver/compare/v6.4.36...v6.4.37) (2026-12-11)
 
 

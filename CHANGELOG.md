@@ -1,3 +1,10 @@
+## [6.4.40](https://github.com/chris-yyau/busdriver/compare/v6.4.39...v6.4.40) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** let the pre-filters see a command word the shell joins from pieces ([#1287](https://github.com/chris-yyau/busdriver/issues/1287)) ([#1401](https://github.com/chris-yyau/busdriver/issues/1401)) ([fd2a4a5](https://github.com/chris-yyau/busdriver/commit/fd2a4a531e25ce175476bae75688b874b2ff63ec))
+
 ## [6.4.39](https://github.com/chris-yyau/busdriver/compare/v6.4.38...v6.4.39) (2026-12-11)
 
 

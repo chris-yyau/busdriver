@@ -1,3 +1,10 @@
+## [6.4.36](https://github.com/chris-yyau/busdriver/compare/v6.4.35...v6.4.36) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** lock the scripts/lib modules the node hooks require ([#1343](https://github.com/chris-yyau/busdriver/issues/1343)) ([#1388](https://github.com/chris-yyau/busdriver/issues/1388)) ([eb72926](https://github.com/chris-yyau/busdriver/commit/eb729265266fa1b1c4168dbbfbb8f72628a387ef))
+
 ## [6.4.35](https://github.com/chris-yyau/busdriver/compare/v6.4.34...v6.4.35) (2026-12-11)
 
 

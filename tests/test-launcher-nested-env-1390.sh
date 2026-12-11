@@ -88,7 +88,10 @@ for c, want in (("env timeout 5 git merge t", ("merge", "", ["t"])),
                 ("env flock lock\\$HOME env git status", ("", "", [])),
                 ("env " * 8 + "printf '%s' nice", ("", "", [])),
                 ("env " * 8 + "nice git status --short", ("", "", [])),
-                ('env -i timeout "$T" env -S "git merge t"', ("merge", "", ["t"]))):
+                ('env -i timeout "$T" env -S "git merge t"', ("merge", "", ["t"])),
+                # A default holding @ is one word, not "$@".
+                ('env flock "${LOCK:-build@host}" env git status', ("", "", [])),
+                ('env -i flock "${L:-a@b}" env -S "git merge t"', ("merge", "", ["t"]))):
     check(g.git_ref_op(c, True)[:3] == want, "ref  " + c, g.git_ref_op(c, True)[:3])
 
 print("=== C. no raw spelling: the launcher's words are read past ===")
@@ -101,6 +104,8 @@ for c in ("env -u '>x' 2>\"a b\" -u Y timeout 5 env -S 'git merge t'",
           # An unquoted expansion may itself carry the split (T='5 env -S git merge x'):
           # refused even when the env after it reads nothing (fail-closed by design).
           "env timeout $T env git status", 'env nice "$@" env -S "git status"',
+          'env nice "${@}" env -S "git status"', 'env nice "${@:1}" env -S "git status"',
+          'env nice "${!p@}" env -S "git status"',
           'env timeout "${args[@]}" env -S "git status"',
           # A launcher option's value spelled env is read past, as on the raw path.
           "env -u '>x' 2>\"a b\" sudo -p env -g staff env -S 'git merge t'",
@@ -138,17 +143,25 @@ if ! { git init -q -b main "$REPO" >/dev/null 2>&1 \
 fi
 mkdir -p "$REPO/$ISO_STATE"
 
-# Sets V to block, allow, or bad. allow is a clean exit with no output; block is a JSON
-# object whose decision is "block"; anything else (a crash, malformed output) is bad.
+# Sets V to block, allow, or bad, and R to the block reason. allow is a clean exit with no
+# output; block is a JSON object whose decision is "block" and whose reason is not a
+# fail-closed error (ERR trap, parser failure: "precaution"); anything else is bad.
 verdict() {
     local payload out
     payload=$(python3 -c '
 import json, sys
 print(json.dumps({"tool_name": "Bash", "cwd": sys.argv[1],
                   "tool_input": {"command": sys.argv[2]}}))' "$REPO" "$1")
+    R=
     if ! out=$(cd "$REPO_ROOT" && printf '%s' "$payload" | bash "$GATE_SCRIPT" 2>/dev/null); then
         V=bad; return
     fi
+    R=$(printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    print(json.loads(sys.stdin.read()).get("reason", ""))
+except (ValueError, AttributeError):
+    pass')
     V=$(printf '%s' "$out" | python3 -c '
 import json, sys
 s = sys.stdin.read()
@@ -159,14 +172,18 @@ else:
         d = json.loads(s)
     except ValueError:
         d = None
-    print("block" if isinstance(d, dict) and d.get("decision") == "block" else "bad")')
+    r = d.get("reason") if isinstance(d, dict) else None
+    ok = isinstance(d, dict) and d.get("decision") == "block" and isinstance(r, str) and r.strip()
+    print("block" if ok and "precaution" not in r.lower() else "bad")')
 }
 
-check_gate() {  # <direct command> <nested command> <expected>
-    local lo re
-    verdict "$1"; lo=$V
+check_gate() {  # <direct command> <nested command> <expected> [<text the block reason holds>]
+    local lo re lr
+    verdict "$1"; lo=$V; lr=$R
     verdict "$2"; re=$V
-    if [[ "$lo" == "$3" && "$re" == "$3" ]]; then
+    # A nested block must be refused for the reason the direct one is, and that reason
+    # must be the merge check's own (not an unrelated configuration block).
+    if [[ "$lo" == "$3" && "$re" == "$3" && "$lr" == "$R" && "$R" == *"${4:-}"* ]]; then
         printf "  ok    gate %s  %s\n" "$3" "$2"; PASS=$((PASS + 1))
     else
         printf "  FAIL  gate  %s :: direct=%s nested=%s want=%s\n" "$2" "$lo" "$re" "$3"
@@ -175,8 +192,8 @@ check_gate() {  # <direct command> <nested command> <expected>
 }
 
 echo "=== D. ref-ff-gate.sh end to end ==="
-check_gate 'env -S "git merge --ff-only feature"' 'env timeout 5 env -S "git merge --ff-only feature"' block
-check_gate 'env -S "git merge feature"' 'env -u Y nice -n 5 env -S "git merge feature"' block
+check_gate 'env -S "git merge --ff-only feature"' 'env timeout 5 env -S "git merge --ff-only feature"' block 'ALONGSIDE a merge/pull'
+check_gate 'env -S "git merge feature"' 'env -u Y nice -n 5 env -S "git merge feature"' block 'ALONGSIDE a merge/pull'
 check_gate 'env -S "git status"' 'env timeout 5 env -S "git status"' allow
 echo
 echo "════ launcher-nested-env-1390 (gate): $PASS passed, $FAIL failed ════"

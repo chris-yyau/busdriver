@@ -975,7 +975,10 @@ _chronic_coverage_check
 
 # Initialize state file
 log_info "Initializing design review state"
-STATE_FILE=$(init_state_file "$DESIGN_FILE" "$MAX_ITERATIONS")
+if ! STATE_FILE=$(init_state_file "$DESIGN_FILE" "$MAX_ITERATIONS"); then
+  log_error "Could not write the review state or its pointer; see the error above for what is left on disk."
+  exit 1
+fi
 rmdir "$ALL_LOCK"
 trap - EXIT INT TERM HUP
 

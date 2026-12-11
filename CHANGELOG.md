@@ -1,3 +1,17 @@
+## [6.4.34](https://github.com/chris-yyau/busdriver/compare/v6.4.33...v6.4.34) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** follow a nested env to its -S payload ([#1340](https://github.com/chris-yyau/busdriver/issues/1340)) ([#1366](https://github.com/chris-yyau/busdriver/issues/1366)) ([12fdf95](https://github.com/chris-yyau/busdriver/commit/12fdf95b427d76fc2e7866288a3a25e6a614e2a1))
+
+## [6.4.33](https://github.com/chris-yyau/busdriver/compare/v6.4.32...v6.4.33) (2026-12-10)
+
+
+### Bug Fixes
+
+* **blueprint-review:** report failed state and pointer writes at init ([#1371](https://github.com/chris-yyau/busdriver/issues/1371)) ([#1380](https://github.com/chris-yyau/busdriver/issues/1380)) ([2b7bcd5](https://github.com/chris-yyau/busdriver/commit/2b7bcd530a81fc940e4c55b24d317d9df350420e)), closes [#1378](https://github.com/chris-yyau/busdriver/issues/1378)
+
 ## [6.4.32](https://github.com/chris-yyau/busdriver/compare/v6.4.31...v6.4.32) (2026-12-10)
 
 

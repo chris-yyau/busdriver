@@ -1355,7 +1355,18 @@ done
     '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]]' "$OUT"
   saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
   expect "27 failed restore: the saved PASS copy is kept and named" \
-    '[[ -f "$saved" && "$OUT" == *"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT" )
+    '[[ -f "$saved" && "$OUT" == *"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT"
+  expect "27 failed restore: the live document still reads PENDING" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN"' "$(cat "$DESIGN")" )
+# A restore whose mv renamed and then failed: the document is back, nothing is kept (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27k
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$*\" in */demo/state.md) exit 1;; */.doc.*/saved*) $REAL_MV \"\$@\"; : > $W/reached; exit 1;; esac; exec $REAL_MV \"\$@\""
+  rm -f "$W/reached"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 restore renamed then failed: the PASS is back and nothing is left behind" \
+    '[[ $RC -eq 1 && -f "$W/reached" && "$OUT" == *"back reported an error"* && "$OUT" != *"the original is at"* ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
 # An edit made while the run is going is never overwritten by the rollback.
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27e
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"

@@ -668,7 +668,11 @@ _continue_rollback() {
           && [[ "$(_mode "$DESIGN_FILE")" == "$(_mode "$DOC_DIR/saved")" ]]; then
       # A failed restore keeps the copy: it may be the only one left of the PASS document.
       mv -f -- "$DOC_DIR/saved" "$DESIGN_FILE" \
-        || { doc_note="$DESIGN_FILE could not be put back and reads PENDING; the original is at $DOC_DIR/saved"; DOC_DIR=""; }
+        || if [[ -e "$DOC_DIR/saved" ]]; then
+             doc_note="$DESIGN_FILE could not be put back and reads PENDING; the original is at $DOC_DIR/saved"; DOC_DIR=""
+           else
+             doc_note="putting $DESIGN_FILE back reported an error; check that it reads PASS"
+           fi
     elif [[ "$DOC_SAVED" == true ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
            && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
       doc_note="$DESIGN_FILE changed during this run and was left as it is"

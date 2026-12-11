@@ -465,84 +465,96 @@ def compare(args):
 CPU_LOOP = "import time\nt=time.process_time()\nwhile time.process_time()-t<0.2: pass"
 
 
+# Each row: name, command, registration timeout, substring the failure must carry.
+SELF_CHECK_FAILURE_CASES = (
+    ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),
+    ("PreToolUse deny", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", None, "block/deny decision"),
+    ("truncated JSON", "printf '{\"decision\":'", None, "unparseable stdout"),
+    ("missing script", "node /nonexistent/bench-missing.js", None, "exit "),
+    ("runner's script-not-found", "echo '[Hook] Script not found for x: y' >&2; echo '{}'", None, "runner diagnostic"),
+    ("runner's unhandled error", "echo '[Hook] run-with-flags error: boom' >&2", None, "runner diagnostic"),
+    ("non-object hookSpecificOutput", "echo '{\"hookSpecificOutput\":[],\"decision\":\"block\"}'", None, "block/deny decision"),
+    ("output over the cap", "head -c 1100000 /dev/zero | tr '\\0' ' '", None, "not fully validated"),
+    ("output flood", "yes x", 10, "output flood"),
+    ("wrapper failing OPEN", "echo 'gateguard — failing OPEN' >&2", None, "runner diagnostic"),
+    ("GateGuard consent error", "echo '[Fact-Forcing Gate] GateGuard consent could not be resolved (x); treating this repository as not enrolled.' >&2; echo '{}'", None, "runner diagnostic"),
+    ("missing executable", "/nonexistent/bench-missing-binary", None, "launch error"),
+    ("non-zero exit", "exit 3", None, "exit 3"),
+    ("hang past deadline", "sleep 30", 1, "deadline"),
+    ("non-numeric timeout", "true", "NaN", "bad registration"),
+    ("zero timeout", "true", 0, "bad registration"),
+    ("NaN on stdout", "echo NaN", None, "unparseable stdout"),
+)
+
+
+def _selfcheck_run(tmp, command, timeout=None, payload=None):
+    reg = {"type": "command", "command": command}
+    if command.startswith("/nonexistent/"):
+        reg["args"] = []                  # exec form: Popen itself raises
+    if timeout is not None:
+        reg["timeout"] = timeout
+    scratch = tempfile.mkdtemp(dir=tmp)
+    env = {k: os.environ[k] for k in CHILD_ENV_KEEP if k in os.environ}
+    t = time.monotonic()
+    ev = run_event([reg], tmp, payload or {"hook_event_name": "PreToolUse"}, env, tmp, scratch)
+    ev["elapsed"] = time.monotonic() - t
+    return ev
+
+
+def _selfcheck_span(tmp, n):
+    """Run n identical concurrent sleeps 5 times; return the shortest span of the child
+    that set each event's wall (the last to end). A waiter that reaches its timestamp
+    late inflates that span in every event of the leg with more children (the base);
+    load jitter only lengthens some. None if any sleep failed or ended early."""
+    longest = []
+    for _ in range(5):
+        scratch = tempfile.mkdtemp(dir=tmp)
+        env = {k: os.environ[k] for k in CHILD_ENV_KEEP if k in os.environ}
+        ev = run_event([{"type": "command", "command": "sleep 0.3"}] * n, tmp,
+                       {"hook_event_name": "PreToolUse"}, env, tmp, scratch)
+        spans = [x["end"] - x["start"] for x in ev["regs"]]
+        if event_failures(ev) or len(spans) != n or min(spans) < 0.3:
+            return None
+        last = max(ev["regs"], key=lambda x: x["end"])
+        longest.append(last["end"] - last["start"])
+    return min(longest)
+
+
+def _selfcheck_measurements(tmp):
+    """The checks that the benchmark measures CPU, wall and children correctly."""
+    def one(command):
+        return _selfcheck_run(tmp, command)
+
+    def q(code):
+        return "%s -c %s" % (shlex.quote(sys.executable), shlex.quote(code))
+
+    noop = min((one(q("pass")) for _ in range(3)), key=lambda e: e["wall"])   # warm interpreter
+    cpu, sleep = one(q(CPU_LOOP)), one(q("import time; time.sleep(0.2)"))
+    grand = one(q("import subprocess,sys; subprocess.run([sys.executable,'-c',%r])" % CPU_LOOP))
+    orphan = one("sleep 5 & exit 0")
+    s27, s19 = _selfcheck_span(tmp, 27), _selfcheck_span(tmp, 19)
+    return [
+        ("CPU-bound child moves CPU", 0.15 <= cpu["cpu"] - noop["cpu"] <= 0.25),
+        ("sleep moves wall", sleep["wall"] - noop["wall"] >= 0.18),
+        ("sleep does not move CPU", sleep["cpu"] - noop["cpu"] < 0.02),
+        ("waited grandchild CPU counted", grand["cpu"] - noop["cpu"] >= 0.15),
+        ("orphan holding stdout does not stall", orphan["elapsed"] < 2.0),
+        ("27 children not timestamped later than 19 by WALL_MARGIN/2",
+         s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
+        ("clean registration passes", not event_failures(noop)),
+        ("observes() sees an observe.sh registration",
+         (observes([{"label": "#0"}, {"label": "observe.sh"}]), observes([{"label": "#0"}])) == (True, False)),
+    ]
+
+
 def self_check():
     tmp = tempfile.mkdtemp(prefix="bench-selfcheck-")
     try:
-        def one(command, timeout=None, payload=None):
-            reg = {"type": "command", "command": command}
-            if command.startswith("/nonexistent/"):
-                reg["args"] = []                  # exec form: Popen itself raises
-            if timeout is not None:
-                reg["timeout"] = timeout
-            scratch = tempfile.mkdtemp(dir=tmp)
-            env = {k: os.environ[k] for k in CHILD_ENV_KEEP if k in os.environ}
-            t = time.monotonic()
-            ev = run_event([reg], tmp, payload or {"hook_event_name": "PreToolUse"}, env, tmp, scratch)
-            ev["elapsed"] = time.monotonic() - t
-            return ev
-
-        def q(code):
-            return "%s -c %s" % (shlex.quote(sys.executable), shlex.quote(code))
-
-        noop = min((one(q("pass")) for _ in range(3)), key=lambda e: e["wall"])   # warm interpreter
-        cpu, sleep = one(q(CPU_LOOP)), one(q("import time; time.sleep(0.2)"))
-        grand = one(q("import subprocess,sys; subprocess.run([sys.executable,'-c',%r])" % CPU_LOOP))
-        orphan = one("sleep 5 & exit 0")
-
-        def span(n):
-            """Run n identical concurrent sleeps 5 times; return the shortest span of the child
-            that set each event's wall (the last to end). A waiter that reaches its timestamp
-            late inflates that span in every event of the leg with more children (the base);
-            load jitter only lengthens some. None if any sleep failed or ended early."""
-            longest = []
-            for _ in range(5):
-                scratch = tempfile.mkdtemp(dir=tmp)
-                env = {k: os.environ[k] for k in CHILD_ENV_KEEP if k in os.environ}
-                ev = run_event([{"type": "command", "command": "sleep 0.3"}] * n, tmp,
-                               {"hook_event_name": "PreToolUse"}, env, tmp, scratch)
-                spans = [x["end"] - x["start"] for x in ev["regs"]]
-                if event_failures(ev) or len(spans) != n or min(spans) < 0.3:
-                    return None
-                last = max(ev["regs"], key=lambda x: x["end"])
-                longest.append(last["end"] - last["start"])
-            return min(longest)
-
-        s27, s19 = span(27), span(19)
-        checks = [
-            ("CPU-bound child moves CPU", 0.15 <= cpu["cpu"] - noop["cpu"] <= 0.25),
-            ("sleep moves wall", sleep["wall"] - noop["wall"] >= 0.18),
-            ("sleep does not move CPU", sleep["cpu"] - noop["cpu"] < 0.02),
-            ("waited grandchild CPU counted", grand["cpu"] - noop["cpu"] >= 0.15),
-            ("orphan holding stdout does not stall", orphan["elapsed"] < 2.0),
-            ("27 children not timestamped later than 19 by WALL_MARGIN/2",
-             s27 is not None and s19 is not None and s27 - s19 < WALL_MARGIN / 2),
-            ("clean registration passes", not event_failures(noop)),
-            ("observes() sees an observe.sh registration",
-             (observes([{"label": "#0"}, {"label": "observe.sh"}]), observes([{"label": "#0"}])) == (True, False)),
-        ]
-        cases = (
-            ("exit-0 deny", "echo '{\"decision\":\"block\"}'", None, "block/deny decision"),
-            ("PreToolUse deny", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", None, "block/deny decision"),
-            ("truncated JSON", "printf '{\"decision\":'", None, "unparseable stdout"),
-            ("missing script", "node /nonexistent/bench-missing.js", None, "exit "),
-            ("runner's script-not-found", "echo '[Hook] Script not found for x: y' >&2; echo '{}'", None, "runner diagnostic"),
-            ("runner's unhandled error", "echo '[Hook] run-with-flags error: boom' >&2", None, "runner diagnostic"),
-            ("non-object hookSpecificOutput", "echo '{\"hookSpecificOutput\":[],\"decision\":\"block\"}'", None, "block/deny decision"),
-            ("output over the cap", "head -c 1100000 /dev/zero | tr '\\0' ' '", None, "not fully validated"),
-            ("output flood", "yes x", 10, "output flood"),
-            ("wrapper failing OPEN", "echo 'gateguard — failing OPEN' >&2", None, "runner diagnostic"),
-            ("GateGuard consent error", "echo '[Fact-Forcing Gate] GateGuard consent could not be resolved (x); treating this repository as not enrolled.' >&2; echo '{}'", None, "runner diagnostic"),
-            ("missing executable", "/nonexistent/bench-missing-binary", None, "launch error"),
-            ("non-zero exit", "exit 3", None, "exit 3"),
-            ("hang past deadline", "sleep 30", 1, "deadline"),
-            ("non-numeric timeout", "true", "NaN", "bad registration"),
-            ("zero timeout", "true", 0, "bad registration"),
-            ("NaN on stdout", "echo NaN", None, "unparseable stdout"),
-        )
-        for name, cmd, timeout, reason in cases:
-            fails = event_failures(one(cmd, timeout))
+        checks = _selfcheck_measurements(tmp)
+        for name, cmd, timeout, reason in SELF_CHECK_FAILURE_CASES:
+            fails = event_failures(_selfcheck_run(tmp, cmd, timeout))
             checks.append((name + " fails as '%s'" % reason, any(reason in f for f in fails)))
-        big = one("sleep 30", 1, payload={"hook_event_name": "PreToolUse", "pad": "x" * 400000})
+        big = _selfcheck_run(tmp, "sleep 30", 1, payload={"hook_event_name": "PreToolUse", "pad": "x" * 400000})
         checks.append(("deadline holds with a 400 KB payload", any("deadline" in f for f in event_failures(big)) and big["elapsed"] < 5))
         for name, ok in checks:
             print(("OK:   " if ok else "FAIL: ") + name)

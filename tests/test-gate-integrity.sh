@@ -1902,6 +1902,44 @@ _ok=1
 [[ "$_n" -eq 15 && -z "$_missed" ]] && _ok=0
 assert "$_ok" "an edit to EACH of the $_n hook-required scripts/lib helpers is DETECTED${_missed:+ (missed:$_missed)}"
 
+# Only the listed helpers are locked, not the whole of scripts/lib: the fixed list
+# is what bounds the churn, so a widened enumeration must fail here.
+fresh_fixture
+cp "$_fix/.gate-integrity.lock" "$_fix/lock.before"
+printf 'module.exports = {};\n' > "$_fix/scripts/lib/an-unused-helper.js"
+"$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
+_rc=$?
+"$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
+_urc=$?
+_nlib=$(grep -c '  scripts/lib/' "$_fix/.gate-integrity.lock") || _nlib=0
+_ok=1
+[[ "$_rc" -eq 0 && "$_urc" -eq 0 && "$_nlib" -eq 15 ]] \
+    && cmp -s "$_fix/lock.before" "$_fix/.gate-integrity.lock" && _ok=0
+assert "$_ok" "↳ an unlocked scripts/lib sibling stays out of the lock (exactly 15 scripts/lib lines)"
+rm -f "$_fix/lock.before"
+
+# A LOCKED_FILES entry with no directory part must scan the root, not crash on
+# os.listdir(""). The real list has none, so drive a copy of the script with one.
+fresh_fixture
+_gi_copy="$(mktemp -d)"
+if [[ -n "$_gi_copy" && -d "$_gi_copy" ]]; then
+    mkdir -p "$_gi_copy/scripts"
+    sed 's|^LOCKED_FILES=($|LOCKED_FILES=(\
+    root-helper.js|' "$GATE_INTEGRITY" > "$_gi_copy/scripts/gate-integrity.sh"
+    printf 'module.exports = {};\n' > "$_fix/root-helper.js"
+    _out="$(bash "$_gi_copy/scripts/gate-integrity.sh" --root "$_fix" --update 2>&1)"
+    _rc=$?
+    _ok=1
+    grep -q '^    root-helper.js$' "$_gi_copy/scripts/gate-integrity.sh" && [[ "$_rc" -eq 0 ]] \
+        && grep -q '  root-helper.js$' "$_fix/.gate-integrity.lock" && _ok=0
+    [[ "$_ok" -eq 0 ]] || printf '  ↳ rc=%s output: %s\n' "$_rc" "$_out"
+    assert "$_ok" "↳ a root-level LOCKED_FILES entry is locked, not a scan crash"
+    rm -rf "$_gi_copy"
+    rm -f "$_fix/root-helper.js"
+else
+    assert 1 "↳ a root-level LOCKED_FILES entry is locked (no tempdir)"
+fi
+
 fresh_fixture
 rm -f "$_fix/scripts/lib/shell-split.js"
 _out="$("$GATE_INTEGRITY" --root "$_fix" --check 2>&1)"

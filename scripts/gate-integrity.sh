@@ -275,6 +275,7 @@ hits = [h + " would change how the locked hooks load" for h in hits]
 listed = {}
 for f in os.environ["_GI_LOCKED_FILES"].split():
     d, b = os.path.split(f)
+    d = d or "."  # a root-level entry has no directory part; os.listdir("") fails
     if d not in listed:  # one listing per directory, keyed once
         listed[d] = [(key(n), os.path.join(d, n)) for n in os.listdir(d)]
     stem = os.path.join(d, os.path.splitext(b)[0])

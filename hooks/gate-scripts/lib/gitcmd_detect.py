@@ -3689,9 +3689,9 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
         if any(re.search(r'\$[A-Za-z_0-9{(@*]|`', _bare(x)) or _word_may_split(_bare(x))
                for x in range(j + 1, e)):
             # A word that may expand ahead of that env can change what it reads
-            # (`nice -$X env -S …`): refused, never read as the launcher's data.
+            # (`nice -$X env -S …`): refused, never read as the launcher's data. The env's
+            # own payload is still read on, so the commit and PR scanners see it too.
             out.extend(_env_commands_from_S_insertion(['git', 'merge', REF_OP_UNRESOLVABLE], _depth))
-            return out
         if _hop == 6:
             # Deeper than the walk follows: a -S in a later env's options is refused,
             # never missed. The utility's own arguments are not env's.

@@ -117,6 +117,12 @@ for c in ("env -u '>x' 2>\"a b\" -u Y timeout 5 env -S 'git merge t'",
 for c in ("env -u '>x' 2>\"a b\" timeout 5 printf ok", "env -i 2>\"a b\" timeout 5 git status",
           "env -u '>x' 2>\"a b\" sudo -p env -g staff git status"):
     check(g.git_ref_op(c, True)[:3] == ("", "", []), "no merge  " + c, g.git_ref_op(c, True)[:3])
+# A refused launcher word still leaves the nested payload to the commit and PR scanners.
+for pre in ('env flock "${!x}"', "env nice -$X", 'env nice "$@"'):
+    c = pre + " env -S 'git commit -m x'"
+    check(g.git_commit(c, True)[0], "commit seen  " + c, g.git_commit(c, True))
+    c = pre + " env -S 'gh pr merge 1'"
+    check(g.gh_pr(c, "merge", True)[0], "pr merge seen  " + c, g.gh_pr(c, "merge", True))
 
 print()
 print("════ launcher-nested-env-1390 (detector): %d passed, %d failed ════" % (PASS, FAIL))

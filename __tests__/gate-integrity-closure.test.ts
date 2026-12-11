@@ -48,34 +48,36 @@ const isModuleRef = (n: any) => (n?.type === 'Identifier' && n.name === 'module'
 // Where a node sits: its parent, the parent's key that holds it, and the grandparent.
 type At = { parent: any; key: string; grand: any };
 
+// A command string quotes each argument, in one of the two exact shapes hooks.json uses:
+// bash "launcher" "id" "target" "profiles", or perl "launcher", "id", "target", "profiles".
+// Anything else is unreadable: shell quoting can join fragments into one argument.
+const TARGET_CALL = /^"( |, )"[\w:.-]+"\1"([^"\\\s]+)"(?=\1"|[;)]|'?\s*$)/;
+
+// The target of each run-with-flags.js call in a command string; undefined where it cannot be read.
+function commandTargets(cmd: string): (string | undefined)[] {
+  const out: (string | undefined)[] = [];
+  for (const m of cmd.matchAll(/run-with-flags\.js/g)) {
+    const after = cmd.slice(m.index! + m[0].length);
+    if (/^" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
+    out.push(after.match(TARGET_CALL)?.[2]);
+  }
+  return out;
+}
+
+// Every string in a decoded JSON value.
+const jsonStrings = (v: unknown): string[] =>
+  typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(jsonStrings) : [];
+
 // Every run-with-flags.js call in hooks.json must name a scripts/hooks/*.js
 // target. validate-hooks.js pins the contained registrations; this covers the
-// inline bash and perl ones too.
+// inline bash and perl ones too. It reads decoded JSON, so escapes never change the
+// verdict. A bare launcher path, as in an exec-form args array, has nothing after it
+// and so fails closed: hooks.json has none.
 function hookTargetViolations(root: string): string[] {
-  const out: string[] = [];
-  const check = (target: unknown) => {
-    if (typeof target === 'string' && HOOK_TARGET.test(target)) return;
-    out.push('hooks/hooks.json runs run-with-flags.js on ' + (typeof target === 'string' ? target : 'a target this check cannot read') + ', not a scripts/hooks/*.js file');
-  };
-  // A command string quotes each argument, in one of the two exact shapes hooks.json uses:
-  // bash "launcher" "id" "target" "profiles", or perl "launcher", "id", "target", "profiles".
-  // Anything else is unreadable: shell quoting can join fragments into one argument.
-  const scanCommand = (cmd: string) => {
-    for (const m of cmd.matchAll(/run-with-flags\.js/g)) {
-      const after = cmd.slice(m.index! + m[0].length);
-      if (/^" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
-      const call = after.match(/^"( |, )"[\w:.-]+"\1"([^"\\\s]+)"(?=\1"|[;)]|'?\s*$)/);
-      check(call ? call[2] : undefined);
-    }
-  };
-  // Decoded JSON, so escapes never change the verdict. A bare launcher path, as in an
-  // exec-form args array, has nothing after it and so fails closed: hooks.json has none.
-  const visit = (v: unknown): void => {
-    if (typeof v === 'string') scanCommand(v);
-    else if (v && typeof v === 'object') Object.values(v).forEach(visit);
-  };
-  visit(JSON.parse(fs.readFileSync(path.join(root, 'hooks/hooks.json'), 'utf8')));
-  return out;
+  const json = JSON.parse(fs.readFileSync(path.join(root, 'hooks/hooks.json'), 'utf8'));
+  return jsonStrings(json).flatMap(commandTargets)
+    .filter((t) => t === undefined || !HOOK_TARGET.test(t))
+    .map((t) => 'hooks/hooks.json runs run-with-flags.js on ' + (t ?? 'a target this check cannot read') + ', not a scripts/hooks/*.js file');
 }
 
 // Why a non-relative spec cannot be followed, or null for a builtin.
@@ -107,8 +109,10 @@ function resolveLocal(root: string, file: string, spec: string): { rel: string }
 
 // const { 'require': r } = module, or a computed key this check cannot read: a loader under another name.
 // Any source counts, since a local can hold module. A numeric key reads an index, never a loader.
+// shortcut: an ordinary computed-key destructure also fails (fail closed); no locked file has one.
+const isIndexKey = (k: any) => k.type === 'NumericLiteral';
 function readsLoader(p: any): boolean {
-  if (p.type !== 'ObjectProperty' || p.key.type === 'NumericLiteral' || (!p.computed && p.key.type === 'Identifier')) return false;
+  if (p.type !== 'ObjectProperty' || isIndexKey(p.key) || (!p.computed && p.key.type === 'Identifier')) return false;
   const name = literal(p.key);
   return name === null ? p.computed : name === 'require' || name === 'createRequire';
 }
@@ -123,6 +127,10 @@ const isObjectKey = (at: At) => (at.parent?.type === 'ObjectProperty' || at.pare
 const usesName = (node: any, name: string, at: At) => node.type === 'Identifier' && node.name === name && !isPropertyName(at) && !isObjectKey(at);
 // require.<name> when require is the object of a plain member access, else null.
 const memberOfRequire = (at: At) => (isMember(at.parent) && at.key === 'object' && !at.parent.computed ? at.parent.property.name : null);
+// Each child of an AST node, with the key that holds it.
+const children = (node: any): [any, string][] => Object.keys(node).filter((k) => !SKIP_KEYS.has(k))
+  .flatMap((k) => (Array.isArray(node[k]) ? node[k] : [node[k]]).map((c: any): [any, string] => [c, k]));
+const fnName = (node: any) => (node.type === 'FunctionDeclaration' ? node.id?.name ?? '' : '');
 const loneArg = (call: any, callee: any) => (isCall(call) && call.callee === callee && call.arguments.length === 1 ? call.arguments[0] : null);
 
 export function checkClosure(repoRoot: string) {
@@ -181,12 +189,8 @@ export function checkClosure(repoRoot: string) {
     visit(node, at);
     const outerFn = fn;
     // fn names only the innermost function, so a nested function inherits nothing.
-    if (/Function|Method/.test(node.type)) fn = node.type === 'FunctionDeclaration' ? node.id?.name ?? '' : '';
-    for (const k of Object.keys(node)) {
-      if (SKIP_KEYS.has(k)) continue;
-      const v = node[k];
-      (Array.isArray(v) ? v : [v]).forEach((c) => walk(c, { parent: node, key: k, grand: at.parent }));
-    }
+    if (/Function|Method/.test(node.type)) fn = fnName(node);
+    for (const [c, k] of children(node)) walk(c, { parent: node, key: k, grand: at.parent });
     fn = outerFn;
   };
 
@@ -237,7 +241,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
     it('passes ordinary hook code that loads only locked helpers', () => {
       const hook = "require('fs'); require('../lib/a'); module.exports = { run() {}, require: 1 };\n"
         + "const pkg = { require: {} }; pkg.require; if (require.main === module) {} typeof module; module.filename;\n"
-        + "const { 0: first } = ['x']; const { [0]: second } = ['y'];\n";
+        + "const { 0: first } = ['x']; const { [0]: second } = module;\n";
       expect(fixture({ 'scripts/hooks/h.js': hook })).toMatchObject({ missing: [], violations: [] });
     });
 
@@ -309,6 +313,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a quoted destructured require', "const { 'require': r } = module; r('../lib/a');"],
       ['a computed destructured require', "const k = 'require'; const { [k]: r } = module; r('../lib/a');"],
       ['a computed key read off a module alias', "const m = module; const k = 'require'; const { [k]: r } = m; r('../lib/a');"],
+      ['a computed key in a parameter defaulting to module', "function f({ [process.argv[2]]: r } = module) { r('../lib/a'); } f();"],
       ['a computed argument', "require('../lib/' + 'a');"],
       ['a template with an expression', 'const n = "a"; require(`../lib/${n}`);'],
       ['a computed require.resolve', 'require.resolve(process.argv[2]);'],

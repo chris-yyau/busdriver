@@ -622,9 +622,15 @@ _BP_GUARD_PROGRESS=$(get_state_field "progress_status" || true)
 _BP_GUARD_STATUS=$(get_state_field "status" || true)
 _BP_GUARD_DIR=$(get_review_dir)
 _bp_leftovers=()
-for _bp_f in "$_BP_GUARD_DIR/.continue.lock" "$_BP_GUARD_DIR"/state.md.continue.* "$_BP_GUARD_DIR"/attempts/.staging.*; do
+_bp_kept=()
+for _bp_f in "$_BP_GUARD_DIR/.continue.lock" "$_BP_GUARD_DIR"/state.md.continue.* "$_BP_GUARD_DIR"/attempts/.staging.* "$_BP_GUARD_DIR"/attempts/.doc.*; do
   if [[ -e "$_bp_f" || -L "$_bp_f" ]]; then
     _bp_leftovers+=("$_bp_f")
+    # A rollback keeps .doc.*/saved when it may be the only copy of the PASS document.
+    # Not probed: an unsearchable directory would hide it.
+    if [[ "$_bp_f" == "$_BP_GUARD_DIR"/attempts/.doc.* && ! -L "$_bp_f" ]]; then
+      _bp_kept+=("$_bp_f/saved")
+    fi
   fi
 done
 if [[ ${#_bp_leftovers[@]} -gt 0 ]]; then
@@ -632,7 +638,17 @@ if [[ ${#_bp_leftovers[@]} -gt 0 ]]; then
   for _bp_f in "${_bp_leftovers[@]}"; do
     log_error "  $_bp_f"
   done
-  log_error "Inspect them (a committed continuation may be missing its ledger line), then remove them."
+  if [[ ${#_bp_kept[@]} -gt 0 ]]; then
+    log_error "These may be the only copy of the PASS document; compare each with the design document before removing anything:"
+    for _bp_f in "${_bp_kept[@]}"; do
+      log_error "  $_bp_f"
+    done
+  fi
+  if [[ ${#_bp_kept[@]} -gt 0 ]]; then
+    log_error "Inspect them (a committed continuation may be missing its ledger line). Remove them only once no PASS copy among them is still needed."
+  else
+    log_error "Inspect them (a committed continuation may be missing its ledger line), then remove them."
+  fi
   exit 1
 fi
 if [[ "$_BP_GUARD_PROGRESS" == "parked_no_progress" ]]; then

@@ -1393,7 +1393,9 @@ done
   OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
   rm -f "$W/shim"/*
   expect "27 chmod during the run: rolled back, the new mode stands" \
-    '[[ $RC -eq 1 && "$(ls -ld -- "$DESIGN" | cut -c1-10)" == -rw------- ]] && no_trace' "$OUT" )
+    '[[ $RC -eq 1 && "$(ls -ld -- "$DESIGN" | cut -c1-10)" == -rw------- ]] && no_trace' "$OUT"
+  expect "27 chmod during the run: the downgraded document is left as it is, and said so" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && [[ "$OUT" == *"changed during this run and was left as it is"* ]]' "$(cat "$DESIGN")" )
 # A path with a backslash (shasum escapes it) and the document's extended attributes.
 ( new_fixture; DESIGN='sp\ec/demo.md'; mkdir -p 'sp\ec'; write_state demo "$DESIGN"; write_artifacts demo r27b2
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"

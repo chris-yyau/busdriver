@@ -438,11 +438,21 @@ _continue_checks() {
   if [[ "$under_lock" != true && -e "$REVIEW_DIR/.continue.lock" ]]; then
     left+=("$REVIEW_DIR/.continue.lock")
   fi
-  for f in "$REVIEW_DIR"/state.md.continue.* "$REVIEW_DIR"/attempts/.staging.*; do
+  local kept=()
+  for f in "$REVIEW_DIR"/state.md.continue.* "$REVIEW_DIR"/attempts/.staging.* "$REVIEW_DIR"/attempts/.doc.*; do
     if [[ -e "$f" || -L "$f" ]]; then
       left+=("$f")
+      # A rollback keeps .doc.*/saved when it may be the only copy of the PASS document.
+      # Not probed: an unsearchable directory would hide it.
+      if [[ "$f" == "$REVIEW_DIR"/attempts/.doc.* && ! -L "$f" ]]; then
+        kept+=("$f/saved")
+      fi
     fi
   done
+  if [[ ${#kept[@]} -gt 0 ]]; then
+    _refuse "a killed continuation left these behind:" "${left[@]}" \
+      "These may be the only copy of the PASS document; compare each with $DESIGN_FILE before removing anything:" "${kept[@]}"
+  fi
   [[ ${#left[@]} -eq 0 ]] \
     || _refuse "a killed continuation left these behind; inspect and remove them first:" "${left[@]}"
 
@@ -632,6 +642,9 @@ HAD_PTR=false
 SAVED_PTR=""
 CREATED_STATE_DIR=false
 LEDGER_DONE=false
+DOC_DIR=""   # #1374: a copy of the document (saved), and the bytes this run's downgrade writes (want)
+DOC_SAVED=false
+DOC_ARMED=false
 # INT, TERM and HUP are deferred while --continue runs and acted on only here, where
 # every path this run created is already recorded for the rollback.
 _CONT_SIG=""
@@ -639,6 +652,7 @@ _checkpoint() { [[ -z "$_CONT_SIG" ]] || exit 1; }
 # _claim <dir>: mkdir with INT/TERM/HUP ignored in mkdir only (inherited across exec), so
 # a process-group signal cannot kill it after it created <dir> and before it said so.
 _claim() { (trap '' INT TERM HUP; exec mkdir "$1") 2>/dev/null; }
+_mode() { ls -ld -- "$1" | cut -c1-10; }
 # _claim_lock <dir>: _claim for the two mutexes, through Python's os.mkdir. uutils mkdir
 # (ubuntu-26.04) reports success when a racing process created <dir> first, so two
 # claims could both win (#1000, #1047). Every other _claim runs under these locks.
@@ -651,6 +665,30 @@ _claim_lock() {
 # Single rollback (D6): undoes only what this run recorded creating, in reverse order.
 _continue_rollback() {
   set +e
+  local doc_note=""
+  if [[ -n "$DOC_DIR" ]]; then
+    # #1374/#1383: put the document back only while it holds exactly what this run's
+    # downgrade wrote; anything else is someone's edit, which is left alone. An edit saved
+    # between the hash and the mv is still lost: bash has no compare-and-rename, and the
+    # rollback runs moments after the downgrade, under both review locks.
+    # cmp, not _hash: shasum/sha256sum escape a path holding a backslash. The mode is
+    # compared too, so a concurrent chmod is not undone.
+    if [[ "$DOC_ARMED" == true && -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+          && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/want" \
+          && [[ "$(_mode "$DESIGN_FILE")" == "$(_mode "$DOC_DIR/saved")" ]]; then
+      # A failed restore keeps the copy: it may be the only one left of the PASS document.
+      mv -f -- "$DOC_DIR/saved" "$DESIGN_FILE" \
+        || if [[ -e "$DOC_DIR/saved" ]]; then
+             doc_note="$DESIGN_FILE could not be put back and reads PENDING; the original is at $DOC_DIR/saved"; DOC_DIR=""
+           else
+             doc_note="putting $DESIGN_FILE back reported an error; check that it reads PASS"
+           fi
+    elif [[ "$DOC_SAVED" == true ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+           && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
+      doc_note="$DESIGN_FILE changed during this run and was left as it is"
+    fi
+    [[ -z "$DOC_DIR" ]] || rm -rf -- "$DOC_DIR"
+  fi
   if [[ "$PTR_TOUCHED" == true ]]; then
     if [[ "$HAD_PTR" == true ]]; then
       printf '%s' "$SAVED_PTR" > "$POINTER_FILE"
@@ -666,6 +704,7 @@ _continue_rollback() {
   [[ "$HELD_LOCK" == true ]] && rmdir "$LOCK" 2>/dev/null
   [[ "$HELD_ALL_LOCK" == true ]] && rmdir "$ALL_LOCK" 2>/dev/null
   log_error "--continue did not complete; what this run created was removed (state.md and the pointer are unchanged)."
+  [[ -z "$doc_note" ]] || log_error "  $doc_note."
   exit 1
 }
 
@@ -787,6 +826,23 @@ continue_review() {
   # #1321: a continuation re-arms the review, so downgrade the document's PASS here: after
   # every refusal (the identity check included), before the commit. A failure exits through
   # _continue_rollback, so nothing is committed.
+  # #1374/#1383: first keep a copy and run the engine on a second copy, so the rollback
+  # knows the exact bytes the downgrade writes and can undo it.
+  _claim "$REVIEW_DIR/attempts/.doc.$$" \
+    || _refuse "$REVIEW_DIR/attempts/.doc.$$ already exists; inspect and remove it first"
+  DOC_DIR="$REVIEW_DIR/attempts/.doc.$$"
+  # GNU/uutils cp -p drops extended attributes; BSD cp has no --preserve but -p keeps them.
+  cp --preserve=all -- "$DESIGN_FILE" "$DOC_DIR/saved" 2>/dev/null \
+    || cp -p -- "$DESIGN_FILE" "$DOC_DIR/saved"
+  cp -p "$DOC_DIR/saved" "$DOC_DIR/want"
+  DOC_SAVED=true
+  _downgrade_prior_pass "$DOC_DIR/want" || exit 1
+  _checkpoint
+  # Armed only now, and only for a document unchanged since the copy. One that changed is
+  # not this run's to put back, and downgrading it would leave it PENDING: refuse instead.
+  cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
+    || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
+  cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=true
   _downgrade_prior_pass || exit 1
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 
@@ -797,6 +853,9 @@ continue_review() {
   fi
   trap _continue_after_commit EXIT
   TEMP_STATE=""
+  # Said at once: a later ledger or lock failure ends the run before any closing message.
+  rm -rf -- "$DOC_DIR" \
+    || log_error "  $DOC_DIR could not be removed; the loop refuses until you remove it (the continuation is committed)."
 
   # D6 step 4: one ledger line, built before the file is opened.
   local ledger="$REVIEW_DIR/continuations.jsonl" seq=1 line msha
@@ -836,7 +895,7 @@ continue_review() {
 # it. Downgrade it the way the loop's verdict-time downgrade does (same engine, same plugin
 # root). Returns 1, having said why, when the marker cannot be normalized.
 _downgrade_prior_pass() {
-  local root mo
+  local root mo doc="${1:-$DESIGN_FILE}"
   root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
   mo="$root/hooks/gate-scripts/lib/marker_ops.py"
   if [[ ! -f "$mo" ]]; then
@@ -847,7 +906,7 @@ _downgrade_prior_pass() {
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  python3 is not on PATH; the marker engine needs it."
     return 1
-  elif ! python3 -I "$mo" downgrade-pass "$DESIGN_FILE"; then
+  elif ! python3 -I "$mo" downgrade-pass "$doc"; then
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
     return 1

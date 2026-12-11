@@ -2380,7 +2380,7 @@ def _env_fallback_has_split(toks, e):
     further envs are read past; only a plain utility word ends the scan
     (`env git log -Sneedle 2>"a b"` is git's -S, not env's). A word holding `<`/`>`
     may have been quoted, so it is read both ways; the states (pending redirection
-    target, pending option value, after a launcher) stay at most eight."""
+    target, pending option value, the launcher read past and its owed value) stay few."""
     def split_shaped(t):
         p = t.split('=', 1)[0]
         if len(p) > 2 and '--split-string'.startswith(p):
@@ -2408,18 +2408,25 @@ def _env_fallback_has_split(toks, e):
             # runs (`timeout 5 env`, #1390); a word that may expand could be that env.
             # shortcut: the launcher's own utility is not identified, so a later `$X` in
             # its arguments is refused too; that only over-blocks (tracked in #1372).
-            if _wrapper_base(t, True) == 'env' and not _ASSIGN_TOK_RE.match(t):
-                return [(False, False, False)]
+            # `launched` names the launcher; a leading ! marks its option's value as owed.
             if re.search(r'\$[A-Za-z_0-9{(@*]|`', t) or _word_may_split(t):
                 return None
-            return [(False, False, True)]
+            if launched[0] == '!':
+                return [(False, False, launched[1:])]   # `sudo -p env`: the prompt, not an env
+            # An option word (`--prompt=/bin/nice`) or assignment is no command, whatever its basename.
+            named = t[:1] != '-' and not _ASSIGN_TOK_RE.match(t)
+            if named and _wrapper_base(t, True) == 'env':
+                return [(False, False, False)]
+            if named and _wrapper_base(t, True) in _ANY_WRAPPERS:
+                return [(False, False, _wrapper_base(t, True))]
+            return [(False, False, '!' + launched if _takes_detached_value(launched, t) else launched)]
         a = _env_canon_long(t)
         if a.startswith('-') and a not in ('-', '--'):
             return None if split_shaped(t) else [(False, _env_opt_takes_separate_value(a), False)]
         if a in ('-', '--') or _ENV_ASSIGN_TOK_RE.match(t) or _wrapper_base(t, True) == 'env':
             return [(False, False, False)]
         if _wrapper_base(t, True) in _ANY_WRAPPERS:
-            return [(False, False, True)]   # a launcher (`nohup`) may start another env
+            return [(False, False, _wrapper_base(t, True))]   # a launcher (`nohup`) may start another env
         return []                       # the utility: env's options end here
 
     states = {(bool(re.search(r'[<>]$', toks[e])), False, False)}
@@ -3663,11 +3670,11 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
             for x in range(j + 1, len(toks)):
                 if owed:
                     owed = False
-                elif _wrapper_base(toks[x], True) == 'env' and not _ASSIGN_TOK_RE.match(toks[x]):
+                elif toks[x][:1] != '-' and _wrapper_base(toks[x], True) == 'env' and not _ASSIGN_TOK_RE.match(toks[x]):
                     e = x
                     break
                 else:
-                    if _wrapper_base(toks[x], True) in _ANY_WRAPPERS:
+                    if toks[x][:1] != '-' and not _ASSIGN_TOK_RE.match(toks[x]) and _wrapper_base(toks[x], True) in _ANY_WRAPPERS:
                         lb = _wrapper_base(toks[x], True)   # each launcher reads its own options
                     owed = _takes_detached_value(lb, toks[x])
         if not (follow and runs_utility) or e >= len(toks) or _wrapper_base(toks[e], True) != 'env':

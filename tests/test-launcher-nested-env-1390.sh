@@ -54,7 +54,10 @@ for p in PAYLOADS:
 
 # A launcher option's own value spelled env is not the env it runs (#1272 tables).
 for c in ("env sudo -p env -u root env -S 'git merge t'", "env -i sudo -p env env -S 'git merge t'",
-          "env sudo -p -u env -S 'git merge t'", "env nice sudo -p env -g staff env -S 'git merge t'"):
+          "env sudo -p -u env -S 'git merge t'", "env nice sudo -p env -g staff env -S 'git merge t'",
+          # An option word is no command, whatever its basename.
+          "env sudo --prompt=/bin/nice -p env -g staff env -S 'git merge t'",
+          "env sudo --prompt=/usr/bin/env -g staff env -S 'git merge t'"):
     check(g.git_ref_op(c, True)[:3] == ("merge", "", ["t"]), "past the option value  " + c,
           g.git_ref_op(c, True)[:3])
 # A launcher operand spelled env (a lock file) walks on into the launcher after it.
@@ -98,10 +101,15 @@ for c in ("env -u '>x' 2>\"a b\" -u Y timeout 5 env -S 'git merge t'",
           # An unquoted expansion may itself carry the split (T='5 env -S git merge x'):
           # refused even when the env after it reads nothing (fail-closed by design).
           "env timeout $T env git status", 'env nice "$@" env -S "git status"',
-          'env timeout "${args[@]}" env -S "git status"'):
+          'env timeout "${args[@]}" env -S "git status"',
+          # A launcher option's value spelled env is read past, as on the raw path.
+          "env -u '>x' 2>\"a b\" sudo -p env -g staff env -S 'git merge t'",
+          "env -u '>x' 2>\"a b\" sudo --prompt=/bin/nice -p env -g staff env -S 'git merge t'",
+          "env -u '>x' 2>\"a b\" sudo --prompt=/usr/bin/env -g staff env -S 'git merge t'"):
     check(g.git_ref_op(c, True)[:3] in (UNRES, ("merge", "", ["t"])), "merge seen  " + c,
           g.git_ref_op(c, True)[:3])
-for c in ("env -u '>x' 2>\"a b\" timeout 5 printf ok", "env -i 2>\"a b\" timeout 5 git status"):
+for c in ("env -u '>x' 2>\"a b\" timeout 5 printf ok", "env -i 2>\"a b\" timeout 5 git status",
+          "env -u '>x' 2>\"a b\" sudo -p env -g staff git status"):
     check(g.git_ref_op(c, True)[:3] == ("", "", []), "no merge  " + c, g.git_ref_op(c, True)[:3])
 
 print()

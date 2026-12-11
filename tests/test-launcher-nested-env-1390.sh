@@ -133,7 +133,7 @@ EOF
 #       direct one is, and a nested read-only command is let through.
 PASS=0
 FAIL=0
-ISO_STATE=".claude-test-1390-$"
+ISO_STATE=".claude-test-1390-$$"
 export BUSDRIVER_STATE_DIR="$ISO_STATE"
 TMPROOT=$(mktemp -d) || { echo "  FAIL  mktemp -d"; exit 1; }
 trap 'rm -rf "$TMPROOT"' EXIT

@@ -1931,7 +1931,7 @@ _ok=1
 [[ "$_rc" -ne 0 && "$_out" == *"scripts/lib/hook-flags would load in place of locked scripts/lib/hook-flags.js"* ]] && _ok=0
 assert "$_ok" "↳ and an extensionless file shadowing a locked helper is refused"
 _ok=0
-for _stem in Hook-Flags UTILS Shell-Split hooK-flags sh‌ell-split; do
+for _stem in Hook-Flags UTILS Shell-Split hooK-flags sh$'\xe2\x80\x8c'ell-split; do
     fresh_fixture
     printf 'module.exports = {};\n' > "$_fix/scripts/lib/$_stem"
     _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"
@@ -1957,7 +1957,7 @@ _ok=0
 for _pj in scripts/lib/Package.json scripts/lib/PACKAGE.json scripts/lib/pacKage.json \
     scripts/Package.json scripts/package.JSON scripts/pacKage.json \
     hooks/Package.json hooks/PACKAGE.JSON hooks/pacKage.json \
-    scripts/lib/pack‌age.json; do
+    scripts/lib/pack$'\xe2\x80\x8c'age.json; do
     fresh_fixture
     printf '{"type":"module"}\n' > "$_fix/$_pj"
     _out="$("$GATE_INTEGRITY" --root "$_fix" --update 2>&1)"

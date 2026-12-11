@@ -58,6 +58,28 @@ get_state_file() {
   echo "$(get_review_dir)/state.md"
 }
 
+# _publish_file <path>: write stdin to a temporary file beside <path>, then rename it into
+# place (#1378). The file is built the way an in-place write would leave it: a new one is
+# created exclusively by the redirection (umask and default ACLs apply as before), and an
+# existing one is copied with cp -p (mode, owner, ACLs) before it is rewritten, so a
+# read-only state.md still refuses the write.
+_publish_file() {
+  local dest="$1" tmp=""
+  if [[ -f "$dest" ]]; then
+    tmp=$(mktemp "$(dirname -- "$dest")/.$(basename -- "$dest").XXXXXX") \
+      && cp -p -- "$dest" "$tmp" && cat > "$tmp" && mv -f -- "$tmp" "$dest" && return 0
+  else
+    tmp="$(dirname -- "$dest")/.$(basename -- "$dest").$$.$RANDOM"
+    [[ ! -e "$tmp" && ! -L "$tmp" ]] || return 1
+    # set -C opens with O_EXCL, so a file or symlink planted at that name is refused.
+    if (set -C; cat > "$tmp") && mv -f -- "$tmp" "$dest"; then return 0; fi
+    # Refused names were not ours to remove.
+    [[ -f "$tmp" && ! -L "$tmp" && -O "$tmp" ]] || tmp=""
+  fi
+  [[ -z "$tmp" ]] || rm -f -- "$tmp"
+  return 1
+}
+
 # Initialize state file
 init_state_file() {
   local design_file="$1"
@@ -70,20 +92,26 @@ init_state_file() {
   local state_file="$review_dir/state.md"
   # The pointer lets other scripts find the current review.
   local pointer_file="$STATE_DIR/current-design-review.local"
-  # #1371: check every write, and put the old pointer back if either write fails, so
-  # init reports the failure instead of a review the loop cannot run. The writes stay
-  # in place and in main's order: the caller (init-design-review.sh) holds
-  # docs/reviews/.continue.lock, which the loop also takes, and has already refused a
-  # symlinked or non-regular pointer, review directory or state.md.
-  local old_pointer="" had_pointer=false had_state=false
-  [[ -e "$state_file" ]] && had_state=true
+  # #1371/#1378: each file is written beside itself and renamed into place, state.md
+  # first, so a failed or killed init never truncates either one and the pointer never
+  # names a state that is not there yet. If the pointer cannot be published, an older
+  # state.md is put back from a link taken before the rename. The caller
+  # (init-design-review.sh) holds docs/reviews/.continue.lock, which the loop also takes.
+  local f
+  for f in "$state_file" "$pointer_file"; do
+    if [[ -L "$f" || ( -e "$f" && ! -f "$f" ) ]]; then
+      echo "Error: $f is not a regular file" >&2; return 1
+    fi
+  done
   mkdir -p "$review_dir" "$STATE_DIR" || { echo "Error: could not create $review_dir or $STATE_DIR" >&2; return 1; }
-  if [[ -f "$pointer_file" ]]; then
-    had_pointer=true
-    old_pointer=$(cat "$pointer_file") || { echo "Error: could not read $pointer_file" >&2; return 1; }
+  local backup=""
+  if [[ -e "$state_file" ]]; then
+    backup=$(mktemp "$review_dir/.state.md.old.XXXXXX") \
+      && { ln -f -- "$state_file" "$backup" 2>/dev/null || cp -p -- "$state_file" "$backup"; } \
+      || { [[ -z "$backup" ]] || rm -f -- "$backup"; echo "Error: could not keep a copy of $state_file" >&2; return 1; }
   fi
 
-  if ! echo "$slug" > "$pointer_file" || ! cat > "$state_file" <<EOF
+  if ! _publish_file "$state_file" <<EOF
 ---
 active: true
 iteration: 1
@@ -146,19 +174,20 @@ Claude is the arbiter. Convergence = Claude's verdict.
 Waiting for first review iteration...
 EOF
   then
-    if [[ "$had_pointer" == true ]]; then
-      # A pointer that could not be opened is still intact: rewrite it only if it changed.
-      { [[ -f "$pointer_file" ]] && [[ "$(cat "$pointer_file" 2>/dev/null)" == "$old_pointer" ]]; } \
-        || echo "$old_pointer" > "$pointer_file" \
-        || echo "Error: could not restore $pointer_file; it named: $old_pointer" >&2
-    else
-      rm -f "$pointer_file"
-    fi
-    # A state.md this call created is partial; an older one is left as it is (#1378).
-    [[ "$had_state" == true ]] || rm -f "$state_file"
-    echo "Error: could not write $pointer_file or $state_file" >&2
+    [[ -z "$backup" ]] || rm -f -- "$backup"
+    echo "Error: could not write $state_file" >&2
     return 1
   fi
+  if ! printf '%s\n' "$slug" | _publish_file "$pointer_file"; then
+    if [[ -n "$backup" ]]; then
+      mv -f -- "$backup" "$state_file" || echo "Error: could not put back $state_file; the old one is at $backup" >&2
+    else
+      rm -f -- "$state_file"
+    fi
+    echo "Error: could not write $pointer_file" >&2
+    return 1
+  fi
+  [[ -z "$backup" ]] || rm -f -- "$backup"
 
   echo "$state_file"
 }

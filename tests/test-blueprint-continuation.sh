@@ -299,16 +299,20 @@ for mode in normal claude; do
     write_artifacts demo r1; point demo; printf '{"x":1}\n' > .claude/blueprint-coverage-trend.local
     a=$(snap); loop_ "${flag[@]}"; b=$(snap)
     expect "3 loop refuses a ceiling re-run ($mode), no COVERAGE/trend write" '[[ $RC -eq 1 && "$a" == "$b" ]]' "rc=$RC" )
-  for left in lock temp staging; do
+  for left in lock temp staging doc saved; do
     ( new_fixture; write_state demo "$DESIGN" status='"IN_PROGRESS"' active=true progress_status='"medium_issues_remaining"' early_stopped='""'
       write_artifacts demo r1; point demo
       case $left in
         lock) mkdir "$D/.continue.lock"; name=.continue.lock ;;
         temp) : > "$D/state.md.continue.4242"; name=state.md.continue.4242 ;;
         staging) mkdir -p "$D/attempts/.staging.4242"; name=.staging.4242 ;;
+        doc) mkdir -p "$D/attempts/.doc.4242"; name=.doc.4242 ;;
+        saved) mkdir -p "$D/attempts/.doc.4242"; : > "$D/attempts/.doc.4242/saved"; name=.doc.4242/saved ;;
       esac
       a=$(snap); loop_ "${flag[@]}"; b=$(snap)
-      expect "3 loop refuses leftover $left ($mode)" '[[ $RC -eq 1 && "$OUT" == *"$name"* && "$a" == "$b" ]]' "rc=$RC" )
+      expect "3 loop refuses leftover $left ($mode)" '[[ $RC -eq 1 && "$OUT" == *"$name"* && "$a" == "$b" ]]' "rc=$RC"
+      [[ $left != saved ]] || expect "3 loop leftover saved: named as possibly the only PASS copy ($mode)" \
+        '[[ "$OUT" == *"only copy of the PASS document"* && "$OUT" != *"then remove them"* ]]' "$OUT" )
   done
 done
 ( new_fixture; write_state demo "$DESIGN" status='"degraded_coverage"' progress_status='"passed"' early_stopped='""'; point demo
@@ -607,15 +611,20 @@ done
   expect "20 control: a never-continued ABANDONED slug is re-initialised as today" '[[ $RC -eq 0 && "$(getf "$S" iteration)" == 1 ]]' )
 
 # ── 21. Lock, leftovers and publication ──
-for left in lock temp staging; do
+for left in lock temp staging doc saved; do
   ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r21
     case $left in
       lock) mkdir "$D/.continue.lock"; name=.continue.lock ;;
       temp) : > "$D/state.md.continue.4242"; name=state.md.continue.4242 ;;
       staging) mkdir -p "$D/attempts/.staging.4242"; name=.staging.4242 ;;
+      doc) mkdir -p "$D/attempts/.doc.4242"; name=.doc.4242 ;;
+      saved) mkdir -p "$D/attempts/.doc.4242"; : > "$D/attempts/.doc.4242/saved"; name=.doc.4242/saved ;;
     esac
     a=$(snap); cont "$DESIGN"; b=$(snap)
-    expect "21 leftover $left refused by name, nothing changed" '[[ $RC -eq 1 && "$OUT" == *"$name"* && "$a" == "$b" ]]' )
+    expect "21 leftover $left refused by name, nothing changed" '[[ $RC -eq 1 && "$OUT" == *"$name"* && "$a" == "$b" ]]'
+    # A kept PASS copy is not called garbage to remove (Kody).
+    [[ $left != saved ]] || expect "21 leftover saved: named as possibly the only PASS copy" \
+      '[[ "$OUT" == *"only copy of the PASS document"* && "$OUT" != *"inspect and remove them first"* ]]' "$OUT" )
 done
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r21; mkdir -p "$D/attempts/001-x"
   cont "$DESIGN"
@@ -1321,17 +1330,127 @@ for build in repaired mutant; do
     xinit=$SINIT
     [[ $build == mutant ]] && mutant_init "  _downgrade_prior_pass || exit 1
   _checkpoint" "  _downgrade_prior_pass || exit 1"
-    shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+    # The engine also runs on a copy under attempts/.doc.*; TERM only the real document's run.
+    shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
     OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
     rm -f "$W/shim"/*
     if [[ $build == repaired ]]; then
       expect "27 TERM during the marker engine: rolled back, nothing committed" \
         '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+      expect "27 TERM during the marker engine: the document keeps its PASS (#1383)" 'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
     else
       expect "27 regression proof: without the checkpoint the deferred TERM is lost and the continuation commits" \
         '[[ "$(getf "$S" continuation_count)" == 1 ]]' "$OUT"
     fi )
 done
+# #1374: a commit that fails after the downgrade rolls the document back too.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27m
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$2\" in */demo/state.md) exit 1;; esac; exec $REAL_MV \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 failed commit: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && "$(getf "$S" status)" == parked_no_progress && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 failed commit: the document keeps its PASS (#1374)" 'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# A snapshot that cannot be removed after the commit is reported, not ignored (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27r
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim rm "case \"\$*\" in *-rf*/.doc.*) exit 1;; esac; exec $(command -v rm) \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 snapshot not removed after the commit: committed, and the leftover is named" \
+    '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 && "$OUT" == *"/attempts/.doc."*"could not be removed"* ]]' "$OUT" )
+# A restore that fails keeps the saved copy and names it (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27f
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$*\" in */demo/state.md|*/.doc.*/saved*) exit 1;; esac; exec $REAL_MV \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 failed restore: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]]' "$OUT"
+  saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
+  expect "27 failed restore: the saved PASS copy is kept and named" \
+    '[[ -f "$saved" && "$OUT" == *"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT"
+  expect "27 failed restore: the live document still reads PENDING" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN"' "$(cat "$DESIGN")" )
+# A restore whose mv renamed and then failed: the document is back, nothing is kept (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27k
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$*\" in */demo/state.md) exit 1;; */.doc.*/saved*) $REAL_MV \"\$@\"; : > $W/reached; exit 1;; esac; exec $REAL_MV \"\$@\""
+  rm -f "$W/reached"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 restore renamed then failed: the PASS is back and nothing is left behind" \
+    '[[ $RC -eq 1 && -f "$W/reached" && "$OUT" == *"back reported an error"* && "$OUT" != *"the original is at"* ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
+# An edit made while the run is going is never overwritten by the rollback.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27e
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) echo edited >> $DESIGN; kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 edited during the run: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 edited during the run: the edit is kept and the PASS is not restored" \
+    '[[ "$(tail -n 1 "$DESIGN")" == edited ]] && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
+  expect "27 edited during the run: the rollback says the document was left" '[[ "$OUT" == *"changed during this run"* ]]' "$OUT" )
+# A PENDING another writer set before this run's downgrade is not turned back into PASS,
+# whether the deferred TERM lands at the checkpoint after the preview or during the live run.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27p
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN; kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 downgraded by another writer, TERM at the preview checkpoint: rolled back" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 downgraded by another writer, TERM at the preview checkpoint: the PENDING stands" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27o
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 downgraded by another writer: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 downgraded by another writer: the PENDING stands" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# An edit saved between the copy and the live downgrade is refused, not downgraded (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27c
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) echo edited >> $DESIGN;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 edited after the copy: refused, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+  expect "27 edited after the copy: the edit keeps its PASS" \
+    '[[ "$(tail -n 1 "$DESIGN")" == edited ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# A chmod during the run is not undone by the rollback (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27x
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"; chmod 644 "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) chmod 600 $DESIGN; kill -TERM \$PPID;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 chmod during the run: rolled back, the new mode stands" \
+    '[[ $RC -eq 1 && "$(ls -ld -- "$DESIGN" | cut -c1-10)" == -rw------- ]] && no_trace' "$OUT"
+  expect "27 chmod during the run: the downgraded document is left as it is, and said so" \
+    'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && [[ "$OUT" == *"changed during this run and was left as it is"* ]]' "$(cat "$DESIGN")" )
+# A path with a backslash (shasum escapes it) and the document's extended attributes.
+( new_fixture; DESIGN='sp\ec/demo.md'; mkdir -p 'sp\ec'; write_state demo "$DESIGN"; write_artifacts demo r27b2
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim mv "case \"\$2\" in */demo/state.md) exit 1;; esac; exec $REAL_MV \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 backslash in the path: the document keeps its PASS" \
+    '[[ $RC -eq 1 ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27a
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  if python3 -c 'import os, sys; os.setxattr(sys.argv[1], b"user.review-test", b"1")' "$DESIGN" 2>/dev/null \
+     || xattr -w user.review-test 1 "$DESIGN" 2>/dev/null; then
+    shim mv "case \"\$2\" in */demo/state.md) exit 1;; esac; exec $REAL_MV \"\$@\""
+    OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+    rm -f "$W/shim"/*
+    expect "27 failed commit: the document keeps its extended attributes (Codex)" \
+      '[[ $RC -eq 1 ]] && reviewed "$DESIGN" >/dev/null 2>&1 && { python3 -c "import os, sys; os.getxattr(sys.argv[1], b\"user.review-test\")" "$DESIGN" 2>/dev/null || xattr -p user.review-test "$DESIGN" >/dev/null 2>&1; }' "$OUT"
+  fi )
 
 P=$(grep -c P "$RES"); F=$(grep -c F "$RES")
 echo ""

@@ -1,3 +1,17 @@
+## [6.4.38](https://github.com/chris-yyau/busdriver/compare/v6.4.37...v6.4.38) (2026-12-11)
+
+
+### Bug Fixes
+
+* **blueprint-review:** put the document back when --continue rolls back ([#1374](https://github.com/chris-yyau/busdriver/issues/1374)) ([#1393](https://github.com/chris-yyau/busdriver/issues/1393)) ([a9f18f5](https://github.com/chris-yyau/busdriver/commit/a9f18f57f6f01ddc019dec86d7967775e2dace4e))
+
+## [6.4.37](https://github.com/chris-yyau/busdriver/compare/v6.4.36...v6.4.37) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gate:** refuse names that fold together on the gate-integrity surface ([#1387](https://github.com/chris-yyau/busdriver/issues/1387)) ([#1395](https://github.com/chris-yyau/busdriver/issues/1395)) ([d76437c](https://github.com/chris-yyau/busdriver/commit/d76437c2f17ee4aa43acf08274a161bcd7522cdd))
+
 ## [6.4.36](https://github.com/chris-yyau/busdriver/compare/v6.4.35...v6.4.36) (2026-12-11)
 
 

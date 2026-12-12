@@ -1,3 +1,10 @@
+## [6.4.45](https://github.com/chris-yyau/busdriver/compare/v6.4.44...v6.4.45) (2026-12-12)
+
+
+### Bug Fixes
+
+* **blueprint-review:** keep a PENDING another writer set during --continue ([#1396](https://github.com/chris-yyau/busdriver/issues/1396)) ([#1414](https://github.com/chris-yyau/busdriver/issues/1414)) ([65288a4](https://github.com/chris-yyau/busdriver/commit/65288a4f323cedc614c8ba86d19b4b2ea240a665))
+
 ## [6.4.44](https://github.com/chris-yyau/busdriver/compare/v6.4.43...v6.4.44) (2026-12-12)
 
 

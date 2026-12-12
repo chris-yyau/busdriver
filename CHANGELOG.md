@@ -1,3 +1,10 @@
+## [6.4.48](https://github.com/chris-yyau/busdriver/compare/v6.4.47...v6.4.48) (2026-12-12)
+
+
+### Bug Fixes
+
+* **blueprint-review:** let --continue run on a document another user owns ([#1398](https://github.com/chris-yyau/busdriver/issues/1398)) ([#1418](https://github.com/chris-yyau/busdriver/issues/1418)) ([f870ae0](https://github.com/chris-yyau/busdriver/commit/f870ae0f73561af430b5689a4763173a4fc20733))
+
 ## [6.4.47](https://github.com/chris-yyau/busdriver/compare/v6.4.46...v6.4.47) (2026-12-12)
 
 

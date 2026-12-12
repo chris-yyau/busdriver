@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Test: the always-on shell gates start no interpreter whose answer is already known (#1314),
+# and the text checks that skip one still recognise a JSON-escaped tool name.
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 1
+GATES="$ROOT/hooks/gate-scripts"
+T="$(mktemp -d)" || exit 1
+T="$(cd "$T" && pwd -P)" || exit 1
+trap 'rm -rf "$T"' EXIT
+. "$ROOT/tests/lib/gate-cwd-isolation.sh" || exit 1   # #1064
+PASS=0; FAIL=0
+eq() { if [[ "$2" == "$3" ]]; then PASS=$((PASS + 1)); echo "  ok   $1"; else FAIL=$((FAIL + 1)); echo "  FAIL $1: got '$2', want '$3'"; fi; }
+
+mkdir -p "$T/shim" "$T/home" "$T/repo/docs/plans"
+for c in python3 sed grep; do
+    printf '#!/bin/bash\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$T/log" "$(command -v "$c")" > "$T/shim/$c"
+done
+chmod +x "$T/shim/"*
+git -C "$T/repo" init -q
+
+payload() { # <event> <tool, as JSON text> <tool_input JSON>
+    printf '{"hook_event_name":"%s","session_id":"s","tool_use_id":"u","cwd":"%s","tool_name":"%s","tool_input":%s}' \
+        "$1" "$T/repo" "$2" "$3"
+}
+gate() { # <gate dir> <gate>   < payload
+    : > "$T/log"
+    (cd "$T/repo" && env -i PATH="$T/shim:$PATH" HOME="$T/home" GIT_CONFIG_GLOBAL=/dev/null \
+        GIT_CONFIG_SYSTEM=/dev/null bash "$1/$2") 2> "$T/err"
+}
+starts() { sort "$T/log" | uniq -c | awk '{printf "%s%s=%s", s, $2, $1; s=" "}'; }
+tokens() { find "$T/repo/.git/busdriver" -type f 2>/dev/null | wc -l | tr -d ' '; }
+snaps() { find "$T/home/.claude/busdriver/design-effect.d" -name '*.json' 2>/dev/null | wc -l | tr -d ' '; }
+
+echo "-- starts for an ordinary command"
+LS="$(payload PreToolUse Bash '{"command":"ls -la"}')"
+while read -r g want; do
+    printf '%s' "$LS" | gate "$GATES" "$g" > /dev/null
+    eq "$g" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $want"
+done <<'EOF'
+careful-guard.sh python3=2
+check-design-document.sh python3=1
+pre-implementation-gate.sh python3=2
+ref-ff-gate.sh python3=1
+EOF
+
+echo "-- a match early in a long command is not lost to the writer's SIGPIPE"
+TAIL="$(printf 'echo y\\n%.0s' {1..14000})"
+payload PreToolUse Bash "{\"command\":\"git push --force origin x\\n$TAIL\"}" | gate "$GATES" careful-guard.sh > "$T/out"
+eq "force-push, then 98 KB" "$(grep -c '"ask"' "$T/out")" 1
+payload PreToolUse Bash "{\"command\":\"DROP TABLE x\\n$TAIL\"}" | gate "$GATES" careful-guard.sh > "$T/out"
+eq "DROP TABLE, then 98 KB" "$(grep -c '"ask"' "$T/out")" 1
+
+echo "-- an escaped tool name is still recognised"
+rm -rf "$T/home/.claude"
+payload PreToolUse '\u0042ash' '{"command":"ls"}' | gate "$GATES" check-design-document.sh > /dev/null
+eq "Bash: the snapshot is taken" "$(snaps)" 1
+eq "nothing is pending yet" "$(tokens)" 0
+payload PreToolUse '\u0057rite' '{"file_path":"docs/plans/a.md","content":"x"}' | gate "$GATES" pre-implementation-gate.sh > /dev/null
+eq "Write of a design doc: the review is armed" "$(tokens)" 1
+rm -rf "$T/repo/.git/busdriver"
+payload PreToolUse Edit '{"file_path":"docs/plans/a.md","old_string":"x","new_string":"y"}' | gate "$GATES" pre-implementation-gate.sh > /dev/null
+eq "Edit of a design doc: the review is armed" "$(tokens)" 1
+rm -rf "$T/repo/.git/busdriver"
+
+echo "-- the effect check dies before it reads the payload"
+cp -R "$GATES" "$T/gates"
+echo 'raise SystemExit(9)' > "$T/gates/lib/design_effect.py"
+REDIR='{"command":"echo x > docs/plans/b.md"}'
+OUT="$(payload PreToolUse Bash "$REDIR" | gate "$T/gates" check-design-document.sh)"; rc=$?
+eq "before the call: silent, exit 0, nothing armed" "$rc|$OUT|$(tokens)" "0||0"
+eq "...and it warns" "$(grep -c 'rc=9' "$T/err")" 1
+REDIR='{"command":"echo PreToolUse > docs/plans/b.md"}'
+payload PostToolUse Bash "$REDIR" | gate "$T/gates" check-design-document.sh > /dev/null
+eq "after the call: the redirect parser still arms" "$(tokens)" 1
+
+echo "RESULT: $PASS passed, $FAIL failed"
+[[ "$FAIL" -eq 0 && "$PASS" -gt 0 ]]

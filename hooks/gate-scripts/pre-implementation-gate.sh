@@ -228,7 +228,8 @@ _INPUT_CEILING=262144
 # json.py would both execute inside the gate and be free to return tool_name "Write",
 # lifting a Bash payload from 256KB to 8MB and restoring the timeout fail-open this ceiling
 # exists to close. Pinned by a sentinel test; a convention alone did not hold it.
-if command -v python3 >/dev/null 2>&1; then
+# Asked only past the strict ceiling: below it the answer changes nothing.
+if [ "$_INPUT_BYTES" -gt "$_INPUT_CEILING" ] && command -v python3 >/dev/null 2>&1; then
     _TOOL="$(printf '%s' "$INPUT" | python3 -I -c '
 import sys, json
 try:
@@ -265,8 +266,8 @@ MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I "$_GATE_LIBDIR/marker_check.py"
 MARKER_ACTION="${MARKER_CHECK%%|*}"
 MARKER_TARGET="${MARKER_CHECK#*|}"
 
-# Which tool is this, for the carve-out below ONLY. `_TOOL` is assigned inside a
-# `command -v python3` guard further up, so on the python3-absent path it is UNSET —
+# Which tool is this, for the carve-out below ONLY. `_TOOL` is assigned only
+# past the strict ceiling and with python3 present, so on the python3-absent path it is UNSET —
 # and unset is not "some other tool", it is "unknown". Treating unknown as non-Bash
 # let a genuine Bash call take the carve-out and pass unguarded, and a bare `$_TOOL`
 # expansion would instead abort the shell under `set -u` before block_emit ran,
@@ -613,6 +614,9 @@ esac
 # review on the doc it waits for. Bash-redirect design-doc creation is NOT handled here
 # (stays PostToolUse best-effort — documented residual).
 # shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code
+_DESIGN_FP=""
+# A JSON "Write", "Edit" or "MultiEdit" is spelled out or holds a backslash-u escape.
+if [[ "$INPUT" == *Write* || "$INPUT" == *Edit* || "$INPUT" == *'\u'* ]]; then
 _DESIGN_FP="$(printf '%s' "$INPUT" | python3 -I -c '
 import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
@@ -648,6 +652,7 @@ try:
 except Exception:
     pass
 ' 2>/dev/null || true)"
+fi
 if [ -n "$_DESIGN_FP" ]; then
     # "<tool> <abspath>" — tool is the first word, abspath the rest (may contain spaces).
     _DF="${_DESIGN_FP#* }"; _DT="${_DESIGN_FP%% *}"

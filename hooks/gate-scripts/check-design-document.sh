@@ -45,24 +45,22 @@ INPUT=$(cat 2>/dev/null || true)
 # design docs, the post half (PostToolUse, PostToolUseFailure or no event name) arms every
 # doc the call changed. It runs before the redirect parser below, which exits early on
 # most commands and still arms what it sees. Write/Edit/MultiEdit never enter this block.
-_EV="$(printf '%s' "$INPUT" | python3 -I -c '
-import sys, json
-try:
-    d = json.load(sys.stdin)
-    print("%s|%s" % (d.get("tool_name", d.get("toolName", "")), d.get("hook_event_name", "")))
-except Exception:
-    print("|")
-' 2>/dev/null || printf '|')"
-if [[ "${_EV%%|*}" = "Bash" ]]; then
+# A JSON "Bash" is spelled out or holds a backslash-u escape, so other payloads skip this.
+if [[ "$INPUT" == *Bash* || "$INPUT" == *'\u'* ]]; then
   _EFF_RC=0
-  if [[ "${_EV#*|}" = "PreToolUse" ]]; then
-    # Prints nothing and always exits 0: a non-zero exit here would deny the Bash call.
-    printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" snap "$_LIBDIR" >/dev/null || _EFF_RC=$?
-    [[ "$_EFF_RC" -eq 0 ]] || echo "WARNING: design-review snapshot failed (rc=$_EFF_RC)" >&2
-    exit 0
+  _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" "$_LIBDIR")" || _EFF_RC=$?
+  # 4: the PreToolUse half ran. It prints nothing and always exits 0: a non-zero exit here
+  # would deny the Bash call.
+  [[ "$_EFF_RC" -ne 4 ]] || exit 0
+  if [[ "$_EFF_RC" -ne 0 && "$_EFF_RC" -ne 3 ]]; then
+    echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
+    # It died before saying which half this is; the rest is for after the call only.
+    if printf '%s' "$INPUT" | python3 -I -c '
+import sys, json
+d = json.load(sys.stdin)
+sys.exit((d.get("tool_name", d.get("toolName")), d.get("hook_event_name")) != ("Bash", "PreToolUse"))
+' 2>/dev/null; then exit 0; fi
   fi
-  _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" diff "$_LIBDIR")" || _EFF_RC=$?
-  [[ "$_EFF_RC" -eq 0 ]] || echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
   [[ -z "$_EFF_OUT" ]] || printf '%s\n' "$_EFF_OUT"
 fi
 

@@ -460,7 +460,8 @@ gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'unit\ttest')" COMPLETED SUCCESS)]"
 run 7 o/r "$REPO"; expect "a passing name with a tab cannot stand in for a required name" 0 'FAILED=1'
 for bad in null '{"__typename":"CheckRun","status":"COMPLETED"}' '{"__typename":"StatusContext","context":"ci/ext"}' \
     '{"__typename":"Other","name":"x","status":"COMPLETED"}' '{"__typename":"CheckRun","name":"","status":"COMPLETED","conclusion":"FAILURE"}' \
-    '{"__typename":"StatusContext","context":"","state":"FAILURE"}'; do
+    '{"__typename":"StatusContext","context":"","state":"FAILURE"}' '{"__typename":"CheckRun","name":"x","status":"COMPLETED","conclusion":{}}' \
+    '{"__typename":"CheckRun","name":"x","status":"COMPLETED"}'; do
   fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS),$bad]"
   run 7 o/r "$REPO"; expect "a malformed check node is exit 12: $bad" 12
 done
@@ -481,6 +482,9 @@ fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" 0123456789abcdef0123456789abcdef01234567
 run 7 o/r "$REPO"; expect "an answer for another commit is exit 12" 12
 fresh "$LOCK" "$CLEAN"; echo '{"data":{"repository":{"object":null}}}' > "$FX/gql.1"
 run 7 o/r "$REPO"; expect "an unknown head commit is exit 12" 12
+fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" '[]'
+jq -c '.data.repository.object.statusCheckRollup = null | .errors = [{"message": "partial"}]' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
+run 7 o/r "$REPO"; expect "an answer with GraphQL errors is exit 12 even when gh exits 0" 12
 fresh "$LOCK" "$CLEAN"; echo 'not json' > "$FX/gql.1"
 run 7 o/r "$REPO"; expect "an answer that does not parse is exit 12" 12
 fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" '[]'

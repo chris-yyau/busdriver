@@ -183,8 +183,8 @@ fi
 # Tabs and newlines in a name or link become spaces, so an app-chosen name cannot forge a
 # row, and a name holding a control character counts as failed, so it cannot pass as another
 # name. A page cut short (hasNextPage left true), a later page with no rollup, a missing
-# rollup field, a page without a node list, or a node that is not a CheckRun or StatusContext
-# with a name is a parse failure; only a lone null rollup means the commit has no checks.
+# rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
+# not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
 # Any gh or parse failure is exit 12: the helper counts a required check with no row as
 # pending (#515), so a failed read must never look like an empty table (#522).
 # shellcheck disable=SC2016  # GraphQL variables, not shell
@@ -192,6 +192,7 @@ CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:St
 # shellcheck disable=SC2016  # jq program, not shell
 CHECKS_JQ='
 if type != "array" or length == 0 then error("no pages") else . end
+| if any(.[]; type != "object" or ((.errors // []) | length) > 0) then error("a page carries GraphQL errors") else . end
 | [.[].data.repository.object] as $o
 | if all($o[]; type == "object" and .oid == $oid and has("statusCheckRollup"))
   then . else error("not the commit asked for, or no statusCheckRollup field") end
@@ -204,7 +205,8 @@ if type != "array" or length == 0 then error("no pages") else . end
   then [$r[].contexts.nodes[]]
   else error("incomplete or malformed check pages") end
 | if all(.[]; type == "object"
-      and ((.__typename == "CheckRun" and (.name | type) == "string" and (.status | type) == "string")
+      and ((.__typename == "CheckRun" and (.name | type) == "string" and (.status | type) == "string"
+            and has("conclusion") and (.conclusion == null or (.conclusion | type) == "string"))
         or (.__typename == "StatusContext" and (.context | type) == "string" and (.state | type) == "string"))
       and ((.name // .context) | length) > 0)
   then . else error("a check node is not a CheckRun or StatusContext with a name") end

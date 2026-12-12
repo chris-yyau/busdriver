@@ -371,6 +371,13 @@ def revision_hashes(root, rev, paths):
 
 # ── payload and storage ────────────────────────────────────────────────────
 
+def read_payload():
+    d = json.load(sys.stdin)
+    if not isinstance(d, dict):
+        raise ValueError("payload is not an object")
+    return d
+
+
 def command_of(d):
     inp = d.get("tool_input", d.get("toolInput", {}))
     if isinstance(inp, str):
@@ -735,10 +742,10 @@ def main(argv):
     if len(argv) != 1:
         return 2
     sys.path.insert(0, argv[0])
-    payload = json.load(sys.stdin)  # an unreadable payload exits 1, and the caller warns
-    if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
-        return 0
     try:
+        payload = read_payload()
+        if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
+            return 0
         cmd = command_of(payload)
     except Exception:
         warn("unparseable hook payload")

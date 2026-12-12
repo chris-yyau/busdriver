@@ -77,6 +77,9 @@ payload PostToolUse Bash "$REDIR" | gate "$T/gates" check-design-document.sh > /
 eq "after the call: the redirect parser still arms" "$(tokens)" 1
 printf '{"tool_name":"Bash",' | gate "$GATES" check-design-document.sh > /dev/null
 eq "a payload that does not parse is named" "$(grep -c 'effect check failed' "$T/err")" 1
+printf '["Bash"]' | gate "$GATES" check-design-document.sh > /dev/null
+eq "...and so is one that is not an object, without a traceback" \
+    "$(grep -c 'unparseable hook payload' "$T/err")|$(grep -c Traceback "$T/err")" "1|0"
 
 echo "RESULT: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 && "$PASS" -gt 0 ]]

@@ -613,6 +613,32 @@ fi
 DESIGN_FILE=$(get_design_file)
 log_info "Design file: $DESIGN_FILE"
 
+# ── #1422: only the document's owner runs its review ──────────────────
+# The loop writes its coverage and verdict markers into the document, and its PASS
+# normalization and verdict stamp replace the file. On another user's document that
+# hands their file to the caller, or fails on one the caller cannot write. Refuse before
+# any reviewer runs; a failed lookup counts as another user's.
+# Unconditional: a path whose metadata cannot be read (missing, or behind an unsearchable
+# directory) has no owner to check, so it is refused too.
+{
+  _bp_me=$(id -u) || _bp_me=""
+  # _bp_owned <ls flags>: the owner ls reports is a uid, and it is the caller's.
+  _bp_owned() {
+    local o
+    o=$(ls "$1" -- "$DESIGN_FILE" | awk '{print $3}') || return 1
+    [[ "$o" =~ ^[0-9]+$ && "$o" == "$_bp_me" ]]
+  }
+  _bp_foreign=false
+  { [[ "$_bp_me" =~ ^[0-9]+$ ]] && _bp_owned -lnd \
+      && { [[ ! -L "$DESIGN_FILE" ]] || _bp_owned -lnLd; }; } || _bp_foreign=true
+  if [[ $_bp_foreign == true ]]; then
+    log_error "$DESIGN_FILE belongs to another user, or its owner could not be read (missing or unreachable); refusing to review it."
+    log_error "  The review writes its markers into the document, which would replace that user's file with one you own."
+    log_error "  Ask its owner to run the review."
+    exit 1
+  fi
+}
+
 # ── #948 D2: a stopped review is continued, never re-run ──────────────
 # Re-running a parked or ceiling-stopped state would erase its trajectory (the
 # :1889 reset) and leave the stopped attempt uncounted, and the leftovers of a

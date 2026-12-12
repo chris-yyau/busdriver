@@ -1288,6 +1288,22 @@ done
   expect "21 control: fresh init succeeds and releases the lock" \
     '[[ $RC -eq 0 && ! -e docs/reviews/.continue.lock && "$(getf "$S" iteration)" == 1 ]]' "$OUT" )
 
+# #1422: the loop refuses another user's document before any reviewer runs (simulated owner: id).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r1422; point demo
+  printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  a=$(snap); OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" 2>&1 </dev/null); RC=$?; b=$(snap)
+  rm -f "$W/shim"/*
+  expect "1422 another user's document: the loop refuses it, nothing changed" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && "$a" == "$b" ]]' "$OUT"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" --claude-only 2>&1 </dev/null); RC=$?
+  expect "1422 control: the caller's own document gets past the owner check" '[[ "$OUT" != *"belongs to another user"* ]]' "$OUT" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r1422s; point demo
+  printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > real-demo.md; rm -f "$DESIGN"; ln -s "$PWD/real-demo.md" "$DESIGN"
+  shim ls "case \"\$*\" in *-lnLd*) echo 'x 1 99999 0 0 0 0 0 f';; *) exec /bin/ls \"\$@\";; esac"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" 2>&1 </dev/null); RC=$?
+  rm -f "$W/shim"/*
+  expect "1422 a link to another user's document: refused" '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* ]]' "$OUT" )
 # uutils mkdir (ubuntu-26.04) can report success on a directory a racing process just
 # made, so a claim must not rest on mkdir(1). The shim models it: it never fails on an
 # existing directory. Each entry point still refuses the held lock (#1000, #1047).

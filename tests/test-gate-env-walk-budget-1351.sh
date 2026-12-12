@@ -88,6 +88,11 @@ SHAPES = (
     ("scripts", "env " + "-u env " * 50 + 'bash -c "' + "env A=1 git log; " * 2400 + '"'),
     ("script words", "env " * 40 + "bash -c x " + "x " * 20000 + "; env git status"),
 )
+# Read by helpers the budget does not cover, so these have to be linear on their own.
+LINEAR = (
+    ("interpreters in -S", "env -S '" + "bash " * 11000 + "'; git status"),
+    ("env -S in -S", "env -S '" + "env -S " * 5000 + "'; git status"),
+)
 g._env_argv_may_ifs_split = counting
 try:
     for name, c in SHAPES:
@@ -124,7 +129,7 @@ def gate(cmd):
 check(gate("env A=1 git status") == "allow", "allow  env A=1 git status")
 for tail in ("git -c $CFG log", "git zz topic"):
     check(gate(tail) == "block", "block  " + tail)
-    for name, c in SHAPES:
+    for name, c in SHAPES + LINEAR:
         got = gate(c.rstrip("; ") + "; " + tail)
         check(got == "block", "block  %s, then %s" % (name, tail), got)
 

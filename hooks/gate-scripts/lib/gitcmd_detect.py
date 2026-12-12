@@ -3222,7 +3222,7 @@ def _env_S_reparse_payload_indexes(toks):
     nested-S / env-expand HIGH). Wrappers between outer and inner `-S` may take
     several options/operands (`timeout -s TERM 5`); find nested `env` in the
     prefix before any git *command* word — same before-git rule as
-    `_env_argv_may_ifs_split` / env-operand / `_nonassign_git_before` — rather
+    `_env_argv_may_ifs_split` / env-operand / `_nonassign_git_idx` — rather
     than skipping one token (#838 timeout-wrapper-S HIGH). A git-shaped value
     of `-u`/`-C`/… is an operand, not the command (`env -u git …`; #838
     env-u-git-operand HIGH). Shell `-c` / `bash -c` script bodies are also
@@ -3234,6 +3234,8 @@ def _env_S_reparse_payload_indexes(toks):
     if not toks:
         return idxs
 
+    seen = set()    # option positions already scanned: again would mark the same words
+
     def scan_env_opts(start):
         k = start
         skip_value = False
@@ -3243,6 +3245,9 @@ def _env_S_reparse_payload_indexes(toks):
                 skip_value = False
                 k += 1
                 continue
+            if k in seen:
+                return k
+            seen.add(k)
             if a == '--':
                 return k + 1
             if a == '-':
@@ -3290,7 +3295,7 @@ def _env_S_reparse_payload_indexes(toks):
         if _is_exe(t, 'env'):
             scan_env_opts(i + 1)
             # Advance past this env's options (same ownership as
-            # `_nonassign_git_before`) so `-u git` is not a command word.
+            # `_nonassign_git_idx`) so `-u git` is not a command word.
             i += 1
             while i < len(toks):
                 a = _env_canon_long(toks[i])
@@ -3327,9 +3332,9 @@ def _env_S_reparse_payload_indexes(toks):
             continue
         for j in range(i + 1, len(toks)):
             if _is_c_option(toks[j]):
-                for p in range(j + 1, len(toks)):
-                    idxs.add(p)
+                idxs.update(range(j + 1, len(toks)))
                 break
+        break    # a later interpreter's script starts no earlier than this one's
     return idxs
 
 

@@ -181,7 +181,9 @@ fi
 # context and state, where only SUCCESS passes and ERROR or FAILURE fails. gh's de-duplication is not copied: the
 # commit's rollup already holds only the latest attempt of each job (a re-run replaces the
 # earlier attempt; seen on three re-run commits against the REST filter=all list), so every
-# node counts, including same-named jobs and the same workflow run for two events.
+# node counts, including same-named jobs and the same workflow run for two events. Not seen:
+# two separate runs of one workflow for one commit and event (a reopened PR, say). If the
+# rollup keeps both, the older failure stays counted, which blocks rather than passes.
 # Control characters in a name or link become spaces, so an app-chosen name cannot forge a
 # row or carry a terminal escape, and a name holding one counts as failed, so it cannot pass as another
 # name. Pages whose nodes do not add up to the connection's totalCount (the rollup changed

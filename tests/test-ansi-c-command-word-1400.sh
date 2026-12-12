@@ -233,6 +233,11 @@ check(g.git_commit("x=$(bash <<EOF\nbash -c $'git commit -m x'\nEOF\n)")[0], "ne
 check(g.git_commit("x=$(bash <<EOF\n$'bash' -c $'\\x67it commit'\nEOF\n)")[0], "nested  $(bash <<EOF $'bash' -c $'\\x67it commit')")
 check(g.git_commit("bash -c \"bash <<EOF\nbash -c \\$'git commit -m x'\nEOF\"")[0], "nested  bash -c \"bash <<EOF bash -c \\$'git commit'\"")
 
+# A payload a leaf reveals is read in full: its substitutions and quoted bodies run too.
+check(g.git_commit("x=$(bash <<EOF\nbash -c $'echo \\x24(git commit)'\nEOF\n)")[0], "nested payload  \\x24(git commit)")
+check(g.git_commit("x=$(bash <<EOF\nbash -c $'echo \\x60git commit\\x60'\nEOF\n)")[0], "nested payload  \\x60git commit\\x60")
+check(g.git_commit("x=$(bash <<EOF\nbash -c $'bash <<\\x27Q\\x27\\ngit commit\\nQ'\nEOF\n)")[0], "nested payload  quoted body spelled in escapes")
+
 print("=== F. the decoder matches /bin/bash byte for byte ===")
 import os
 import random

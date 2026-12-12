@@ -12,11 +12,12 @@
 #   also runs from /.
 #
 # Exit 0 prints FAILED= PENDING= MODE= KEPT= ADVISORY_FAILED= WATCH_RC= lines, then one
-# FAILED_ROW=<row> line per failing required check. Other exits:
+# FAILED_ROW=<row> line per failing required check. The checks are read for the PR head
+# commit itself, not for whatever the PR points at when they are read (#1384). Other exits:
 #   2  bad arguments
 #   10 the PR conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY)
 #   11 gh repo view or gh pr view failed, or its merge state did not parse
-#   12 gh pr checks failed
+#   12 the check query for the PR head commit failed or did not parse
 #   13 required checks still pending after 5 retries
 #   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO; or the
 #      PR head's lock is not a regular file under a .github directory, is over 64 KiB, or
@@ -171,12 +172,79 @@ if [ -n "$TIMEOUT_BIN" ]; then
 fi
 
 # Phase 2: Verify no REQUIRED checks are still pending (lock-aware; defensive).
-# The helper counts a required check with no row as pending (#515), so a failed
-# `gh pr checks` (empty output) would read as five rounds of "pending". Bail at
-# once unless the output has a real status column: the token must be a whole
-# tab-separated field, so an error like "failed to connect" never counts (#522).
-_looks_like_check_table() {
-  printf '%s\n' "$1" | awk -F'\t' 'NF>=2 { s=tolower($2); gsub(/^[ \t]+|[ \t]+$/,"",s); if (s ~ /^(pass|fail|failure|pending|queued|in_progress|expected|cancel|cancelled|skipping|neutral)$/) f=1 } END{exit !f}'
+# #1384: `gh pr checks` reads the PR's head at query time and its rows name no commit, so
+# a head that moved A->B->A between two head checks could have B's results counted for A.
+# The rows are read from the commit object $_pr_head instead, and keep the
+# <name>\t<bucket>\t<elapsed>\t<link> shape relevant-check-status.sh reads. The state->bucket
+# map is gh 2.107's (pkg/cmd/pr/checks/aggregate.go), read by node type: a CheckRun's own
+# name, and its conclusion once COMPLETED (any other status is pending); a StatusContext's
+# context and state, where only SUCCESS passes and ERROR or FAILURE fails. gh's de-duplication is not copied: the
+# commit's rollup already holds only the latest attempt of each job (a re-run replaces the
+# earlier attempt; seen on three re-run commits against the REST filter=all list), so every
+# node counts, including same-named jobs and the same workflow run for two events. Two
+# separate runs of one workflow for one commit and event are kept too (CodeQL's two dynamic
+# runs on 8a109e21). They are not de-duplicated: workflow and event do not prove the newer
+# run replaces the older one (two workflow_dispatch runs can take different inputs), so an
+# older failure stays counted, which blocks rather than passes.
+# Control characters in a name or link become spaces, so an app-chosen name cannot forge a
+# row or carry a terminal escape, and a name holding one counts as failed, so it cannot pass as another
+# name. Pages whose nodes do not add up to the connection's totalCount (the rollup changed
+# between pages, or a page repeats), the same node id twice, a page cut short (hasNextPage left true), a later page with no rollup, a missing
+# rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
+# not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
+# Any gh or parse failure is exit 12: the helper counts a required check with no row as
+# pending (#515), so a failed read must never look like an empty table (#522). A failed read
+# is retried once first, since a rollup that changed between pages reads fine a moment later.
+# shellcheck disable=SC2016  # GraphQL variables, not shell
+CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{id context state targetUrl} ...on CheckRun{id name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
+# shellcheck disable=SC2016  # jq program, not shell
+CHECKS_JQ='
+if type != "array" or length == 0 then error("no pages") else . end
+| if any(.[]; type != "object" or ((.errors // []) | length) > 0) then error("a page carries GraphQL errors") else . end
+| [.[].data.repository.object] as $o
+| if all($o[]; type == "object" and .oid == $oid and has("statusCheckRollup"))
+  then . else error("not the commit asked for, or no statusCheckRollup field") end
+| [$o[].statusCheckRollup] as $r
+| if ($r | length) == 1 and $r[0] == null then []
+  elif all($r[]; . != null and (.contexts.nodes | type) == "array"
+          and (.contexts.pageInfo.hasNextPage | type) == "boolean")
+       and all($r[:-1][]; .contexts.pageInfo.hasNextPage == true)
+       and $r[-1].contexts.pageInfo.hasNextPage == false
+       and all($r[]; .contexts.totalCount == $r[0].contexts.totalCount)
+       and ([$r[].contexts.nodes[]] | length) == $r[0].contexts.totalCount
+  then [$r[].contexts.nodes[]]
+  else error("incomplete or malformed check pages") end
+| if all(.[]; type == "object"
+      and ((.__typename == "CheckRun" and (.name | type) == "string" and (.status | type) == "string"
+            and has("conclusion") and (.conclusion == null or (.conclusion | type) == "string"))
+        or (.__typename == "StatusContext" and (.context | type) == "string" and (.state | type) == "string"))
+      and ((if .__typename == "CheckRun" then .name else .context end) | length) > 0)
+  then . else error("a check node is not a CheckRun or StatusContext with a name") end
+| if all(.[]; (.id | type) == "string") and (map(.id) | unique | length) == length
+  then . else error("check nodes without an id, or one node twice") end
+| .[]
+| (if .__typename == "CheckRun" then .name else .context end) as $n
+| (if ($n | test("[[:cntrl:]]")) then "fail"
+   elif .__typename == "StatusContext" then
+     (if .state == "SUCCESS" then "pass"
+      elif .state == "ERROR" or .state == "FAILURE" then "fail"
+      else "pending" end)
+   elif .status != "COMPLETED" then "pending"
+   elif .conclusion == "SUCCESS" then "pass"
+   elif .conclusion == "SKIPPED" or .conclusion == "NEUTRAL" then "skipping"
+   elif .conclusion == "FAILURE" or .conclusion == "TIMED_OUT" or .conclusion == "ACTION_REQUIRED" then "fail"
+   elif .conclusion == "CANCELLED" then "cancel"
+   else "pending" end) as $b
+| [ $n,
+    $b,
+    "",
+    ((if .__typename == "CheckRun" then .detailsUrl else .targetUrl end) // "" | tostring) ]
+| map(gsub("[[:cntrl:]]"; " ")) | join("\t")'
+_read_checks() {
+  local pages
+  pages=$(_gh api graphql --hostname "$_host" --paginate -f owner="${GOT_REPO%%/*}" -f name="${GOT_REPO#*/}" \
+    -f oid="$_pr_head" -f query="$CHECKS_QUERY") || return 1
+  printf '%s' "$pages" | jq -rs --arg oid "$_pr_head" "$CHECKS_JQ"
 }
 # A helper failure prints "helper-error" (exit 15), never its partial output. The
 # self-resolver is off: it would re-exec the PR checkout's copy. "1 0 all 0" is the
@@ -190,10 +258,8 @@ _counts() {
     printf 'helper-error\n'
   fi
 }
-# The rows are counted against the lock of $_pr_head, so the PR must still be at that head.
-# Checked before every wait (a moved head makes the rest of the wait pointless) and after the loop.
-# shortcut: gh pr checks names no commit, so a head that leaves and comes back between the two
-# reads (A->B->A) goes unseen; a commit-pinned check query would close it (#1278 follow-up).
+# The rows are $_pr_head's and are counted against its lock, so the PR must still be at that
+# head. Checked before every wait (a moved head makes the rest of the wait pointless) and after the loop.
 _check_head() {
   local now
   now=$(_gh pr view "$PR_NUMBER" -R "$REPO_ID" --json headRefOid -q .headRefOid) || {
@@ -208,10 +274,9 @@ _check_head() {
 }
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do
-  GH_EXIT=0
-  CHECKS_RAW=$(_gh pr checks "$PR_NUMBER" -R "$REPO_ID" 2>&1) || GH_EXIT=$?
-  if [ "$GH_EXIT" -ne 0 ] && ! _looks_like_check_table "$CHECKS_RAW"; then
-    echo "❌ gh pr checks failed (exit $GH_EXIT) — cannot verify check status: $CHECKS_RAW"
+  if ! CHECKS_RAW=$(_read_checks) && ! CHECKS_RAW=$(_read_checks); then
+    # gh's or jq's own error is on stderr, which is not redirected.
+    echo "❌ cannot read the checks of PR #$PR_NUMBER's head $_pr_head (gh api graphql failed or its answer did not parse)"
     exit 12
   fi
   COUNTS=$(_counts "$CHECKS_RAW")

@@ -4,7 +4,7 @@
     python3 -I design_effect.py <libdir>   < hook payload
 
 The payload picks the half: `snap` for a PreToolUse Bash call, `diff` for any other event
-on one. Exit 3: not a Bash call, nothing done. Exit 4: the PreToolUse half ran.
+on one. Exit 3: not a Bash call, nothing done. The PreToolUse half prints `pre-call`.
 
 `snap` records, per repository root the call can touch, the pre-call HEAD and a body
 hash of every dirty design document. `diff` recomputes the dirty set after the call and
@@ -735,22 +735,20 @@ def main(argv):
     if len(argv) != 1:
         return 2
     sys.path.insert(0, argv[0])
-    try:
-        payload = json.load(sys.stdin)
-        if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
-            return 3
-    except Exception:
+    payload = json.load(sys.stdin)  # an unreadable payload exits 1, and the caller warns
+    if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
         return 3
-    snap = payload.get("hook_event_name", "") == "PreToolUse"
-    half, done = ("snap", 4) if snap else ("diff", 0)
     try:
         cmd = command_of(payload)
     except Exception:
         warn("unparseable hook payload")
-        return done
+        return 1
     state_dir = os.environ.get("BUSDRIVER_STATE_DIR") or ".claude"
+    half = "diff"
     try:
-        if snap:
+        if payload.get("hook_event_name", "") == "PreToolUse":
+            half = "snap"
+            print("pre-call", flush=True)
             cmd_snap(payload, cmd, state_dir)
         else:
             import marker_ops
@@ -759,7 +757,7 @@ def main(argv):
         warn("deadline passed before the {} finished".format(half))
     except Exception as e:
         warn("{} failed: {}".format(half, e))
-    return done
+    return 0
 
 
 if __name__ == "__main__":

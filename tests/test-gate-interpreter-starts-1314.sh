@@ -65,14 +65,16 @@ rm -rf "$T/repo/.git/busdriver"
 
 echo "-- the effect check dies before it reads the payload"
 cp -R "$GATES" "$T/gates"
-echo 'raise SystemExit(9)' > "$T/gates/lib/design_effect.py"
+echo 'raise SystemExit(4)' > "$T/gates/lib/design_effect.py"
 REDIR='{"command":"echo x > docs/plans/b.md"}'
 OUT="$(payload PreToolUse Bash "$REDIR" | gate "$T/gates" check-design-document.sh)"; rc=$?
 eq "before the call: silent, exit 0, nothing armed" "$rc|$OUT|$(tokens)" "0||0"
-eq "...and it warns" "$(grep -c 'rc=9' "$T/err")" 1
+eq "...and it warns" "$(grep -c 'rc=4' "$T/err")" 1
 REDIR='{"command":"echo PreToolUse > docs/plans/b.md"}'
 payload PostToolUse Bash "$REDIR" | gate "$T/gates" check-design-document.sh > /dev/null
 eq "after the call: the redirect parser still arms" "$(tokens)" 1
+printf '{"tool_name":"Bash",' | gate "$GATES" check-design-document.sh > /dev/null
+eq "a payload that does not parse is named" "$(grep -c 'effect check failed' "$T/err")" 1
 
 echo "RESULT: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 && "$PASS" -gt 0 ]]

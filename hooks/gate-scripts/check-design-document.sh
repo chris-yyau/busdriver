@@ -49,18 +49,18 @@ INPUT=$(cat 2>/dev/null || true)
 if [[ "$INPUT" == *Bash* || "$INPUT" == *'\u'* ]]; then
   _EFF_RC=0
   _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" "$_LIBDIR")" || _EFF_RC=$?
-  # 4: the PreToolUse half ran. It prints nothing and always exits 0: a non-zero exit here
-  # would deny the Bash call.
-  [[ "$_EFF_RC" -ne 4 ]] || exit 0
   if [[ "$_EFF_RC" -ne 0 && "$_EFF_RC" -ne 3 ]]; then
     echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
-    # It died before saying which half this is; the rest is for after the call only.
+    # It may have died before saying which half this is; the rest is for after the call only.
     if printf '%s' "$INPUT" | python3 -I -c '
 import sys, json
 d = json.load(sys.stdin)
 sys.exit((d.get("tool_name", d.get("toolName")), d.get("hook_event_name")) != ("Bash", "PreToolUse"))
 ' 2>/dev/null; then exit 0; fi
   fi
+  # The PreToolUse half is done. It prints nothing and always exits 0: a non-zero exit here
+  # would deny the Bash call.
+  [[ "$_EFF_OUT" != pre-call ]] || exit 0
   [[ -z "$_EFF_OUT" ]] || printf '%s\n' "$_EFF_OUT"
 fi
 

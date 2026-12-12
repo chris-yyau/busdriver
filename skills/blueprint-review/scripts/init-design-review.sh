@@ -842,8 +842,13 @@ continue_review() {
   # not this run's to put back, and downgrading it would leave it PENDING: refuse instead.
   cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
     || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
-  cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=true
-  _downgrade_prior_pass || exit 1
+  # #1396: a PENDING another writer set after the comparison is theirs: the engine finds
+  # no PASS (3) and the rollback leaves it. Any other outcome arms, a failure too, since a
+  # signal can end the engine after its rewrite; the rollback restores only `want`'s bytes.
+  local drc=0
+  _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?
+  [[ $drc -eq 3 ]] || cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=true
+  [[ $drc -eq 0 || $drc -eq 3 ]] || exit 1
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 
   # D6 step 3: commit. mv can be killed after its rename (a process-group signal): a
@@ -893,9 +898,10 @@ continue_review() {
 
 # #1321: re-arming a review re-opens its document, so a PASS it carries no longer describes
 # it. Downgrade it the way the loop's verdict-time downgrade does (same engine, same plugin
-# root). Returns 1, having said why, when the marker cannot be normalized.
+# root). Returns 1, having said why, when the marker cannot be normalized. With --changed
+# as the second argument it returns 3 when the document held no PASS to downgrade.
 _downgrade_prior_pass() {
-  local root mo doc="${1:-$DESIGN_FILE}"
+  local root mo rc=0 doc="${1:-$DESIGN_FILE}"
   root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
   mo="$root/hooks/gate-scripts/lib/marker_ops.py"
   if [[ ! -f "$mo" ]]; then
@@ -906,7 +912,11 @@ _downgrade_prior_pass() {
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  python3 is not on PATH; the marker engine needs it."
     return 1
-  elif ! python3 -I "$mo" downgrade-pass "$doc"; then
+  fi
+  python3 -I "$mo" downgrade-pass ${2:+"$2"} "$doc" || rc=$?
+  if [[ $rc -eq 3 && "${2:-}" == --changed ]]; then
+    return 3
+  elif [[ $rc -ne 0 ]]; then
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
     return 1

@@ -1,3 +1,10 @@
+## [6.4.49](https://github.com/chris-yyau/busdriver/compare/v6.4.48...v6.4.49) (2026-12-12)
+
+
+### Performance Improvements
+
+* **gates:** start fewer interpreters in the always-on shell gates ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1423](https://github.com/chris-yyau/busdriver/issues/1423)) ([3c65796](https://github.com/chris-yyau/busdriver/commit/3c6579664dc3e84cbec5099d6320220ae41fa784))
+
 ## [6.4.48](https://github.com/chris-yyau/busdriver/compare/v6.4.47...v6.4.48) (2026-12-12)
 
 

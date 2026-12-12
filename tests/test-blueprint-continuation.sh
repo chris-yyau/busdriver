@@ -1460,9 +1460,12 @@ done
   expect "27 downgrade-pass --changed: 0 when it rewrote, 3 when nothing to change; plain form stays 0" \
     '[[ $a -eq 0 && $b -eq 3 && $c -eq 0 ]]' "$a $b $c" )
 # --changed refuses a file another user owns (#1398); /etc/hosts is root's.
-[[ $(id -u) -ne 0 && -f /etc/hosts ]] && ( MO="$REPO/hooks/gate-scripts/lib/marker_ops.py"
+if [[ $(id -u) -ne 0 && -f /etc/hosts ]]; then ( MO="$REPO/hooks/gate-scripts/lib/marker_ops.py"
   python3 -I "$MO" downgrade-pass --changed /etc/hosts; d=$?
   expect "27 downgrade-pass --changed refuses another user's file (#1398)" '[[ $d -eq 1 ]]' "$d" )
+else
+  echo "  SKIP 27 downgrade-pass --changed refuses another user's file (#1398): running as root or no /etc/hosts"
+fi
 # A symlinked document is refused before anything is copied, so nothing is kept (Kody, #1396).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27v
   mkdir -p "$(dirname "$DESIGN")"; printf '# Demo\n<!-- design-reviewed: PASS -->\n' > real-demo.md

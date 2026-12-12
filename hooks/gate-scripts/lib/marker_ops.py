@@ -908,17 +908,24 @@ def cmd_repo_rel(argv):
     return 0
 
 
-def cmd_downgrade_pass(argv):
+def _downgrade_pass_args(argv):
     # `--changed PATH` (#1396): exit 3, not 0, when PATH holds no PASS to downgrade, so a
     # caller can tell a document this call rewrote from one another writer already downgraded.
     # It also refuses (1) a PATH another user owns (#1398): the rewrite would hand it to the
     # caller, and a caller that undoes the rewrite cannot then compare it.
-    unchanged_rc, own_only = 0, False
+    # Returns (path, unchanged_rc, own_only), or None on a usage error.
     if len(argv) == 2 and argv[0] == "--changed":
-        unchanged_rc, own_only, argv = 3, True, argv[1:]
-    if len(argv) != 1:
+        return argv[1], 3, True
+    if len(argv) == 1:
+        return argv[0], 0, False
+    return None
+
+
+def cmd_downgrade_pass(argv):
+    args = _downgrade_pass_args(argv)
+    if args is None:
         return 2
-    path = argv[0]
+    path, unchanged_rc, own_only = args
     # Refuse anything that is not a REGULAR FILE at `path` itself (#656, Codex review).
     # os.replace() below installs the new inode AT `path`, so on a symlink it replaces
     # the LINK — the open() above having followed it to read the TARGET. Two failures at

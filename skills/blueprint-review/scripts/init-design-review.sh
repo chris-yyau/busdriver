@@ -856,6 +856,7 @@ continue_review() {
   # The engine's rewrite would replace another user's document with one the caller owns,
   # keeping a mode that may lock the caller out of it, so it never runs on one: a PASS there
   # is refused, and one written after this check is left for the loop's own downgrade.
+  # A PASS the gate would not honor (coverage not FULL 3/3) is inert: it goes on as PENDING.
   # A failed lookup counts as foreign, so it can only refuse or skip the engine.
   # Accepted residual (#1398): another user who can write the docs directory may still swap
   # the document between these checks and the engine's rewrite (no compare-and-rename); the
@@ -864,7 +865,13 @@ continue_review() {
   owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk '{print $3}') || owner_uid=""
   my_uid=$(id -u) || my_uid=""
   [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]] && foreign=false
+  # reviewed: 0 honored, 1 not; anything else (an engine failure) refuses.
+  local hrc=1
   if [[ $foreign == true ]] && ! cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved"; then
+    hrc=0
+    python3 -I "$(_marker_ops_path)" reviewed "$DOC_DIR/saved" || hrc=$?
+  fi
+  if [[ $hrc -ne 1 ]]; then
     _refuse "$DESIGN_FILE carries a PASS and belongs to another user; downgrading it would replace it with a copy you own" \
       "Ask its owner to run --continue, or to downgrade the marker to PENDING first."
   fi
@@ -931,9 +938,8 @@ continue_review() {
 # root). Returns 1, having said why, when the marker cannot be normalized. With --changed
 # as the second argument it returns 3 when the document held no PASS to downgrade.
 _downgrade_prior_pass() {
-  local root mo rc=0 doc="${1:-$DESIGN_FILE}"
-  root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
-  mo="$root/hooks/gate-scripts/lib/marker_ops.py"
+  local mo rc=0 doc="${1:-$DESIGN_FILE}"
+  mo=$(_marker_ops_path)
   if [[ ! -f "$mo" ]]; then
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  The marker engine is missing: $mo (check BUSDRIVER_PLUGIN_ROOT/CLAUDE_PLUGIN_ROOT)."
@@ -951,6 +957,11 @@ _downgrade_prior_pass() {
     log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
     return 1
   fi
+}
+
+_marker_ops_path() {
+  printf '%s/hooks/gate-scripts/lib/marker_ops.py' \
+    "${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
 }
 
 if [[ "$CONTINUE" == true ]]; then

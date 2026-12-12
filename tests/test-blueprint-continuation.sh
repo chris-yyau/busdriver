@@ -1530,6 +1530,17 @@ done
   rm -f "$W/shim"/*
   expect "27 another user's PASS document: refused, nothing committed, its PASS stands (#1398)" \
     '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && -z "$(getf "$S" continuation_count)" ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
+# Another user's PASS the gate would not honor (DEGRADED coverage) is inert: continued as
+# PENDING, the engine never runs on it (Kody).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27j
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n<!-- design-review-coverage: DEGRADED 1/3 -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) : > $W/live-engine;; esac; exec $(command -v python3) \"\$@\""
+  rm -f "$W/live-engine"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 another user's unhonored PASS document: continued, engine not run on it (Kody)" \
+    '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 && ! -e "$W/live-engine" ]]' "$OUT" )
 # A chmod during the run is not undone by the rollback (Kody).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27x
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"; chmod 644 "$DESIGN"

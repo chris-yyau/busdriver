@@ -519,6 +519,82 @@ assert_eq "state write fails mid-way → init_state_file fails" "1" "$RW_RC"
 assert_eq "state write fails mid-way → no partial state.md" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
 assert_eq "state write fails mid-way → no pointer left" "false" "$(rw_exists .claude/current-design-review.local)"
 rm -rf docs/reviews/rw-test
+
+# Re-initializing over an existing review never truncates it (#1378). Only the write from
+# stdin fails; reading a file still works.
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+echo "prior-slug" > .claude/current-design-review.local
+RW_RC=0
+( cat() { if [[ $# -eq 0 ]]; then printf 'partial'; return 1; fi; command cat "$@"; }
+  init_state_file "docs/plans/rw-test.md" ) >/dev/null 2>&1 || RW_RC=$?
+assert_eq "re-init write fails mid-way → init_state_file fails" "1" "$RW_RC"
+assert_eq "re-init write fails mid-way → old state.md intact" "prior history" "$(cat docs/reviews/rw-test/state.md || true)"
+assert_eq "re-init write fails mid-way → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+assert_eq "re-init write fails mid-way → no temporary files left" "" "$(find docs/reviews/rw-test .claude -maxdepth 1 -name '.*.*' -type f)"
+rm -rf docs/reviews/rw-test
+
+# A read-only old state.md still refuses the re-init, as an in-place write did.
+mkdir -p docs/reviews/rw-test
+echo "stale state" > docs/reviews/rw-test/state.md
+chmod 444 docs/reviews/rw-test/state.md
+echo "prior-slug" > .claude/current-design-review.local
+RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+chmod 644 docs/reviews/rw-test/state.md
+if [[ "$(id -u || true)" -ne 0 ]]; then
+  assert_eq "read-only old state.md → init_state_file fails" "1" "$RW_RC"
+  assert_eq "read-only old state.md → old state kept" "stale state" "$(cat docs/reviews/rw-test/state.md || true)"
+  assert_eq "read-only old state.md → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+fi
+rm -rf docs/reviews/rw-test
+
+# A fresh init under a umask that makes new files read-only still writes them (the
+# directories already exist and are writable).
+rm -rf docs/reviews/rw-test; rm -f .claude/current-design-review.local; mkdir -p docs/reviews/rw-test
+RW_RC=0; RW_OUT=$( umask 0222; init_state_file "docs/plans/rw-test.md" 2>/dev/null ) || RW_RC=$?
+assert_eq "umask 0222 → fresh init succeeds" "0" "$RW_RC"
+assert_eq "umask 0222 → state.md written read-only" "-r--r--r--" "$(ls -l docs/reviews/rw-test/state.md | cut -c1-10)"
+chmod 644 docs/reviews/rw-test/state.md .claude/current-design-review.local 2>/dev/null
+rm -rf docs/reviews/rw-test
+
+# A successful re-init keeps the old state.md's mode and publishes the pointer.
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+chmod 640 docs/reviews/rw-test/state.md
+RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+assert_eq "re-init → succeeds" "0" "$RW_RC"
+assert_eq "re-init → pointer names the slug" "rw-test" "$(cat .claude/current-design-review.local || true)"
+assert_eq "re-init → state.md keeps its mode" "-rw-r-----" "$(ls -l docs/reviews/rw-test/state.md | cut -c1-10)"
+assert_eq "re-init → fresh state written" "true" "$(grep -q '^iteration: 1$' docs/reviews/rw-test/state.md && echo true || echo false)"
+rm -rf docs/reviews/rw-test
+
+# A re-init under umask 0222 still replaces an existing writable state.md, as an in-place
+# write did (mktemp's staging file would otherwise be read-only).
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+RW_RC=0; RW_OUT=$( umask 0222; init_state_file "docs/plans/rw-test.md" 2>/dev/null ) || RW_RC=$?
+assert_eq "umask 0222 → re-init succeeds" "0" "$RW_RC"
+assert_eq "umask 0222 → re-init writes fresh state" "true" "$(grep -q '^iteration: 1$' docs/reviews/rw-test/state.md && echo true || echo false)"
+chmod 644 .claude/current-design-review.local 2>/dev/null
+rm -rf docs/reviews/rw-test
+
+# A re-init keeps the old state.md's extended attributes, as an in-place write did.
+mkdir -p docs/reviews/rw-test
+echo "prior history" > docs/reviews/rw-test/state.md
+if xattr -w user.bd.test kept docs/reviews/rw-test/state.md 2>/dev/null; then
+  XA_GET() { xattr -p user.bd.test "$1" 2>/dev/null || true; }
+elif setfattr -n user.bd.test -v kept docs/reviews/rw-test/state.md 2>/dev/null; then
+  XA_GET() { getfattr --only-values -n user.bd.test "$1" 2>/dev/null || true; }
+fi
+if [[ "$(type -t XA_GET || true)" == function ]]; then
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  assert_eq "re-init → succeeds with xattrs" "0" "$RW_RC"
+  assert_eq "re-init → state.md keeps its extended attributes" "kept" "$(XA_GET docs/reviews/rw-test/state.md)"
+  unset -f XA_GET
+else
+  echo "  SKIP  no user extended attributes on this filesystem"
+fi
+rm -rf docs/reviews/rw-test
 if [[ "$(id -u || true)" -eq 0 ]]; then
   echo "  SKIP  running as root: read-only directories do not refuse writes"
 else
@@ -534,23 +610,25 @@ else
   assert_eq "read-only review dir → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
   assert_eq "read-only review dir → no state.md" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
 
+  # The pointer cannot be published: no state.md is left, and the pointer is untouched.
   rm -rf docs/reviews/rw-test
-  chmod 444 .claude/current-design-review.local
-  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>"$SANDBOX/rw.err") || RW_RC=$?
-  assert_eq "read-only pointer → no restore error" "false" "$(grep -q 'could not restore' "$SANDBOX/rw.err" && echo true || echo false)"
-  chmod 644 .claude/current-design-review.local
-  assert_eq "read-only pointer → init_state_file fails" "1" "$RW_RC"
-  assert_eq "read-only pointer → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
-  assert_eq "read-only pointer → no state.md written" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
+  chmod 555 .claude
+  RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
+  chmod 755 .claude
+  assert_eq "pointer not publishable → init_state_file fails" "1" "$RW_RC"
+  assert_eq "pointer not publishable → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+  assert_eq "pointer not publishable → no state.md written" "false" "$(rw_exists docs/reviews/rw-test/state.md)"
 
+  # The same with an older state.md: it is put back as it was (#1378).
   mkdir -p docs/reviews/rw-test
   echo "stale state" > docs/reviews/rw-test/state.md
-  chmod 444 docs/reviews/rw-test/state.md
+  chmod 555 .claude
   RW_RC=0; RW_OUT=$(init_state_file "docs/plans/rw-test.md" 2>/dev/null) || RW_RC=$?
-  chmod 644 docs/reviews/rw-test/state.md
-  assert_eq "read-only old state.md → init_state_file fails" "1" "$RW_RC"
-  assert_eq "read-only old state.md → old state kept" "stale state" "$(cat docs/reviews/rw-test/state.md || true)"
-  assert_eq "read-only old state.md → old pointer put back" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+  chmod 755 .claude
+  assert_eq "pointer not publishable, old state.md → init_state_file fails" "1" "$RW_RC"
+  assert_eq "pointer not publishable, old state.md → old state put back" "stale state" "$(cat docs/reviews/rw-test/state.md || true)"
+  assert_eq "pointer not publishable, old state.md → pointer unchanged" "prior-slug" "$(cat .claude/current-design-review.local || true)"
+  assert_eq "pointer not publishable, old state.md → no temporary files left" "" "$(find docs/reviews/rw-test .claude -maxdepth 1 -name '.*.*' -type f)"
 
   rm -rf docs/reviews/rw-test
   rm -f .claude/current-design-review.local

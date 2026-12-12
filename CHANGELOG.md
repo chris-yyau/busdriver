@@ -1,3 +1,10 @@
+## [6.4.42](https://github.com/chris-yyau/busdriver/compare/v6.4.41...v6.4.42) (2026-12-12)
+
+
+### Bug Fixes
+
+* **gate:** refuse a Bash call whose commits or PR creates name two repositories ([#1305](https://github.com/chris-yyau/busdriver/issues/1305)) ([#1404](https://github.com/chris-yyau/busdriver/issues/1404)) ([feca008](https://github.com/chris-yyau/busdriver/commit/feca008273ad92116468c8cf1e347966ed679f10))
+
 ## [6.4.41](https://github.com/chris-yyau/busdriver/compare/v6.4.40...v6.4.41) (2026-12-11)
 
 

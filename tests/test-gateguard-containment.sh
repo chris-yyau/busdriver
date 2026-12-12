@@ -398,8 +398,23 @@ fi
 # An earlier revision of this suite planted the probe and never checked the sentinel: the
 # row read as coverage of the hardest channel while being incapable of failing. Removing
 # the `env -i` prefix from hooks.json must now make THIS line fail.
-assert_true test ! -e "$NODE_SENTINEL" \
-    "NODE_OPTIONS=--require never executed (env -i closed the pre-runtime channel)"
+# When the wrapper allows without starting node (#1314), the probe had no chance to fire: say so
+# rather than pass. Full mode enrolls and checks both registrations below. The wrapper's own
+# predicate decides, on the passwd home; if it cannot be extracted, the assertion runs.
+# A sentinel that does exist is always a failure.
+wrapper_skips_node() (
+    eval "$(sed -n '/^_gateguard_unenrolled() {$/,/^}$/p' "$WRAPPER")"
+    HOME=$(/usr/bin/env -i /bin/bash -c 'echo ~')
+    # shellcheck disable=SC2034  # read by the extracted predicate
+    _tilde=$HOME
+    _gateguard_unenrolled
+)
+if [[ ! -e "$NODE_SENTINEL" ]] && wrapper_skips_node; then
+    echo "  NOTE NODE_OPTIONS probe not checked here: nothing is enrolled, so node does not start"
+else
+    assert_true test ! -e "$NODE_SENTINEL" \
+        "NODE_OPTIONS=--require never executed (env -i closed the pre-runtime channel)"
+fi
 
 # ── Rows that need a marker ─────────────────────────────────────────────────
 MODE="marker-free"
@@ -513,7 +528,7 @@ if [[ "$MODE" == "full" ]]; then
     # NODE_OPTIONS in the Bash registration ALONE would execute the probe while the deny
     # assertion above still passed -- a containment hole the suite would report as green.
     assert_true test ! -e "$NODE_SENTINEL" \
-        "NODE_OPTIONS probe did not run for the Bash registration either"
+        "NODE_OPTIONS probe did not run for the Edit or the Bash registration"
 
     # V11: first touch denies, retry allows — state persisted under the passwd home even
     # though GATEGUARD_STATE_DIR=/dev/null was injected.

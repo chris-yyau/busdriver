@@ -1328,8 +1328,7 @@ for build in repaired mutant; do
   ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27s
     printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
     xinit=$SINIT
-    [[ $build == mutant ]] && mutant_init "  _downgrade_prior_pass || exit 1
-  _checkpoint" "  _downgrade_prior_pass || exit 1"
+    [[ $build == mutant ]] && mutant_init "  _checkpoint  # a signal deferred" "  # a signal deferred"
     # The engine also runs on a copy under attempts/.doc.*; TERM only the real document's run.
     shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
     OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
@@ -1413,6 +1412,69 @@ done
     '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
   expect "27 downgraded by another writer: the PENDING stands" \
     'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# #1396: a PENDING another writer sets after the comparison, before the live downgrade, is
+# theirs: the engine finds no PASS to rewrite, so the rollback leaves the PENDING standing.
+for build in repaired mutant; do
+  ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27q
+    printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+    xinit=$SINIT
+    [[ $build == mutant ]] && mutant_init "  if [[ \$drc -eq 0 ]]; then" "  if [[ \$drc -eq 0 || \$drc -eq 3 ]]; then"
+    shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN;; esac; $(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
+    OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
+    rm -f "$W/shim"/*
+    if [[ $build == repaired ]]; then
+      expect "27 downgraded by another writer after the comparison: rolled back, nothing committed" \
+        '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
+      expect "27 downgraded by another writer after the comparison: the PENDING stands (#1396)" \
+        'grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN" && ! reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
+    else
+      expect "27 regression proof: arming without a rewrite restores PASS over the other writer's PENDING" \
+        'reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")"
+    fi )
+done
+# A signal that ends the engine after its rewrite still leaves the rollback armed.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27t
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID; exit 143;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
+  expect "27 engine killed after its rewrite: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]]' "$OUT"
+  expect "27 engine killed after its rewrite: not restored over a PENDING it cannot attribute, the PASS copy is kept and named (#1396)" \
+    '! reviewed "$DESIGN" >/dev/null 2>&1 && [[ -f "$saved" && "$OUT" == *"cannot tell whether"*"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT" )
+# A failed engine that left the document untouched leaves nothing behind.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27u
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID; exit 143;; esac; exec $(command -v python3) \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 engine killed before its rewrite: rolled back, the PASS stands, nothing kept" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
+( W2=$(mktemp -d) || exit 1; printf '# D\n<!-- design-reviewed: PASS -->\n' > "$W2/d.md"
+  MO="$REPO/hooks/gate-scripts/lib/marker_ops.py"
+  python3 -I "$MO" downgrade-pass --changed "$W2/d.md"; a=$?
+  python3 -I "$MO" downgrade-pass --changed "$W2/d.md"; b=$?
+  python3 -I "$MO" downgrade-pass "$W2/d.md"; c=$?
+  rm -rf "$W2"
+  expect "27 downgrade-pass --changed: 0 when it rewrote, 3 when nothing to change; plain form stays 0" \
+    '[[ $a -eq 0 && $b -eq 3 && $c -eq 0 ]]' "$a $b $c" )
+# A symlinked document is refused before anything is copied, so nothing is kept (Kody, #1396).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27v
+  mkdir -p "$(dirname "$DESIGN")"; printf '# Demo\n<!-- design-reviewed: PASS -->\n' > real-demo.md
+  rm -f "$DESIGN"; ln -s "$PWD/real-demo.md" "$DESIGN"
+  OUT=$(bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  expect "27 a symlinked document: refused, rolled back, the link and its PASS stand, nothing kept" \
+    '[[ $RC -eq 1 && "$OUT" == *"is a symlink or not a regular file"* && -z "$(getf "$S" continuation_count)" && -L "$DESIGN" ]] && no_trace && reviewed real-demo.md >/dev/null 2>&1' "$OUT" )
+# A document gone by the time of an ambiguous rollback: the PASS copy is kept and named.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27w
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) rm -f $DESIGN; kill -TERM \$PPID; exit 143;; esac; exit \$rc"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
+  expect "27 document gone at an ambiguous rollback: the PASS copy is kept and named (#1396)" \
+    '[[ $RC -eq 1 && -f "$saved" && "$OUT" == *"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT" )
 # An edit saved between the copy and the live downgrade is refused, not downgraded (Kody).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27c
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"

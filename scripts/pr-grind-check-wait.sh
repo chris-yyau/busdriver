@@ -182,15 +182,16 @@ fi
 # commit's rollup already holds only the latest attempt of each job (a re-run replaces the
 # earlier attempt; seen on three re-run commits against the REST filter=all list), so every
 # node counts, including same-named jobs and the same workflow run for two events.
-# Tabs and newlines in a name or link become spaces, so an app-chosen name cannot forge a
-# row, and a name holding a control character counts as failed, so it cannot pass as another
-# name. A page cut short (hasNextPage left true), a later page with no rollup, a missing
+# Control characters in a name or link become spaces, so an app-chosen name cannot forge a
+# row or carry a terminal escape, and a name holding one counts as failed, so it cannot pass as another
+# name. Pages whose nodes do not add up to the connection's totalCount (the rollup changed
+# between pages, or a page repeats), a page cut short (hasNextPage left true), a later page with no rollup, a missing
 # rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
 # not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
 # Any gh or parse failure is exit 12: the helper counts a required check with no row as
 # pending (#515), so a failed read must never look like an empty table (#522).
 # shellcheck disable=SC2016  # GraphQL variables, not shell
-CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){nodes{__typename ...on StatusContext{context state targetUrl} ...on CheckRun{name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
+CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{context state targetUrl} ...on CheckRun{name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
 # shellcheck disable=SC2016  # jq program, not shell
 CHECKS_JQ='
 if type != "array" or length == 0 then error("no pages") else . end
@@ -204,6 +205,8 @@ if type != "array" or length == 0 then error("no pages") else . end
           and (.contexts.pageInfo.hasNextPage | type) == "boolean")
        and all($r[:-1][]; .contexts.pageInfo.hasNextPage == true)
        and $r[-1].contexts.pageInfo.hasNextPage == false
+       and all($r[]; .contexts.totalCount == $r[0].contexts.totalCount)
+       and ([$r[].contexts.nodes[]] | length) == $r[0].contexts.totalCount
   then [$r[].contexts.nodes[]]
   else error("incomplete or malformed check pages") end
 | if all(.[]; type == "object"
@@ -229,7 +232,7 @@ if type != "array" or length == 0 then error("no pages") else . end
     $b,
     "",
     ((if .__typename == "CheckRun" then .detailsUrl else .targetUrl end) // "" | tostring) ]
-| map(gsub("[\t\r\n]"; " ")) | join("\t")'
+| map(gsub("[[:cntrl:]]"; " ")) | join("\t")'
 _read_checks() {
   local pages
   pages=$(_gh api graphql --hostname "$_host" --paginate -f owner="${GOT_REPO%%/*}" -f name="${GOT_REPO#*/}" \

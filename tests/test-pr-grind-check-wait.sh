@@ -43,7 +43,7 @@ if [ "${1:-} ${2:-}" = "api graphql" ]; then
        status: (if .[1] == "pending" then "IN_PROGRESS" else "COMPLETED" end),
        conclusion: ({pass: "SUCCESS", fail: "FAILURE", skipping: "SKIPPED", cancel: "CANCELLED"}[.[1]])}]
     | {data: {repository: {object: {__typename: "Commit", oid: $oid,
-        statusCheckRollup: {contexts: {nodes: ., pageInfo: {hasNextPage: false, endCursor: null}}}}}}}' < "$FX/checks.$n"
+        statusCheckRollup: {contexts: {totalCount: length, nodes: ., pageInfo: {hasNextPage: false, endCursor: null}}}}}}}' < "$FX/checks.$n"
   exit 0
 fi
 case "$*" in
@@ -421,8 +421,9 @@ run 7 o/r "$REPO"; expect "the head commit's own failing check counts, not the P
 if [ "$(sort -u "$FX/oids" 2>/dev/null)" = "github.com $HEAD_OID" ]; then ok "every check read names the head commit on gh's own host"
 else no "every check read names the head commit on gh's own host" "$(cat "$FX/oids" 2>/dev/null)"; fi
 # gql <file> <oid> <nodes-json> [hasNextPage]: one page of the commit's check contexts.
-gql() { jq -cn --arg oid "$2" --argjson n "$3" --argjson more "${4:-false}" \
-  '{data: {repository: {object: {__typename: "Commit", oid: $oid, statusCheckRollup: {contexts: {nodes: $n, pageInfo: {hasNextPage: $more, endCursor: "c1"}}}}}}}' > "$1"; }
+# [totalCount] defaults to this page's node count.
+gql() { jq -cn --arg oid "$2" --argjson n "$3" --argjson more "${4:-false}" --argjson tc "${5:-null}" \
+  '{data: {repository: {object: {__typename: "Commit", oid: $oid, statusCheckRollup: {contexts: {totalCount: ($tc // ($n | length)), nodes: $n, pageInfo: {hasNextPage: $more, endCursor: "c1"}}}}}}}' > "$1"; }
 # cr <name> <status> <conclusion or ''>: one CheckRun node.
 cr() { jq -cn --arg n "$1" --arg s "$2" --arg c "$3" \
   '{__typename: "CheckRun", name: $n, status: $s, conclusion: (if $c == "" then null else $c end), detailsUrl: "https://x"}'; }
@@ -448,10 +449,19 @@ fresh '{"required":[{"name":"ci/ext"}]}' "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"EXPECTED","targetUrl":"https://x"}]'
 run 7 o/r "$REPO"; expect "an EXPECTED commit status is pending" 13
 fresh '{"required":[{"name":"shellcheck"},{"name":"other"}]}' "$CLEAN"
-gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true
-gql "$T/p2" "$HEAD_OID" "[$(cr other COMPLETED FAILURE)]"
+gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 2
+gql "$T/p2" "$HEAD_OID" "[$(cr other COMPLETED FAILURE)]" false 2
 cat "$T/p1" "$T/p2" > "$FX/gql.1"
 run 7 o/r "$REPO"; expect "rows from every page are counted" 0 'FAILED=1' 'KEPT=2' 'FAILED_ROW=other	fail	.*'
+fresh "$LOCK" "$CLEAN"
+gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 3
+gql "$T/p2" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" false 3
+cat "$T/p1" "$T/p2" > "$FX/gql.1"
+run 7 o/r "$REPO"; expect "pages whose nodes fall short of totalCount are exit 12" 12
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'shellcheck\033[2K')" COMPLETED FAILURE)]"
+run 7 o/r "$REPO"; expect "an escape sequence in a name does not reach FAILED_ROW" 13
+if grep -q "$(printf '\033')" <<<"$OUT"; then no "no raw escape character in the output" "$OUT"; else ok "no raw escape character in the output"; fi
 fresh "$LOCK" "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'x\nshellcheck\tpass')" COMPLETED FAILURE)]"
 run 7 o/r "$REPO"; expect "a newline or tab in a check name cannot forge a row" 13
@@ -481,7 +491,7 @@ fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" '[]'
 jq -c 'del(.data.repository.object.statusCheckRollup)' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
 run 7 o/r "$REPO"; expect "a commit object with no statusCheckRollup field is exit 12" 12
 fresh "$LOCK" "$CLEAN"
-gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true
+gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 1
 echo "{\"data\":{\"repository\":{\"object\":{\"__typename\":\"Commit\",\"oid\":\"$HEAD_OID\",\"statusCheckRollup\":null}}}}" > "$T/p2"
 cat "$T/p1" "$T/p2" > "$FX/gql.1"
 run 7 o/r "$REPO"; expect "a later page with no rollup is exit 12" 12

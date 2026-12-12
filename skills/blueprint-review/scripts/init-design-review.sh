@@ -835,14 +835,9 @@ continue_review() {
   # document could not be downgraded: refuse before anything is copied.
   [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
     || _refuse "$DESIGN_FILE is a symlink or not a regular file; the marker engine cannot downgrade it" "Point --continue at the file itself."
-  # #1422: the loop refuses a document the caller does not own, so a continuation of one
-  # could never run: refuse it here, before anything is copied or committed. The engine's
-  # rewrite would also replace that user's file with one the caller owns. A failed lookup
-  # counts as another user's.
-  local owner_uid my_uid
-  owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk 'NR == 1 {print $3}') || owner_uid=""
-  my_uid=$(id -u) || my_uid=""
-  [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]] \
+  # #1422: a continuation of another user's document could never run (the loop refuses it):
+  # refuse it here, before anything is copied or committed.
+  _owns_design_file \
     || _refuse "$DESIGN_FILE belongs to another user, or its owner could not be read; the review loop refuses it" \
          "Ask its owner to run --continue and the review."
   _claim "$REVIEW_DIR/attempts/.doc.$$" \
@@ -946,6 +941,16 @@ _downgrade_prior_pass() {
   fi
 }
 
+# #1422: 0 when the caller owns $DESIGN_FILE. The loop refuses any other document, and the
+# marker engine's rewrite would replace that user's file with one the caller owns. A failed
+# lookup counts as another user's.
+_owns_design_file() {
+  local owner_uid my_uid
+  owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk 'NR == 1 {print $3}') || owner_uid=""
+  my_uid=$(id -u) || my_uid=""
+  [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]]
+}
+
 _marker_ops_path() {
   printf '%s/hooks/gate-scripts/lib/marker_ops.py' \
     "${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
@@ -1015,6 +1020,12 @@ fi
 # runs after every refusal above and before a stale review is cleaned up, so a refusal leaves
 # both the document and the previous review as they were. Fail closed: no state is written
 # for a document that is a symlink or whose PASS cannot be rewritten.
+# #1422: nor for another user's document, which the loop refuses and the engine would take over.
+if ! _owns_design_file; then
+  log_error "$DESIGN_FILE belongs to another user, or its owner could not be read; the review loop refuses it."
+  log_error "  Ask its owner to run the review."
+  exit 1
+fi
 _downgrade_prior_pass || exit 1
 
 if [[ $EXISTING -eq 0 ]]; then

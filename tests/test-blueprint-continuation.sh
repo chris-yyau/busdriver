@@ -1304,6 +1304,14 @@ done
   OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" 2>&1 </dev/null); RC=$?
   rm -f "$W/shim"/*
   expect "1422 a link to another user's document: refused" '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* ]]' "$OUT" )
+# A fresh init refuses another user's document too, before its PASS downgrade rewrites it.
+( new_fixture
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  a=$(snap docs .claude "$DESIGN"); OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" "$DESIGN" 2>&1); RC=$?; b=$(snap docs .claude "$DESIGN")
+  rm -f "$W/shim"/*
+  expect "1422 fresh init of another user's PASS document: refused, nothing changed" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && "$a" == "$b" ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
 # uutils mkdir (ubuntu-26.04) can report success on a directory a racing process just
 # made, so a claim must not rest on mkdir(1). The shim models it: it never fails on an
 # existing directory. Each entry point still refuses the held lock (#1000, #1047).

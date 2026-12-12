@@ -178,7 +178,7 @@ fi
 # <name>\t<bucket>\t<elapsed>\t<link> shape relevant-check-status.sh reads. The state->bucket
 # map is gh 2.107's (pkg/cmd/pr/checks/aggregate.go), read by node type: a CheckRun's own
 # name, and its conclusion once COMPLETED (any other status is pending); a StatusContext's
-# context and state. gh's de-duplication is not copied: the
+# context and state, where only SUCCESS passes and ERROR or FAILURE fails. gh's de-duplication is not copied: the
 # commit's rollup already holds only the latest attempt of each job (a re-run replaces the
 # earlier attempt; seen on three re-run commits against the REST filter=all list), so every
 # node counts, including same-named jobs and the same workflow run for two events.
@@ -214,16 +214,19 @@ if type != "array" or length == 0 then error("no pages") else . end
   then . else error("a check node is not a CheckRun or StatusContext with a name") end
 | .[]
 | (if .__typename == "CheckRun" then .name else .context end) as $n
-| (if .__typename == "CheckRun"
-   then (if .status == "COMPLETED" then .conclusion // "" else "PENDING" end)
-   else .state end) as $s
+| (if ($n | test("[[:cntrl:]]")) then "fail"
+   elif .__typename == "StatusContext" then
+     (if .state == "SUCCESS" then "pass"
+      elif .state == "ERROR" or .state == "FAILURE" then "fail"
+      else "pending" end)
+   elif .status != "COMPLETED" then "pending"
+   elif .conclusion == "SUCCESS" then "pass"
+   elif .conclusion == "SKIPPED" or .conclusion == "NEUTRAL" then "skipping"
+   elif .conclusion == "FAILURE" or .conclusion == "TIMED_OUT" or .conclusion == "ACTION_REQUIRED" then "fail"
+   elif .conclusion == "CANCELLED" then "cancel"
+   else "pending" end) as $b
 | [ $n,
-    (if ($n | test("[[:cntrl:]]")) then "fail"
-     elif $s == "SUCCESS" then "pass"
-     elif $s == "SKIPPED" or $s == "NEUTRAL" then "skipping"
-     elif $s == "ERROR" or $s == "FAILURE" or $s == "TIMED_OUT" or $s == "ACTION_REQUIRED" then "fail"
-     elif $s == "CANCELLED" then "cancel"
-     else "pending" end),
+    $b,
     "",
     ((if .__typename == "CheckRun" then .detailsUrl else .targetUrl end) // "" | tostring) ]
 | map(gsub("[\t\r\n]"; " ")) | join("\t")'

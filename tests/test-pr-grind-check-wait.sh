@@ -467,6 +467,9 @@ run 7 o/r "$REPO"; expect "a stray state does not override a CheckRun's conclusi
 fresh "$LOCK" "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"SUCCESS","name":"shellcheck"}]'
 run 7 o/r "$REPO"; expect "a StatusContext counts under its context, not a stray name" 13
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"shellcheck","state":"SKIPPED"}]'
+run 7 o/r "$REPO"; expect "a StatusContext state outside its own values is pending" 13
 for bad in null '{"__typename":"CheckRun","status":"COMPLETED"}' '{"__typename":"StatusContext","context":"ci/ext"}' \
     '{"__typename":"Other","name":"x","status":"COMPLETED"}' '{"__typename":"CheckRun","name":"","status":"COMPLETED","conclusion":"FAILURE"}' \
     '{"__typename":"StatusContext","context":"","state":"FAILURE"}' '{"__typename":"CheckRun","name":"x","status":"COMPLETED","conclusion":{}}' \

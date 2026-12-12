@@ -2006,9 +2006,17 @@ _ansi_c_reading = [False]
 _lex_reading = [False]
 
 
-def _ansi_c_readings(scan, found=bool):
+def _ansi_c_readings(cmd, scan, found=bool):
     # scan() under the second reading, then the third: the first that finds something wins.
-    for third in (False, True):
+    # The third differs from the second only by decoding backslash escapes, so with no
+    # backslash left once continuations are joined (as _ansi_c_differs joins them) it would
+    # rescan the same text: skip it. Every reading is a full walk against the 5s deadline.
+    _joined = cmd.replace("\r\n", "\n").replace("\r", "\n").replace(chr(92) + "\n", "")
+    for third in ((False, True) if chr(92) in _joined else (False,)):
+        if third and len(cmd) > _THIRD_READING_MAX:
+            # Past this the third walk does not fit the 5s deadline: fail CLOSED, never skip it.
+            print("BLOCK_UNSCANNABLE|")
+            sys.exit(0)
         _ansi_c_reading[0] = True
         _lex_reading[0] = third
         try:
@@ -2167,6 +2175,9 @@ _HELPER_UNSCANNED = "UNSCANNABLE"
 # fragments) took 5.66s on an Apple-silicon Mac, past the 5s hook timeout the harness reads
 # as allow (#553). A 41,144-command local corpus peaked at 18,755 characters.
 _HELPER_SCAN_MAX = 32768
+# #1239: the third reading's ceiling. Measured: the full gate with three readings at 24,576
+# characters costs what it costs with two at _HELPER_SCAN_MAX; longer and it fails closed.
+_THIRD_READING_MAX = 24576
 
 
 def _helper_substring(text):
@@ -7386,7 +7397,7 @@ try:
                            else (_helper_substring(cmd) or _HELPER_UNSCANNED))
         if not _blocked_helper and len(cmd) <= _HELPER_SCAN_MAX and _ansi_c_differs(cmd):
             # the second and third readings -- see _ansi_c_reading and _lex_reading
-            _blocked_helper = _ansi_c_readings(lambda: _helper_invoked(cmd))
+            _blocked_helper = _ansi_c_readings(cmd, lambda: _helper_invoked(cmd))
         if _blocked_helper == _HELPER_UNSCANNED:
             print("BLOCK_UNSCANNABLE|")
             sys.exit(0)
@@ -7421,9 +7432,9 @@ try:
         # and multi-operand targets are caught without false-positiving benign
         # commands that merely mention a marker name in a non-write position.
         hit, unparseable = _writes_marker(cmd, MARKER_FILES)
-        if not hit and _ansi_c_differs(cmd):
+        if not hit and len(cmd) <= _HELPER_SCAN_MAX and _ansi_c_differs(cmd):
             # the second and third readings -- see _ansi_c_reading and _lex_reading
-            hit, unparseable = _ansi_c_readings(lambda: _writes_marker(cmd, MARKER_FILES),
+            hit, unparseable = _ansi_c_readings(cmd, lambda: _writes_marker(cmd, MARKER_FILES),
                                                 lambda r: r[0])
         if hit:
             print(("BLOCK_MARKER_UNPARSED|" if unparseable else "BLOCK_MARKER|") + hit)

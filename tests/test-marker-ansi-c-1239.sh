@@ -84,6 +84,34 @@ for body, want in [("x{74}", "t"), ("x{174}", "t"), ("x{74", "t"), ("x{74}}", "t
     got = _bash_ansi_c(B + body)
     check(got == want, "decodes %r" % (B + body), repr(got))
 
+print("=== D. the third reading runs only where a backslash could decode ===")
+# Each reading is a full walk against the 5s hook deadline; a third with nothing to decode
+# rescans the second's text and pushed the 32,768-char ceiling rows past it (test-gate-scan-ceiling-1109).
+import ast
+_src = open(CLASSIFIER).read()
+_fn = next(n for n in ast.parse(_src).body
+           if isinstance(n, ast.FunctionDef) and n.name == "_ansi_c_readings")
+_ns = {"_ansi_c_reading": [False], "_lex_reading": [False], "_THIRD_READING_MAX": 32768}
+exec(compile(ast.Module(body=[_fn], type_ignores=[]), CLASSIFIER, "exec"), _ns)
+for cmd, want in [(": " + B + "\n$'" + chr(10) + "echo x", [False]),          # a continuation only
+                  ("$'" + B + "x74ouch' " + M, [False, True]),
+                  ("echo it" + B + "'s; $'x' " + M, [False, True]),       # an escaped quote
+                  ("echo " + B + B + "\n$'x'", [False, True])]:          # \\ then newline keeps one
+    seen = []
+    _ns["_ansi_c_readings"](cmd, lambda: seen.append(_ns["_lex_reading"][0]))
+    check(seen == want, "readings for %r: %r" % (cmd, want), repr(seen))
+
+print("=== E. past _THIRD_READING_MAX the third reading fails closed ===")
+PAD = "; : " + "y" * 30000
+v = verdict("$'" + B + "x74ouch' " + M + PAD)
+check(v.startswith("BLOCK"), "a padded escaped command word still blocks", v)
+for n, want in ((24576, "OK|"), (32768, "BLOCK_UNSCANNABLE|")):
+    head = "echo $'" + B + "x41' ; : "
+    v = verdict(head + "y" * (n - len(head)))
+    check(v == want, "a %d-char command with an escape: %s" % (n, want), v)
+v = verdict("echo " + "y" * 32760)
+check(v == "OK|", "a 32,765-char command with no backslash is still scanned", v)
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
 EOF

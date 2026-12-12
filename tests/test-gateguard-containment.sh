@@ -398,8 +398,15 @@ fi
 # An earlier revision of this suite planted the probe and never checked the sentinel: the
 # row read as coverage of the hardest channel while being incapable of failing. Removing
 # the `env -i` prefix from hooks.json must now make THIS line fail.
-assert_true test ! -e "$NODE_SENTINEL" \
-    "NODE_OPTIONS=--require never executed (env -i closed the pre-runtime channel)"
+# With no <root>/enabled the wrapper allows without starting node (#1314), so the probe had no
+# chance to fire: say so rather than pass. Full mode enrolls and checks both registrations below.
+# A sentinel that does exist is always a failure.
+if [[ -e "$NODE_SENTINEL" || -e "$GG_ENABLED" || -L "$GG_ENABLED" ]]; then
+    assert_true test ! -e "$NODE_SENTINEL" \
+        "NODE_OPTIONS=--require never executed (env -i closed the pre-runtime channel)"
+else
+    echo "  NOTE NODE_OPTIONS probe not checked here: nothing is enrolled, so node does not start"
+fi
 
 # ── Rows that need a marker ─────────────────────────────────────────────────
 MODE="marker-free"
@@ -513,7 +520,7 @@ if [[ "$MODE" == "full" ]]; then
     # NODE_OPTIONS in the Bash registration ALONE would execute the probe while the deny
     # assertion above still passed -- a containment hole the suite would report as green.
     assert_true test ! -e "$NODE_SENTINEL" \
-        "NODE_OPTIONS probe did not run for the Bash registration either"
+        "NODE_OPTIONS probe did not run for the Edit or the Bash registration"
 
     # V11: first touch denies, retry allows — state persisted under the passwd home even
     # though GATEGUARD_STATE_DIR=/dev/null was injected.

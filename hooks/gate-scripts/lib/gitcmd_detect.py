@@ -4711,7 +4711,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
             # backslash its text keeps; a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = [] if _leaf else [(x, False, False) for x in subst] + [(x, True, False) for x in payloads]
+            extras = [(x, True, _leaf) for x in payloads] + ([] if _leaf else [(x, False, False) for x in subst])
             if text is texts[0]:
                 extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
@@ -4719,10 +4719,10 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
             # (its substitutions are read here, as written), so a plain merge beside an
             # unrelated `$'x'` in it counts twice, as does a body both arithmetic readings find.
             extras += [(x, True, _depth > 0) for x in found if _dollar_quoted(x)]
-            # Below the top level a body is read as a leaf: decoded, and its own bodies read
-            # the same way, but nothing else extracted again, since its substitutions and
-            # payloads stay in the parent text and are read there; reading them in full at
-            # every level doubled the work per level (a slow hook is a killed one).
+            # Below the top level a body is read as a leaf: decoded, and its own bodies and
+            # payloads read the same way, but its substitutions not extracted again, since
+            # they stay in the parent text and are read there; reading them in full at every
+            # level doubled the work per level (a slow hook is a killed one).
             for extra, handed, leaf in extras:
                 if extra:
                     # The shell this program runs in may be another bash version than this

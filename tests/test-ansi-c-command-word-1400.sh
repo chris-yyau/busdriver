@@ -228,6 +228,11 @@ check(g.git_commit("x=$(bash <<EOF\n$'\\x67it' commit\nEOF\n)")[0], "nested  $(b
 check(g.gh_pr_count("x=$(bash <<EOF\n$'gh' pr merge 1\nEOF\n)", "merge") == 1, "count  a nested body once")
 check(g.gh_pr_count("gh pr merge 1 --body \"$(cat <<'EOF'\nx $'y'\nEOF\n)\"", "merge") == 1, "count  a quoted body in a substitution adds nothing")
 
+# A leaf reads the payloads its decoding reveals, as leaves.
+check(g.git_commit("x=$(bash <<EOF\nbash -c $'git commit -m x'\nEOF\n)")[0], "nested  $(bash <<EOF bash -c $'git commit')")
+check(g.git_commit("x=$(bash <<EOF\n$'bash' -c $'\\x67it commit'\nEOF\n)")[0], "nested  $(bash <<EOF $'bash' -c $'\\x67it commit')")
+check(g.git_commit("bash -c \"bash <<EOF\nbash -c \\$'git commit -m x'\nEOF\"")[0], "nested  bash -c \"bash <<EOF bash -c \\$'git commit'\"")
+
 print("=== F. the decoder matches /bin/bash byte for byte ===")
 import os
 import random

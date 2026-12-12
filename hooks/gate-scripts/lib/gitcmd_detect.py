@@ -261,6 +261,264 @@ def _is_ansi_c_dollar(cmd, i):
     return backslashes % 2 == 0
 
 
+def _ansi_c_text(body, v3=False):
+    r"""A `$'…'` body as the text bash makes of it. An escape such as `\xc3` is a BYTE,
+    so escapes and the literal text around them are read back as UTF-8 together
+    (`\xc3\xa9` is é, not two characters); a decoded NUL ends the string. v3: as bash 3.2
+    (macOS /bin/bash) reads it, which keeps `\u0067` as written and makes `\c?` 0x1f; bash
+    4.2+ decodes the first and makes the second 0x7f. Callers read both and compare."""
+    import shell_lex
+    out, pos = bytearray(), 0
+    for m in shell_lex._BASH_ESC_RE.finditer(body):
+        out += body[pos:m.start()].encode('utf-8', 'surrogateescape')
+        pos = m.end()
+        if m.group(6) == '?':
+            out.append(0x1f if v3 else 0x7f)
+            continue
+        if v3 and (m.group(3) or m.group(4)):
+            out += m.group(0).encode('ascii')
+            continue
+        if m.group(3) or m.group(4):
+            # As bash 5.3 in a UTF-8 locale: the original UTF-8 scheme of up to 6 bytes, so
+            # surrogates and values past U+10FFFF too; nothing from 0x80000000 up.
+            # shortcut: another locale gives other bytes for a non-ASCII one, which differ from
+            # the 3.2 reading wherever these do, so the comparison still finds the tear.
+            cp = int(m.group(0)[2:], 16)
+            if not cp:
+                break                                    # a NUL: bash ends the string here
+            if cp < 0x80000000:
+                out += _utf8_long(cp)
+            continue
+        t = shell_lex._bash_ansi_c(m.group(0))
+        if not t:
+            break                                        # a NUL: bash ends the string here
+        if t == m.group(0):                              # kept as written: text
+            out += t.encode('utf-8', 'surrogatepass')
+        else:
+            out += t.encode('latin-1')
+    else:
+        tail = body[pos:]
+        if v3 and tail.endswith('\\c'):
+            tail = tail[:-1]                             # 3.2 drops the c of a final, unpaired \c
+        out += tail.encode('utf-8', 'surrogateescape')
+    text = bytes(out).decode('utf-8', 'surrogateescape')
+    if '\\\n' in text:
+        # Re-quoted, a backslash-newline would be joined away by the readers downstream
+        # (strip_continuations), naming a different path than the one bash passes on.
+        raise UnicodeError('backslash-newline')
+    return text
+
+
+def _utf8_long(cp):
+    """cp in the original UTF-8 scheme (RFC 2279), which reaches 31 bits in up to 6 bytes."""
+    if cp < 0x80:
+        return bytes([cp])
+    n = 2 if cp < 0x800 else 3 if cp < 0x10000 else 4 if cp < 0x200000 else 5 if cp < 0x4000000 else 6
+    tail = []
+    for _ in range(n - 1):
+        tail.insert(0, 0x80 | cp & 0x3f)
+        cp >>= 6
+    return bytes([(0xff << (8 - n)) & 0xff | cp] + tail)
+
+
+def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
+    """s with every live `$'…'` rewritten as the single-quoted literal bash makes of it,
+    and every live `$"…"` as `"…"` (no message catalog), so `$'git' commit` and
+    `$'\x67it' commit` read as `git commit` (#1400). Expansions (`$(…)`, `${…}`,
+    backticks) and here-document bodies are copied as written: _all_chunks decodes each
+    program it extracts at that program's own level, and a body is data here. A backslash
+    right before `$'` or `$"` may be one an outer shell removes (`bash -c "\\$'git' …"` hands
+    the child `$'git'`, while the extracted payload keeps the backslash), so the quote is
+    decoded anyway in a program handed to another shell (nested): that only adds a reading.
+    Over-block kept: a backslash the parent passed literally (`bash -c '\\$"git" commit'`, a
+    program named `$git`) is dropped too. amb collects a `<<` inside a `((` read as
+    subshells (a dollar quote comes before its `))`), a here-document here; shifts reads
+    each such one as an arithmetic shift instead.
+    At the top level `\\$'git'` is a program named `$git`, so it is left as written. When a quote or expansion never closes, the text
+    from there on is kept as written: bash runs the complete commands before it.
+    shortcut: `$"…"` is read as its source text; a message catalog named by TEXTDOMAIN, which
+    the hook cannot see, could translate it (as it could on main) -- revisit if one ships."""
+    import shell_lex
+    out, i, n, dq, pend, sep, arith_to = [], 0, len(s), False, [], True, 0
+    # Positions for the arithmetic test, found once: per-`((` slicing was quadratic.
+    closes = [m.start() for m in re.finditer(r'(?=\)\))', s)] if '((' in s else []
+    quotes = [m.start() for m in re.finditer(r'\$\\*[\'"]', s)] if closes else []
+    while i < n:
+        c, e = s[i], i + 1
+        if sep and not dq and closes and s.startswith('((', i):
+            arith_to = _arith_close(closes, i)   # up to here a `<<` may be a shift
+        if c == '\\' and nested and not dq and s.startswith(("$'", '$"'), i + 1):
+            i += 1
+            continue
+        if c == '\\':
+            e = i + 2
+        elif c == "'" and not dq:
+            e = s.find("'", i + 1) + 1 or None
+        elif c == '$' and not dq and s.startswith("'", i + 1):
+            e = shell_lex._ansi_c_span(s, i)
+            if e is None:
+                break
+            try:
+                t = _ansi_c_text(s[i + 2:e - 1], v3)
+            except UnicodeError:
+                out.append(s[i:e])      # this word stays as written; the rest is still decoded
+                i, sep = e, False
+                continue
+            # Always quoted: shlex.quote leaves `FOO=bar` bare, which would read as an
+            # assignment where bash runs a program of that name.
+            out.append("'" + t.replace("'", "'\"'\"'") + "'")
+            i, sep = e, False
+            continue
+        elif c == '$' and not dq and s.startswith('"', i + 1):
+            i += 1
+            continue
+        elif c == '$' and s.startswith('(', i + 1):
+            e = shell_lex._subst_body_end(s, i + 1) + 1 or None
+        elif c == '$' and s.startswith('{', i + 1):
+            e = shell_lex._param_span(s, i, dq)
+        elif c == '`':
+            e = shell_lex._backtick_span(s, i)
+        elif c == '"':
+            dq = not dq
+        elif dq:
+            pass
+        elif s.startswith('<<<', i):
+            e = i + 3
+        elif sep and s.startswith('((', i) and _arith_end(closes, quotes, i):
+            e = _arith_end(closes, quotes, i)   # arithmetic: its `<<` is a shift, not a here-document
+        elif s.startswith('<<', i) and i < arith_to and shifts:
+            e = i + 2                   # read as a shift: what follows is read, not set aside
+        elif s.startswith('<<', i):
+            if i < arith_to and amb is not None:
+                amb.append(i)
+            hd = shell_lex._heredoc_delim(s, i)
+            e = hd[1] if hd else i + 2
+            w = s[i + 2:e]
+            w = (w[1:] if w.startswith('-') else w).lstrip(' \t')   # `<<-` takes one hyphen
+            if hd and w == hd[0][0]:
+                pend.append(hd[0])      # a quoted delimiter's body was split off already
+        elif c == '\n' and pend:
+            e = shell_lex._heredoc_body_end(s, i + 1, pend)
+            pend = []
+        elif c == '#' and sep:
+            e = s.find('\n', i)
+            e = n if e < 0 else e       # a comment: decoding a \n in it would end it early
+        if e is None:
+            break
+        out.append(s[i:e])
+        # A word starts after an unquoted, unescaped blank or operator (`a\ #x` is one word).
+        sep = e == i + 1 and not dq and c in ' \t\n;&|()<>'
+        i = e
+    return ''.join(out) + s[i:]
+
+
+def _arith_close(closes, i):
+    # Index past the first `))` after the `((` at i, or 0.
+    import bisect
+    k = bisect.bisect_left(closes, i + 2)
+    return closes[k] + 2 if k < len(closes) else 0
+
+
+def _arith_end(closes, quotes, i):
+    # Index past the `))` ending the arithmetic command at s[i], or 0 when `((` there is not
+    # read as one: no `))` follows, or a `$'`/`$"` comes first (adjacent subshells, which bash
+    # also accepts, may hold a command word).
+    import bisect
+    k = bisect.bisect_left(closes, i + 2)
+    if k == len(closes):
+        return 0
+    q = bisect.bisect_left(quotes, i)
+    return 0 if q < len(quotes) and quotes[q] < closes[k] else closes[k] + 2
+
+
+def _dollar_quoted(cmd):
+    # A `$'` or `$"` may be live in cmd or in a program it hands on, once continuations are
+    # joined (`$\<nl>'git'`) and another shell has removed backslashes (`bash -c "\$\"gh\" …"`).
+    return '$' in cmd and re.search(r'\$\\*[\'"]', strip_continuations(cmd)) is not None
+
+
+def _merge_decoded(exact, decoded, third):
+    """Combine the exact and the decoded reading (#1400). Either alone: that one. The same
+    scope: the decoded one, with `third` (amend, PR number), since it is how bash reads
+    the words. Different scopes: the unresolvable scope every gate blocks on."""
+    if not exact or not decoded:
+        return exact or decoded
+    # Over-block kept: `git -C $'/repo' commit` is torn too, since the exact reading takes
+    # `$/repo`, and the two readings may have found different invocations.
+    if (exact[1], exact[3]) == (decoded[1], decoded[3]):
+        return (decoded[0], decoded[1], third, decoded[3])
+    return (True, exact[1], third, _TORN_SCOPE)
+
+
+_V3 = '3.2'
+
+
+def _decodings(cmd):
+    """The _all_chunks `_decode` readings cmd needs besides the exact one (#1400): bash 4.2+
+    and bash 3.2. Both always: decoding one word can spell an escape the two versions read
+    differently into a program handed to another shell (`$'…\x5cu0067…'`).
+    These pick the version of the top-level shell; _all_chunks reads each program it hands on
+    with such an escape both ways, since its shell may be the other version."""
+    return [True, _V3] if _dollar_quoted(cmd) else []
+
+
+def _ansi_c_continuation(cmd):
+    """cmd with each backslash-newline inside a `$'…'` word spelled `\x5c\x01`, or None when
+    there is none. Bash keeps that pair, while every reader here (strip_continuations) joins
+    it first; reading cmd this way too, a scope the pair is in differs, and is torn."""
+    if '\\\n' not in cmd:
+        return None
+    import shell_lex
+    out, last = [], 0
+    for m in re.finditer(r"\$'", cmd):
+        e = m.start() >= last and shell_lex._ansi_c_span(cmd, m.start())
+        if e:
+            body = cmd[m.start() + 2:e - 1]
+            new = re.sub(r'(?<!\\)((?:\\\\)*)\\\n', r'\1\\x5c\\x01', body)
+            if new != body:
+                out.append(cmd[last:m.start() + 2] + new)
+                last = e - 1
+    return ''.join(out) + cmd[last:] if out else None
+
+
+def _ansi_c_unreadable(cmd):
+    """Whether a `$'…'` word decodes to a backslash-newline, which _ansi_c_decoded leaves as
+    written (re-quoted, the readers would join it away): no reading of it can be trusted."""
+    import shell_lex
+    for m in re.finditer(r"\$'", cmd):
+        e = shell_lex._ansi_c_span(cmd, m.start())
+        for v3 in (False, True):
+            try:
+                e and _ansi_c_text(cmd[m.start() + 2:e - 1], v3)
+            except UnicodeError:
+                return True
+    return False
+
+
+def _decoded_chunks(cmd, chunks):
+    """(chunks, chunks_3_2): cmd read as bash decodes its `$'…'` words (#1400), and as bash 3.2
+    does when that differs (else None); (None, None) when both are the exact reading."""
+    d = [_all_chunks(cmd, _decode=x) for x in _decodings(cmd)] + [None, None]
+    kept = d[0] is not None and _ansi_c_continuation(cmd)
+    if kept:
+        d[1] = _all_chunks(kept, _decode=_V3)
+    if d[1] == d[0]:
+        d[1] = None
+    if d[0] is not None and '\\' in cmd and _ansi_c_unreadable(kept or cmd):   # a kept pair is read above
+        return d[0], ['']               # a reading that finds nothing: what d finds is torn
+    return (None, None) if d[0] in (None, chunks) and d[1] in (None, chunks) else (d[0], d[1])
+
+
+def _versions(f, g):
+    """Two bash versions' readings of one command (#1400): the same, that one; different
+    (a command or scope only one of them sees), the unresolvable scope every gate blocks on."""
+    if f == g:
+        return f
+    x = f or g
+    return (True, '', x[2], _TORN_SCOPE)
+
+
+
 def strip_continuations(cmd):
     r"""Remove backslash-newline line continuations, as bash does when lexing.
 
@@ -4381,7 +4639,7 @@ def _shell_payloads(cmd):
     return out
 
 
-def _all_chunks(cmd, _depth=0, _truncated=None):
+def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
 
@@ -4396,7 +4654,19 @@ def _all_chunks(cmd, _depth=0, _truncated=None):
     first two attempts at this signal went wrong."""
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
-    chunks = [cmd]
+    texts = [cmd]
+    if _decode is not False:      # True: as bash 4.2+ decodes; _V3: as bash 3.2 does
+        # #1400: this program as bash decodes its `$'…'` words. The programs extracted
+        # below are decoded at their own level, where their quoting starts afresh.
+        amb = []
+        texts = [_ansi_c_decoded(cmd, _handed, _decode == _V3, amb)]
+        if amb:
+            # A `<<` that is a shift or a here-document depending on where an arithmetic
+            # `((` ends: read it both ways, each one more reading.
+            alt = _ansi_c_decoded(cmd, _handed, _decode == _V3, shifts=True)
+            if alt != texts[0]:
+                texts.append(alt)
+    chunks = list(texts)
     if _depth < 6:
         # ACCEPTED OVER-COUNT: a substitution the parent shell expands is counted
         # both as its own chunk and again inside the interpreter payload, so
@@ -4408,12 +4678,29 @@ def _all_chunks(cmd, _depth=0, _truncated=None):
         # merges — counted 1 and slipped past the multi-merge guard (verified).
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
-        for extra in (_command_substitutions(cmd) + _shell_payloads(cmd)
-                      + heredoc_payloads):
-            if extra:
-                chunks.extend(_all_chunks(extra, _depth + 1, _truncated))
-    elif _truncated is not None and (_command_substitutions(cmd)
-                                     or _shell_payloads(cmd) or heredoc_payloads):
+        for text in texts:
+            subst, payloads = _command_substitutions(text), _shell_payloads(text)
+            for k, extra in enumerate(subst + payloads + (heredoc_payloads if text is texts[0] else [])):
+                if extra:
+                    # A `bash -c`/`eval` argument may have lost a backslash the payload text
+                    # keeps; a substitution body or a quoted here-document reaches its shell as
+                    # written.
+                    handed = len(subst) <= k < len(subst) + len(payloads)
+                    # The shell this program runs in may be another bash version than this
+                    # one's (macOS /bin/bash 3.2 starting a newer bash): read it both ways.
+                    # shortcut: at the first hand-off only, since each one doubles the work
+                    # (a slow hook is a killed one); deeper programs keep their parent's version.
+                    modes = [_decode]
+                    if _decode is not False and not _depth and re.search(r'\\(?:[uU]|c)', extra):
+                        modes = [True, _V3]
+                    subs = []
+                    for mode in modes:
+                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed)
+                        if sub not in subs:
+                            subs.append(sub)
+                            chunks.extend(sub)
+    elif _truncated is not None and (heredoc_payloads or any(
+            _command_substitutions(t) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
         _truncated.append(True)
@@ -4775,14 +5062,26 @@ def git_commit(cmd, with_untrusted_cd=False):
     substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
     command — but their subshell cwd makes target_dir untrusted (returned '')."""
     chunks = _all_chunks(cmd)
+    r = _git_commit_chunks(chunks)
+    d, d3 = _decoded_chunks(cmd, chunks)
+    if d:
+        # `$'git' commit` read again as bash decodes it (#1400).
+        f = _git_commit_chunks(d)
+        if d3 is not None:
+            f = _versions(f, _git_commit_chunks(d3))
+        r = _merge_decoded(r, f, bool((r and r[2]) or (f and f[2])))
+    if not r:
+        r = (False, '', False, '')
+    return r if with_untrusted_cd else r[:3]
+
+
+def _git_commit_chunks(chunks):
     # Exact first, as main reads it (#1284); see _merge_readings for the folded one.
     r = _git_commit_reading(chunks, False)
     if any(len(_case_readings(c, 'git')) > 1 for c in chunks):
         f = _git_commit_reading(chunks, True)
         r = _merge_readings(r, f, bool((r and r[2]) or (f and f[2])))
-    if not r:
-        r = (False, '', False, '')
-    return r if with_untrusted_cd else r[:3]
+    return r
 
 
 # ── Ref-moving git subcommands that create NO commit object (#779) ───────────
@@ -6375,6 +6674,35 @@ def git_ref_op(cmd, with_untrusted_cd=False):
     A fast-forward creates no commit object, so no commit-oriented gate observes
     it; this is what lets ref-ff-gate.sh see the ref move before it happens."""
     chunks = _all_chunks(cmd)
+    r = _git_ref_op_chunks(chunks, with_untrusted_cd)
+    d, d3 = _decoded_chunks(cmd, chunks)
+    if not d:
+        return r
+    # `$'git' merge t` read again as bash decodes it (#1400). A reading that finds nothing
+    # leaves the other; two that differ are one the gate cannot resolve, and it refuses.
+    # Two bash versions that differ (d3) are the same: neither is a misreading.
+    found = lambda x: bool(x[0] or x[2] or (len(x) > 3 and x[6]))
+    f = _git_ref_op_chunks(d, with_untrusted_cd)
+    if d3 is not None:
+        g = _git_ref_op_chunks(d3, with_untrusted_cd)
+        if g != f and (found(f) or found(g)):
+            f = _ref_torn(f, g, with_untrusted_cd)
+    if f == r or not found(f):
+        return r
+    if not found(r):
+        return f
+    return _ref_torn(r, f, with_untrusted_cd)
+
+
+def _ref_torn(r, f, with_untrusted_cd):
+    kind = 'merge' if r[0] or f[0] else ''
+    if not with_untrusted_cd:
+        return (kind, '', [REF_OP_UNRESOLVABLE])
+    return (kind, '', [REF_OP_UNRESOLVABLE], '', max(r[4], f[4], 1 if kind else 0),
+            r[5] or f[5], sorted(set(r[6]) | set(f[6])))
+
+
+def _git_ref_op_chunks(chunks, with_untrusted_cd):
     # A git scope/config override in the environment makes every repo-derived
     # answer describe the wrong repository — and GIT_CONFIG_KEY_0=alias.m puts a
     # merge behind a name no parser can recognize, so the subcommand word cannot
@@ -6930,14 +7258,14 @@ def _argv_selects_other_repo(rest):
     return False
 
 
-def _iter_segments(cmd):
+def _iter_segments(cmd, _decode=False):
     """Yield every segment of `cmd` and of every string the shell will ADDITIONALLY
     execute (substitutions, interpreter payloads).
 
     Extracted purely to flatten the chunk-by-segment nesting in gh_pr_repo_override /
     gh_pr_auto_merge (CodeScene "Deep Nested Complexity", #513); behavior unchanged.
     The segment OPERATOR is dropped because neither caller consults it."""
-    for chunk in _all_chunks(cmd):
+    for chunk in _all_chunks(cmd, _decode=_decode):
         for _op, seg in split_segments(chunk):
             yield seg
 
@@ -6957,10 +7285,10 @@ def _gh_pr_argv(seg, subcommand):
     return None
 
 
-def gh_pr_repo_override(cmd, subcommand):
+def gh_pr_repo_override(cmd, subcommand, _decode=None):
     """True iff a command containing a real `gh pr <subcommand>` invocation steers it
-    at another repo/host. The two selector forms get DIFFERENT scopes, because they
-    have different reach:
+    at another repo/host, in either reading of a `$'…'` spelling (#1400). The two
+    selector forms get DIFFERENT scopes, because they have different reach:
 
     * **Flag form** (`-R` / `-Rowner/repo` / `--repo` / `--repo=...`) -- scoped to the
       matching invocation's OWN argv, gh global flags before `pr` included (since
@@ -6988,9 +7316,11 @@ def gh_pr_repo_override(cmd, subcommand):
     Contrast the head-pin requirement, which was reverted precisely because a miss
     there would have failed OPEN.
     """
+    if _decode is None:
+        return any(gh_pr_repo_override(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     found = False
     env_selector = False
-    for seg in _iter_segments(cmd):
+    for seg in _iter_segments(cmd, _decode):
         # Command-wide, not segment-scoped: see _env_selector_in_prefix. An
         # assignment anywhere may reach a merge anywhere, and which one it
         # reaches depends on ambient export state the hook cannot observe.
@@ -7033,8 +7363,9 @@ def _is_auto_flag(tok):
             and tok[len('--auto='):] not in _PFLAG_FALSE)
 
 
-def gh_pr_auto_merge(cmd, subcommand):
-    """True iff a real `gh pr <subcommand>` invocation carries `--auto`.
+def gh_pr_auto_merge(cmd, subcommand, _decode=None):
+    """True iff a real `gh pr <subcommand>` invocation carries `--auto`, in either
+    reading of a `$'…'` spelling (#1400).
 
     `--auto` is a boolean flag with no short form, but pflag DOES accept the
     `--auto=<bool>` assignment form for booleans, so an exact-token match alone
@@ -7061,7 +7392,9 @@ def gh_pr_auto_merge(cmd, subcommand):
     merge proceeds exactly as it would have before this guard existed --
     never worse than the pre-existing behavior). See ADR 0030 Residual risk.
     """
-    for seg in _iter_segments(cmd):
+    if _decode is None:
+        return any(gh_pr_auto_merge(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+    for seg in _iter_segments(cmd, _decode):
         rest = _gh_pr_argv(seg, subcommand)
         if rest is None:
             continue
@@ -7079,9 +7412,10 @@ def gh_pr_auto_merge(cmd, subcommand):
     return False
 
 
-def gh_pr_count(cmd, subcommand):
+def gh_pr_count(cmd, subcommand, _decode=None):
     """Count every `gh pr <subcommand>` COMMAND WORD the shell would run,
     across the command plus every substitution / interpreter payload.
+    A `$'gh'` spelling counts as it reads decoded (#1400): the larger count wins.
 
     Used by the pre-merge gate's multi-merge guard. Counting command words
     rather than substring occurrences is what keeps prose that merely QUOTES
@@ -7089,8 +7423,10 @@ def gh_pr_count(cmd, subcommand):
     string — from reading as N chained merges (issue #426), while still
     catching `bash -c "gh pr merge 1 && gh pr merge 2"` (the payload is a
     scanned chunk, and its merges are real command words)."""
+    if _decode is None:
+        return max(gh_pr_count(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     truncated = []
-    chunks = _all_chunks(cmd, 0, truncated)
+    chunks = _all_chunks(cmd, 0, truncated, _decode)
     count = sum(len(list(_iter_gh(c, subcommand, False))) for c in chunks)
     if truncated:
         # Recursion hit the depth cap, so a merge nested deeper than it expands
@@ -7163,14 +7499,25 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     trust is operator-aware; command substitutions ($(...), backticks) are
     scanned (subshell cwd → target_dir '')."""
     chunks = _all_chunks(cmd)
+    r = _gh_chunks(chunks, subcommand)
+    d, d3 = _decoded_chunks(cmd, chunks)
+    if d:
+        f = _gh_chunks(d, subcommand)      # as git_commit (#1400)
+        if d3 is not None:
+            f = _versions(f, _gh_chunks(d3, subcommand))
+        r = _merge_decoded(r, f, f[2] if f else '')
+    if not r:
+        r = (False, '', '', '')
+    return r if with_untrusted_cd else r[:3]
+
+
+def _gh_chunks(chunks, subcommand):
     # Exact first, then the folded reading, as git_commit does (#1284).
     r = _gh_reading(chunks, subcommand, False)
     if any(len(_case_readings(c, 'gh')) > 1 for c in chunks):
         f = _gh_reading(chunks, subcommand, True)
         r = _merge_readings(r, f, (r or f)[2] if (r or f) else '')   # main's PR number
-    if not r:
-        r = (False, '', '', '')
-    return r if with_untrusted_cd else r[:3]
+    return r
 
 
 # ── Effective cwd of a file-write in a Bash command (#347 item 2) ──────────────

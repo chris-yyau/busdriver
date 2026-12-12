@@ -34,6 +34,10 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 # A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
+    # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the parser
+    # decodes it (#1400).
+    *\"Bash\"*\$[\'\\]*) ;;
+    *\$[\'\\]*\"Bash\"*) ;;
     *\"Bash\"*[Gg][Ii][Tt]*) ;;
     *[Gg][Ii][Tt]*\"Bash\"*) ;;
     *) exit 0 ;;
@@ -79,6 +83,10 @@ esac
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 # A command word split into pieces misses this filter in any case: #1287.
 case "$HOOK_DATA" in
+    # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the parser
+    # decodes it (#1400).
+    *\"Bash\"*\$[\'\\]*) ;;
+    *\$[\'\\]*\"Bash\"*) ;;
     *\"Bash\"*[Gg][Ii][Tt]*commit*) ;;
     *[Gg][Ii][Tt]*commit*\"Bash\"*) ;;
     *) exit 0 ;;

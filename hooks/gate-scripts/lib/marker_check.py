@@ -25,7 +25,7 @@ from shell_lex import (  # noqa: E402
     _ESC_RE, _PARAM_PATTERN_OP_RE, _RESERVED_AT_CMD_RE, _RESERVED_END_RE, _SPAN_MAX_DEPTH,
     _ansi_c_span, _arith_closes, _backtick_span, _decode_escapes, _heredoc_body_end,
     _heredoc_delim, _join_continuations, _param_span, _paren_closes, _paren_matches,
-    _subst_bodies, _subst_body_end, _UNPAIRED_CLOSE,
+    _subst_bodies, _subst_body_end, _UNPAIRED_CLOSE, _bash_ansi_c,
     _CASE_ONLY_WORDS, _SHELL_KEYWORDS, _bn, _fold,
 )
 
@@ -1942,9 +1942,8 @@ def _norm_for_scan(cmd):
                   r"\1\2 \3", norm)
     norm = norm.replace("\n", " ; ")
     # Bash ANSI-C ($...) and locale quoting: shlex does not model the leading $, so
-    # strip that prefix and let the quote tokenize to the literal path. (Escape
-    # SEQUENCES such as \x6c remain undecodable by shlex and stay out of scope per the
-    # residual note above.)
+    # strip that prefix and let the quote tokenize to the literal path. Escape
+    # SEQUENCES such as \x6c are decoded only by the third reading (#1239).
     norm = (_requote_ansi_c(norm) if _ansi_c_reading[0]
             else norm.replace("$" + _SQ, _SQ).replace("$" + _DQ, _DQ))
     # ${IFS}/$IFS expand to whitespace -- a classic field-splitting obfuscation
@@ -2000,6 +1999,25 @@ _paren_hash_ambiguous = [False]
 # same body without the `$'…'` -- the over-read of heredoc bodies #1013 kept, which the
 # misreading had exempted this one spelling from. KEEP IN STEP WITH cmdword._ansi_c_reading.
 _ansi_c_reading = [False]
+# #1239: the THIRD reading, set with _ansi_c_reading, decodes each real `$'...'` span as bash
+# does, so `$'\164ouch' <marker>` reads as the `touch` bash runs. The second reading keeps the
+# escapes undecoded and stays, so this one can only ADD blocks. Named as cmdword's third
+# reading (#1085), whose _requote_ansi_c decodes under the same flag. KEEP IN STEP.
+_lex_reading = [False]
+
+
+def _ansi_c_readings(scan, found=bool):
+    # scan() under the second reading, then the third: the first that finds something wins.
+    for third in (False, True):
+        _ansi_c_reading[0] = True
+        _lex_reading[0] = third
+        try:
+            got = scan()
+        finally:
+            _ansi_c_reading[0] = _lex_reading[0] = False
+        if found(got):
+            return got
+    return got
 
 
 def _ansi_c_differs(cmd):
@@ -2392,7 +2410,7 @@ def _requote_ansi_c(s):
     Dropping the `$` alone left the `\\'` inside `$'it\\'s'` reading as its closer, so the
     next stray apostrophe ANYWHERE later -- `echo \\'`, a `# it's` -- closed a phantom quote
     around everything between them, payload included (#1043). The escaped quote becomes
-    `'\\''`; other escapes stay undecoded, the residual _norm_for_scan names. Where BOTH bash and the flat
+    `'\\''`; other escapes stay undecoded, except in the third reading (_lex_reading, #1239). Where BOTH bash and the flat
     walk shlex read the SAME kind of quote, the `$` is copied through, as bash keeps it there: the
     text may be a `bash -c` program, and dropping its `$` turned `"\\$"` into `"\\"` and
     stripped the opener off `$'it\\'s'`, so the program hid its payload (#1051). Where either
@@ -2411,10 +2429,15 @@ def _requote_ansi_c(s):
             if j is None:
                 i += 1
                 continue
-            # Every `'` inside the span follows an odd backslash run, so the backslash
-            # right before it is always the one escaping it.
-            out.append(_SQ + s[i + 2:j - 1].replace(chr(92) + _SQ, _SQ + chr(92) + _SQ + _SQ)
-                       + _SQ)
+            if _lex_reading[0]:
+                # Third reading: decoded in full (#1239), every `'` then respelled `'\''`.
+                out.append(_SQ + _bash_ansi_c(s[i + 2:j - 1]).replace(
+                    _SQ, _SQ + chr(92) + _SQ + _SQ) + _SQ)
+            else:
+                # Every `'` inside the span follows an odd backslash run, so the backslash
+                # right before it is always the one escaping it.
+                out.append(_SQ + s[i + 2:j - 1].replace(chr(92) + _SQ, _SQ + chr(92) + _SQ + _SQ)
+                           + _SQ)
             i = j
             continue
         if q == _SQ:
@@ -7362,11 +7385,8 @@ try:
         _blocked_helper = (_helper_invoked(cmd) if len(cmd) <= _HELPER_SCAN_MAX
                            else (_helper_substring(cmd) or _HELPER_UNSCANNED))
         if not _blocked_helper and len(cmd) <= _HELPER_SCAN_MAX and _ansi_c_differs(cmd):
-            _ansi_c_reading[0] = True       # the second reading -- see _ansi_c_reading
-            try:
-                _blocked_helper = _helper_invoked(cmd)
-            finally:
-                _ansi_c_reading[0] = False
+            # the second and third readings -- see _ansi_c_reading and _lex_reading
+            _blocked_helper = _ansi_c_readings(lambda: _helper_invoked(cmd))
         if _blocked_helper == _HELPER_UNSCANNED:
             print("BLOCK_UNSCANNABLE|")
             sys.exit(0)
@@ -7402,11 +7422,9 @@ try:
         # commands that merely mention a marker name in a non-write position.
         hit, unparseable = _writes_marker(cmd, MARKER_FILES)
         if not hit and _ansi_c_differs(cmd):
-            _ansi_c_reading[0] = True       # the second reading -- see _ansi_c_reading
-            try:
-                hit, unparseable = _writes_marker(cmd, MARKER_FILES)
-            finally:
-                _ansi_c_reading[0] = False
+            # the second and third readings -- see _ansi_c_reading and _lex_reading
+            hit, unparseable = _ansi_c_readings(lambda: _writes_marker(cmd, MARKER_FILES),
+                                                lambda r: r[0])
         if hit:
             print(("BLOCK_MARKER_UNPARSED|" if unparseable else "BLOCK_MARKER|") + hit)
             sys.exit(0)

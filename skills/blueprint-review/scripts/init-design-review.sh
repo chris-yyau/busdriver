@@ -857,6 +857,9 @@ continue_review() {
   # keeping a mode that may lock the caller out of it, so it never runs on one: a PASS there
   # is refused, and one written after this check is left for the loop's own downgrade.
   # A failed lookup counts as foreign, so it can only refuse or skip the engine.
+  # Accepted residual (#1398): another user who can write the docs directory may still swap
+  # the document between these checks and the engine's rewrite (no compare-and-rename); the
+  # outcome is a PENDING document that needs a new review, never a PASS.
   local foreign=true owner_uid my_uid
   owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk '{print $3}') || owner_uid=""
   my_uid=$(id -u) || my_uid=""

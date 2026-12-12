@@ -28,9 +28,17 @@ const SKIP_KEYS = new Set(['loc', 'start', 'end', 'extra', 'comments', 'leadingC
 // allowed; the hooks.json check below pins every name it is given.
 const DYNAMIC_OK = { file: 'scripts/hooks/run-with-flags.js', fn: 'tryRunDirectHook', arg: 'scriptPath' };
 const HOOK_TARGET = /^scripts\/hooks\/[A-Za-z0-9._-]+\.js$/;
+// Windows without symlink privileges throws EPERM; skip only the symlink fixture there.
+const CAN_SYMLINK = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gi-link-'));
+  try { fs.symlinkSync('x', path.join(dir, 'l')); return true; } catch (e: any) {
+    if (process.platform === 'win32' && e.code === 'EPERM') return false;
+    throw e; // any other failure is a broken environment, not a reason to skip
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+})();
 
 function lockedSet(root: string): Set<string> {
-  const lines = fs.readFileSync(path.join(root, '.gate-integrity.lock'), 'utf8').split('\n').filter(Boolean);
+  const lines = fs.readFileSync(path.join(root, '.gate-integrity.lock'), 'utf8').split(/\r?\n/).filter(Boolean);
   return new Set(lines.map((l) => {
     const m = l.match(/^[0-9a-f]{64} {2}(.+)$/);
     if (!m) throw new Error('unexpected .gate-integrity.lock line ' + JSON.stringify(l));
@@ -54,12 +62,14 @@ type At = { parent: any; key: string; grand: any };
 const TARGET_CALL = /^"( |, )"[\w:.-]+"\1"([^"\\\s]+)"(?=\1"|[;)]|'?\s*$)/;
 
 // The target of each run-with-flags.js call in a command string; undefined where it cannot be read.
+// The launcher name is matched without its extension, so a quote-split spelling such as
+// "run-with-flags".js is unreadable rather than unseen.
 function commandTargets(cmd: string): (string | undefined)[] {
   const out: (string | undefined)[] = [];
-  for (const m of cmd.matchAll(/run-with-flags\.js/g)) {
+  for (const m of cmd.matchAll(/run-with-flags(?![\w-])(\.js)?/g)) {
     const after = cmd.slice(m.index! + m[0].length);
-    if (/^" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
-    out.push(after.match(TARGET_CALL)?.[2]);
+    if (m[1] && /^" \]/.test(after)) continue; // [ -f ".../run-with-flags.js" ]
+    out.push(m[1] ? after.match(TARGET_CALL)?.[2] : undefined);
   }
   return out;
 }
@@ -121,7 +131,8 @@ function resolveLocal(root: string, file: string, spec: string): { rel: string }
 // shortcut: an ordinary computed-key destructure also fails (fail closed); no locked file has one.
 const isIndexKey = (k: any) => k.type === 'NumericLiteral';
 function readsLoader(p: any): boolean {
-  if (p.type !== 'ObjectProperty' || isIndexKey(p.key) || (!p.computed && p.key.type === 'Identifier')) return false;
+  if (p.type !== 'ObjectProperty' || isIndexKey(p.key)) return false;
+  if (!p.computed && p.key.type === 'Identifier') return false;
   const name = literal(p.key);
   return name === null ? p.computed : name === 'require' || name === 'createRequire';
 }
@@ -295,10 +306,15 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       expect(fixture({ 'scripts/hooks/h.js': "require('../lib/a');\n", 'scripts/lib/a/package.json': '{"main": "../b.js"}' })).toMatchObject({ missing: [], violations: [] });
     });
 
-    it.skipIf(process.platform === 'win32')('refuses a symlinked helper rather than following it', () => {
+    it.skipIf(!CAN_SYMLINK)('refuses a symlinked helper rather than following it', () => {
       const hook = { 'scripts/hooks/h.js': "require('../lib/a');\n" };
       const locked = ['scripts/hooks/h.js', 'scripts/lib/a.js', 'scripts/lib/b.js'];
       expect(fixture(hook, locked, { 'scripts/lib/a.js': 'b.js' }).violations).toEqual([expect.stringContaining('through a symlink')]);
+    });
+
+    it('reads a lock written with CRLF line endings', () => {
+      const crlf = ['scripts/hooks/h.js', 'scripts/lib/a.js'].map((f) => '0'.repeat(64) + '  ' + f + '\r\n').join('');
+      expect(fixture({ 'scripts/hooks/h.js': "require('../lib/a');\n", '.gate-integrity.lock': crlf })).toMatchObject({ missing: [], violations: [] });
     });
 
     it('refuses a malformed lock line', () => {
@@ -324,6 +340,7 @@ describe('gate-integrity LOCKED_FILES covers every module the hooks load (#1385)
       ['a comma-joined hook id', '{"command": "node \\"run-with-flags.js\\",\\"pre\\",\\"scripts/hooks/h.js\\" \\"scripts/lib/b.js\\""}\n'],
       ['a command nested under a prompt key', '{"prompt": {"command": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/lib/b.js\\""}}\n'],
       ['a prompt field on a command hook', '{"type": "command", "prompt": "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/lib/b.js\\""}\n'],
+      ['a launcher name split by quotes', '{"command": "node \\"$root/scripts/hooks/run-with-flags\\".js \\"pre:x\\" \\"scripts/lib/b.js\\""}\n'],
       ['a bash -c command ending in the launcher name', '{"args": ["bash", "-c", "node \\"run-with-flags.js\\" \\"pre:x\\" \\"scripts/hooks/h.js\\" # run-with-flags.js", "pre:x", "scripts/hooks/h.js"]}\n'],
     ])('fails closed on a hooks.json run-with-flags target outside scripts/hooks via %s', (_n, hooksJson) => {
       expect(fixture({ 'scripts/hooks/h.js': '\n', 'hooks/hooks.json': hooksJson }).violations).not.toEqual([]);

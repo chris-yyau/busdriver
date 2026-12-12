@@ -54,6 +54,10 @@ BLOCKED = [
     "echo it" + B + "'s; $'" + B + "x74ouch' " + M,              # after an escaped quote
     "rm $'.claude/skip-litmus" + B + "056local'",                # in the marker name
     "echo x > .claude/$'skip-litmus" + B + "x2elocal'",          # in a redirect target
+    "$'" + B + "x{74}ouch' " + M,                                # braced hex (3.2 and 5.3)
+    "$'" + B + "x{174}ouch' " + M,                               # masked to a byte
+    "rm $'.claude/skip-litmus" + B + "x{2e}local'",
+    "echo x > .claude/$'skip-litmus" + B + "x{2e'local",          # no closing brace
 ]
 for cmd in BLOCKED:
     v = verdict(cmd)
@@ -71,6 +75,14 @@ ALLOWED = [
 for cmd in ALLOWED:
     v = verdict(cmd)
     check(v == "OK|", "allows %r" % cmd, v)
+
+print("=== C. the decoder reads \\x{...} as bash does ===")
+sys.path.insert(0, CLASSIFIER.rsplit("/", 1)[0])
+from shell_lex import _bash_ansi_c
+for body, want in [("x{74}", "t"), ("x{174}", "t"), ("x{74", "t"), ("x{74}}", "t}"),
+                   ("x{7}4", chr(7) + "4"), ("x{}z", ""), ("x{1F600}z", "")]:
+    got = _bash_ansi_c(B + body)
+    check(got == want, "decodes %r" % (B + body), repr(got))
 
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

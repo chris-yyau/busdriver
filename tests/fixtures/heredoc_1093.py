@@ -204,6 +204,8 @@ BLOCK = [
     # #1101: arithmetic holding a quoted operand still queues a heredoc in cmdword, but the redirect
     # view pairs no apostrophe across the write (was KNOWN_ALLOW O21).
     ("R121 a quoted operand in (( )), then a write (#1101, was O21)", "(( 1 << 2 + $(printf '%d' 0) ))\necho # '\necho x > src/f\necho # '"),
+    # #1239: the third reading decodes \x{…} as bash 3.2 and 5.3 do (was KNOWN_ALLOW O24).
+    ("R122 a braced escape spelling a redirect (#1239, was O24)", "bash -c $'echo x \\x{3e} src/f'"),
 ]
 ALLOW = [
     ("C1 quoted-delimiter body, no write", "cat <<'E'\nit's\nE\necho 'y'"),
@@ -253,7 +255,6 @@ KNOWN_ALLOW = [
     ("O18 an apostrophe body in $( ), then a write", ": $(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
     ("O19 an apostrophe body in a backtick, then a write", ": " + BT + "cat <<EOF\nit's\nEOF\n" + BT + "\necho x > src/f\necho 'y'"),
     ("O20 an apostrophe body in <( ), then a write", "cat <(cat <<EOF\nit's\nEOF\n)\necho x > src/f\necho 'y'"),
-    ("O24 a braced escape spelling a redirect, no heredoc", "bash -c $'echo x \\x{3e} src/f'"),
     # Review (detectors plan, round 2): a body bash ends EARLY, at a line the joined read takes
     # as content, then a quote the gate reads differently. Follow-up issue.
     ("O28 a body ended early by a split line, then a write in a program",

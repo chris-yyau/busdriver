@@ -281,7 +281,8 @@ else:
     # A fixture another fix moves from allow to block against the baseline, on purpose: #1101's
     # continued heredoc in a bash -c program writes src/f, and main reads past it. Remove it once
     # that fix is in the baseline. "No allow widened" above still covers it.
-    VERDICT_FIXED = {"bash -c 'cat <<A\nit'\\''s\nA\ncat <\\\n<B\nhi\nB\necho x > src/f\necho \"'"}
+    VERDICT_FIXED = {"bash -c 'cat <<A\nit'\\''s\nA\ncat <\\\n<B\nhi\nB\necho x > src/f\necho \"'",
+                     "bash -c $'echo x \\x{3e} src/f'"}   # #1239: bash decodes \x{…}
     lower = [c for c, h, b in zip(inputs, here, base)
              if c in corpus and c not in RECASED_FIXTURES | VERDICT_FIXED | LEXER_FIXED and h != b]
     check(not lower, "every fixture command keeps its verdict",

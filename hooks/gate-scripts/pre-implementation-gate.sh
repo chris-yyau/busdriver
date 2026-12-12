@@ -613,10 +613,10 @@ esac
 # mirrors the detector (check-design-document.sh) VERBATIM — a mismatch would deadlock a
 # review on the doc it waits for. Bash-redirect design-doc creation is NOT handled here
 # (stays PostToolUse best-effort — documented residual).
-# shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code
 _DESIGN_FP=""
 # A JSON "Write", "Edit" or "MultiEdit" is spelled out or holds a backslash-u escape.
 if [[ "$INPUT" == *Write* || "$INPUT" == *Edit* || "$INPUT" == *'\u'* ]]; then
+# shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code
 _DESIGN_FP="$(printf '%s' "$INPUT" | python3 -I -c '
 import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]

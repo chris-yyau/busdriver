@@ -4,7 +4,7 @@
     python3 -I design_effect.py <libdir>   < hook payload
 
 The payload picks the half: `snap` for a PreToolUse Bash call, `diff` for any other event
-on one. Exit 3: not a Bash call, nothing done. The PreToolUse half prints `pre-call`.
+on one; a call to another tool does nothing. The PreToolUse half prints `pre-call`.
 
 `snap` records, per repository root the call can touch, the pre-call HEAD and a body
 hash of every dirty design document. `diff` recomputes the dirty set after the call and
@@ -737,7 +737,7 @@ def main(argv):
     sys.path.insert(0, argv[0])
     payload = json.load(sys.stdin)  # an unreadable payload exits 1, and the caller warns
     if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
-        return 3
+        return 0
     try:
         cmd = command_of(payload)
     except Exception:

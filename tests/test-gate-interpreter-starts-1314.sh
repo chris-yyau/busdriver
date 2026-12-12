@@ -13,9 +13,11 @@ PASS=0; FAIL=0
 eq() { if [[ "$2" == "$3" ]]; then PASS=$((PASS + 1)); echo "  ok   $1"; else FAIL=$((FAIL + 1)); echo "  FAIL $1: got '$2', want '$3'"; fi; }
 
 mkdir -p "$T/shim" "$T/home" "$T/repo/docs/plans"
-for c in python3 sed grep; do
-    printf '#!/bin/bash\necho %s >> "%s"\nexec "%s" "$@"\n' "$c" "$T/log" "$(command -v "$c")" > "$T/shim/$c"
-done
+shim() { printf '#!/bin/bash\necho %s >> "%s"\nexec "%s" "$@"\n' "$1" "$T/log" "$2" > "$T/shim/$1"; }
+# The interpreter itself: a version manager's python3 shim runs its own sed and grep.
+shim python3 "$(python3 -c 'import sys; print(sys.executable)')"
+shim sed "$(command -v sed)"
+shim grep "$(command -v grep)"
 chmod +x "$T/shim/"*
 git -C "$T/repo" init -q
 

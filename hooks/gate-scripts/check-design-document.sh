@@ -49,7 +49,7 @@ INPUT=$(cat 2>/dev/null || true)
 if [[ "$INPUT" == *Bash* || "$INPUT" == *'\u'* ]]; then
   _EFF_RC=0
   _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" "$_LIBDIR")" || _EFF_RC=$?
-  if [[ "$_EFF_RC" -ne 0 && "$_EFF_RC" -ne 3 ]]; then
+  if [[ "$_EFF_RC" -ne 0 ]]; then
     echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
     # It may have died before saying which half this is; the rest is for after the call only.
     if printf '%s' "$INPUT" | python3 -I -c '

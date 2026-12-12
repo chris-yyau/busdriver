@@ -185,13 +185,13 @@ fi
 # Control characters in a name or link become spaces, so an app-chosen name cannot forge a
 # row or carry a terminal escape, and a name holding one counts as failed, so it cannot pass as another
 # name. Pages whose nodes do not add up to the connection's totalCount (the rollup changed
-# between pages, or a page repeats), a page cut short (hasNextPage left true), a later page with no rollup, a missing
+# between pages, or a page repeats), the same node id twice, a page cut short (hasNextPage left true), a later page with no rollup, a missing
 # rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
 # not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
 # Any gh or parse failure is exit 12: the helper counts a required check with no row as
 # pending (#515), so a failed read must never look like an empty table (#522).
 # shellcheck disable=SC2016  # GraphQL variables, not shell
-CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{context state targetUrl} ...on CheckRun{name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
+CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{id context state targetUrl} ...on CheckRun{id name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
 # shellcheck disable=SC2016  # jq program, not shell
 CHECKS_JQ='
 if type != "array" or length == 0 then error("no pages") else . end
@@ -215,6 +215,8 @@ if type != "array" or length == 0 then error("no pages") else . end
         or (.__typename == "StatusContext" and (.context | type) == "string" and (.state | type) == "string"))
       and ((if .__typename == "CheckRun" then .name else .context end) | length) > 0)
   then . else error("a check node is not a CheckRun or StatusContext with a name") end
+| if all(.[]; (.id | type) == "string") and (map(.id) | unique | length) == length
+  then . else error("check nodes without an id, or one node twice") end
 | .[]
 | (if .__typename == "CheckRun" then .name else .context end) as $n
 | (if ($n | test("[[:cntrl:]]")) then "fail"

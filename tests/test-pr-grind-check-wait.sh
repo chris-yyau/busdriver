@@ -39,7 +39,7 @@ if [ "${1:-} ${2:-}" = "api graphql" ]; then
   if [ -e "$FX/checks.$n.rc" ]; then cat "$FX/checks.$n" >&2; exit "$(cat "$FX/checks.$n.rc")"; fi
   if [ -e "$FX/gql.$n" ]; then cat "$FX/gql.$n"; exit 0; fi
   jq -Rn --arg oid "$oid" '[inputs | split("\t") | select(length >= 2)
-    | {__typename: "CheckRun", name: .[0], detailsUrl: .[3],
+    | {__typename: "CheckRun", id: ("CR" + .[0]), name: .[0], detailsUrl: .[3],
        status: (if .[1] == "pending" then "IN_PROGRESS" else "COMPLETED" end),
        conclusion: ({pass: "SUCCESS", fail: "FAILURE", skipping: "SKIPPED", cancel: "CANCELLED"}[.[1]])}]
     | {data: {repository: {object: {__typename: "Commit", oid: $oid,
@@ -426,7 +426,7 @@ gql() { jq -cn --arg oid "$2" --argjson n "$3" --argjson more "${4:-false}" --ar
   '{data: {repository: {object: {__typename: "Commit", oid: $oid, statusCheckRollup: {contexts: {totalCount: ($tc // ($n | length)), nodes: $n, pageInfo: {hasNextPage: $more, endCursor: "c1"}}}}}}}' > "$1"; }
 # cr <name> <status> <conclusion or ''>: one CheckRun node.
 cr() { jq -cn --arg n "$1" --arg s "$2" --arg c "$3" \
-  '{__typename: "CheckRun", name: $n, status: $s, conclusion: (if $c == "" then null else $c end), detailsUrl: "https://x"}'; }
+  '{__typename: "CheckRun", id: "CR_\($n)_\($s)_\($c)_\(now)", name: $n, status: $s, conclusion: (if $c == "" then null else $c end), detailsUrl: "https://x"}'; }
 # The rollup holds only the latest attempt of each job, so two nodes with one name are two
 # jobs (a matrix with a constant name, or one workflow run for two events): both count.
 fresh "$LOCK" "$CLEAN"
@@ -443,10 +443,10 @@ for s in TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do
   case "$s" in STARTUP_FAILURE) expect "conclusion $s is pending, as gh reads it" 13 ;; *) expect "conclusion $s is a failure" 0 'FAILED=1' ;; esac
 done
 fresh '{"required":[{"name":"ci/ext"}]}' "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"ERROR","targetUrl":"https://x"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","id":"N1","context":"ci/ext","state":"ERROR","targetUrl":"https://x"}]'
 run 7 o/r "$REPO"; expect "a commit status in ERROR is a failure" 0 'FAILED=1' 'FAILED_ROW=ci/ext	fail	.*'
 fresh '{"required":[{"name":"ci/ext"}]}' "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"EXPECTED","targetUrl":"https://x"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","id":"N1","context":"ci/ext","state":"EXPECTED","targetUrl":"https://x"}]'
 run 7 o/r "$REPO"; expect "an EXPECTED commit status is pending" 13
 fresh '{"required":[{"name":"shellcheck"},{"name":"other"}]}' "$CLEAN"
 gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 2
@@ -469,17 +469,24 @@ fresh '{"required":[{"name":"unit test"}]}' "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'unit\ttest')" COMPLETED SUCCESS)]"
 run 7 o/r "$REPO"; expect "a passing name with a tab cannot stand in for a required name" 0 'FAILED=1'
 fresh "$LOCK" "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","name":"shellcheck","status":"SUCCESS","conclusion":"FAILURE","state":"SUCCESS"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","id":"N1","name":"shellcheck","status":"SUCCESS","conclusion":"FAILURE","state":"SUCCESS"}]'
 run 7 o/r "$REPO"; expect "an unfinished CheckRun is pending whatever its status or stray state says" 13
 fresh "$LOCK" "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","name":"shellcheck","status":"COMPLETED","conclusion":"FAILURE","state":"SUCCESS"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","id":"N1","name":"shellcheck","status":"COMPLETED","conclusion":"FAILURE","state":"SUCCESS"}]'
 run 7 o/r "$REPO"; expect "a stray state does not override a CheckRun's conclusion" 0 'FAILED=1'
 fresh "$LOCK" "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"SUCCESS","name":"shellcheck"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","id":"N1","context":"ci/ext","state":"SUCCESS","name":"shellcheck"}]'
 run 7 o/r "$REPO"; expect "a StatusContext counts under its context, not a stray name" 13
 fresh "$LOCK" "$CLEAN"
-gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"shellcheck","state":"SKIPPED"}]'
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","id":"N1","context":"shellcheck","state":"SKIPPED"}]'
 run 7 o/r "$REPO"; expect "a StatusContext state outside its own values is pending" 13
+fresh "$LOCK" "$CLEAN"
+gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS | jq -c '.id = "A"')]" true 2
+cp "$T/p1" "$T/p2" && jq -c '.data.repository.object.statusCheckRollup.contexts.pageInfo.hasNextPage = false' "$T/p1" > "$T/p2" || exit 1
+cat "$T/p1" "$T/p2" > "$FX/gql.1"
+run 7 o/r "$REPO"; expect "one node served on two pages is exit 12" 12
+fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS | jq -c 'del(.id)')]"
+run 7 o/r "$REPO"; expect "a node without an id is exit 12" 12
 for bad in null '{"__typename":"CheckRun","status":"COMPLETED"}' '{"__typename":"StatusContext","context":"ci/ext"}' \
     '{"__typename":"Other","name":"x","status":"COMPLETED"}' '{"__typename":"CheckRun","name":"","status":"COMPLETED","conclusion":"FAILURE"}' \
     '{"__typename":"StatusContext","context":"","state":"FAILURE"}' '{"__typename":"CheckRun","name":"x","status":"COMPLETED","conclusion":{}}' \

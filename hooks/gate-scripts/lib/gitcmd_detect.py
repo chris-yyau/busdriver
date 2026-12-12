@@ -1679,7 +1679,7 @@ def _cd_authoritative(target_dir, pending_cd_op, cds):
 
 
 def _record_cds(seg, cds):
-    """Append `seg`'s LOOSE cd operand to `cds` (the untrusted channel) and return its
+    """Record `seg`'s LOOSE cd operand in `cds` (the untrusted channel) and return its
     STRICT cd target, or None when `seg` is not a plain `cd`.
 
     The untrusted channel always records the TOKENIZED operand: the strict regex keeps
@@ -1693,7 +1693,10 @@ def _record_cds(seg, cds):
     unchanged in both."""
     loose_cd = _cd_target_loose(seg)
     if loose_cd is not None:
-        cds.append(loose_cd)      # seen but never trusted -- _cd_target_loose
+        # Seen but never trusted -- _cd_target_loose. Only the last cd and whether any
+        # other differs are ever read, so keep two: every match re-reads this list, and
+        # 3,000 cds before 3,000 commits made that quadratic (#1305).
+        cds[:] = [c for c in cds if c != loose_cd][-1:] + [loose_cd]
     return _cd_target(seg)
 
 
@@ -1783,8 +1786,11 @@ def _nested_cds(chunks):
     was once described as: an unresolved nested `-C` returned the same ('', '') as "no
     cd at all", so the gate anchored on the session cwd while git committed in the -C
     target. _scan_commit now raises a '-nested-c-operand' token for it, so the case
-    BLOCKS instead of proceeding; `cd /repo && git commit` clears it."""
-    return [c for chunk in chunks for c in _all_cds(chunk)]
+    BLOCKS instead of proceeding; `cd /repo && git commit` clears it.
+
+    At most two are returned, always different: _untrusted_cd asks only whether all are
+    the same, and it reads this list again for every match (#1305)."""
+    return list({c for chunk in chunks for c in _all_cds(chunk)})[:2]
 
 
 def _is_sub_opener(cmd, i, n):
@@ -4679,8 +4685,8 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
 
 
 def _scan_commit(chunk, allow_cd, fold=True):
-    """Scan one command chunk for a real `git commit`; return the result tuple
-    or None. allow_cd=False for substitution bodies (subshell cwd is untrusted).
+    """Yield one result tuple per real `git commit` in one command chunk.
+    allow_cd=False for substitution bodies (subshell cwd is untrusted).
     fold=False reads the git command word exactly, as main does (#1284)."""
     pending_cd = None
     pending_cd_op = ''
@@ -4706,16 +4712,35 @@ def _scan_commit(chunk, allow_cd, fold=True):
             if r and r[3] != _TORN_SCOPE:
                 break
         if r:
-            return r
+            yield r
         pending_cd = None
-    return None
+
+
+def _one_scope(matches):
+    """The first of `matches`, or None. A gate checks one repository per call, so when a
+    later match names another scope (`git -C /a commit; git -C /b commit`) the first one
+    is reported with the unresolvable scope every gate blocks on (#1305). The scopes are
+    compared as text: `cd /a && git commit; git commit` differs too, because the second
+    commit is not proved to run in /a."""
+    matches = iter(matches)
+    first = next(matches, None)
+    if first and any((r[1], r[3]) != (first[1], first[3]) for r in matches):
+        # target_dir stays the first match's for the 3-tuple callers, as in _merge_readings.
+        return first[:3] + (_TORN_SCOPE,)
+    return first
 
 
 def _git_commit_reading(chunks, fold):
     """git_commit's scan of every chunk under one reading of the command word, or None.
-    Split out of git_commit for the exact-first scan (#1284); behavior unchanged."""
-    r = _scan_commit(chunks[0], True, fold)
-    if r:
+    Split out of git_commit for the exact-first scan (#1284)."""
+    return _one_scope(_commit_matches(chunks, fold))
+
+
+def _commit_matches(chunks, fold):
+    """Yield the 4-tuple of every `git commit` in every chunk, main chunk first. The
+    payload cds are read once, not per match: 3,000 commits made that minutes long."""
+    payload_cds = None
+    for r in _scan_commit(chunks[0], True, fold):
         # A CURRENT-SHELL payload (`eval 'cd /other'`, `source`) changes the cwd of
         # the very chunk we matched in, so its cds count for a main-chunk match too.
         # We cannot tell those apart from a subshell `bash -c` payload here, so all
@@ -4730,30 +4755,30 @@ def _git_commit_reading(chunks, fold):
         # (/other/~). That discarded the nested cd AND left untrusted_cd blank, so the
         # gate inspected $HOME while the commit landed elsewhere. _scan_commit already
         # computes the honest flag; use it rather than re-deriving a weaker one.
-        nested = [] if r[4] else [c for chunk in chunks[1:] for c in _all_cds(chunk)]
+        if payload_cds is None and not r[4]:
+            payload_cds = _nested_cds(chunks[1:])
+        nested = [] if r[4] else payload_cds
         # Re-pack to the 4-tuple contract unconditionally — r is 5 long here.
-        r = (r[0], r[1], r[2],
-             _untrusted_cd(([r[3]] if r[3] else []) + nested) if nested else r[3])
-    if not r:
-        for chunk in chunks[1:]:
-            r = _scan_commit(chunk, False, fold)
-            if r:
-                # Every cd in the whole command, order-independent -- _nested_cds.
-                # r[3] carries any blocking token the nested scan raised (an
-                # unresolved `-C`); fold it in rather than overwrite it.
-                r = (r[0], r[1], r[2],
-                     _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks)))
-                break
-    return r
+        yield (r[0], r[1], r[2],
+               _untrusted_cd(([r[3]] if r[3] else []) + nested) if nested else r[3])
+    every_cd = None
+    for chunk in chunks[1:]:
+        for r in _scan_commit(chunk, False, fold):
+            if every_cd is None:
+                every_cd = _nested_cds(chunks)
+            # Every cd in the whole command, order-independent -- _nested_cds.
+            # r[3] carries any blocking token the nested scan raised (an
+            # unresolved `-C`); fold it in rather than overwrite it.
+            yield (r[0], r[1], r[2],
+                   _untrusted_cd(([r[3]] if r[3] else []) + every_cd))
 
 
 def _merge_readings(exact, folded, third):
     """Combine the first match of the exact and the folded scans (#1284). Equal, or only
     one found: that one. Different (an earlier GIT -C /a and a later git -C /b): the gate
     cannot tell which to check, so report the unresolvable scope every gate blocks on,
-    with `third` as the third field. Only the FIRST matches are compared, which is how
-    main reads an all-lowercase call too: `git -C /a commit; GIT -C /b commit` reads as
-    its lowercase spelling does, scoped to /a (a case-independent limit, #1305)."""
+    with `third` as the third field. Each reading has already compared its own matches
+    with each other (_one_scope, #1305)."""
     if not exact or not folded or exact[1:] == folded[1:]:
         return exact or folded
     # Keep main's target_dir for the 3-tuple callers (marker consumption, PR lookup);
@@ -6597,11 +6622,6 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         pending_cd = None
 
 
-def _scan_gh(chunk, subcommand, allow_cd, fold=True):
-    """First `gh pr <subcommand>` in `chunk`, or None."""
-    return next(_iter_gh(chunk, subcommand, allow_cd, fold), None)
-
-
 # Matched against a TOKEN, not raw text, so it is anchored: shlex has already
 # dequoted and joined continuations, so `env GH_RE"PO"=o/r` and `env GH_RE\PO=o/r`
 # both arrive here as the single token `GH_REPO=o/r`. `\+?=` matches the append form,
@@ -7111,29 +7131,34 @@ def gh_pr_count(cmd, subcommand):
     return count
 
 
-def _gh_fold_main(r, chunks):
-    """Fold every nested chunk's cds into a MAIN-chunk `gh pr` match.
+def _gh_fold_main(matches, chunks):
+    """Yield the MAIN-chunk `gh pr` matches with every nested chunk's cds folded in.
 
     Split out of gh_pr purely to reduce its complexity (CodeScene "Complex Method" /
-    "Bumpy Road Ahead", #510); behavior unchanged."""
-    # An ABSOLUTE target (an absolute `git -C`, or an '&&'-proved absolute cd) fixes
-    # the repo no matter what any payload did, so it is never overridden.
-    if r[1].startswith('/'):
-        return r
-    # Current-shell payload cds count for a main-chunk match too -- see git_commit.
-    nested = [c for chunk in chunks[1:] for c in _all_cds(chunk)]
-    if not nested:
-        return r
-    return (r[0], r[1], r[2], _untrusted_cd(([r[3]] if r[3] else []) + nested))
+    "Bumpy Road Ahead", #510)."""
+    nested = None   # read once -- see _commit_matches
+    for r in matches:
+        # An ABSOLUTE target (an absolute `git -C`, or an '&&'-proved absolute cd) fixes
+        # the repo no matter what any payload did, so it is never overridden.
+        if r[1].startswith('/'):
+            yield r
+            continue
+        # Current-shell payload cds count for a main-chunk match too -- see git_commit.
+        if nested is None:
+            nested = _nested_cds(chunks[1:])
+        yield (r[0], r[1], r[2],
+               _untrusted_cd(([r[3]] if r[3] else []) + nested) if nested else r[3])
 
 
 def _gh_scan_nested(chunks, subcommand, fold):
-    """First `gh pr <subcommand>` found in a NESTED chunk, or None.
+    """Yield every `gh pr <subcommand>` found in a NESTED chunk.
 
-    Split out of gh_pr purely to reduce its complexity (#510); behavior unchanged."""
+    Split out of gh_pr purely to reduce its complexity (#510)."""
+    every_cd = None   # read once -- see _commit_matches
     for chunk in chunks[1:]:
-        r = _scan_gh(chunk, subcommand, False, fold)
-        if r:
+        for r in _iter_gh(chunk, subcommand, False, fold):
+            if every_cd is None:
+                every_cd = _nested_cds(chunks)
             # Every cd in the whole command, order-independent -- _nested_cds.
             # `r[3]` is CARRIED, not discarded: rebuilding this field purely from
             # _nested_cds dropped the scanner's own verdict, which since #593 can
@@ -7142,15 +7167,19 @@ def _gh_scan_nested(chunks, subcommand, fold):
             # cwd repo (verified) while the nested merge targeted another. The
             # git sibling at _fold_main already folds `r[3]` in exactly this way;
             # this makes the two agree rather than special-casing one.
-            return (r[0], r[1], r[2],
-                    _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks)))
-    return None
+            yield (r[0], r[1], r[2],
+                   _untrusted_cd(([r[3]] if r[3] else []) + every_cd))
+
+
+def _gh_matches(chunks, subcommand, fold):
+    """Yield the 4-tuple of every `gh pr <subcommand>` in every chunk, main chunk first."""
+    yield from _gh_fold_main(_iter_gh(chunks[0], subcommand, True, fold), chunks)
+    yield from _gh_scan_nested(chunks, subcommand, fold)
 
 
 def _gh_reading(chunks, subcommand, fold):
     """gh_pr's scan of every chunk under one reading of the gh command word, or None."""
-    r = _scan_gh(chunks[0], subcommand, True, fold)
-    return _gh_fold_main(r, chunks) if r else _gh_scan_nested(chunks, subcommand, fold)
+    return _one_scope(_gh_matches(chunks, subcommand, fold))
 
 
 def gh_pr(cmd, subcommand, with_untrusted_cd=False):

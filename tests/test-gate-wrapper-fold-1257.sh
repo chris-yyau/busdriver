@@ -212,7 +212,7 @@ for c in ("SUDO cd /x; git commit -m x", "ENV cd /x; gh pr merge 1"):
           (g.git_commit(c, True), g.git_commit(low, True)))
 
 print("=== D. lowercase commands with uppercase text read as before ===")
-for c, want in (('git -C /a commit -m "Env Sudo"; git -C /b commit', (True, '/a', False, '')),
+for c, want in (('git -C /a commit -m "Env Sudo"; git -C /a commit', (True, '/a', False, '')),
                 ('git commit -m "Timeout Nice"', (True, '', False, ''))):
     check(g.git_commit(c, True) == want, "text only  " + c, g.git_commit(c, True))
 check(g.gh_pr_count('gh pr merge 1 --body "SUDO gh pr merge 2"', "merge") == 1,

@@ -198,8 +198,8 @@ for c in ("cd /tmp/nr && GH pr create; cd /repo && gh pr create",
     check(got[0] and got[3] == g._TORN_SCOPE, "unresolvable  " + c, got)
     check(got[1] == g._gh_reading(g._all_chunks(c), "create", False)[1] != '',
           "main target kept  " + c, got)
-# A lowercase first match reads as the lowercase spelling does (main checks the first
-# match of an all-lowercase call too; that limit is case-independent, #1305).
+# A lowercase first match reads as the lowercase spelling does: two scopes are
+# unresolvable in either spelling (#1305).
 for c in ("git -C /a commit; GIT -C /b commit", "git -C /a commit; GIT -C /a commit --amend"):
     check(g.git_commit(c, True) == g.git_commit(c.replace("GIT", "git"), True),
           "lowercase spelling  " + c, g.git_commit(c, True))
@@ -207,10 +207,10 @@ c = "cd /a && gh pr create; cd /b && GH pr create"
 check(g.gh_pr(c, "create", True) == g.gh_pr(c.replace("GH", "gh"), "create", True),
       "lowercase spelling  " + c, g.gh_pr(c, "create", True))
 # Uppercase TEXT is not a re-cased command word: main's reading, no extra block.
-c = "git -C /a commit -m GIT; git -C /b commit"
+c = "git -C /a commit -m GIT; git -C /a commit"
 check(g.git_commit(c, with_untrusted_cd=True) == (True, '/a', False, ''), "text only  " + c,
       g.git_commit(c, with_untrusted_cd=True))
-c = "echo GH; cd /a && gh pr create; cd /b && gh pr create"
+c = "echo GH; cd /a && gh pr create; cd /a && gh pr create"
 check(g.gh_pr(c, "create") == (True, '/a', ''), "text only  " + c, g.gh_pr(c, "create"))
 # Both readings agree: no extra block.
 for c, want in (("git -C /a commit; GIT -C /a commit", (True, '/a', False, '')),

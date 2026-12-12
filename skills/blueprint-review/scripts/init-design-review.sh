@@ -835,16 +835,22 @@ continue_review() {
   # document could not be downgraded: refuse before anything is copied.
   [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
     || _refuse "$DESIGN_FILE is a symlink or not a regular file; the marker engine cannot downgrade it" "Point --continue at the file itself."
+  # #1422: the loop refuses a document the caller does not own, so a continuation of one
+  # could never run: refuse it here, before anything is copied or committed. The engine's
+  # rewrite would also replace that user's file with one the caller owns. A failed lookup
+  # counts as another user's.
+  local owner_uid my_uid
+  owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk 'NR == 1 {print $3}') || owner_uid=""
+  my_uid=$(id -u) || my_uid=""
+  [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]] \
+    || _refuse "$DESIGN_FILE belongs to another user, or its owner could not be read; the review loop refuses it" \
+         "Ask its owner to run --continue and the review."
   _claim "$REVIEW_DIR/attempts/.doc.$$" \
     || _refuse "$REVIEW_DIR/attempts/.doc.$$ already exists; inspect and remove it first"
   DOC_DIR="$REVIEW_DIR/attempts/.doc.$$"
   # GNU/uutils cp -p drops extended attributes; BSD cp has no --preserve but -p keeps them.
   cp --preserve=all -- "$DESIGN_FILE" "$DOC_DIR/saved" 2>/dev/null \
     || cp -p -- "$DESIGN_FILE" "$DOC_DIR/saved"
-  # #1398: a document another user owns and the caller reads only through its group or
-  # other bits gives a caller-owned copy with no owner read bit. Only such a document's copy
-  # changes here, and it is never restored: one that carries a PASS is refused below.
-  [[ -r "$DOC_DIR/saved" ]] || chmod u+r "$DOC_DIR/saved"
   cp -p "$DOC_DIR/saved" "$DOC_DIR/want"
   DOC_SAVED=true
   _downgrade_prior_pass "$DOC_DIR/want" || exit 1
@@ -853,33 +859,14 @@ continue_review() {
   # not this run's to put back, and downgrading it would leave it PENDING: refuse instead.
   cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
     || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
-  # The engine's rewrite would replace another user's document with one the caller owns,
-  # keeping a mode that may lock the caller out of it, so it never runs on one: a PASS there
-  # is refused, and one written after this check is left for the loop's own downgrade.
-  # A PASS the gate would not honor (coverage not FULL 3/3) is inert: it goes on as PENDING.
-  # A failed lookup counts as foreign, so it can only refuse or skip the engine.
   # Accepted residual (#1398): another user who can write the docs directory may still swap
-  # the document between these checks and the engine's rewrite (no compare-and-rename); the
-  # outcome is a PENDING document that needs a new review, never a PASS.
-  local foreign=true owner_uid my_uid
-  owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk '{print $3}') || owner_uid=""
-  my_uid=$(id -u) || my_uid=""
-  [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]] && foreign=false
-  # reviewed: 0 honored, 1 not; anything else (an engine failure) refuses.
-  local hrc=1
-  if [[ $foreign == true ]] && ! cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved"; then
-    hrc=0
-    python3 -I "$(_marker_ops_path)" reviewed "$DOC_DIR/saved" || hrc=$?
-  fi
-  if [[ $hrc -ne 1 ]]; then
-    _refuse "$DESIGN_FILE carries a PASS and belongs to another user; downgrading it would replace it with a copy you own" \
-      "Ask its owner to run --continue, or to downgrade the marker to PENDING first."
-  fi
+  # the document between the owner check and the engine's rewrite (no compare-and-rename);
+  # the outcome is a PENDING document that needs a new review, never a PASS.
   # #1396: a PENDING another writer set after the comparison is theirs: the engine finds
   # no PASS (3) and the rollback leaves it. A failed engine may or may not have rewritten
   # the document first (a signal), so the rollback neither restores nor drops the copy.
-  local drc=3
-  [[ $foreign == true ]] || { drc=0; _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?; }
+  local drc=0
+  _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?
   if [[ $drc -eq 0 ]]; then
     DOC_ARMED=true
   elif [[ $drc -ne 3 ]]; then

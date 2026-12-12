@@ -4736,7 +4736,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
             # backslash its text keeps; a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = [(x, True, False) for x in payloads] + ([] if _leaf else [(x, False, False) for x in subst])
+            extras = ([] if _leaf else [(x, False, False) for x in subst]) + [(x, True, False) for x in payloads]
             if text is texts[0]:
                 extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.

@@ -196,6 +196,12 @@ check(r[0] and r[3] == g._TORN_SCOPE, "out-of-range escape in -C", r)
 # A non-ASCII escape later in a payload keeps the conversions before it.
 check(g.git_commit("bash -c $'\\x67it commit -m \\u00e9'")[0], "payload  bash -c $'\\x67it commit -m \\u00e9'")
 check(g.gh_pr("bash -c \"\\$\\\"gh\\\" pr merge 1\"", "merge")[0], "inner-shell escape  bash -c \"\\$\\\"gh\\\" pr merge 1\"")
+# A substitution the parent expands runs before the program it hands on, and first-match
+# readers take its target, as on main.
+r = g.gh_pr("bash -c 'gh pr merge 1 -R o/a' \"$(gh pr merge 2 -R o/b)\"", "merge", True)
+check(r[2] == "2", "substitution read before payload  gh pr merge", r)
+r = g.git_ref_op("bash -c 'git -C /a merge --ff-only x' \"$(git -C /b merge --ff-only z)\"", True)
+check(r[2][:1] == ["z"], "substitution read before payload  git merge", r)
 
 print("=== G. security review of the pushed commit ===")
 # An unquoted here-document body fed to a shell is a program of its own.

@@ -4659,7 +4659,7 @@ def _shell_payloads(cmd):
     return out
 
 
-def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
+def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
 
@@ -4680,15 +4680,12 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
         # #1400: this program as bash decodes its `$'…'` words. The programs extracted
         # below are decoded at their own level, where their quoting starts afresh.
         amb = []
-        # shortcut: bodies are read as programs at the top level only, since each body also
-        # stays in its parent text and nesting them doubles the work per level (a slow hook
-        # is a killed one); a body inside a deeper program is read as its parent reads it.
-        texts = [_ansi_c_decoded(cmd, _handed, _decode == _V3, amb, bodies=None if _depth else bodies)]
+        texts = [_ansi_c_decoded(cmd, _handed, _decode == _V3, amb, bodies=bodies)]
         if amb:
             # A `<<` that is a shift or a here-document depending on where an arithmetic
             # `((` ends: read it both ways, each one more reading.
             more = []
-            alt = _ansi_c_decoded(cmd, _handed, _decode == _V3, shifts=True, bodies=None if _depth else more)
+            alt = _ansi_c_decoded(cmd, _handed, _decode == _V3, shifts=True, bodies=more)
             # Bodies this reading has beyond the other's, as many times as it has them.
             more = list((collections.Counter(more) - collections.Counter(bodies)).elements())
             if alt != texts[0]:
@@ -4714,15 +4711,19 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
             # backslash its text keeps; a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = [(x, False) for x in subst] + [(x, True) for x in payloads]
+            extras = [] if _leaf else [(x, False, False) for x in subst] + [(x, True, False) for x in payloads]
             if text is texts[0]:
-                extras += [(x, False) for x in heredoc_payloads]
+                extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
             # ACCEPTED OVER-COUNT, as above: a body with a dollar quote stays in this text too
             # (its substitutions are read here, as written), so a plain merge beside an
             # unrelated `$'x'` in it counts twice, as does a body both arithmetic readings find.
-            extras += [(x, True) for x in found if _dollar_quoted(x)]
-            for extra, handed in extras:
+            extras += [(x, True, _depth > 0) for x in found if _dollar_quoted(x)]
+            # Below the top level a body is read as a leaf: decoded, and its own bodies read
+            # the same way, but nothing else extracted again, since its substitutions and
+            # payloads stay in the parent text and are read there; reading them in full at
+            # every level doubled the work per level (a slow hook is a killed one).
+            for extra, handed, leaf in extras:
                 if extra:
                     # The shell this program runs in may be another bash version than this
                     # one's (macOS /bin/bash 3.2 starting a newer bash): read it both ways.
@@ -4733,7 +4734,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
                         modes = [True, _V3]
                     subs = []
                     for mode in modes:
-                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed)
+                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed, leaf)
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)

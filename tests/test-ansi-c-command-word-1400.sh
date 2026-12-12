@@ -220,6 +220,14 @@ check(g.git_commit("cat <<EOF\n$(echo \"\\\\\"; $'git' commit)\nEOF")[0], "subst
 check(g.gh_pr_count("(( x = \"1\" << 2 )); cat <<Q; bash <<A; cat <<X; bash <<B\n'\nQ\n$'gh' pr merge 1\nA\n2\nQ\nA\nX\n$'gh' pr merge 1\nB", "merge") >= 2,
       "count  the same body twice in the shift reading")
 
+# A body inside a nested program is read too, as a leaf: decoded, its own bodies read the same way.
+check(g.git_commit("x=$(bash <<EOF\n$'git' commit -m x\nEOF\n)")[0], "nested  $(bash <<EOF $'git' commit)")
+check(g.git_commit("bash -c \"bash <<EOF\n\\$'git' commit -m x\nEOF\"")[0], "nested  bash -c \"bash <<EOF $'git' commit\"")
+check(g.git_commit("x=$(bash <<EOF\nbash <<B\n$'git' commit\nB\nEOF\n)")[0], "nested twice  $(bash <<EOF bash <<B $'git' commit)")
+check(g.git_commit("x=$(bash <<EOF\n$'\\x67it' commit\nEOF\n)")[0], "nested  $(bash <<EOF $'\\x67it' commit)")
+check(g.gh_pr_count("x=$(bash <<EOF\n$'gh' pr merge 1\nEOF\n)", "merge") == 1, "count  a nested body once")
+check(g.gh_pr_count("gh pr merge 1 --body \"$(cat <<'EOF'\nx $'y'\nEOF\n)\"", "merge") == 1, "count  a quoted body in a substitution adds nothing")
+
 print("=== F. the decoder matches /bin/bash byte for byte ===")
 import os
 import random

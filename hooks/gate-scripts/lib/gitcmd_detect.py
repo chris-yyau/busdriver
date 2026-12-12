@@ -37,6 +37,7 @@ These are fail-OPEN residuals accepted for the current threat model (stopping th
 agent from ROUTINE unreviewed commits). Revisit if the gate must resist a
 deliberate evader.
 """
+import collections
 import os
 import re
 import fnmatch
@@ -321,7 +322,7 @@ def _utf8_long(cp):
     return bytes([(0xff << (8 - n)) & 0xff | cp] + tail)
 
 
-def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
+def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False, bodies=None):
     """s with every live `$'…'` rewritten as the single-quoted literal bash makes of it,
     and every live `$"…"` as `"…"` (no message catalog), so `$'git' commit` and
     `$'\x67it' commit` read as `git commit` (#1400). Expansions (`$(…)`, `${…}`,
@@ -333,7 +334,8 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
     Over-block kept: a backslash the parent passed literally (`bash -c '\\$"git" commit'`, a
     program named `$git`) is dropped too. amb collects a `<<` inside a `((` read as
     subshells (a dollar quote comes before its `))`), a here-document here; shifts reads
-    each such one as an arithmetic shift instead.
+    each such one as an arithmetic shift instead. bodies collects each unquoted
+    here-document body: a shell may read it as a program (`bash <<EOF`).
     At the top level `\\$'git'` is a program named `$git`, so it is left as written. When a quote or expansion never closes, the text
     from there on is kept as written: bash runs the complete commands before it.
     shortcut: `$"…"` is read as its source text; a message catalog named by TEXTDOMAIN, which
@@ -342,7 +344,7 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
     out, i, n, dq, pend, sep, arith_to = [], 0, len(s), False, [], True, 0
     # Positions for the arithmetic test, found once: per-`((` slicing was quadratic.
     closes = [m.start() for m in re.finditer(r'(?=\)\))', s)] if '((' in s else []
-    quotes = [m.start() for m in re.finditer(r'\$\\*[\'"]', s)] if closes else []
+    quotes = [m.start() for m in re.finditer(r'[\'"]', s)] if closes else []
     while i < n:
         c, e = s[i], i + 1
         if sep and not dq and closes and s.startswith('((', i):
@@ -395,10 +397,21 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
             e = hd[1] if hd else i + 2
             w = s[i + 2:e]
             w = (w[1:] if w.startswith('-') else w).lstrip(' \t')   # `<<-` takes one hyphen
-            if hd and w == hd[0][0]:
-                pend.append(hd[0])      # a quoted delimiter's body was split off already
+            # A quoted delimiter's body was split off already, unless an unquoted `<<` came
+            # first on its line: _split_inert_heredocs keeps the whole line's bodies then.
+            if hd and (w == hd[0][0] or re.search(r'(?<!<)<<-?[ \t]*[^\s\'"\\<]', s[s.rfind('\n', 0, i) + 1:i])):
+                pend.append((hd[0], w != hd[0][0]))
         elif c == '\n' and pend:
-            e = shell_lex._heredoc_body_end(s, i + 1, pend)
+            e = i + 1
+            for hd, quoted in pend:     # one program per body, in introducer order
+                t = shell_lex._heredoc_terminator(s, e, hd)
+                if bodies is not None:
+                    b = re.sub(r'(?m)^\t+', '', s[e:t[0]]) if hd[1] else s[e:t[0]]   # `<<-`
+                    # As the shell hands an unquoted one on: \\, \$, \` and \<newline> lose the
+                    # backslash.
+                    bodies.append(b if quoted else re.sub(
+                        r'\\([\\$`\n])', lambda m: '' if m.group(1) == '\n' else m.group(1), b))
+                e = t[1]
             pend = []
         elif c == '#' and sep:
             e = s.find('\n', i)
@@ -406,8 +419,9 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False):
         if e is None:
             break
         out.append(s[i:e])
-        # A word starts after an unquoted, unescaped blank or operator (`a\ #x` is one word).
-        sep = e == i + 1 and not dq and c in ' \t\n;&|()<>'
+        # A word starts after an unquoted, unescaped blank or operator (`a\ #x` is one word),
+        # and on the line after a here-document body.
+        sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
         i = e
     return ''.join(out) + s[i:]
 
@@ -421,8 +435,8 @@ def _arith_close(closes, i):
 
 def _arith_end(closes, quotes, i):
     # Index past the `))` ending the arithmetic command at s[i], or 0 when `((` there is not
-    # read as one: no `))` follows, or a `$'`/`$"` comes first (adjacent subshells, which bash
-    # also accepts, may hold a command word).
+    # read as one: no `))` follows, or a quote comes first (adjacent subshells, which bash
+    # also accepts, may hold a command word, and `((echo '))'); …)` is two of them).
     import bisect
     k = bisect.bisect_left(closes, i + 2)
     if k == len(closes):
@@ -4654,18 +4668,28 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
     first two attempts at this signal went wrong."""
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
-    texts = [cmd]
+    texts, bodies = [cmd], []
+    bodies_of = [bodies]          # the unquoted here-document bodies each reading found
     if _decode is not False:      # True: as bash 4.2+ decodes; _V3: as bash 3.2 does
         # #1400: this program as bash decodes its `$'…'` words. The programs extracted
         # below are decoded at their own level, where their quoting starts afresh.
         amb = []
-        texts = [_ansi_c_decoded(cmd, _handed, _decode == _V3, amb)]
+        # shortcut: bodies are read as programs at the top level only, since each body also
+        # stays in its parent text and nesting them doubles the work per level (a slow hook
+        # is a killed one); a body inside a deeper program is read as its parent reads it.
+        texts = [_ansi_c_decoded(cmd, _handed, _decode == _V3, amb, bodies=None if _depth else bodies)]
         if amb:
             # A `<<` that is a shift or a here-document depending on where an arithmetic
             # `((` ends: read it both ways, each one more reading.
-            alt = _ansi_c_decoded(cmd, _handed, _decode == _V3, shifts=True)
+            more = []
+            alt = _ansi_c_decoded(cmd, _handed, _decode == _V3, shifts=True, bodies=None if _depth else more)
+            # Bodies this reading has beyond the other's, as many times as it has them.
+            more = list((collections.Counter(more) - collections.Counter(bodies)).elements())
             if alt != texts[0]:
                 texts.append(alt)
+                bodies_of.append(more)
+            else:
+                bodies.extend(more)     # the same text, but the bodies split where a shift reads them
     chunks = list(texts)
     if _depth < 6:
         # ACCEPTED OVER-COUNT: a substitution the parent shell expands is counted
@@ -4678,14 +4702,22 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
         # merges — counted 1 and slipped past the multi-merge guard (verified).
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
-        for text in texts:
+        for text, found in zip(texts, bodies_of):
             subst, payloads = _command_substitutions(text), _shell_payloads(text)
-            for k, extra in enumerate(subst + payloads + (heredoc_payloads if text is texts[0] else [])):
+            # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a
+            # backslash its text keeps; a substitution body or a quoted here-document reaches
+            # its shell as written. Over-block kept: a body fed to `cat` is read as a program
+            # too, in the decoded reading only.
+            extras = [(x, False) for x in subst] + [(x, True) for x in payloads]
+            if text is texts[0]:
+                extras += [(x, False) for x in heredoc_payloads]
+            # A body without a dollar quote is read in this text already, as it was on main.
+            # ACCEPTED OVER-COUNT, as above: a body with a dollar quote stays in this text too
+            # (its substitutions are read here, as written), so a plain merge beside an
+            # unrelated `$'x'` in it counts twice, as does a body both arithmetic readings find.
+            extras += [(x, True) for x in found if _dollar_quoted(x)]
+            for extra, handed in extras:
                 if extra:
-                    # A `bash -c`/`eval` argument may have lost a backslash the payload text
-                    # keeps; a substitution body or a quoted here-document reaches its shell as
-                    # written.
-                    handed = len(subst) <= k < len(subst) + len(payloads)
                     # The shell this program runs in may be another bash version than this
                     # one's (macOS /bin/bash 3.2 starting a newer bash): read it both ways.
                     # shortcut: at the first hand-off only, since each one doubles the work
@@ -4699,7 +4731,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False):
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
-    elif _truncated is not None and (heredoc_payloads or any(
+    elif _truncated is not None and (heredoc_payloads or any(bodies_of) or any(
             _command_substitutions(t) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".

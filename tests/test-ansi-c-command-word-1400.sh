@@ -197,6 +197,29 @@ check(r[0] and r[3] == g._TORN_SCOPE, "out-of-range escape in -C", r)
 check(g.git_commit("bash -c $'\\x67it commit -m \\u00e9'")[0], "payload  bash -c $'\\x67it commit -m \\u00e9'")
 check(g.gh_pr("bash -c \"\\$\\\"gh\\\" pr merge 1\"", "merge")[0], "inner-shell escape  bash -c \"\\$\\\"gh\\\" pr merge 1\"")
 
+print("=== G. security review of the pushed commit ===")
+# An unquoted here-document body fed to a shell is a program of its own.
+check(g.git_commit("bash <<EOF\n$'git' commit -m x\nEOF")[0], "here-document to bash  $'git' commit")
+check(g.gh_pr("sh <<EOF\n$'gh' pr merge 1\nEOF", "merge")[0], "here-document to sh  $'gh' pr merge 1")
+# The line after a here-document body starts a command: its (( … << … )) is arithmetic.
+check(g.git_commit("cat <<EOF\nx\nEOF\n(( x = 1 << 2 ))\n$'git' commit -m x")[0], "here-document, arithmetic, then $'git' commit")
+# A quote before the first )) means adjacent subshells, as bash reads them.
+check(g.git_commit("((echo '))'); $'git' commit -m x)")[0], "subshells  ((echo '))'); $'git' commit)")
+check(g.git_commit("((echo \"))\"); $'git' commit -m x)")[0], "subshells  ((echo \"))\"); $'git' commit)")
+# Each body is its own program, read after the shell removes the backslashes it removes.
+check(g.git_commit("bash <<A; bash <<B\necho '\nA\n$'git' commit -m x\nB")[0], "two bodies on one line, the first with a lone quote")
+check(g.git_commit("bash <<EOF\n$'\\\\x67it' commit -m x\nEOF")[0], "body  $'\\\\x67it' (the shell halves the pair)")
+check(g.git_commit("bash <<-EOF\n\tcat <<'X'\n\t'\n\tX\n\t$'git' commit\nEOF")[0], "<<- body: leading tabs stripped")
+check(g.git_commit("(( x = \"1\" << 2 )); cat <<END; bash <<EOF\n'\nEND\n$'git' commit\nEOF")[0], "bodies as the shift reading splits them")
+check(g.git_commit("cat <<A; cat <<'B'; bash <<C\nx\nA\n'\nB\n$'git' commit\nC")[0], "a quoted body kept after an unquoted opener")
+# Bodies are counted as bash runs them: a plain body once, a repeated one each time.
+check(g.gh_pr_count("echo $'x'; bash <<EOF\ngh pr merge 1\nEOF", "merge") == 1, "count  a plain body is read once")
+check(g.gh_pr_count("bash <<EOF\n$'gh' pr merge 1\nEOF", "merge") == 1, "count  a quoted body")
+# A substitution in a body is read where the outer shell runs it, before any backslash removal.
+check(g.git_commit("cat <<EOF\n$(echo \"\\\\\"; $'git' commit)\nEOF")[0], "substitution in a body  $(echo \"\\\\\"; $'git' commit)")
+check(g.gh_pr_count("(( x = \"1\" << 2 )); cat <<Q; bash <<A; cat <<X; bash <<B\n'\nQ\n$'gh' pr merge 1\nA\n2\nQ\nA\nX\n$'gh' pr merge 1\nB", "merge") >= 2,
+      "count  the same body twice in the shift reading")
+
 print("=== F. the decoder matches /bin/bash byte for byte ===")
 import os
 import random

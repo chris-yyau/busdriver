@@ -45,8 +45,8 @@
 #                           the directory: most of scripts/lib is installer and
 #                           session tooling no hook loads. The list is fixed here,
 #                           never computed from hook source, so widening it is a
-#                           reviewed diff. Nothing yet checks that it stays complete
-#                           when a hook starts loading another helper (#1385).
+#                           reviewed diff. __tests__/gate-integrity-closure.test.ts
+#                           fails when a hook loads a helper the list misses (#1385).
 # hooks/hooks.json is deliberately NOT locked: the containment suite's shape
 # allowlist already owns it, and double-controlling it is churn with no new
 # invariant.

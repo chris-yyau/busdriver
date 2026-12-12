@@ -1,3 +1,10 @@
+## [6.4.43](https://github.com/chris-yyau/busdriver/compare/v6.4.42...v6.4.43) (2026-12-12)
+
+
+### Bug Fixes
+
+* **pr-grind:** read check-wait's checks for the PR head commit ([#1384](https://github.com/chris-yyau/busdriver/issues/1384)) ([#1407](https://github.com/chris-yyau/busdriver/issues/1407)) ([ae5d92c](https://github.com/chris-yyau/busdriver/commit/ae5d92ca5a7fa1d60f112b4e83f5d402999e7af0))
+
 ## [6.4.42](https://github.com/chris-yyau/busdriver/compare/v6.4.41...v6.4.42) (2026-12-12)
 
 

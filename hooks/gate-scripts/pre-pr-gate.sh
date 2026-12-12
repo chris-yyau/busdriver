@@ -136,6 +136,9 @@ case "$HOOK_DATA" in
     *\"Bash\"*)
         case "$HOOK_DATA" in
             *[Gg][Hh]*pr*create*) ;;
+            # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the
+            # parser decodes it (#1400).
+            *\$[\'\\]*) ;;
             *[\\\']*)
                 # The shell joins a word from pieces the parser reads (g''it, "g"it, g\it,
                 # a backslash-newline), so match again with quotes, backslashes and

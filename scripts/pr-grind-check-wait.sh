@@ -193,7 +193,8 @@ fi
 # rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
 # not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
 # Any gh or parse failure is exit 12: the helper counts a required check with no row as
-# pending (#515), so a failed read must never look like an empty table (#522).
+# pending (#515), so a failed read must never look like an empty table (#522). A failed read
+# is retried once first, since a rollup that changed between pages reads fine a moment later.
 # shellcheck disable=SC2016  # GraphQL variables, not shell
 CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{id context state targetUrl} ...on CheckRun{id name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
 # shellcheck disable=SC2016  # jq program, not shell
@@ -273,7 +274,7 @@ _check_head() {
 }
 # Six queries, five 60 s waits between them.
 for i in 1 2 3 4 5 6; do
-  if ! CHECKS_RAW=$(_read_checks); then
+  if ! CHECKS_RAW=$(_read_checks) && ! CHECKS_RAW=$(_read_checks); then
     # gh's or jq's own error is on stderr, which is not redirected.
     echo "❌ cannot read the checks of PR #$PR_NUMBER's head $_pr_head (gh api graphql failed or its answer did not parse)"
     exit 12

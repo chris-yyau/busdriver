@@ -458,6 +458,9 @@ gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 3
 gql "$T/p2" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" false 3
 cat "$T/p1" "$T/p2" > "$FX/gql.1"
 run 7 o/r "$REPO"; expect "pages whose nodes fall short of totalCount are exit 12" 12
+[ "$(cat "$FX/calls")" = 2 ] && ok "a failed check read is retried once, not more" || no "a failed check read is retried once, not more" "$(cat "$FX/calls")"
+gql "$FX/gql.2" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]"; rm -f "$FX/calls"
+run 7 o/r "$REPO"; expect "a rollup that changed between pages is read again, not exit 12" 0 'FAILED=0' 'KEPT=1'
 fresh "$LOCK" "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'shellcheck\033[2K')" COMPLETED FAILURE)]"
 run 7 o/r "$REPO"; expect "an escape sequence in a name does not reach FAILED_ROW" 13

@@ -1288,6 +1288,30 @@ done
   expect "21 control: fresh init succeeds and releases the lock" \
     '[[ $RC -eq 0 && ! -e docs/reviews/.continue.lock && "$(getf "$S" iteration)" == 1 ]]' "$OUT" )
 
+# #1422: the loop refuses another user's document before any reviewer runs (simulated owner: id).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r1422; point demo
+  printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  a=$(snap docs .claude "$DESIGN"); OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" 2>&1 </dev/null); RC=$?; b=$(snap docs .claude "$DESIGN")
+  rm -f "$W/shim"/*
+  expect "1422 another user's document: the loop refuses it, nothing changed" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && "$a" == "$b" ]]' "$OUT"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" --claude-only 2>&1 </dev/null); RC=$?
+  expect "1422 control: the caller's own document gets past the owner check" '[[ "$OUT" != *"belongs to another user"* ]]' "$OUT" )
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r1422s; point demo
+  printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > real-demo.md; rm -f "$DESIGN"; ln -s "$PWD/real-demo.md" "$DESIGN"
+  shim ls "case \"\$*\" in *-lnLd*) echo 'x 1 99999 0 0 0 0 0 f';; *) exec /bin/ls \"\$@\";; esac"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SLOOP" 2>&1 </dev/null); RC=$?
+  rm -f "$W/shim"/*
+  expect "1422 a link to another user's document: refused" '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* ]]' "$OUT" )
+# A fresh init refuses another user's document too, before its PASS downgrade rewrites it.
+( new_fixture
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  a=$(snap docs .claude "$DESIGN"); OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" "$DESIGN" 2>&1); RC=$?; b=$(snap docs .claude "$DESIGN")
+  rm -f "$W/shim"/*
+  expect "1422 fresh init of another user's PASS document: refused, nothing changed" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && "$a" == "$b" ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
 # uutils mkdir (ubuntu-26.04) can report success on a directory a racing process just
 # made, so a claim must not rest on mkdir(1). The shim models it: it never fails on an
 # existing directory. Each entry point still refuses the held lock (#1000, #1047).
@@ -1492,27 +1516,8 @@ fi
     '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
   expect "27 edited after the copy: the edit keeps its PASS" \
     '[[ "$(tail -n 1 "$DESIGN")" == edited ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
-# #1398: a document another user owns, readable only through its group bits, gives a copy
-# the caller owns with no owner read bit (simulated: the copy is made mode 0040). One that
-# already reads PENDING needs no rewrite, so --continue goes through.
-for build in repaired mutant; do
-  [[ $build == mutant && $(id -u) -eq 0 ]] && continue   # root reads a mode-0040 copy anyway
-  ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27g
-    printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
-    xinit=$SINIT
-    [[ $build == mutant ]] && mutant_init '  [[ -r "$DOC_DIR/saved" ]] || chmod u+r "$DOC_DIR/saved"
-' ''
-    shim cp "$(command -v cp) \"\$@\" || exit; case \"\$*\" in */.doc.*/saved) chmod 040 \"\${@: -1}\";; esac"
-    OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
-    rm -f "$W/shim"/*
-    if [[ $build == repaired ]]; then
-      expect "27 group-readable PENDING document: --continue succeeds (#1398)" \
-        '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 ]] && grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN"' "$OUT"
-    else
-      expect "27 regression proof: without the read bit the copy cannot be read and --continue fails" '[[ $RC -ne 0 ]]' "$OUT"
-    fi )
-done
-# Another user's PENDING document: the engine never runs on it (simulated owner: id).
+# #1422: another user's document is refused before anything is copied or committed, since
+# the loop refuses it too and the continuation could never run (simulated owner: id).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27i
   printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
   shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
@@ -1520,8 +1525,8 @@ done
   rm -f "$W/live-engine"
   OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
   rm -f "$W/shim"/*
-  expect "27 another user's PENDING document: continued without running the engine on it (#1398)" \
-    '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 && ! -e "$W/live-engine" ]]' "$OUT" )
+  expect "27 another user's PENDING document: refused, nothing committed, the engine never ran (#1422)" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && -z "$(getf "$S" continuation_count)" && ! -e "$W/live-engine" ]] && no_trace' "$OUT" )
 # Another user's document that carries a PASS is refused, untouched (simulated owner: id).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27h
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
@@ -1530,8 +1535,7 @@ done
   rm -f "$W/shim"/*
   expect "27 another user's PASS document: refused, nothing committed, its PASS stands (#1398)" \
     '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && -z "$(getf "$S" continuation_count)" ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
-# Another user's PASS the gate would not honor (DEGRADED coverage) is inert: continued as
-# PENDING, the engine never runs on it (Kody).
+# Another user's PASS the gate would not honor (DEGRADED coverage) is refused the same way.
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27j
   printf '# Demo\n<!-- design-reviewed: PASS -->\n<!-- design-review-coverage: DEGRADED 1/3 -->\n' > "$DESIGN"
   shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
@@ -1539,8 +1543,8 @@ done
   rm -f "$W/live-engine"
   OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
   rm -f "$W/shim"/*
-  expect "27 another user's unhonored PASS document: continued, engine not run on it (Kody)" \
-    '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 && ! -e "$W/live-engine" ]]' "$OUT" )
+  expect "27 another user's unhonored PASS document: refused, nothing committed, the engine never ran (#1422)" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && -z "$(getf "$S" continuation_count)" && ! -e "$W/live-engine" ]] && no_trace' "$OUT" )
 # A chmod during the run is not undone by the rollback (Kody).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27x
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"; chmod 644 "$DESIGN"

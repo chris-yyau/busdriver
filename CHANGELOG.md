@@ -1,3 +1,10 @@
+## [6.4.47](https://github.com/chris-yyau/busdriver/compare/v6.4.46...v6.4.47) (2026-12-12)
+
+
+### Bug Fixes
+
+* **gate:** read $'…' and $"…" command words as bash decodes them ([#1400](https://github.com/chris-yyau/busdriver/issues/1400)) ([#1411](https://github.com/chris-yyau/busdriver/issues/1411)) ([8b2ffd9](https://github.com/chris-yyau/busdriver/commit/8b2ffd92287e49f3ac463a0676f002091ceb7b91)), closes [#1251](https://github.com/chris-yyau/busdriver/issues/1251) [#1251](https://github.com/chris-yyau/busdriver/issues/1251)
+
 ## [6.4.46](https://github.com/chris-yyau/busdriver/compare/v6.4.45...v6.4.46) (2026-12-12)
 
 

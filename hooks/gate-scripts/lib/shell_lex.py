@@ -137,7 +137,9 @@ def _backtick_span(s, i):
 
 
 _BASH_ESC_RE = re.compile(r"\\(?:([abeEfnrtv\\'\"?])|x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})"
-                          r"|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(\\\\|.))", re.S)   # `\c\\` takes both
+                          r"|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|c(\\\\|.)"   # `\c\\` takes both
+                          # `\x{…}`: every hex digit, masked to a byte, `}` optional (3.2 and 5.3, #1239)
+                          r"|x\{([0-9A-Fa-f]*)\}?)", re.S)
 _BASH_SIMPLE_ESC = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n",
                     "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
 
@@ -156,6 +158,8 @@ def _bash_ansi_c(body):
                 return chr(int(hexit, 16))
             if m.group(5):
                 return chr(int(m.group(5), 8) & 0xFF)
+            if m.group(7) is not None:                   # `\x{}` is 0: a NUL, which ends it
+                return chr(int(m.group(7) or "0", 16) & 0xFF)
             c = m.group(6)[-1]                       # `\c\\` is control-backslash, 0x1C
             if c == "?":
                 return chr(0x7F)

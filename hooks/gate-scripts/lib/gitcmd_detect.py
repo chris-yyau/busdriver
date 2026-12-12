@@ -40,6 +40,7 @@ deliberate evader.
 import os
 import re
 import fnmatch
+import functools
 import shlex
 
 # Command wrappers that transparently precede the real command. Basename-matched
@@ -378,6 +379,23 @@ def split_segments(cmd):
     return out
 
 
+def _memo_list(fn):
+    """Cache a pure text -> list (or None) reader: the passes over one command re-read
+    the same few strings many times, which on a long command used up the hook's 10 s
+    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
+    text is not cached."""
+    cached = functools.lru_cache(maxsize=64)(fn)
+
+    @functools.wraps(fn)
+    def reader(text, *rest, **kw):
+        if rest or kw:
+            return fn(text, *rest, **kw)
+        got = cached(text)
+        return None if got is None else list(got)
+    return reader
+
+
+@_memo_list
 def _tokenize(seg):
     """Tokenize a segment honoring quotes, with surrounding quotes stripped from
     each token. Falls back to a quote-stripping whitespace split when the
@@ -1421,6 +1439,7 @@ def _mask_literal_substitution(operand, raw_spelling):
     return "'" + operand + "'"
 
 
+@_memo_list
 def _raw_tokens(seg):
     """Original per-token spellings, aligned 1:1 with `_tokenize(seg)`, or None when
     they cannot be aligned.
@@ -4392,6 +4411,7 @@ def _shell_payloads(cmd):
     return out
 
 
+@_memo_list
 def _all_chunks(cmd, _depth=0, _truncated=None):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).

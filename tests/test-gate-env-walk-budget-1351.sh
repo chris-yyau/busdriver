@@ -107,6 +107,24 @@ finally:
     g._env_argv_may_ifs_split = real
 check(split("printf x " + "env " * 15000) is False, "no git: not refused past the budget")
 
+# The gate reads one command in three passes; they share one expansion (#1408).
+expand, calls = g._shell_payloads, []
+g._shell_payloads = lambda c: calls.append(c) or expand(c)
+try:
+    c = "env -S 'env -S git log' ; git zz once"
+    g._all_chunks(c)
+    once = len(calls)
+    g.git_ref_op(c, True)
+    g._alias_scope_exec_override(g._all_chunks(c))
+    split(c)
+finally:
+    g._shell_payloads = expand
+check(once and len(calls) == once, "three passes expand the command once", (once, len(calls)))
+for read in (g._tokenize, g._raw_tokens, g._all_chunks):
+    read("git log one").append("x")
+    check("x" not in read("git log one"), "a caller cannot change the cached " + read.__name__)
+check(g._raw_tokens("git 'un") is None, "an unreadable segment stays None")
+
 print("=== C. ref-ff-gate.sh answers inside the hook timeout ===")
 
 

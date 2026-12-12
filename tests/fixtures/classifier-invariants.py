@@ -156,15 +156,15 @@ DEADLINE = time.monotonic() + 120
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
-    ("#1251", "commit", ["ansic"], "5240:8f6d0cfba393"), ("#1251", "commit", ["bt"], "5244:8ef191aed346"),
-    ("#1251", "commit", ["param"], "5436:098845a08d9d"), ("#1251", "commit", ["posparam"], "5436:15068fea0072"),
-    ("#1251", "commit", ["subst"], "5436:72e89cc9fcbd"),
-    ("#1251", "create", ["ansic"], "3242:86c103cfa7ef"), ("#1251", "create", ["bt"], "3174:3b6b78ca8c00"),
-    ("#1251", "create", ["param"], "3291:cc213671a9ae"), ("#1251", "create", ["posparam"], "3291:4bec4742519a"),
-    ("#1251", "create", ["subst"], "3291:e6c8dce973f0"),
-    ("#1251", "merge", ["ansic"], "3242:ad2cc3844563"), ("#1251", "merge", ["bt"], "3174:9961f8838258"),
-    ("#1251", "merge", ["param"], "3291:2c30285b555b"), ("#1251", "merge", ["posparam"], "3291:b5166b34d4a4"),
-    ("#1251", "merge", ["subst"], "3291:f3096361b0f3"),
+    ("#1251", "commit", ["ansic"], "2118:b0f970c7f277"), ("#1251", "commit", ["bt"], "5112:71ddb8c567a8"),
+    ("#1251", "commit", ["param"], "5298:a953fcb07f8f"), ("#1251", "commit", ["posparam"], "5298:6d2b17e890af"),
+    ("#1251", "commit", ["subst"], "5298:c5caa044a901"),
+    ("#1251", "create", ["ansic"], "1290:9877f003a500"), ("#1251", "create", ["bt"], "3108:bc8d1cb0685b"),
+    ("#1251", "create", ["param"], "3222:f0957a61a860"), ("#1251", "create", ["posparam"], "3222:8a2128c56bba"),
+    ("#1251", "create", ["subst"], "3222:06aa475576f5"),
+    ("#1251", "merge", ["ansic"], "1290:13d1f698a122"), ("#1251", "merge", ["bt"], "3108:8330076079ae"),
+    ("#1251", "merge", ["param"], "3222:cee17dfc3a0c"), ("#1251", "merge", ["posparam"], "3222:7d781e1cbb4e"),
+    ("#1251", "merge", ["subst"], "3222:a8b7cc87ee11"),
     # #1252: an apostrophe in a trailing comment hides a respelled git/gh word.
     ("#1252", "commit", ["comment_apos"], "1364:003e518300a5"), ("#1252", "create", ["comment_apos"], "826:295ea8326c09"),
     ("#1252", "merge", ["comment_apos"], "826:333954b77b32"),

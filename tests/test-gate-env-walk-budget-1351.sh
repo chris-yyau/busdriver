@@ -110,6 +110,11 @@ check(split("printf x " + "env " * 15000) is False, "no git: not refused past th
 print("=== C. ref-ff-gate.sh answers inside the hook timeout ===")
 
 
+# The gate also blocks when its parser raises, so a block counts only with one of these.
+REFUSALS = ("names a git word the gate must resolve as a possible merge/pull alias",
+            "resolves to neither a git command nor a git alias")
+
+
 def gate(cmd):
     """block, allow, or killed: a hook past its timeout decides nothing."""
     payload = json.dumps({"tool_name": "Bash", "cwd": REPO, "tool_input": {"command": cmd}})
@@ -121,14 +126,20 @@ def gate(cmd):
         return "killed"
     if p.returncode:
         return "bad"
-    return json.loads(p.stdout).get("decision") if p.stdout.strip() else "allow"
+    if not p.stdout.strip():
+        return "allow"
+    d = json.loads(p.stdout)
+    if d.get("decision") == "block" and not any(r in d["reason"] for r in REFUSALS):
+        return "blocked for another reason: " + d["reason"]
+    return d.get("decision")
 
 
 # Only a decision reached after the walk refuses these two: the IFS-split check itself,
 # and the lookup of a git word that may be an alias for merge.
 check(gate("env A=1 git status") == "allow", "allow  env A=1 git status")
 for tail in ("git -c $CFG log", "git zz topic"):
-    check(gate(tail) == "block", "block  " + tail)
+    got = gate(tail)
+    check(got == "block", "block  " + tail, got)
     for name, c in SHAPES + LINEAR:
         got = gate(c.rstrip("; ") + "; " + tail)
         check(got == "block", "block  %s, then %s" % (name, tail), got)

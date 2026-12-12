@@ -211,6 +211,31 @@ The `CLAUDE_PLUGIN_ROOT` residual recorded elsewhere in this ADR is **not** amen
 acceptance argument rests on non-injectability, not on failing closed, and #616 does not
 disturb it.
 
+### Amendment (#1314, 2026-12-12): an allow may be proved without starting node
+
+The contract above says a node or runner failure always blocks in the closed disposition. It now
+holds only for calls that reach node. `sanitized-node.sh` allows without starting node when the
+hook's verdict is already known:
+
+- **`block-no-verify` and `pre-bash-dev-server-block`**: each can block on a command's content only
+  if the payload contains `git` or `dev`. The wrapper skips node when it has read the whole payload
+  (end of input reached within 16,384 bytes, no NUL) and finds neither the literal, in any letter
+  case, nor a backslash-`u` escape that could hide it. Otherwise the hook gets the same bytes, and
+  an allow counts only if every byte was delivered.
+- **`gateguard-fact-force`** (open disposition): the host has no `~/.gateguard/enabled`, read
+  through the same passwd home the hook uses.
+
+**Blocks given up.** For a call without the literal, these no longer block, each in that one gate:
+a runner that node cannot parse or that crashes; a hook or module that cannot load; a command whose
+dev-server parse passes its 5 s deadline or throws. None of them was a finding about the command.
+**Blocks gained:** an empty or unreadable payload now blocks in both closed gates.
+**Unchanged:** with no executable `node`, no runner or no hook script, every call blocks.
+
+**The cost is a second copy of each trigger.** A hook that starts matching a spelling without its
+literal (#1415) must change the wrapper's `_need` row in the same PR.
+`__tests__/js-gate-skip-literals.test.ts` checks the rows against the hooks, and
+`tests/test-js-gate-skip-node.sh` checks the wrapper.
+
 **Out of scope, and named so it is not mistaken for closed:** two classes act on the shell that
 *invokes* a registration, before `env -i` is reached, and neither is closed by #616. (a)
 `SHELLOPTS` and — for **bare-name registrations only** — exported shell functions

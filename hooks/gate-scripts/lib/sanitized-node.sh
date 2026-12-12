@@ -109,6 +109,9 @@ export PYTHONNOUSERSITE=1
 # before bash starts. That launch invariant is enforced by a test, not by prose —
 # tests/test-passwd-home-trusted-path.sh (gates) and tests/test-node-hook-containment.sh
 # (node hooks) fail if any registration drops `env -i`.
+# _tilde: a separate record that the fast path could run, for _gateguard_unenrolled below.
+# The block after it is pinned byte for byte, so nothing is added inside it.
+_tilde=""; [[ -n "${HOME+x}" ]] || _tilde=~
 _home=""
 if [[ -z "${HOME+x}" ]]; then
     _home=~
@@ -226,34 +229,6 @@ fi
 cd / 2>/dev/null || _block "sanitized-node: cannot cd to a neutral dir" \
                            "cannot neutralize CWD; blocking hook cannot launch safely"
 
-# ── Resolve node: system dirs first, passwd-HOME direct-binary dirs as fallback ──────
-# Candidate order per the node-location note above: system allowlist FIRST (real binaries),
-# then ~/.local/bin and each nvm version bin (so an nvm-only host still resolves). For EACH
-# candidate, VALIDATE with `node --check "$runner"` — a real syntax parse of THE runner,
-# stronger than `--version` (which an outdated node that can't parse the runner's `??`/`?.`
-# would still pass). This is the fix for Codex P2 ("an incompatible node the wrapper picks
-# fails EVERY gated action closed"): an unparseable node is SKIPPED so resolution falls
-# through to a compatible one. --check picks the first working node (any node that parses the
-# trivial runner works — no version ranking needed). `cd /` above already ran, so a shim
-# candidate cannot read repo config. Excluded: Volta/asdf/mise shims + Linuxbrew (see note).
-_node=""
-_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)
-if [[ -n "${HOME:-}" ]]; then
-    _cands+=("$HOME/.local/bin")
-    for _nv in "$HOME"/.nvm/versions/node/*/bin; do
-        [[ -d "$_nv" ]] && _cands+=("$_nv")
-    done
-fi
-for _cand in "${_cands[@]}"; do
-    [[ -x "$_cand/node" ]] || continue
-    "$_cand/node" --check "$runner" >/dev/null 2>&1 || continue
-    _node="$_cand/node"; break
-done
-if [[ -z "$_node" ]]; then
-    _block "sanitized-node: no node able to parse the runner on trusted candidates (PATH=$PATH, +~/.local/bin, +nvm)" \
-           "no compatible node runtime; blocking hook cannot launch"
-fi
-
 # The runner (run-with-flags.js) fail-OPENs — exit 0 — when the hook SCRIPT it is asked
 # to dispatch is missing or path-rejected. For a blocking gate that is a fail-open hole,
 # so verify the target hook script ($2 = <scriptRelPath>) exists HERE and fail CLOSED if
@@ -272,6 +247,98 @@ esac
 if [[ ! -f "$root/$hook_rel" ]]; then
     _block "sanitized-node: hook script missing: $root/$hook_rel" \
            "target hook script absent; cannot confirm gate decision"
+fi
+
+# ── Resolve node: system dirs first, passwd-HOME direct-binary dirs as fallback ──────
+# Candidate order per the node-location note above: system allowlist FIRST (real binaries),
+# then ~/.local/bin and each nvm version bin (so an nvm-only host still resolves). For EACH
+# candidate, VALIDATE with `node --check "$runner"` — a real syntax parse of THE runner,
+# stronger than `--version` (which an outdated node that can't parse the runner's `??`/`?.`
+# would still pass). This is the fix for Codex P2 ("an incompatible node the wrapper picks
+# fails EVERY gated action closed"): an unparseable node is SKIPPED so resolution falls
+# through to a compatible one. --check picks the first working node (any node that parses the
+# trivial runner works — no version ranking needed). `cd /` above already ran, so a shim
+# candidate cannot read repo config. Excluded: Volta/asdf/mise shims + Linuxbrew (see note).
+_node=""
+_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)
+if [[ -n "${HOME:-}" ]]; then
+    _cands+=("$HOME/.local/bin")
+    for _nv in "$HOME"/.nvm/versions/node/*/bin; do
+        [[ -d "$_nv" ]] && _cands+=("$_nv")
+    done
+fi
+
+# ── Skip node when the hook would provably allow (#1314, ADR 0016 amendment) ───────────
+# Starting node twice is ~100 ms CPU per launch; most calls cannot match the hook at all.
+# Required literal per closed hook: without it in the payload the hook cannot block on the
+# command's content. __tests__/js-gate-skip-literals.test.ts pins these rows and runs both
+# hooks against them. A hook whose pattern stops needing the literal MUST change its row.
+_need=""
+if [[ "$_disposition" == "closed" ]]; then
+    case "$hook_rel" in
+        scripts/hooks/block-no-verify.js)           _need='[gG][iI][tT]' ;;
+        scripts/hooks/pre-bash-dev-server-block.js) _need='[dD][eE][vV]' ;;
+    esac
+fi
+# bash reads a pipe byte by byte (71 ms at 256 KB), so larger payloads go to node.
+_READ_CAP=16384
+_in=""; _read_rc=0
+
+# GateGuard allows without touching state when the host has no enrolment. Only on the
+# in-process home: gateguard-consent.js resolves the home with getpwuid, as `~` does, while
+# the legacy lookup can name another directory. A ".." segment also goes to node: the
+# module normalizes it textually and bash resolves it through symlinks.
+_gateguard_unenrolled() {
+    [[ "$_tilde" == /* && "$_tilde" != / && -d "$_tilde" && "${HOME:-}" == "$_tilde" ]] || return 1
+    case "$HOME/" in */../*) return 1 ;; esac
+    [[ -x "$HOME" ]] || return 1
+    local g="$HOME/.gateguard"
+    [[ ! -L "$g" ]] || return 1
+    [[ -e "$g" ]] || return 0
+    [[ -d "$g" && -x "$g" && ! -e "$g/enabled" && ! -L "$g/enabled" ]]
+}
+
+# `read` consumed a NUL as its delimiter when it stopped before the byte count ran out.
+_replay_nul() {
+    local LC_ALL=C
+    [[ "${#_in}" -gt "$_READ_CAP" ]] || printf '\0'
+}
+
+# A host with no node at all must still fail per disposition, so look before skipping.
+_have_node=0
+for _cand in "${_cands[@]}"; do
+    if [[ -f "$_cand/node" && -x "$_cand/node" ]]; then _have_node=1; break; fi
+done
+if [[ "$_have_node" -eq 0 ]]; then
+    _need=""
+elif [[ -n "$_need" ]]; then
+    # Status 1 with bytes is end of input: nothing was cut and there is no NUL. A failed
+    # read is also status 1, but bash then leaves _in empty, whatever it had consumed.
+    LC_ALL=C IFS= read -r -d '' -n "$((_READ_CAP + 1))" _in || _read_rc=$?
+    if [[ "$_read_rc" -gt 1 || ( "$_read_rc" -eq 1 && -z "$_in" ) ]]; then
+        _block "sanitized-node: hook payload empty or unreadable (read status $_read_rc)" \
+               "hook payload empty or unreadable; cannot confirm gate decision"
+    fi
+    # JSON can spell a letter only as itself or as a backslash-u escape.
+    # shellcheck disable=SC2053  # _need is a glob on purpose
+    if [[ "$_read_rc" -eq 1 && "$_in" != *$_need* && "$_in" != *'\u'* ]]; then
+        exit 0
+    fi
+elif [[ "$_disposition" == "open" && "$hook_rel" == "scripts/hooks/gateguard-fact-force.js" ]] \
+     && _gateguard_unenrolled; then
+    /bin/cat >/dev/null 2>&1 || :   # the client must not write to a closed pipe
+    exit 0
+fi
+
+# </dev/null: a candidate must not consume the payload the runner still has to read.
+for _cand in "${_cands[@]}"; do
+    [[ -x "$_cand/node" ]] || continue
+    "$_cand/node" --check "$runner" </dev/null >/dev/null 2>&1 || continue
+    _node="$_cand/node"; break
+done
+if [[ -z "$_node" ]]; then
+    _block "sanitized-node: no node able to parse the runner on trusted candidates (PATH=$PATH, +~/.local/bin, +nvm)" \
+           "no compatible node runtime; blocking hook cannot launch"
 fi
 
 # Run the runner (NOT `exec`) so we can inspect its exit status and fail CLOSED on a
@@ -313,10 +380,19 @@ _out=""
 set +e
 if [[ "$_disposition" == "open" ]]; then
     _out=$("$_node" "$runner" "$@")
+    _rc=$?
+elif [[ -n "$_need" ]]; then
+    # Replay the bytes read above, then whatever is still unread. An allow counts only if
+    # the writer finished: one that died part-way gave the hook half a payload.
+    { printf '%s' "$_in" && { [[ "$_read_rc" -ne 0 ]] || { _replay_nul && /bin/cat; }; }; } \
+        | "$_node" "$runner" "$@" --fail-closed
+    _ps=("${PIPESTATUS[@]}")
+    _rc="${_ps[1]}"
+    [[ "$_rc" -ne 0 || "${_ps[0]}" -eq 0 ]] || _rc="replay-${_ps[0]}"
 else
     "$_node" "$runner" "$@" --fail-closed
+    _rc=$?
 fi
-_rc=$?
 set -e
 case "$_rc" in
     0|2) if [[ "$_disposition" == "open" ]]; then printf '%s' "$_out"; fi; exit "$_rc" ;;

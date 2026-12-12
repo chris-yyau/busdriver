@@ -303,6 +303,9 @@ function isInComment(input, idx) {
 
 /**
  * Find the next 'git' token in the input starting from a position.
+ *
+ * sanitized-node.sh skips this hook when the payload holds no 'git' in any case (#1314).
+ * Matching a spelling without those letters (g""it, #1415) needs its _need row changed too.
  */
 function findGit(input, start) {
   let pos = start;

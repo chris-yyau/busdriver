@@ -11,6 +11,7 @@
 # Exit: 0 if all pass, 1 if any fail.
 
 set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 ROOT=$(pwd)
 LAUNCHER="hooks/gate-scripts/lib/sanitized-node.sh"

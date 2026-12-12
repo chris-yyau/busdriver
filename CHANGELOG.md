@@ -1,3 +1,10 @@
+## [6.4.46](https://github.com/chris-yyau/busdriver/compare/v6.4.45...v6.4.46) (2026-12-12)
+
+
+### Performance Improvements
+
+* **hooks:** skip node in the JS gates when the verdict is already known ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1416](https://github.com/chris-yyau/busdriver/issues/1416)) ([d80f23f](https://github.com/chris-yyau/busdriver/commit/d80f23fa863860a7fd429aafaa7ec0643aab90bd))
+
 ## [6.4.45](https://github.com/chris-yyau/busdriver/compare/v6.4.44...v6.4.45) (2026-12-12)
 
 

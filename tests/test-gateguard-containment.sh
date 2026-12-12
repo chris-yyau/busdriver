@@ -398,14 +398,22 @@ fi
 # An earlier revision of this suite planted the probe and never checked the sentinel: the
 # row read as coverage of the hardest channel while being incapable of failing. Removing
 # the `env -i` prefix from hooks.json must now make THIS line fail.
-# With no <root>/enabled the wrapper allows without starting node (#1314), so the probe had no
-# chance to fire: say so rather than pass. Full mode enrolls and checks both registrations below.
+# When the wrapper allows without starting node (#1314), the probe had no chance to fire: say so
+# rather than pass. Full mode enrolls and checks both registrations below. The wrapper's own
+# predicate decides, on the passwd home; if it cannot be extracted, the assertion runs.
 # A sentinel that does exist is always a failure.
-if [[ -e "$NODE_SENTINEL" || -e "$GG_ENABLED" || -L "$GG_ENABLED" ]]; then
+wrapper_skips_node() (
+    eval "$(sed -n '/^_gateguard_unenrolled() {$/,/^}$/p' "$WRAPPER")"
+    HOME=$(/usr/bin/env -i /bin/bash -c 'echo ~')
+    # shellcheck disable=SC2034  # read by the extracted predicate
+    _tilde=$HOME
+    _gateguard_unenrolled
+)
+if [[ ! -e "$NODE_SENTINEL" ]] && wrapper_skips_node; then
+    echo "  NOTE NODE_OPTIONS probe not checked here: nothing is enrolled, so node does not start"
+else
     assert_true test ! -e "$NODE_SENTINEL" \
         "NODE_OPTIONS=--require never executed (env -i closed the pre-runtime channel)"
-else
-    echo "  NOTE NODE_OPTIONS probe not checked here: nothing is enrolled, so node does not start"
 fi
 
 # ── Rows that need a marker ─────────────────────────────────────────────────

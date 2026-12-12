@@ -911,9 +911,11 @@ def cmd_repo_rel(argv):
 def cmd_downgrade_pass(argv):
     # `--changed PATH` (#1396): exit 3, not 0, when PATH holds no PASS to downgrade, so a
     # caller can tell a document this call rewrote from one another writer already downgraded.
-    unchanged_rc = 0
+    # It also refuses (1) a PATH another user owns (#1398): the rewrite would hand it to the
+    # caller, and a caller that undoes the rewrite cannot then compare it.
+    unchanged_rc, own_only = 0, False
     if len(argv) == 2 and argv[0] == "--changed":
-        unchanged_rc, argv = 3, argv[1:]
+        unchanged_rc, own_only, argv = 3, True, argv[1:]
     if len(argv) != 1:
         return 2
     path = argv[0]
@@ -933,6 +935,8 @@ def cmd_downgrade_pass(argv):
     except OSError:
         return 1
     if not stat.S_ISREG(st.st_mode):
+        return 1
+    if own_only and st.st_uid != os.geteuid():
         return 1
     try:
         with open(path, "r", newline="", errors="surrogateescape") as fh:

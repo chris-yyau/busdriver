@@ -1459,6 +1459,10 @@ done
   rm -rf "$W2"
   expect "27 downgrade-pass --changed: 0 when it rewrote, 3 when nothing to change; plain form stays 0" \
     '[[ $a -eq 0 && $b -eq 3 && $c -eq 0 ]]' "$a $b $c" )
+# --changed refuses a file another user owns (#1398); /etc/hosts is root's.
+[[ $(id -u) -ne 0 && -f /etc/hosts ]] && ( MO="$REPO/hooks/gate-scripts/lib/marker_ops.py"
+  python3 -I "$MO" downgrade-pass --changed /etc/hosts; d=$?
+  expect "27 downgrade-pass --changed refuses another user's file (#1398)" '[[ $d -eq 1 ]]' "$d" )
 # A symlinked document is refused before anything is copied, so nothing is kept (Kody, #1396).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27v
   mkdir -p "$(dirname "$DESIGN")"; printf '# Demo\n<!-- design-reviewed: PASS -->\n' > real-demo.md
@@ -1485,6 +1489,44 @@ done
     '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace' "$OUT"
   expect "27 edited after the copy: the edit keeps its PASS" \
     '[[ "$(tail -n 1 "$DESIGN")" == edited ]] && reviewed "$DESIGN" >/dev/null 2>&1' "$(cat "$DESIGN")" )
+# #1398: a document another user owns, readable only through its group bits, gives a copy
+# the caller owns with no owner read bit (simulated: the copy is made mode 0040). One that
+# already reads PENDING needs no rewrite, so --continue goes through.
+for build in repaired mutant; do
+  [[ $build == mutant && $(id -u) -eq 0 ]] && continue   # root reads a mode-0040 copy anyway
+  ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27g
+    printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
+    xinit=$SINIT
+    [[ $build == mutant ]] && mutant_init '  [[ -r "$DOC_DIR/saved" ]] || chmod u+r "$DOC_DIR/saved"
+' ''
+    shim cp "$(command -v cp) \"\$@\" || exit; case \"\$*\" in */.doc.*/saved) chmod 040 \"\${@: -1}\";; esac"
+    OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
+    rm -f "$W/shim"/*
+    if [[ $build == repaired ]]; then
+      expect "27 group-readable PENDING document: --continue succeeds (#1398)" \
+        '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 ]] && grep -qx "<!-- design-reviewed: PENDING -->" "$DESIGN"' "$OUT"
+    else
+      expect "27 regression proof: without the read bit the copy cannot be read and --continue fails" '[[ $RC -ne 0 ]]' "$OUT"
+    fi )
+done
+# Another user's PENDING document: the engine never runs on it (simulated owner: id).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27i
+  printf '# Demo\n<!-- design-reviewed: PENDING -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) : > $W/live-engine;; esac; exec $(command -v python3) \"\$@\""
+  rm -f "$W/live-engine"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 another user's PENDING document: continued without running the engine on it (#1398)" \
+    '[[ $RC -eq 0 && "$(getf "$S" continuation_count)" == 1 && ! -e "$W/live-engine" ]]' "$OUT" )
+# Another user's document that carries a PASS is refused, untouched (simulated owner: id).
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27h
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim id "case \"\$*\" in -u) echo 99999;; *) exec /usr/bin/id \"\$@\";; esac"
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 another user's PASS document: refused, nothing committed, its PASS stands (#1398)" \
+    '[[ $RC -eq 1 && "$OUT" == *"belongs to another user"* && -z "$(getf "$S" continuation_count)" ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
 # A chmod during the run is not undone by the rollback (Kody).
 ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27x
   printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"; chmod 644 "$DESIGN"

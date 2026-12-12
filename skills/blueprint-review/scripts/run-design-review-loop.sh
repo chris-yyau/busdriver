@@ -625,7 +625,7 @@ log_info "Design file: $DESIGN_FILE"
   # _bp_owned <ls flags>: the owner ls reports is a uid, and it is the caller's.
   _bp_owned() {
     local o
-    o=$(ls "$1" -- "$DESIGN_FILE" | awk '{print $3}') || return 1
+    o=$(ls "$1" -- "$DESIGN_FILE" | awk 'NR == 1 {print $3}') || return 1   # a name can hold a newline
     [[ "$o" =~ ^[0-9]+$ && "$o" == "$_bp_me" ]]
   }
   _bp_foreign=false

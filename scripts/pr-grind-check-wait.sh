@@ -176,7 +176,9 @@ fi
 # a head that moved A->B->A between two head checks could have B's results counted for A.
 # The rows are read from the commit object $_pr_head instead, and keep the
 # <name>\t<bucket>\t<elapsed>\t<link> shape relevant-check-status.sh reads. The state->bucket
-# map is gh 2.107's (pkg/cmd/pr/checks/aggregate.go). gh's de-duplication is not copied: the
+# map is gh 2.107's (pkg/cmd/pr/checks/aggregate.go), read by node type: a CheckRun's own
+# name, and its conclusion once COMPLETED (any other status is pending); a StatusContext's
+# context and state. gh's de-duplication is not copied: the
 # commit's rollup already holds only the latest attempt of each job (a re-run replaces the
 # earlier attempt; seen on three re-run commits against the REST filter=all list), so every
 # node counts, including same-named jobs and the same workflow run for two events.
@@ -208,11 +210,13 @@ if type != "array" or length == 0 then error("no pages") else . end
       and ((.__typename == "CheckRun" and (.name | type) == "string" and (.status | type) == "string"
             and has("conclusion") and (.conclusion == null or (.conclusion | type) == "string"))
         or (.__typename == "StatusContext" and (.context | type) == "string" and (.state | type) == "string"))
-      and ((.name // .context) | length) > 0)
+      and ((if .__typename == "CheckRun" then .name else .context end) | length) > 0)
   then . else error("a check node is not a CheckRun or StatusContext with a name") end
 | .[]
-| (.state // (if .status == "COMPLETED" then .conclusion else .status end) // "") as $s
-| (.name // .context) as $n
+| (if .__typename == "CheckRun" then .name else .context end) as $n
+| (if .__typename == "CheckRun"
+   then (if .status == "COMPLETED" then .conclusion // "" else "PENDING" end)
+   else .state end) as $s
 | [ $n,
     (if ($n | test("[[:cntrl:]]")) then "fail"
      elif $s == "SUCCESS" then "pass"
@@ -221,7 +225,7 @@ if type != "array" or length == 0 then error("no pages") else . end
      elif $s == "CANCELLED" then "cancel"
      else "pending" end),
     "",
-    (.detailsUrl // .targetUrl // "" | tostring) ]
+    ((if .__typename == "CheckRun" then .detailsUrl else .targetUrl end) // "" | tostring) ]
 | map(gsub("[\t\r\n]"; " ")) | join("\t")'
 _read_checks() {
   local pages

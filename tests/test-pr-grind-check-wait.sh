@@ -458,6 +458,15 @@ run 7 o/r "$REPO"; expect "a newline or tab in a check name cannot forge a row" 
 fresh '{"required":[{"name":"unit test"}]}' "$CLEAN"
 gql "$FX/gql.1" "$HEAD_OID" "[$(cr "$(printf 'unit\ttest')" COMPLETED SUCCESS)]"
 run 7 o/r "$REPO"; expect "a passing name with a tab cannot stand in for a required name" 0 'FAILED=1'
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","name":"shellcheck","status":"SUCCESS","conclusion":"FAILURE","state":"SUCCESS"}]'
+run 7 o/r "$REPO"; expect "an unfinished CheckRun is pending whatever its status or stray state says" 13
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","name":"shellcheck","status":"COMPLETED","conclusion":"FAILURE","state":"SUCCESS"}]'
+run 7 o/r "$REPO"; expect "a stray state does not override a CheckRun's conclusion" 0 'FAILED=1'
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"StatusContext","context":"ci/ext","state":"SUCCESS","name":"shellcheck"}]'
+run 7 o/r "$REPO"; expect "a StatusContext counts under its context, not a stray name" 13
 for bad in null '{"__typename":"CheckRun","status":"COMPLETED"}' '{"__typename":"StatusContext","context":"ci/ext"}' \
     '{"__typename":"Other","name":"x","status":"COMPLETED"}' '{"__typename":"CheckRun","name":"","status":"COMPLETED","conclusion":"FAILURE"}' \
     '{"__typename":"StatusContext","context":"","state":"FAILURE"}' '{"__typename":"CheckRun","name":"x","status":"COMPLETED","conclusion":{}}' \

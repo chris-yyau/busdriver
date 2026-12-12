@@ -41,6 +41,7 @@ import collections
 import os
 import re
 import fnmatch
+import functools
 import shlex
 
 # Command wrappers that transparently precede the real command. Basename-matched
@@ -650,6 +651,23 @@ def split_segments(cmd):
     return out
 
 
+def _memo_list(fn):
+    """Cache a pure text -> list (or None) reader: the passes over one command re-read
+    the same few strings many times, which on a long command used up the hook's 10 s
+    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
+    text is not cached."""
+    cached = functools.lru_cache(maxsize=64)(fn)
+
+    @functools.wraps(fn)
+    def reader(text, *rest, **kw):
+        if rest or kw:
+            return fn(text, *rest, **kw)
+        got = cached(text)
+        return None if got is None else list(got)
+    return reader
+
+
+@_memo_list
 def _tokenize(seg):
     """Tokenize a segment honoring quotes, with surrounding quotes stripped from
     each token. Falls back to a quote-stripping whitespace split when the
@@ -1693,6 +1711,7 @@ def _mask_literal_substitution(operand, raw_spelling):
     return "'" + operand + "'"
 
 
+@_memo_list
 def _raw_tokens(seg):
     """Original per-token spellings, aligned 1:1 with `_tokenize(seg)`, or None when
     they cannot be aligned.
@@ -3494,7 +3513,7 @@ def _env_S_reparse_payload_indexes(toks):
     nested-S / env-expand HIGH). Wrappers between outer and inner `-S` may take
     several options/operands (`timeout -s TERM 5`); find nested `env` in the
     prefix before any git *command* word — same before-git rule as
-    `_env_argv_may_ifs_split` / env-operand / `_nonassign_git_before` — rather
+    `_env_argv_may_ifs_split` / env-operand / `_nonassign_git_idx` — rather
     than skipping one token (#838 timeout-wrapper-S HIGH). A git-shaped value
     of `-u`/`-C`/… is an operand, not the command (`env -u git …`; #838
     env-u-git-operand HIGH). Shell `-c` / `bash -c` script bodies are also
@@ -3506,6 +3525,8 @@ def _env_S_reparse_payload_indexes(toks):
     if not toks:
         return idxs
 
+    seen = set()    # option positions already scanned: again would mark the same words
+
     def scan_env_opts(start):
         k = start
         skip_value = False
@@ -3515,6 +3536,9 @@ def _env_S_reparse_payload_indexes(toks):
                 skip_value = False
                 k += 1
                 continue
+            if k in seen:
+                return k
+            seen.add(k)
             if a == '--':
                 return k + 1
             if a == '-':
@@ -3562,7 +3586,7 @@ def _env_S_reparse_payload_indexes(toks):
         if _is_exe(t, 'env'):
             scan_env_opts(i + 1)
             # Advance past this env's options (same ownership as
-            # `_nonassign_git_before`) so `-u git` is not a command word.
+            # `_nonassign_git_idx`) so `-u git` is not a command word.
             i += 1
             while i < len(toks):
                 a = _env_canon_long(toks[i])
@@ -3599,9 +3623,9 @@ def _env_S_reparse_payload_indexes(toks):
             continue
         for j in range(i + 1, len(toks)):
             if _is_c_option(toks[j]):
-                for p in range(j + 1, len(toks)):
-                    idxs.add(p)
+                idxs.update(range(j + 1, len(toks)))
                 break
+        break    # a later interpreter's script starts no earlier than this one's
     return idxs
 
 
@@ -4659,6 +4683,7 @@ def _shell_payloads(cmd):
     return out
 
 
+@_memo_list
 def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
@@ -5648,7 +5673,15 @@ def _assignment_value_may_ifs_split(raw):
     return _c_operand_may_ifs_split(raw)
 
 
-def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold=False):
+# Characters the env walk below may read for one command. It restarts at every env
+# word, and a launcher's argv is lexed again at each one, so a long run of either is
+# quadratic and could outlast the 10 s hook timeout, which lets the command through
+# (#1351). Past this it refuses instead.
+_ENV_WALK_MAX_CHARS = 1 << 20
+
+
+def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold=False,
+                            *, work):
     """True when env(1) option/assignment argv may IFS-split an assignment value.
 
     Same ownership walk as `_env_commands_from_opt_argv`: `-S` / `--split-string`
@@ -5682,6 +5715,12 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
     """
     if _depth >= 6 or not toks:
         return False
+    # [characters read so far], shared by the whole command. Raw spellings count too:
+    # quotes can make one far longer than the word it decodes to.
+    work[0] += (len(toks) + sum(map(len, toks))
+                + sum(map(len, filter(None, raws or ()))))
+    if work[0] > _ENV_WALK_MAX_CHARS:
+        return True
     if trust_git_raws is None:
         trust_git_raws = raws is not None
     skip_value = False
@@ -5757,7 +5796,7 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
                                 break
                 return _env_argv_may_ifs_split(
                     inserted, combined_raws, _depth + 1,
-                    trust_git_raws=child_trust, fold=fold)
+                    trust_git_raws=child_trust, fold=fold, work=work)
             if a.startswith('--') or not (
                     _ASSIGN_TOK_RE.match(a) or _ENV_ASSIGN_TOK_RE.match(a)):
                 # Shared with `_env_split_string_payloads`: clustered `-iu X`
@@ -5819,7 +5858,7 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
             nested_raws = (util_raws[1:] if util_raws is not None else None)
             if _env_argv_may_ifs_split(
                     util[1:], nested_raws, _depth + 1,
-                    trust_git_raws=trust_git_raws, fold=fold):
+                    trust_git_raws=trust_git_raws, fold=fold, work=work):
                 return True
         else:
             base0 = _wrapper_base(util[0], fold)
@@ -5847,7 +5886,7 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
                                        if util_raws is not None else None)
                         if _env_argv_may_ifs_split(
                                 util[i + 1:], nested_raws, _depth + 1,
-                                trust_git_raws=trust_git_raws, fold=fold):
+                                trust_git_raws=trust_git_raws, fold=fold, work=work):
                             return True
                         break
                 if to_git[0]:
@@ -5869,7 +5908,10 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
                     if (util_raws is not None and pi < len(util_raws)
                             and util_raws[pi] is not None):
                         script = util_raws[pi]
-                    if _any_git_c_may_ifs_split(script):
+                    # A whole parse costs several times a walk over the same text.
+                    work[0] += 256 + 8 * len(script)
+                    if (work[0] > _ENV_WALK_MAX_CHARS
+                            or _any_git_c_may_ifs_split(script, work)):
                         return True
                 break
         if trust_git_raws or raws is None:
@@ -5878,7 +5920,7 @@ def _env_argv_may_ifs_split(toks, raws=None, _depth=0, trust_git_raws=None, fold
     return False
 
 
-def _scope_env_may_ifs_split(seg, fold=False):
+def _scope_env_may_ifs_split(seg, fold, work):
     """True when an `env` utility assignment ARG may IFS-split a merge in.
 
     Bare `GIT_DIR=$D git …` is a shell assignment prefix — no word-split — so
@@ -5896,15 +5938,15 @@ def _scope_env_may_ifs_split(seg, fold=False):
     toks = toks_once(seg)
     raws = _raw_tokens(seg)
 
-    def _nonassign_git_before(idx):
-        """True if a real git executable appears before toks[idx].
+    def _nonassign_git_idx():
+        """Index of the first real git executable in toks, or len(toks).
 
         Value-taking env option operands (`env -u git …`) are not executables
-        (#838 PR unset-git HIGH).
+        (#838 PR unset-git HIGH). One pass per segment, not one per env word (#1351).
         """
         skip_value = False
         i = 0
-        while i < idx:
+        while i < len(toks):
             t = toks[i]
             if skip_value:
                 skip_value = False
@@ -5914,11 +5956,11 @@ def _scope_env_may_ifs_split(seg, fold=False):
                 i += 1
                 continue
             if _is_exe(t, 'git', fold):
-                return True
+                return i
             if _wrapper_base(t, fold) == 'env':
                 # Walk this env's options so `-u git` is not a git command.
                 i += 1
-                while i < idx:
+                while i < len(toks):
                     a = _env_canon_long(toks[i])
                     if skip_value:
                         skip_value = False
@@ -5945,9 +5987,9 @@ def _scope_env_may_ifs_split(seg, fold=False):
                     break
                 continue
             i += 1
-        return False
+        return len(toks)
 
-    for start, tok in enumerate(toks):
+    for start, tok in enumerate(toks[:_nonassign_git_idx() + 1]):
         # Same assignment-first order as `_env_assignment_toks`: basename of
         # `X=/env` is `env`, but a shell assignment is not the env(1) wrapper
         # (#858 Codex false-positive over-block on `X=/env GIT_DIR=$D git log`).
@@ -5955,10 +5997,9 @@ def _scope_env_may_ifs_split(seg, fold=False):
             continue
         if _wrapper_base(tok, fold) != 'env':
             continue
-        if _nonassign_git_before(start):
-            continue
         sub_raws = raws[start + 1:] if raws is not None else None
-        if _env_argv_may_ifs_split(toks[start + 1:], sub_raws, _depth=0, fold=fold):
+        if _env_argv_may_ifs_split(toks[start + 1:], sub_raws, _depth=0, fold=fold,
+                                   work=work):
             return True
     return False
 
@@ -5976,9 +6017,9 @@ def _env_split_packs_git(seg, fold=False):
 def _ifs_readings(chunk):
     """(op, seg, fold) for each reading of each segment, or a (op, seg, None) refusal.
 
-    Each folded reading repeats _scope_env_may_ifs_split, whose walk is quadratic in
-    the env words of a segment (#1351), so a re-cased segment with many of them is
-    refused instead of walked again: the gate must finish inside its timeout."""
+    Each folded reading repeats _scope_env_may_ifs_split, so a re-cased segment with
+    many env words is refused instead of walked again. The walk has its own budget
+    since #1351; lifting this cap is #1358."""
     for op, seg in split_segments(chunk):
         readings = _case_readings(seg, 'git')
         if (len(readings) > 1 and sum(_wrapper_base(t, True) == 'env'
@@ -5992,7 +6033,7 @@ def _ifs_readings(chunk):
 _IFS_FOLD_MAX_ENV = 256   # no real command carries this many env words
 
 
-def _any_git_c_may_ifs_split(cmd):
+def _any_git_c_may_ifs_split(cmd, work=None):
     """True when any pre-subcommand valued git-global may IFS-split.
 
     Name kept for the gate's import. Covers every `_GIT_VALUE_OPTS` spelling
@@ -6000,7 +6041,10 @@ def _any_git_c_may_ifs_split(cmd):
     unquoted `--git-dir=$D` with D='.git merge' becomes `--git-dir=.git merge`
     the same way unquoted `-c $CFG` injects merge (#858 Codex). Also covers
     outer `env -S` packing where `_command_argv` is empty but the insertion
-    runs git with an IFS-splitting assignment (#838)."""
+    runs git with an IFS-splitting assignment (#838). `work` carries the caller's
+    walk budget into a nested `bash -c` script (#1351)."""
+    if work is None:
+        work = [0]
     for chunk in _all_chunks(cmd):
         # Every reading the ref-op walk takes, so a re-cased git or launcher is
         # refused as its lowercase spelling is (#1326).
@@ -6012,11 +6056,11 @@ def _any_git_c_may_ifs_split(cmd):
             runs_git = bool(argv) and _is_exe(argv[0], 'git', fold)
             if not runs_git:
                 # Packed `env -S "GIT_DIR=$D git …"`: utility is inside -S.
-                if (_scope_env_may_ifs_split(seg, fold)
+                if (_scope_env_may_ifs_split(seg, fold, work)
                         and _env_split_packs_git(seg, fold)):
                     return True
                 continue
-            if _scope_env_may_ifs_split(seg, fold):
+            if _scope_env_may_ifs_split(seg, fold, work):
                 return True
             if _git_pre_subcmd_may_ifs_split(argv, raw_argv, fold):
                 return True

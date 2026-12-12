@@ -170,13 +170,13 @@ if k <= 12:    # unbounded, a long run would hang the suite instead of failing i
         return walk(*a, **kw)
     g._command_argv = counted
     work = []
-    for n in (12, 400):
+    for n in (14, 400):    # not 12: that command was expanded above and is cached
         calls[0] = 0
         c = "printf '%s' " + "ENV -S echo " * n + "; git commit -m x"
         check(g.git_commit(c)[0], "bounded  ENV -S x%d" % n)
         work.append(calls[0])
     g._command_argv = walk
-    check(work[1] == work[0], "same walks for 12 and 400 starts", work)
+    check(work[1] == work[0], "same walks for 14 and 400 starts", work)
 # Two starts a segment, the exact env and the first in any case: alternating spellings
 # stay bounded as well (at most two readings a level, six levels).
 for n in (10, 80):    # 80 only once 10 is bounded, so a regression fails, not hangs

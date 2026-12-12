@@ -831,6 +831,10 @@ continue_review() {
   # _continue_rollback, so nothing is committed.
   # #1374/#1383: first keep a copy and run the engine on a second copy, so the rollback
   # knows the exact bytes the downgrade writes and can undo it.
+  # The marker engine never rewrites a symlink or other non-regular file, so such a
+  # document could not be downgraded: refuse before anything is copied.
+  [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+    || _refuse "$DESIGN_FILE is a symlink or not a regular file; the marker engine cannot downgrade it" "Point --continue at the file itself."
   _claim "$REVIEW_DIR/attempts/.doc.$$" \
     || _refuse "$REVIEW_DIR/attempts/.doc.$$ already exists; inspect and remove it first"
   DOC_DIR="$REVIEW_DIR/attempts/.doc.$$"
@@ -853,7 +857,7 @@ continue_review() {
   if [[ $drc -eq 0 ]]; then
     DOC_ARMED=true
   elif [[ $drc -ne 3 ]]; then
-    cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=unknown
+    DOC_ARMED=unknown
     exit 1
   fi
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit

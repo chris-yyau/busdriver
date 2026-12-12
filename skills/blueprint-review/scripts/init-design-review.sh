@@ -683,6 +683,9 @@ _continue_rollback() {
            else
              doc_note="putting $DESIGN_FILE back reported an error; check that it reads PASS"
            fi
+    elif [[ "$DOC_ARMED" == unknown ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
+           && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
+      doc_note="$DESIGN_FILE no longer reads PASS and this run cannot tell whether its own downgrade or another writer changed it, so it was left; the original is at $DOC_DIR/saved"; DOC_DIR=""
     elif [[ "$DOC_SAVED" == true ]] && ! { [[ -f "$DESIGN_FILE" && ! -L "$DESIGN_FILE" ]] \
            && cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved"; }; then
       doc_note="$DESIGN_FILE changed during this run and was left as it is"
@@ -843,12 +846,16 @@ continue_review() {
   cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
     || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
   # #1396: a PENDING another writer set after the comparison is theirs: the engine finds
-  # no PASS (3) and the rollback leaves it. Any other outcome arms, a failure too, since a
-  # signal can end the engine after its rewrite; the rollback restores only `want`'s bytes.
+  # no PASS (3) and the rollback leaves it. A failed engine may or may not have rewritten
+  # the document first (a signal), so the rollback neither restores nor drops the copy.
   local drc=0
   _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?
-  [[ $drc -eq 3 ]] || cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=true
-  [[ $drc -eq 0 || $drc -eq 3 ]] || exit 1
+  if [[ $drc -eq 0 ]]; then
+    DOC_ARMED=true
+  elif [[ $drc -ne 3 ]]; then
+    cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved" || DOC_ARMED=unknown
+    exit 1
+  fi
   _checkpoint  # a signal deferred while the engine ran rolls back here, before the commit
 
   # D6 step 3: commit. mv can be killed after its rename (a process-group signal): a

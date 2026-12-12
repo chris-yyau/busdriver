@@ -912,7 +912,7 @@ def cmd_downgrade_pass(argv):
     # `--changed PATH` (#1396): exit 3, not 0, when PATH holds no PASS to downgrade, so a
     # caller can tell a document this call rewrote from one another writer already downgraded.
     unchanged_rc = 0
-    if argv[:1] == ["--changed"]:
+    if len(argv) == 2 and argv[0] == "--changed":
         unchanged_rc, argv = 3, argv[1:]
     if len(argv) != 1:
         return 2

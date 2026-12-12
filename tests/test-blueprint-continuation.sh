@@ -1418,7 +1418,7 @@ for build in repaired mutant; do
   ( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27q
     printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
     xinit=$SINIT
-    [[ $build == mutant ]] && mutant_init "  [[ \$drc -eq 3 ]] || cmp" "  cmp"
+    [[ $build == mutant ]] && mutant_init "  if [[ \$drc -eq 0 ]]; then" "  if [[ \$drc -eq 0 || \$drc -eq 3 ]]; then"
     shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) printf '# Demo\\n<!-- design-reviewed: PENDING -->\\n' > $DESIGN;; esac; $(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID;; esac; exit \$rc"
     OUT=$(PATH="$W/shim:$PATH" bash "$xinit" --continue "$DESIGN" 2>&1); RC=$?
     rm -f "$W/shim"/*
@@ -1438,7 +1438,18 @@ done
   shim python3 "$(command -v python3) \"\$@\"; rc=\$?; case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID; exit 143;; esac; exit \$rc"
   OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
   rm -f "$W/shim"/*
-  expect "27 engine killed after its rewrite: rolled back, the document keeps its PASS (#1396)" \
+  saved=$(printf '%s\n' "$D"/attempts/.doc.*/saved)
+  expect "27 engine killed after its rewrite: rolled back, nothing committed" \
+    '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]]' "$OUT"
+  expect "27 engine killed after its rewrite: not restored over a PENDING it cannot attribute, the PASS copy is kept and named (#1396)" \
+    '! reviewed "$DESIGN" >/dev/null 2>&1 && [[ -f "$saved" && "$OUT" == *"cannot tell whether"*"the original is at $saved"* ]] && grep -qx "<!-- design-reviewed: PASS -->" "$saved"' "$OUT" )
+# A failed engine that left the document untouched leaves nothing behind.
+( new_fixture; write_state demo "$DESIGN"; write_artifacts demo r27u
+  printf '# Demo\n<!-- design-reviewed: PASS -->\n' > "$DESIGN"
+  shim python3 "case \"\$*\" in *downgrade-pass*/.doc.*) ;; *downgrade-pass*) kill -TERM \$PPID; exit 143;; esac; exec $(command -v python3) \"\$@\""
+  OUT=$(PATH="$W/shim:$PATH" bash "$SINIT" --continue "$DESIGN" 2>&1); RC=$?
+  rm -f "$W/shim"/*
+  expect "27 engine killed before its rewrite: rolled back, the PASS stands, nothing kept" \
     '[[ $RC -eq 1 && -z "$(getf "$S" continuation_count)" ]] && no_trace && reviewed "$DESIGN" >/dev/null 2>&1' "$OUT" )
 ( W2=$(mktemp -d) || exit 1; printf '# D\n<!-- design-reviewed: PASS -->\n' > "$W2/d.md"
   MO="$REPO/hooks/gate-scripts/lib/marker_ops.py"

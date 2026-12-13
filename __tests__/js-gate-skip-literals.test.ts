@@ -3,9 +3,9 @@
  * literal is absent from the payload. These tests pin the wrapper's literals and check them
  * against the hooks themselves, so the two cannot drift apart unnoticed.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,13 +16,41 @@ const req = createRequire(import.meta.url)
 const wrapperSource = readFileSync(path.join(root, 'hooks/gate-scripts/lib/sanitized-node.sh'), 'utf8')
 const B = '\\'
 
-const GATES = [
-  { rel: 'scripts/hooks/block-no-verify.js', id: 'pre:bash:block-no-verify', row: '[gG][iI][tT]', need: /git/i },
-  { rel: 'scripts/hooks/pre-bash-dev-server-block.js', id: 'pre:bash:dev-server-block', row: '[dD][eE][vV]', need: /dev/i },
-].map(g => ({ ...g, run: req(path.join(root, g.rel)).run as (raw: string) => unknown }))
+const CFG_REL = 'scripts/hooks/config-protection.js'
+const CFG_ROW = ['eslint', 'prettier', 'biome.json', 'ruff.toml', '.shellcheckrc', '.stylelintrc', '.markdownlint']
+const PROTECTED: string[] = [...req(path.join(root, CFG_REL)).PROTECTED_FILES]
+// Every protected name exists here, so an edit naming one blocks. No literal may be in its path.
+const DIR = realpathSync(mkdtempSync(path.join(tmpdir(), 'jsgate-')))
+for (const n of PROTECTED) writeFileSync(path.join(DIR, n), '')
+afterAll(() => rmSync(DIR, { recursive: true, force: true }))
+
+type Gate = { rel: string, id: string, row: string[], has: (raw: string) => boolean, gen: (n: number) => string[] }
+const GATES = ([
+  { rel: 'scripts/hooks/block-no-verify.js', id: 'pre:bash:block-no-verify', row: ['[gG][iI][tT]'], has: (r: string) => /git/i.test(r), gen: (n: number) => payloads(n) },
+  { rel: 'scripts/hooks/pre-bash-dev-server-block.js', id: 'pre:bash:dev-server-block', row: ['[dD][eE][vV]'], has: (r: string) => /dev/i.test(r), gen: (n: number) => payloads(n) },
+  { rel: CFG_REL, id: 'pre:config-protection', row: CFG_ROW, has: (r: string) => CFG_ROW.some(w => r.includes(w)), gen: (n: number) => edits(n) },
+] as Gate[]).map(g => ({ ...g, run: req(path.join(root, g.rel)).run as (raw: string) => unknown }))
 
 // The wrapper's condition, for a payload within its size cap.
-const skips = (need: RegExp, raw: string) => !need.test(raw) && !raw.includes(B + 'u')
+const skips = (g: Gate, raw: string) => !g.has(raw) && !raw.includes(B + 'u')
+
+// config-protection throws on a truthy non-string path; the runner blocks on that under
+// --fail-closed, and a skip gives it up (the accepted change in the ADR 0016 amendment).
+const crashPayload = (raw: string) => {
+  try {
+    const t = JSON.parse(raw)?.tool_input
+    const v = t?.file_path || t?.file
+    return !!v && typeof v !== 'string'
+  } catch { return false }
+}
+const verdict = (g: { run: (raw: string) => unknown }, raw: string) => {
+  try {
+    return blocksOnContent(g.run(raw)) ? 'block' : 'allow'
+  } catch (e) {
+    if (crashPayload(raw) && (e as { code?: string })?.code === 'ERR_INVALID_ARG_TYPE') return 'crash'
+    throw e
+  }
+}
 
 // A block on the command's content. "Could not classify" (deadline, parse failure) is not one:
 // giving those up without the literal is the accepted change in the ADR 0016 amendment.
@@ -59,26 +87,70 @@ function payloads(n: number) {
   })
 }
 
+const NAMES = [...PROTECTED, ...PROTECTED.map(n => n.replace(/[a-z]/, c => c.toUpperCase())),
+  ...PROTECTED.map(n => n.toUpperCase())]
+const PIECES = [
+  ...NAMES, 'eslintrc', '.Eslintrc', 'prettier.config.ts', 'biome', 'ruff', '.shellcheck', 'stylelint.json',
+  'markdownlint.json', 'src/', 'a/b/', DIR + '/', '/', '..', '../', './', '.', B, '"', "'", ' ', 'x', 'README.md', 'é',
+]
+const ESC = /(eslint|prettier|biome|ruff|shellcheck|stylelint|markdownlint)/g
+const ODD = [42, true, {}, [], 0, false, null, '', { a: 'eslint' }, ['biome.json'], 1.5]
+
+function edits(n: number) {
+  let s = 2026
+  const rnd = (k: number) => {
+    s = (s + 0x6D2B79F5) | 0
+    let t = Math.imul(s ^ (s >>> 15), 1 | s)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) % k
+  }
+  return Array.from({ length: n }, (_, k) => {
+    let p = ''
+    for (let j = rnd(5) + 1; j > 0; j--) p += PIECES[rnd(PIECES.length)]
+    const kind = k % 10
+    if (kind === 4 || kind === 5) p = (rnd(2) ? DIR + '/' : '') + PROTECTED[rnd(PROTECTED.length)]
+    const value: unknown = kind === 7 ? ODD[rnd(ODD.length)] : p
+    const tool = ['Write', 'Edit', 'MultiEdit'][rnd(3)]
+    const cwd = [DIR, DIR, '.', undefined][rnd(4)]
+    const raw = JSON.stringify({ tool_name: tool, cwd, tool_input: { [rnd(2) ? 'file_path' : 'file']: value, content: 'x' } })
+    if (kind === 1) return p // plain text
+    if (kind === 2) return raw.slice(0, -2) // malformed JSON
+    if (kind === 3) return raw.replace(ESC, m => B + 'u00' + m.charCodeAt(0).toString(16) + m.slice(1))
+    if (kind === 8 && k % 100 === 8) return ''
+    return raw
+  })
+}
+
 describe('sanitized-node.sh skip literals', () => {
   it('the wrapper has exactly these rows', () => {
-    const rows = [...wrapperSource.matchAll(/^\s*(scripts\/hooks\/\S+\.js)\)\s+_need='([^']+)'/gm)].map(m => [m[1], m[2]])
+    const rows = [...wrapperSource.matchAll(/^\s*(scripts\/hooks\/\S+\.js)\)\s+_need=\(([^)]*)\)/gm)]
+      .map(m => [m[1], (m[2].match(/'[^']*'|\S+/g) ?? []).map(w => w.replace(/^'|'$/g, ''))])
     expect(rows).toEqual(GATES.map(g => [g.rel, g.row]))
   })
 
-  it.each(GATES)('$rel never blocks a payload the wrapper would skip', ({ need, run }) => {
+  it('the planted directory holds no literal', () => {
+    expect(GATES.every(g => !g.has(DIR))).toBe(true)
+  })
+
+  it.each(GATES)('$rel never blocks a payload the wrapper would skip', (g) => {
     let blocks = 0
     let skipped = 0
+    let crashes = 0
     const wrong: string[] = []
-    const corpus = payloads(20000)
-    expect(new Set(corpus).size).toBeGreaterThan(15000)
+    const corpus = g.gen(20000)
+    expect(new Set(corpus).size).toBeGreaterThan(g.rel === CFG_REL ? 12000 : 15000)
     for (const raw of corpus) {
-      const block = blocksOnContent(run(raw))
-      const skip = skips(need, raw)
+      const v = verdict(g, raw)
+      const skip = skips(g, raw)
+      // For config-protection only an exact name resolving to a planted file counts.
+      const block = v === 'block' && (g.rel !== CFG_REL || /^BLOCKED: Modifying/.test((g.run(raw) as { stderr: string }).stderr))
       blocks += +block
       skipped += +skip
-      if (block && skip) wrong.push(raw)
+      crashes += +(v === 'crash' && skip)
+      if (v === 'block' && skip) wrong.push(raw)
     }
     expect(wrong.slice(0, 5)).toEqual([])
+    if (g.rel === CFG_REL) expect(crashes).toBeGreaterThan(0)
     // A corpus that never blocks, or never skips, would prove nothing.
     expect(blocks).toBeGreaterThan(500)
     expect(skipped).toBeGreaterThan(500)
@@ -94,9 +166,26 @@ describe('sanitized-node.sh skip literals', () => {
     for (const a of alternatives) expect(a).toContain('dev')
   })
 
-  it.each(GATES)('$rel: the real wrapper agrees with the hook', ({ id, rel, run }) => {
-    const sample = payloads(600).filter((raw, k) => k % 20 < 2 || (k % 20 < 6 && blocksOnContent(run(raw)))).slice(0, 60)
-    expect(sample.some(raw => blocksOnContent(run(raw)))).toBe(true)
+  it('config-protection: every protected name contains a literal, and the comparison is unchanged', () => {
+    expect(PROTECTED.length).toBeGreaterThan(30)
+    expect(PROTECTED.filter(n => !CFG_ROW.some(w => n.includes(w)))).toEqual([])
+    const src = readFileSync(path.join(root, CFG_REL), 'utf8')
+    expect(src).toContain([
+      '  const input = parseInput(inputOrRaw);',
+      "  const filePath = input?.tool_input?.file_path || input?.tool_input?.file || '';",
+      '  if (!filePath) return { exitCode: 0 };',
+      '',
+      '  const basename = path.basename(filePath);',
+      '  if (!PROTECTED_FILES.has(basename)) return { exitCode: 0 };',
+    ].join('\n'))
+    expect(src.match(/exitCode: 2,/g)?.length).toBe(3)
+  })
+
+  it.each(GATES)('$rel: the real wrapper agrees with the hook', (g) => {
+    const { id, rel } = g
+    const sample = g.gen(600).filter((raw, k) => k % 20 < 2 || (k % 20 < 6 && verdict(g, raw) === 'block')
+      || (rel === CFG_REL && (raw === '' || crashPayload(raw)))).slice(0, 90)
+    expect(sample.some(raw => verdict(g, raw) === 'block')).toBe(true)
     // The wrapper as shipped, except that it finds this test's own node on any host.
     const cands = '_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)'
     expect(wrapperSource.split(cands).length).toBe(2)
@@ -107,7 +196,9 @@ describe('sanitized-node.sh skip literals', () => {
       for (const raw of sample) {
         const r = spawnSync('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', 'CLAUDE_PLUGIN_ROOT=' + root,
           '/bin/bash', wrapper, id, rel, 'standard,strict'], { input: raw, encoding: 'utf8' })
-        expect([r.status, raw]).toEqual([blocksOnContent(run(raw)) ? 2 : 0, raw])
+        const v = verdict(g, raw)
+        const want = raw === '' ? 2 : v === 'crash' ? (skips(g, raw) ? 0 : 2) : v === 'block' ? 2 : 0
+        expect([r.status, raw]).toEqual([want, raw])
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })

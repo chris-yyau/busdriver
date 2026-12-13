@@ -144,6 +144,18 @@ The two wrappers always exit 0. The token is the status.
 
 After the fact, `$HOME/.cache/busdriver/ultra-oracle/run-*/record.json` keeps `.status` and `.reason`. Cleanup leaves only that file.
 
+### "Blueprint review says the document belongs to another user"
+
+Fresh `init-design-review.sh`, `init-design-review.sh --continue`, and `run-design-review-loop.sh` all refuse before any reviewer runs when the caller does not own the design document (#1422). The check is uid equality (`ls -lnd` field 3 against `id -u`). A failed lookup — the file is missing, a directory on the way cannot be searched, or `id` or `ls` fails — counts as another user's. The loop also requires the caller to own the target of a symlink. `--continue` refuses a symlink, or anything that is not a regular file, before the owner check: the marker engine will not rewrite one.
+
+The review writes its coverage and verdict markers into the document, and a PASS normalization replaces the file. On someone else's document that would hand them a file the caller owns, or fail with permission denied after the reviewers had already run. The message asks that owner to run the review (`--continue` says to run `--continue`). Group or other read permission is not ownership.
+
+Accepted residual (#1398): another user who can write the document's directory can still swap the file between the owner check and the rewrite. There is no compare-and-rename. The result is a PENDING document that needs a new review, never a PASS.
+
+`--continue` and a PASS that is already gone (#1396): if the downgrade finds no PASS (the engine exits 3), the rollback leaves the document as it is and does not put the PASS back. A downgrade that fails for any other reason still arms the rollback, which restores the document only while it holds exactly the bytes that downgrade wrote.
+
+Fresh init (#1321, #1392): after the owner check passes, init downgrades a stale PASS before it writes review state, and a stale review that never completed an iteration is cleaned up before that write. If the state or pointer write then fails, the document stays PENDING, the old review is already gone, and no new review is armed. Re-run init. The missing state file does not mean the PASS is still in the document.
+
 ## What NOT to do on degraded state
 
 - **Don't `--no-verify` to bypass local hooks** — they catch secrets, not just code quality. Secrets exposure is permanent.

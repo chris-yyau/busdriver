@@ -55,6 +55,20 @@ Resolution runs only after the command matched, so a Bash call that is not `git 
 
 The two Codex nudge hooks call the same resolver and exit 0 unless it returns `proceed`. A missing cwd skips the nudge. It does not block the tool call.
 
+## One proved scope per Bash call (#1305, #1400)
+
+The commit, PR-create, and PR-merge gates each check one repository per Bash call. A second `git commit`, a second `gh pr create`, or a second `gh pr merge` in that call whose scope text is not the first match's is reported with an unresolvable scope, and that gate blocks (#1305, `gitcmd_detect._one_scope`). The block is the same "cd target cannot be resolved statically" message those gates already print for a `cd` they cannot prove. It is not evidence that the command used a variable or a glob.
+
+Scopes are compared as text, not by resolving the directories:
+
+- `git -C /tmp commit; git -C /repo commit` used to be allowed with `/repo` unreviewed. It now blocks.
+- `cd /a && git commit; git commit` blocks too. The second commit is not proved to run in `/a`, even when both would.
+- A call whose matches name the same scope is read as one operation, as before.
+
+Do not put two commits, two `gh pr create`s, or two `gh pr merge`s in one call. Joining a second bare command with `&&` does not give it the first command's scope. The ref fast-forward gate is separate: it already blocks a command that carries more than one `git merge` or `git pull`.
+
+Those three gates, and the ref fast-forward gate, also read `$'…'` and `$"…"` command words the way bash decodes them (#1400). `$'git' commit`, `$'\x67it' commit`, `$"gh" pr merge 1`, and `bash -c $'git commit'` do not slip past. Each command is read as bash 4.2+ decodes it and again as bash 3.2 (macOS `/bin/bash`). When the literal spelling and a decoded spelling disagree about the command or its scope, or the two bash versions disagree, the gate blocks on the unresolvable scope rather than picking one. `git -C $'/repo' commit` is in that set: the undecoded reading sees `$/repo`, so the call blocks even though bash would use `/repo`.
+
 ## Launch form (#713 / ADR 0049)
 
 Registrations that launch through `hooks/gate-scripts/lib/contained-launch.sh` use exec

@@ -67,15 +67,19 @@ const ATOMS = [
   B, B + B, B + '\n', '"', "'", '`', '$(', ')', '(', '{ ', '; }', '&&', '||', ';', '&', '|', ' ', '\n', '\t', '#', "$'",
 ]
 
-function payloads(n: number) {
-  // mulberry32: integer arithmetic throughout, so the fixed seed does not collapse into a short cycle.
-  let s = 1314
-  const rnd = (k: number) => {
+// mulberry32: integer arithmetic throughout, so the fixed seed does not collapse into a short cycle.
+function seeded(seed: number) {
+  let s = seed
+  return (k: number) => {
     s = (s + 0x6D2B79F5) | 0
     let t = Math.imul(s ^ (s >>> 15), 1 | s)
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
     return ((t ^ (t >>> 14)) >>> 0) % k
   }
+}
+
+function payloads(n: number) {
+  const rnd = seeded(1314)
   return Array.from({ length: n }, (_, k) => {
     let command = ''
     for (let j = rnd(14) + 1; j > 0; j--) command += ATOMS[rnd(ATOMS.length)]
@@ -96,29 +100,64 @@ const PIECES = [
 const ESC = /(eslint|prettier|biome|ruff|shellcheck|stylelint|markdownlint)/g
 const ODD = [42, true, {}, [], 0, false, null, '', { a: 'eslint' }, ['biome.json'], 1.5]
 
+// Pieces first, so kinds 4 and 5 draw the same numbers before replacing the path.
+function editPath(rnd: (k: number) => number, kind: number) {
+  let p = ''
+  for (let j = rnd(5) + 1; j > 0; j--) p += PIECES[rnd(PIECES.length)]
+  if (kind === 4 || kind === 5) p = (rnd(2) ? DIR + '/' : '') + PROTECTED[rnd(PROTECTED.length)]
+  return p
+}
+
+function editPayload(k: number, kind: number, p: string, raw: string) {
+  if (kind === 1) return p // plain text
+  if (kind === 2) return raw.slice(0, -2) // malformed JSON
+  if (kind === 3) return raw.replace(ESC, m => B + 'u00' + m.charCodeAt(0).toString(16) + m.slice(1))
+  if (kind === 8 && k % 100 === 8) return ''
+  return raw
+}
+
 function edits(n: number) {
-  let s = 2026
-  const rnd = (k: number) => {
-    s = (s + 0x6D2B79F5) | 0
-    let t = Math.imul(s ^ (s >>> 15), 1 | s)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) % k
-  }
+  const rnd = seeded(2026)
   return Array.from({ length: n }, (_, k) => {
-    let p = ''
-    for (let j = rnd(5) + 1; j > 0; j--) p += PIECES[rnd(PIECES.length)]
     const kind = k % 10
-    if (kind === 4 || kind === 5) p = (rnd(2) ? DIR + '/' : '') + PROTECTED[rnd(PROTECTED.length)]
+    const p = editPath(rnd, kind)
     const value: unknown = kind === 7 ? ODD[rnd(ODD.length)] : p
     const tool = ['Write', 'Edit', 'MultiEdit'][rnd(3)]
     const cwd = [DIR, DIR, '.', undefined][rnd(4)]
     const raw = JSON.stringify({ tool_name: tool, cwd, tool_input: { [rnd(2) ? 'file_path' : 'file']: value, content: 'x' } })
-    if (kind === 1) return p // plain text
-    if (kind === 2) return raw.slice(0, -2) // malformed JSON
-    if (kind === 3) return raw.replace(ESC, m => B + 'u00' + m.charCodeAt(0).toString(16) + m.slice(1))
-    if (kind === 8 && k % 100 === 8) return ''
-    return raw
+    return editPayload(k, kind, p, raw)
   })
+}
+
+type Run = Gate & { run: (raw: string) => unknown }
+
+// One pass over a corpus: blocks the hook makes, payloads the wrapper skips, and the overlap.
+function tally(g: Run, corpus: string[]) {
+  const t = { blocks: 0, skipped: 0, crashes: 0, wrong: [] as string[] }
+  for (const raw of corpus) {
+    const v = verdict(g, raw)
+    const skip = skips(g, raw)
+    // For config-protection only an exact name resolving to a planted file counts.
+    const block = v === 'block' && (g.rel !== CFG_REL || /^BLOCKED: Modifying/.test((g.run(raw) as { stderr: string }).stderr))
+    t.blocks += +block
+    t.skipped += +skip
+    t.crashes += +(v === 'crash' && skip)
+    if (v === 'block' && skip) t.wrong.push(raw)
+  }
+  return t
+}
+
+// The real-wrapper sample: some of everything, more blocks, and for config-protection every
+// empty and crash payload.
+const inSample = (g: Run, raw: string, k: number) => k % 20 < 2 || (k % 20 < 6 && verdict(g, raw) === 'block')
+  || (g.rel === CFG_REL && (raw === '' || crashPayload(raw)))
+
+// The wrapper's exit status for a payload, per class.
+function wantStatus(g: Run, raw: string) {
+  if (raw === '') return 2
+  const v = verdict(g, raw)
+  if (v === 'crash') return skips(g, raw) ? 0 : 2
+  return v === 'block' ? 2 : 0
 }
 
 describe('sanitized-node.sh skip literals', () => {
@@ -133,22 +172,9 @@ describe('sanitized-node.sh skip literals', () => {
   })
 
   it.each(GATES)('$rel never blocks a payload the wrapper would skip', (g) => {
-    let blocks = 0
-    let skipped = 0
-    let crashes = 0
-    const wrong: string[] = []
     const corpus = g.gen(20000)
     expect(new Set(corpus).size).toBeGreaterThan(g.rel === CFG_REL ? 12000 : 15000)
-    for (const raw of corpus) {
-      const v = verdict(g, raw)
-      const skip = skips(g, raw)
-      // For config-protection only an exact name resolving to a planted file counts.
-      const block = v === 'block' && (g.rel !== CFG_REL || /^BLOCKED: Modifying/.test((g.run(raw) as { stderr: string }).stderr))
-      blocks += +block
-      skipped += +skip
-      crashes += +(v === 'crash' && skip)
-      if (v === 'block' && skip) wrong.push(raw)
-    }
+    const { blocks, skipped, crashes, wrong } = tally(g, corpus)
     expect(wrong.slice(0, 5)).toEqual([])
     if (g.rel === CFG_REL) expect(crashes).toBeGreaterThan(0)
     // A corpus that never blocks, or never skips, would prove nothing.
@@ -183,8 +209,7 @@ describe('sanitized-node.sh skip literals', () => {
 
   it.each(GATES)('$rel: the real wrapper agrees with the hook', (g) => {
     const { id, rel } = g
-    const sample = g.gen(600).filter((raw, k) => k % 20 < 2 || (k % 20 < 6 && verdict(g, raw) === 'block')
-      || (rel === CFG_REL && (raw === '' || crashPayload(raw)))).slice(0, 90)
+    const sample = g.gen(600).filter((raw, k) => inSample(g, raw, k)).slice(0, 90)
     expect(sample.some(raw => verdict(g, raw) === 'block')).toBe(true)
     // The wrapper as shipped, except that it finds this test's own node on any host.
     const cands = '_cands=(/opt/homebrew/bin /usr/local/bin /usr/bin /bin)'
@@ -196,9 +221,7 @@ describe('sanitized-node.sh skip literals', () => {
       for (const raw of sample) {
         const r = spawnSync('/usr/bin/env', ['-i', 'PATH=/usr/bin:/bin', 'CLAUDE_PLUGIN_ROOT=' + root,
           '/bin/bash', wrapper, id, rel, 'standard,strict'], { input: raw, encoding: 'utf8' })
-        const v = verdict(g, raw)
-        const want = raw === '' ? 2 : v === 'crash' ? (skips(g, raw) ? 0 : 2) : v === 'block' ? 2 : 0
-        expect([r.status, raw]).toEqual([want, raw])
+        expect([r.status, raw]).toEqual([wantStatus(g, raw), raw])
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })

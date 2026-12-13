@@ -1,3 +1,10 @@
+## [6.4.51](https://github.com/chris-yyau/busdriver/compare/v6.4.50...v6.4.51) (2026-12-13)
+
+
+### Performance Improvements
+
+* **gates:** skip node for config-protection when no protected name can match ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1431](https://github.com/chris-yyau/busdriver/issues/1431)) ([c52cc7d](https://github.com/chris-yyau/busdriver/commit/c52cc7ddc7f213ab8a1e33b8df75ae0c879ea798))
+
 ## [6.4.50](https://github.com/chris-yyau/busdriver/compare/v6.4.49...v6.4.50) (2026-12-12)
 
 

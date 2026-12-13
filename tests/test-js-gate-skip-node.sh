@@ -19,6 +19,10 @@ TMP = os.path.realpath(tempfile.mkdtemp())
 NV = ('pre:bash:block-no-verify', 'scripts/hooks/block-no-verify.js', 'standard,strict')
 DEV = ('pre:bash:dev-server-block', 'scripts/hooks/pre-bash-dev-server-block.js', 'standard,strict')
 CFG = ('pre:config-protection', 'scripts/hooks/config-protection.js', 'standard,strict')
+MCP = ('pre:mcp-health-check', 'scripts/hooks/mcp-health-check.js', 'standard,strict')
+CFG_ROW = '_need=(eslint prettier biome.json ruff.toml .shellcheckrc .stylelintrc .markdownlint)'
+PROTECTED = json.loads(subprocess.run([NODE, '-p', 'JSON.stringify([...require(process.argv[1]).PROTECTED_FILES])',
+                                       REPO + '/scripts/hooks/config-protection.js'], capture_output=True, check=True).stdout)
 GG = ('--fail-open', 'pre:bash:gateguard-fact-force', 'scripts/hooks/gateguard-fact-force.js', 'minimal,standard,strict')
 LOG, SEEN = os.path.join(TMP, 'starts'), os.path.join(TMP, 'stdin-seen')
 CAP = 16384
@@ -165,13 +169,13 @@ def suite():
     greedy = variant('greedy', cands=('greedy', 'shim'))
     data = cmd('git status')
     ok(launch(NV, greedy, input=data).returncode == 0 and seen() == data, 'a candidate that reads stdin during --check steals nothing')
-    launch(CFG, greedy, input=data)
-    ok(seen() == data, '...nor from a hook that has no skip check')
+    launch(MCP, greedy, input=data)
+    ok(seen() == data, '...nor from a hook without a skip row')
 
     print('-- a gate that cannot run still blocks every call')
     for label, cands in (('no node', ('nonode',)), ('a directory named node', ('dirnode',))):
         w = variant('nonode', cands=cands)
-        ok(all(blocked(launch(h, w, input=cmd('ls'))) for h in (NV, DEV)), f'{label}: closed gates block a harmless call')
+        ok(all(blocked(launch(h, w, input=cmd('ls'))) for h in (NV, DEV, CFG)), f'{label}: closed gates block a harmless call')
         r = launch(GG, w, input=cmd('ls'))
         ok(r.returncode == 0 and r.stdout == b'' and b'failing OPEN' in r.stderr, f'{label}: GateGuard stays fail-open and says so')
     for label, gone in (('runner', 'scripts/hooks/run-with-flags.js'), ('hook script', NV[1])):
@@ -186,11 +190,31 @@ def suite():
        'broken module: a call without the literal is allowed, one with it blocks')
     open(split, 'w').write(good)
 
-    print('-- hooks without a skip check')
-    lint = TMP + '/.eslintrc.json'
-    open(lint, 'w').close()
-    r = launch(CFG, plain, input=json.dumps({'tool_name': 'Edit', 'cwd': TMP, 'tool_input': {'file_path': lint}}).encode())
-    ok(blocked(r) and len(r.starts) == 2, 'config-protection starts node and blocks a protected file')
+    print('-- config-protection: skipped unless a protected name can match')
+    cfg = TMP + '/cfg'
+    os.makedirs(cfg, exist_ok=True)
+    for n in PROTECTED:
+        open(f'{cfg}/{n}', 'w').close()
+    ok(not any(w in cfg for w in CFG_ROW[7:-1].split()), 'the planted directory holds no literal')
+
+    def edit(field, path):
+        return json.dumps({'tool_name': 'Edit', 'cwd': cfg, 'tool_input': {field: path, 'old_string': 'a', 'new_string': 'b'}}).encode()
+
+    ok(skipped(launch(CFG, plain, input=edit('file_path', cfg + '/src/app.js'))), 'an ordinary file: allowed, node never started')
+    esc = edit('file_path', cfg + '/.eslintrc.json').replace(b'eslintrc', b'\\u0065slintrc')
+    r = launch(CFG, plain, input=esc)
+    ok(b'eslint' not in esc and blocked(r) and len(r.starts) == 2, 'a protected name with an escaped letter: node starts and blocks')
+    for i, n in enumerate(PROTECTED):
+        field = 'file' if i % 2 else 'file_path'
+        data = edit(field, f'{cfg}/{n}')
+        r = launch(CFG, plain, input=data)
+        ok(blocked(r) and len(r.starts) == 2 and seen() == data, f'{n} (tool_input.{field}): node starts on the same bytes and blocks')
+    empty_row = variant('emptyrow', edits=[(CFG_ROW, "_need=('')")])
+    r = launch(CFG, empty_row, input=edit('file_path', cfg + '/src/app.js'))
+    ok(r.returncode == 0 and len(r.starts) == 2, "a row of ('') sends an ordinary file to node")
+    data = edit('file_path', cfg + '/.eslintrc.json')
+    r = launch(CFG, empty_row, input=data)
+    ok(blocked(r) and seen() == data, "a row of ('') still replays the payload it read and blocks")
 
     print('-- GateGuard: node is skipped only when the host has no enrolment')
     homes = TMP + '/homes-' + str(count[0])

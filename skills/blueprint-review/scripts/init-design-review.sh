@@ -841,6 +841,10 @@ continue_review() {
   # GNU/uutils cp -p drops extended attributes; BSD cp has no --preserve but -p keeps them.
   cp --preserve=all -- "$DESIGN_FILE" "$DOC_DIR/saved" 2>/dev/null \
     || cp -p -- "$DESIGN_FILE" "$DOC_DIR/saved"
+  # #1398: a document another user owns and the caller reads only through its group or
+  # other bits gives a caller-owned copy with no owner read bit. Only such a document's copy
+  # changes here, and it is never restored: one that carries a PASS is refused below.
+  [[ -r "$DOC_DIR/saved" ]] || chmod u+r "$DOC_DIR/saved"
   cp -p "$DOC_DIR/saved" "$DOC_DIR/want"
   DOC_SAVED=true
   _downgrade_prior_pass "$DOC_DIR/want" || exit 1
@@ -849,11 +853,33 @@ continue_review() {
   # not this run's to put back, and downgrading it would leave it PENDING: refuse instead.
   cmp -s -- "$DESIGN_FILE" "$DOC_DIR/saved" \
     || _refuse "$DESIGN_FILE changed while this run read it" "Run --continue again."
+  # The engine's rewrite would replace another user's document with one the caller owns,
+  # keeping a mode that may lock the caller out of it, so it never runs on one: a PASS there
+  # is refused, and one written after this check is left for the loop's own downgrade.
+  # A PASS the gate would not honor (coverage not FULL 3/3) is inert: it goes on as PENDING.
+  # A failed lookup counts as foreign, so it can only refuse or skip the engine.
+  # Accepted residual (#1398): another user who can write the docs directory may still swap
+  # the document between these checks and the engine's rewrite (no compare-and-rename); the
+  # outcome is a PENDING document that needs a new review, never a PASS.
+  local foreign=true owner_uid my_uid
+  owner_uid=$(ls -lnd -- "$DESIGN_FILE" | awk '{print $3}') || owner_uid=""
+  my_uid=$(id -u) || my_uid=""
+  [[ "$owner_uid" =~ ^[0-9]+$ && "$owner_uid" == "$my_uid" ]] && foreign=false
+  # reviewed: 0 honored, 1 not; anything else (an engine failure) refuses.
+  local hrc=1
+  if [[ $foreign == true ]] && ! cmp -s -- "$DOC_DIR/want" "$DOC_DIR/saved"; then
+    hrc=0
+    python3 -I "$(_marker_ops_path)" reviewed "$DOC_DIR/saved" || hrc=$?
+  fi
+  if [[ $hrc -ne 1 ]]; then
+    _refuse "$DESIGN_FILE carries a PASS and belongs to another user; downgrading it would replace it with a copy you own" \
+      "Ask its owner to run --continue, or to downgrade the marker to PENDING first."
+  fi
   # #1396: a PENDING another writer set after the comparison is theirs: the engine finds
   # no PASS (3) and the rollback leaves it. A failed engine may or may not have rewritten
   # the document first (a signal), so the rollback neither restores nor drops the copy.
-  local drc=0
-  _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?
+  local drc=3
+  [[ $foreign == true ]] || { drc=0; _downgrade_prior_pass "$DESIGN_FILE" --changed || drc=$?; }
   if [[ $drc -eq 0 ]]; then
     DOC_ARMED=true
   elif [[ $drc -ne 3 ]]; then
@@ -912,9 +938,8 @@ continue_review() {
 # root). Returns 1, having said why, when the marker cannot be normalized. With --changed
 # as the second argument it returns 3 when the document held no PASS to downgrade.
 _downgrade_prior_pass() {
-  local root mo rc=0 doc="${1:-$DESIGN_FILE}"
-  root="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
-  mo="$root/hooks/gate-scripts/lib/marker_ops.py"
+  local mo rc=0 doc="${1:-$DESIGN_FILE}"
+  mo=$(_marker_ops_path)
   if [[ ! -f "$mo" ]]; then
     log_error "Could not downgrade a prior PASS marker in $DESIGN_FILE to PENDING."
     log_error "  The marker engine is missing: $mo (check BUSDRIVER_PLUGIN_ROOT/CLAUDE_PLUGIN_ROOT)."
@@ -932,6 +957,11 @@ _downgrade_prior_pass() {
     log_error "  It must be a regular, writable file, not a symlink. Fix that, then run again."
     return 1
   fi
+}
+
+_marker_ops_path() {
+  printf '%s/hooks/gate-scripts/lib/marker_ops.py' \
+    "${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/../../.." && pwd)}}"
 }
 
 if [[ "$CONTINUE" == true ]]; then

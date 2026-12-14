@@ -218,17 +218,25 @@ holds only for calls that reach node. `sanitized-node.sh` allows without startin
 hook's verdict is already known:
 
 - **`block-no-verify` and `pre-bash-dev-server-block`**: each can block on a command's content only
-  if the payload contains `git` or `dev`. The wrapper skips node when it has read the whole payload
-  (end of input reached within 16,384 bytes, no NUL) and finds neither the literal, in any letter
-  case, nor a backslash-`u` escape that could hide it. Otherwise the hook gets the same bytes, and
-  an allow counts only if every byte was delivered.
+  if the payload contains `git` or `dev` (in any letter case).
+- **`config-protection`** (#1314, 2026-12-13): it can block only an edit of a file whose name is
+  in `PROTECTED_FILES`, compared exactly, and every such name contains one of `eslint`,
+  `prettier`, `biome.json`, `ruff.toml`, `.shellcheckrc`, `.stylelintrc`, `.markdownlint`
+  (lower case only, as the hook compares).
+
+  For these three gates the wrapper skips node when it has read the whole payload (end of input
+  reached within 16,384 bytes, no NUL) and finds none of the gate's literals nor a backslash-`u`
+  escape that could hide one. Otherwise the hook gets the same bytes, and an allow counts only if
+  every byte was delivered.
 - **`gateguard-fact-force`** (open disposition): the host has no `~/.gateguard/enabled`, read
   through the same passwd home the hook uses.
 
 **Blocks given up.** For a call without the literal, these no longer block, each in that one gate:
 a runner that node cannot parse or that crashes; a hook or module that cannot load; a command whose
 dev-server parse passes its 5 s deadline or throws. None of them was a finding about the command.
-**Blocks gained:** an empty or unreadable payload now blocks in both closed gates.
+In `config-protection`, a malformed payload whose `file_path || file` is a truthy non-string
+(`path.basename` throws, which `--fail-closed` turned into a block); the harness sends a string.
+**Blocks gained:** an empty or unreadable payload now blocks in the three closed gates.
 **Unchanged:** with no executable `node`, no runner or no hook script, every call blocks.
 
 **The cost is a second copy of each trigger.** A hook that starts matching a spelling without its

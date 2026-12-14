@@ -313,7 +313,7 @@ import design_effect
 def failed(*a):
     raise design_effect.GitError("status failed")
 design_effect.candidates_for = failed
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") >/dev/null 2>&1
+sys.exit(design_effect.main([lib]))' "$LIB") >/dev/null 2>&1
 }
 clear_tokens "$HUGE"
 hugefb "ls"; eq "status fails, oversize dirty doc untouched: no token" "$(tokens "$HUGE")" 0
@@ -344,7 +344,7 @@ import design_effect
 def gone():
     raise FileNotFoundError(2, "No such file or directory")
 design_effect.os.getcwd = gone
-sys.exit(design_effect.main(["snap", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 bash -c "$ngcmd" >/dev/null 2>&1
 hook "$(payload PostToolUse "$ngcmd" "$NG" "$ngid" | jq -c 'del(.cwd)')"
 eq "payload without cwd, hook cwd unresolvable: the cd target is compared, arms" "$(tokens "$NG")" 1
@@ -368,7 +368,7 @@ def git(root, args, *a, **k):
         design_effect._START -= design_effect.DEADLINE_S + 1
     return orig(root, args, *a, **k)
 design_effect.git = git
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") >/dev/null 2>&1
+sys.exit(design_effect.main([lib]))' "$LIB") >/dev/null 2>&1
 eq "post-call marker-dir lookup exhausting the deadline: a new doc still arms" "$(tokens "$MD")" 1
 
 # A snap-time marker-dir lookup that eats the deadline must not cost a later root's dirty
@@ -388,7 +388,7 @@ def git(root, args, *a, **k):
         design_effect._START -= design_effect.DEADLINE_S + 1
     return orig(root, args, *a, **k)
 design_effect.git = git
-sys.exit(design_effect.main(["snap", lib]))' "$LIB") >/dev/null 2>&1
+sys.exit(design_effect.main([lib]))' "$LIB") >/dev/null 2>&1
 (cd "$MA" && bash -c "$mscmd") >/dev/null 2>&1
 hook "$(payload PostToolUse "$mscmd" "$MA" "$msid")"
 eq "snap-time marker-dir lookup exhausting the deadline: the cd target still arms" "$(tokens "$MB")" 1
@@ -772,7 +772,7 @@ def boom(argv):
         raise RuntimeError("boom")
     return orig(argv)
 marker_ops.cmd_dd_exempt = boom
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 has "classifier raise warns" "$KERR" "could not classify"
 eq "classifier raise: both docs armed" "$(tokens "$K")" 2
 
@@ -792,7 +792,7 @@ def flaky(root, args, *a, **k):
         raise design_effect.GitError("timed out: git rev-parse")
     return orig(root, args, *a, **k)
 design_effect.git = flaky
-sys.exit(design_effect.main(["snap", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 has "HEAD lookup fails: warns" "$UERR" "could not resolve HEAD"
 (cd "$HU" && bash -c "$ucmd")
 hook "$(payload PostToolUse "$ucmd" "$HU" "$uid")"
@@ -812,7 +812,7 @@ lib = sys.argv[1]
 sys.path.insert(0, lib)
 import design_effect
 design_effect.MAX_BATCH_BYTES = 10
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 eq "revision batch over the cap: arms" "$(tokens "$RB")" 1
 eq "revision batch over the cap: PASS line untouched" "$(pass_line "$RB/DESIGN.md")" 1
 has "revision batch over the cap: warns" "$BERR" "revision blobs exceed"
@@ -857,7 +857,7 @@ def flaky(root, args, *a, **k):
         raise design_effect.GitError("timed out: git rev-parse")
     return orig(root, args, *a, **k)
 design_effect.git = flaky
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 eq "revision lookup fails: arms" "$(tokens "$RF")" 1
 eq "revision lookup fails: PASS line untouched" "$(pass_line "$RF/DESIGN.md")" 1
 has "revision lookup fails: warns" "$RERR" "revision read failed"
@@ -880,7 +880,7 @@ def late(*a):
     raise design_effect.Deadline()
 design_effect.candidates_for = late
 design_effect.fallback_entry = lambda p: (_ for _ in ()).throw(AssertionError("re-hashed " + p))
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 hasnt "fallback past the deadline: nothing re-hashed" "$FERR" "re-hashed"
 eq "fallback past the deadline: both snapshotted docs arm" "$(tokens "$FD")" 2
 eq "fallback past the deadline: no PASS downgrade" "$(( $(pass_line "$FD/DESIGN-1.md") + $(pass_line "$FD/DESIGN-2.md") ))" 2
@@ -903,7 +903,7 @@ def late(*a):
     design_effect.DEADLINE_S = -1.0
     return r
 design_effect.candidates_for = late
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 has "late candidates are named" "$DERR" "armed without classification"
 eq "late candidates both arm" "$(tokens "$DL")" 2
 eq "late candidates keep their PASS line" "$(( $(pass_line "$DL/DESIGN-1.md") + $(pass_line "$DL/DESIGN-2.md") ))" 2
@@ -933,7 +933,7 @@ def watch(cmd, *a, **k):
         sys.stderr.write("late git child: " + " ".join(cmd[:6]) + "\n")
     return orig_run(cmd, *a, **k)
 design_effect.candidates_for, subprocess.run = late, watch
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 hasnt "past the deadline: no git child starts" "$LERR" "late git child"
 eq "past the deadline: first root arms" "$(tokens "$L1")" 1
 eq "past the deadline: second root's snapshotted doc arms" "$(tokens "$L2")" 1
@@ -957,7 +957,7 @@ def cut(path):
         raise design_effect.Deadline()
     return orig(path)
 design_effect.file_entry = cut
-sys.exit(design_effect.main(["diff", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 eq "hashing cut off by the deadline: both docs arm" "$(tokens "$HC")" 2
 eq "hashing cut off: one doc downgraded, the cut-off one keeps PASS" "$(( $(pass_line "$HC/DESIGN-1.md") + $(pass_line "$HC/DESIGN-2.md") ))" 1
 has "hashing cut off: warns" "$HERR" "armed without a PASS downgrade"
@@ -980,7 +980,7 @@ def cut(path):
         raise design_effect.Deadline()
     return orig(path)
 design_effect.file_entry = cut
-sys.exit(design_effect.main(["snap", lib]))' "$LIB") 2>&1 >/dev/null)"
+sys.exit(design_effect.main([lib]))' "$LIB") 2>&1 >/dev/null)"
 has "pre-call hashing cut off: warns" "$SERR" "unhashed dirty docs will be armed"
 (cd "$SC" && bash -c "$scmd")
 hook "$(payload PostToolUse "$scmd" "$SC" "$sid")"

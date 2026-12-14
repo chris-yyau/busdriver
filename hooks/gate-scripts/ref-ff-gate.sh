@@ -480,19 +480,11 @@ except Exception:
         print('error' if _ == 0 else '')
 " 2>/dev/null) || PARSE_RESULT=""
 
-KIND=$(echo "$PARSE_RESULT" | sed -n '1p')
-TARGET_DIR=$(echo "$PARSE_RESULT" | sed -n '2p')
-HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '3p')
-UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
-NOPS=$(echo "$PARSE_RESULT" | sed -n '5p')
-OP1=$(echo "$PARSE_RESULT" | sed -n '6p')
-OP2=$(echo "$PARSE_RESULT" | sed -n '7p')
-UNRESOLVABLE=$(echo "$PARSE_RESULT" | sed -n '8p')
-NOPERATIONS=$(echo "$PARSE_RESULT" | sed -n '9p')
-REF_WRITER=$(echo "$PARSE_RESULT" | sed -n '10p')
-ALIAS_CANDIDATES=$(echo "$PARSE_RESULT" | sed -n '11p')
-FF_MODE=$(echo "$PARSE_RESULT" | sed -n '12p')
-C_MAY_IFS_SPLIT=$(echo "$PARSE_RESULT" | sed -n '13p')
+# One field per line. A missing line leaves its variable empty, so `read` failing is fine.
+for _f in KIND TARGET_DIR HOOK_CWD UNTRUSTED_CD NOPS OP1 OP2 UNRESOLVABLE NOPERATIONS \
+          REF_WRITER ALIAS_CANDIDATES FF_MODE C_MAY_IFS_SPLIT; do
+    IFS= read -r "${_f?}" || true
+done < <(printf '%s\n' "$PARSE_RESULT")
 # Fail-closed when the 13th field is missing/unreadable on a live parse.
 case "$C_MAY_IFS_SPLIT" in
     0|1) ;;

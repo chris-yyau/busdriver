@@ -270,14 +270,15 @@ fi
 
 # ── Skip node when the hook would provably allow (#1314, ADR 0016 amendment) ───────────
 # Starting node twice is ~100 ms CPU per launch; most calls cannot match the hook at all.
-# Required literal per closed hook: without it in the payload the hook cannot block on the
-# command's content. __tests__/js-gate-skip-literals.test.ts pins these rows and runs both
-# hooks against them. A hook whose pattern stops needing the literal MUST change its row.
-_need=""
+# Required literals per closed hook (globs): with none of them in the payload the hook cannot
+# block on its content. __tests__/js-gate-skip-literals.test.ts pins these rows and runs the
+# hooks against them. A hook whose pattern stops needing a literal MUST change its row.
+_need=()
 if [[ "$_disposition" == "closed" ]]; then
     case "$hook_rel" in
-        scripts/hooks/block-no-verify.js)           _need='[gG][iI][tT]' ;;
-        scripts/hooks/pre-bash-dev-server-block.js) _need='[dD][eE][vV]' ;;
+        scripts/hooks/block-no-verify.js)           _need=('[gG][iI][tT]') ;;
+        scripts/hooks/pre-bash-dev-server-block.js) _need=('[dD][eE][vV]') ;;
+        scripts/hooks/config-protection.js)         _need=(eslint prettier biome.json ruff.toml .shellcheckrc .stylelintrc .markdownlint) ;;
     esac
 fi
 # bash reads a pipe byte by byte (71 ms at 256 KB), so larger payloads go to node.
@@ -304,14 +305,25 @@ _replay_nul() {
     [[ "${#_in}" -gt "$_READ_CAP" ]] || printf '\0'
 }
 
+# Any element of _need in the payload. Glob matching cannot error, and an empty element
+# matches every payload, so a bad row sends calls to node rather than skipping them.
+_payload_has_need() {
+    local _w
+    for _w in "${_need[@]}"; do
+        # shellcheck disable=SC2053  # each element is a glob on purpose
+        [[ "$_in" == *$_w* ]] && return 0
+    done
+    return 1
+}
+
 # A host with no node at all must still fail per disposition, so look before skipping.
 _have_node=0
 for _cand in "${_cands[@]}"; do
     if [[ -f "$_cand/node" && -x "$_cand/node" ]]; then _have_node=1; break; fi
 done
 if [[ "$_have_node" -eq 0 ]]; then
-    _need=""
-elif [[ -n "$_need" ]]; then
+    _need=()
+elif (( ${#_need[@]} > 0 )); then
     # Status 1 with bytes is end of input: nothing was cut and there is no NUL. A failed
     # read is also status 1, but bash then leaves _in empty, whatever it had consumed.
     LC_ALL=C IFS= read -r -d '' -n "$((_READ_CAP + 1))" _in || _read_rc=$?
@@ -320,8 +332,7 @@ elif [[ -n "$_need" ]]; then
                "hook payload empty or unreadable; cannot confirm gate decision"
     fi
     # JSON can spell a letter only as itself or as a backslash-u escape.
-    # shellcheck disable=SC2053  # _need is a glob on purpose
-    if [[ "$_read_rc" -eq 1 && "$_in" != *$_need* && "$_in" != *'\u'* ]]; then
+    if [[ "$_read_rc" -eq 1 && "$_in" != *'\u'* ]] && ! _payload_has_need; then
         exit 0
     fi
 elif [[ "$_disposition" == "open" && "$hook_rel" == "scripts/hooks/gateguard-fact-force.js" ]] \
@@ -381,7 +392,7 @@ set +e
 if [[ "$_disposition" == "open" ]]; then
     _out=$("$_node" "$runner" "$@")
     _rc=$?
-elif [[ -n "$_need" ]]; then
+elif (( ${#_need[@]} > 0 )); then
     # Replay the bytes read above, then whatever is still unread. An allow counts only if
     # the writer finished: one that died part-way gave the hook half a payload.
     { printf '%s' "$_in" && { [[ "$_read_rc" -ne 0 ]] || { _replay_nul && /bin/cat; }; }; } \

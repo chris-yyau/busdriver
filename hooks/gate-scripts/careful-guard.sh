@@ -2158,12 +2158,14 @@ if [[ "$AUTO_MODE" == 0 && "$RM_VERDICT" != "unsafe" && "$RM_VERDICT" != "safe" 
   # counts, and allowing quotes/backslashes/whitespace between the rm word and
   # the flag so "rm" -rf and env rm -Rf still trip. Over-warning is the safe
   # direction here.
-  if printf '%s' "$CMD" | grep -qiE 'rm[^|;&]{0,20}(-[a-z]*r|--r)' 2>/dev/null; then
+  if grep -qiE 'rm[^|;&]{0,20}(-[a-z]*r|--r)' < <(printf '%s' "$CMD") 2>/dev/null; then
     RM_VERDICT="unsafe"
   fi
 fi
 
 # --- Destructive pattern checks (first match wins) ---
+# grep reads `< <(printf …)`, never a pipe: `grep -q` stops at the first match, and under
+# pipefail the writer's SIGPIPE on a long command would turn that match into a miss.
 WARN=""
 
 # rm -rf / rm -r / rm --recursive (non-safe targets)
@@ -2172,7 +2174,7 @@ if [[ "$RM_VERDICT" == "unsafe" ]]; then
 fi
 
 # DROP TABLE / DROP DATABASE
-if [[ -z "$WARN" ]] && printf '%s' "$CMD_LOWER" | grep -qE 'drop\s+(table|database)' 2>/dev/null; then
+if [[ -z "$WARN" && "$CMD_LOWER" == *drop* ]] && grep -qE 'drop\s+(table|database)' < <(printf '%s' "$CMD_LOWER") 2>/dev/null; then
   WARN="Destructive: SQL DROP detected. This permanently deletes database objects."
 fi
 
@@ -2213,14 +2215,13 @@ fi
 if [[ -z "$WARN" ]]; then
   if [[ "$SQLTAB_VERDICT" == "sqltable" ]] \
      || { [[ -z "$SQLTAB_VERDICT" ]] \
-          && printf '%s' "$CMD_LOWER" | grep -qE 'truncate[[:space:]]+table\b' 2>/dev/null; } \
+          && grep -qE 'truncate[[:space:]]+table\b' < <(printf '%s' "$CMD_LOWER") 2>/dev/null; } \
      || { { [[ "$SQLOP_VERDICT" == "sqlop" ]] \
           || { [[ -z "$SQLOP_VERDICT" ]] \
-               && printf '%s' "$CMD_LOWER" | grep -qE '\btruncate\b' 2>/dev/null; }; } \
+               && grep -qE '\btruncate\b' < <(printf '%s' "$CMD_LOWER") 2>/dev/null; }; } \
           && { [[ "$SQL_VERDICT" == "sqlclient" ]] \
                || { [[ -z "$SQL_VERDICT" ]] \
-                    && printf '%s' "$CMD_LOWER" \
-                       | grep -qE '\b(psql|pgcli|mysql|mysqlsh|mycli|mariadb|sqlite3|litecli|sqlcmd|sqlplus|snowsql|usql|clickhouse-client|clickhouse|duckdb|cockroach|cqlsh|beeline|trino|presto|impala-shell|spark-sql|bq)\b' 2>/dev/null; }; }; }; then
+                    && grep -qE '\b(psql|pgcli|mysql|mysqlsh|mycli|mariadb|sqlite3|litecli|sqlcmd|sqlplus|snowsql|usql|clickhouse-client|clickhouse|duckdb|cockroach|cqlsh|beeline|trino|presto|impala-shell|spark-sql|bq)\b' < <(printf '%s' "$CMD_LOWER") 2>/dev/null; }; }; }; then
     WARN="Destructive: SQL TRUNCATE detected. This deletes all rows from a table."
   # Command-word detection is delegated to the quote-aware scanner above
   # (has_truncate), not grepped. Every regex attempt here was bypassable in one
@@ -2237,7 +2238,7 @@ if [[ -z "$WARN" ]]; then
   # must over-warn rather than under-detect.
   elif [[ "$TRUNC_VERDICT" == "truncate" ]] \
        || { [[ "$TRUNC_VERDICT" != "notruncate" ]] \
-            && printf '%s' "$CMD_LOWER" | grep -qE '\btruncate\b' 2>/dev/null; }; then
+            && grep -qE '\btruncate\b' < <(printf '%s' "$CMD_LOWER") 2>/dev/null; }; then
     WARN="Destructive: truncate empties a file in place."
   fi
 fi
@@ -2245,24 +2246,25 @@ fi
 # The four git patterns below are all named in auto mode's own default block list,
 # so each is gated on AUTO_MODE=0 — see the stand-down note above. The SQL checks
 # are deliberately NOT gated: the classifier does not name DROP/TRUNCATE.
+# The `*git*` test (and `*drop*` above) only saves starting a grep that cannot match.
 
 # git push --force / git push -f (but NOT --force-with-lease which is the safe alternative)
-if [[ -z "$WARN" && "$AUTO_MODE" == 0 ]] && printf '%s' "$CMD" | grep -qE 'git\s+push\s+.*(-f\b|--force\b)' 2>/dev/null && ! printf '%s' "$CMD" | grep -qE -- '--force-with-lease' 2>/dev/null; then
+if [[ -z "$WARN" && "$AUTO_MODE" == 0 && "$CMD" == *git* ]] && grep -qE 'git\s+push\s+.*(-f\b|--force\b)' < <(printf '%s' "$CMD") 2>/dev/null && ! grep -qE -- '--force-with-lease' < <(printf '%s' "$CMD") 2>/dev/null; then
   WARN="Destructive: git force-push rewrites remote history."
 fi
 
 # git reset --hard
-if [[ -z "$WARN" && "$AUTO_MODE" == 0 ]] && printf '%s' "$CMD" | grep -qE 'git\s+reset\s+--hard' 2>/dev/null; then
+if [[ -z "$WARN" && "$AUTO_MODE" == 0 && "$CMD" == *git* ]] && grep -qE 'git\s+reset\s+--hard' < <(printf '%s' "$CMD") 2>/dev/null; then
   WARN="Destructive: git reset --hard discards all uncommitted changes."
 fi
 
 # git checkout . / git restore . (standalone . only, not .gitignore etc)
-if [[ -z "$WARN" && "$AUTO_MODE" == 0 ]] && printf '%s' "$CMD" | grep -qE 'git\s+(checkout|restore)\s+\.(\s|$)' 2>/dev/null; then
+if [[ -z "$WARN" && "$AUTO_MODE" == 0 && "$CMD" == *git* ]] && grep -qE 'git\s+(checkout|restore)\s+\.(\s|$)' < <(printf '%s' "$CMD") 2>/dev/null; then
   WARN="Destructive: discards all uncommitted changes in the working tree."
 fi
 
 # git clean -f (removes untracked files)
-if [[ -z "$WARN" && "$AUTO_MODE" == 0 ]] && printf '%s' "$CMD" | grep -qE 'git\s+clean\s+.*-[a-zA-Z]*f' 2>/dev/null; then
+if [[ -z "$WARN" && "$AUTO_MODE" == 0 && "$CMD" == *git* ]] && grep -qE 'git\s+clean\s+.*-[a-zA-Z]*f' < <(printf '%s' "$CMD") 2>/dev/null; then
   WARN="Destructive: git clean -f removes untracked files permanently."
 fi
 

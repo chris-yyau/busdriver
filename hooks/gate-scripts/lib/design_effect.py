@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Arm the design-review gate on a Bash call's EFFECT, not its spelling (#921).
 
-    python3 -I design_effect.py snap <libdir>   < PreToolUse payload
-    python3 -I design_effect.py diff <libdir>   < PostToolUse / PostToolUseFailure payload
+    python3 -I design_effect.py <libdir>   < hook payload
+
+The payload picks the half: `snap` for a PreToolUse Bash call, `diff` for any other event
+on one; a call to another tool does nothing. The PreToolUse half prints `pre-call`.
 
 `snap` records, per repository root the call can touch, the pre-call HEAD and a body
 hash of every dirty design document. `diff` recomputes the dirty set after the call and
@@ -12,8 +14,8 @@ changed and that is not committed at HEAD or at a revision being brought in
 marker_ops functions the shell helpers delegate to, so classification, token format and
 PASS handling cannot diverge from the Write/Edit path.
 
-Non-blocking by design: warnings go to stderr and the process exits 0 once it has parsed
-its input. Spec: docs/specs/2026-10-22-issue-921-design-gate-bash-effect-design.md.
+Non-blocking by design: warnings go to stderr, and the caller never turns an exit status
+into a block. Spec: docs/specs/2026-10-22-issue-921-design-gate-bash-effect-design.md.
 """
 import sys
 
@@ -373,11 +375,15 @@ def read_payload():
     d = json.load(sys.stdin)
     if not isinstance(d, dict):
         raise ValueError("payload is not an object")
+    return d
+
+
+def command_of(d):
     inp = d.get("tool_input", d.get("toolInput", {}))
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get("command", "") if isinstance(inp, dict) else ""
-    return d, (cmd if isinstance(cmd, str) else "")
+    return cmd if isinstance(cmd, str) else ""
 
 
 def store_path(payload, cmd):
@@ -733,25 +739,31 @@ def cmd_diff(payload, cmd, state_dir, mo):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("snap", "diff"):
+    if len(argv) != 1:
         return 2
-    sys.path.insert(0, argv[1])
+    sys.path.insert(0, argv[0])
     try:
-        payload, cmd = read_payload()
+        payload = read_payload()
+        if payload.get("tool_name", payload.get("toolName", "")) != "Bash":
+            return 0
+        cmd = command_of(payload)
     except Exception:
         warn("unparseable hook payload")
         return 1
     state_dir = os.environ.get("BUSDRIVER_STATE_DIR") or ".claude"
+    half = "diff"
     try:
-        if argv[0] == "snap":
+        if payload.get("hook_event_name", "") == "PreToolUse":
+            half = "snap"
+            print("pre-call", flush=True)
             cmd_snap(payload, cmd, state_dir)
         else:
             import marker_ops
             cmd_diff(payload, cmd, state_dir, marker_ops)
     except Deadline:
-        warn("deadline passed before the {} finished".format(argv[0]))
+        warn("deadline passed before the {} finished".format(half))
     except Exception as e:
-        warn("{} failed: {}".format(argv[0], e))
+        warn("{} failed: {}".format(half, e))
     return 0
 
 

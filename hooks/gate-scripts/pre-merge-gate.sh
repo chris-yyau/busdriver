@@ -103,7 +103,7 @@ codex_none_warning() {
 
         # RESERVE the advisory budget inside the outer hook timeout (constraint 2).
         # The gate already did unbounded work before this point (notably a
-        # `gh pr checks` network call on the marker path), so a fixed budget could
+        # check-read network call on the marker path), so a fixed budget could
         # still push total wall-time past the outer cap and let the harness kill an
         # AUTHORIZED merge. Instead, cap the advisory to whatever time remains:
         #   remaining = outer_cap - elapsed(SECONDS) - margin(kill-after + emit).
@@ -203,6 +203,8 @@ raise SystemExit(0 if append(sys.argv[1], sys.argv[2]) else 1)
 # ── Shared repo-dir resolver ──────────────────────────────────────────
 # shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
+# shellcheck source=lib/head-commit-checks.sh disable=SC1091
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/head-commit-checks.sh"
 
 # ── Required-checks allowlist (with advisory-pattern fallback) ───────
 # When the PR base branch's .github/required-checks.lock (read from GitHub by
@@ -221,10 +223,26 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # preserves pre-fix behavior for repos that haven't adopted the lock.
 ADVISORY_PATTERN="CodeScene"
 
+# #1406: the check rows of commit $2, PR $1's head, in REPO_DIR's repository. They are read
+# from the commit object (lib/head-commit-checks.sh), not `gh pr checks`, whose rows name no
+# commit: a head that moved A->B->A between two reads could have B's results counted for A.
+# The PR's head is then read again and must still be $2, so a push during the read is not
+# merged on the checks of the commit it replaced. Non-zero when gh fails, the answer does not
+# parse (that also needs jq), or the head moved; nothing is printed then.
+_gh_in_repo() { (cd "$REPO_DIR" && gh "$@"); }
+_head_checks() {
+    local rows now
+    # shellcheck disable=SC2016  # gh placeholders, not shell
+    rows=$(head_commit_checks "$2" _gh_in_repo --paginate -F owner='{owner}' -F name='{repo}') || return 1
+    now=$(cd "$REPO_DIR" && gh pr view "$1" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]' | tr 'A-F' 'a-f') || return 1
+    [[ -n "$now" && "$now" == "$(printf '%s' "$2" | tr 'A-F' 'a-f')" ]] || return 1
+    [[ -z "$rows" ]] || printf '%s\n' "$rows"
+}
+
 _relevant_check_counts() {
     # filter logic: see scripts/relevant-check-status.sh (single source of truth
     # across this gate, skills/pr-grind/SKILL.md, and agents/pr-grinder.md —
-    # issue #154). Reads `gh pr checks` text on stdin; the helper emits
+    # issue #154). Reads `gh pr checks`-shaped rows on stdin; the helper emits
     # "<failed> <pending> <mode> <kept>" on line 1 (mode ∈ required|all) and may
     # append the failing rows on lines 2..N — the gate's `read -r FAILED PENDING
     # MODE KEPT <<<"$COUNTS"` consumes only line 1, so the rows are ignored here.
@@ -242,7 +260,7 @@ _relevant_check_counts() {
 # i.e. reviewed code, never from the local checkout (an unmerged edit, or another
 # branch entirely). _base_oid names that base by its branch and that branch's
 # live tip (baseRef; baseRefOid is frozen and misses a lock added to the base
-# since). Callers read it BEFORE `gh pr checks`,
+# since). Callers read it BEFORE the checks,
 # and _base_lock_fetch confirms it is still the base tip after reading the lock,
 # so a PR retargeted, or a base advanced, while the gate collects its checks
 # cannot pair those checks with another lock. Either blocks; the merge is retried.
@@ -589,7 +607,7 @@ if [ -f "$SKIP_FILE" ] \
 fi
 
 # ── Cross-repo guard (covers BOTH evidence-based allow paths) ────────
-# Every check the allow paths below perform — the marker's head SHA, `gh pr checks`,
+# Every check the allow paths below perform — the marker's head SHA, the head's checks,
 # and the bootstrap path's `gh pr diff` — resolves against REPO_DIR's origin. A
 # repo/host selector on the MERGE makes it target a different repo, where "PR #N" is
 # an unrelated pull request none of that evidence covers.
@@ -781,8 +799,7 @@ sys.stdout.write(data.decode("utf-8", "replace"))
         # failing gh (auth/network/unknown PR) makes the assignment non-zero and fires
         # the ERR trap, emitting the GENERIC gate-error block instead of the tailored
         # "unable to resolve ... Marker preserved" message below — i.e. the branch this
-        # diff adds would be unreachable for the most common real failure. Same shape as
-        # the `gh pr checks` call further down.
+        # diff adds would be unreachable for the most common real failure.
         LIVE_HEAD_OID=$(cd "$REPO_DIR" && gh pr view "$PR_NUM" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]') || LIVE_HEAD_OID=""
         # Require a FULL 40-char hex OID, not merely "hex or empty". A truncated but
         # all-hex value (partial read, an abbreviated id) would otherwise pass this
@@ -824,20 +841,15 @@ sys.stdout.write(data.decode("utf-8", "replace"))
         # executes. pr-grind's own merges pin via a template-substituted REVIEWED_HEAD
         # (#427), and closing the window for hand-typed merges belongs server-side.
         if command -v gh &>/dev/null; then
-            # gh pr checks exits 1 when any check has failed — capture output
-            # and exit code separately to distinguish "check failed" from "CLI error".
             BASE_OID=$(_base_oid "$REPO_DIR" "$PR_NUM") || BASE_OID=""
             if [[ -z "$BASE_OID" ]]; then
                 block_emit "Pre-merge gate: unable to read the tip of PR #$PR_NUM's base branch on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry. Marker preserved."
                 exit 0
             fi
-            GH_EXIT=0
-            CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$PR_NUM" 2>&1) || GH_EXIT=$?
-            # Detect CLI errors vs check failures: valid output contains tab-separated
-            # check results (pass/fail/pending). If gh errored, output is an error message
-            # without these markers.
-            if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
-                block_emit "Pre-merge gate: unable to verify CI checks for PR #$PR_NUM (\`gh pr checks\` failed with exit $GH_EXIT). Resolve GitHub CLI/auth/network issues and retry."
+            # The checks of the marker's commit, which the comparison above found to be
+            # the PR's head and which must still be its head after they are read (#1406).
+            if ! CHECKS_OUTPUT=$(_head_checks "$PR_NUM" "$MARKER_SHA" 2>/dev/null); then
+                block_emit "Pre-merge gate: unable to read the CI checks of PR #$PR_NUM's head commit ${MARKER_SHA:0:9}, or the head moved while they were read (\`gh api graphql\` failed, its answer did not parse, or \`gh pr view\` no longer names that commit; the read also needs \`jq\`). Resolve GitHub CLI/auth/network issues and retry; if the head moved, run \`/pr-grind $MERGE_PR_NUM\` on it first. Marker preserved."
                 exit 0
             fi
             if ! _new_lock_dir; then
@@ -869,7 +881,7 @@ sys.stdout.write(data.decode("utf-8", "replace"))
             # real signal. Either way, "no failures because nothing relevant
             # appeared" is a fail-open we explicitly close here.
             if [[ "${KEPT:-0}" -eq 0 ]]; then
-                block_emit "Pre-merge gate: pr-grind marker exists but 0 relevant $CHECK_DESC appeared in \`gh pr checks\` output — they may have been cancelled, skipped, or never triggered. Blocking as precaution (fail-closed)."
+                block_emit "Pre-merge gate: pr-grind marker exists but 0 relevant $CHECK_DESC appeared among the head commit's checks — they may have been cancelled, skipped, or never triggered. Blocking as precaution (fail-closed)."
                 exit 0
             fi
             if [[ "${FAILED:-0}" -gt 0 ]]; then
@@ -937,9 +949,13 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but the tip of its base branch could not be read on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry."
             exit 0
         fi
-        GH_EXIT=0
-        CHECKS_OUTPUT=$(cd "$REPO_DIR" && gh pr checks "$MERGE_PR_NUM" 2>&1) || GH_EXIT=$?
-        if [ "$GH_EXIT" -ne 0 ] && ! printf '%s\n' "$CHECKS_OUTPUT" | grep -qE "pass|fail|pending"; then
+        # #1406: the checks of the PR's head commit, read by that commit.
+        HEAD_OID=$(cd "$REPO_DIR" && gh pr view "$MERGE_PR_NUM" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]') || HEAD_OID=""
+        CHECKS_OK=0
+        if [[ "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] && CHECKS_OUTPUT=$(_head_checks "$MERGE_PR_NUM" "$HEAD_OID" 2>/dev/null); then
+            CHECKS_OK=1
+        fi
+        if [ "$CHECKS_OK" -ne 1 ]; then
             : # CLI error — fall through to normal block
         elif ! _new_lock_dir; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but no temporary directory could be created under ${TMPDIR:-/tmp} to hold its base lock (#1210). Fix TMPDIR (it must name a writable directory) and retry."

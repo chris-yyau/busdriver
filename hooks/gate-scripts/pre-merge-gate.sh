@@ -966,7 +966,8 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
             CHECKS_OK=1
         fi
         if [ "$CHECKS_OK" -ne 1 ]; then
-            : # CLI error — fall through to normal block
+            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but the CI checks of its head commit ${HEAD_OID:0:9} could not be read, or the head moved while they were read (#1406). Resolve GitHub CLI/auth/network issues and retry; if the head moved, run \`/pr-grind $MERGE_PR_NUM\` on it first."
+            exit 0
         elif ! _new_lock_dir; then
             block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but no temporary directory could be created under ${TMPDIR:-/tmp} to hold its base lock (#1210). Fix TMPDIR (it must name a writable directory) and retry."
             exit 0

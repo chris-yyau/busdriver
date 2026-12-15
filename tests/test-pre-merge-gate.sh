@@ -586,6 +586,14 @@ else
 fi
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_ROLLUP=ERR \
     run_gate_test "bootstrap path: an unreadable check read blocks (#1406)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+_rl_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_ROLLUP=ERR bash "$GATE_SCRIPT" 2>/dev/null || true)
+if grep -q 'could not be read, or the head moved' <<<"$_rl_out"; then
+    PASS=$((PASS + 1)); printf "  PASS  bootstrap path: an unreadable check read names the read (#1406)\n"
+else
+    FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path: an unreadable check read names the read (#1406) (got: %s)\n" "$_rl_out"
+fi
 # A push lands while the checks are read: the head is no longer the commit whose checks
 # passed, so neither path may authorize the merge on them.
 write_marker 31

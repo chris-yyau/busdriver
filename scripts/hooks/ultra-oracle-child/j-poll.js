@@ -59,6 +59,9 @@
       if (!Array.isArray(a)) fail('ERR schema');
       if (!a.some((x) => x && x.name === name)) fail('ERR binding');
     };
+    // Pro is a *-pro model, or a gpt model run at the "ultra" effort ChatGPT's picker labels Pro (E30).
+    const isPro = (md) => typeof md.model_slug === 'string' && (/^gpt-[0-9]+([.-][0-9]+)*-pro$/.test(md.model_slug)
+      || (/^gpt-[0-9][a-z0-9.-]*$/.test(md.model_slug) && md.thinking_effort === 'ultra'));
     // ---- end uora fetch helpers ----
     // A slow fetch while the answer is generating is not a failure (live r1 saw one exceed 10 s):
     // J-poll reports PENDING, the child repeats it, and the adapter's deadline bounds the consult.

@@ -33,12 +33,14 @@ def check(cond, label, why=""):
         print("  FAIL  %s :: %s" % (label, why))
 
 
-def run(hook, cmd, out=None, trace=False):
+def run(hook, cmd, out=None, trace=False, path=None):
     p = {"tool_name": "Bash", "cwd": REPO, "tool_input": {"command": cmd}}
     if out is not None:
         p["tool_response"] = {"stdout": out}
     env = {k: v for k, v in os.environ.items() if k != "BUSDRIVER_STATE_DIR"}
     env["PR_GRIND_CODEX_RETRIGGER"] = "0"
+    if path:
+        env["PATH"] = path + os.pathsep + env.get("PATH", "")
     t = time.time()
     try:
         r = subprocess.run([SHELL] + (["-p", "-x"] if trace else []) +
@@ -95,6 +97,21 @@ for cmd, out, gone in (("git log", "x", False), ("git log", "rebase", True),
     r, _, _ = run("post-commit-consume-marker.sh", cmd, out)
     check(r == "allow" and os.path.exists(stamp) != gone,
           "reviewed-commits.local %s  %r %r" % ("removed" if gone else "kept", cmd, out), r)
+
+# A failed awk scan keeps the order on a small payload, and deletes on a large one.
+BAD = os.path.join(REPO, "badawk")
+os.mkdir(BAD)
+with open(os.path.join(BAD, "awk"), "w") as f:
+    f.write("#!/bin/sh\nexit 2\n")
+os.chmod(os.path.join(BAD, "awk"), 0o755)
+for cmd, out, gone in (("echo rebase && git status", "x", False),
+                       ("git rebase main", "x", True),
+                       ("echo rebase && git status", "x" * 70000, True)):
+    with open(stamp, "w") as f:
+        f.write("main:abc\n")
+    r, _, _ = run("post-commit-consume-marker.sh", cmd, out, path=BAD)
+    check(r == "allow" and os.path.exists(stamp) != gone,
+          "awk fails: reviewed-commits.local %s  %r %d B" % ("removed" if gone else "kept", cmd, len(out)), r)
 
 print("passed %d, failed %d" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

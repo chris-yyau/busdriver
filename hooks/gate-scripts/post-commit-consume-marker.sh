@@ -79,18 +79,25 @@ case "$HOOK_DATA" in *\"Bash\"*) _REBASE_SCAN=$HOOK_DATA ;; *) _REBASE_SCAN= ;; 
 # The words in order, as *git*rebase* matched. A glob with two stars backtracks on a large
 # payload (#1403), and so does bash's regex on glibc (12.8 s on 256 KB), so awk's index()
 # scans from the first git, line by line with no copying: linear. Only a clean "0" from awk
-# skips; a failed scan deletes.
+# skips. A failed scan falls back to the ordered glob on a payload small enough for it, and
+# deletes on a larger one.
 # The words in any order first, so most calls skip the awk.
 _pf_all "$_REBASE_SCAN" git rebase || _pf_all "$_REBASE_SCAN" git commit --amend || _REBASE_SCAN=
-if [ -n "$_REBASE_SCAN" ] && _RB=$(printf '%s' "$_REBASE_SCAN" | LC_ALL=C awk '
+if [ -n "$_REBASE_SCAN" ]; then
+  if _RB=$(printf '%s' "$_REBASE_SCAN" | LC_ALL=C awk '
     { t = $0
       if (!g) { i = index(t, "git"); if (!i) next; g = 1; t = substr(t, i + 3) }
       if (index(t, "rebase")) { r = 1; exit }
       if (!c) { j = index(t, "commit"); if (!j) next; c = 1; t = substr(t, j + 6) }
       if (index(t, "--amend")) { r = 1; exit }
     }
-    END { print r ? 1 : 0 }') && [ "$_RB" = 0 ]; then
-    _REBASE_SCAN=
+    END { print r ? 1 : 0 }'); then
+    [ "$_RB" = 0 ] && _REBASE_SCAN=
+  elif [ ${#_REBASE_SCAN} -le 1024 ]; then
+    # 1024 characters, at most 4 KB in any locale: the three-star glob takes 0.02 s at 4 KB
+    # and 95 s at 64 KB on bash 3.2 (#1403).
+    case "$_REBASE_SCAN" in *git*rebase*|*git*commit*--amend*) ;; *) _REBASE_SCAN= ;; esac
+  fi
 fi
 case "$_REBASE_SCAN" in
     ?*)

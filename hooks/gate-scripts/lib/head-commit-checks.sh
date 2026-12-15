@@ -29,7 +29,7 @@ HEAD_CHECKS_JQ='
 if type != "array" or length == 0 then error("no pages") else . end
 | if any(.[]; type != "object" or ((.errors // []) | length) > 0) then error("a page carries GraphQL errors") else . end
 | [.[].data.repository.object] as $o
-| if all($o[]; type == "object" and (.oid | type) == "string" and (.oid | ascii_downcase) == ($oid | ascii_downcase) and has("statusCheckRollup"))
+| if all($o[]; type == "object" and .__typename == "Commit" and (.oid | type) == "string" and (.oid | ascii_downcase) == ($oid | ascii_downcase) and has("statusCheckRollup"))
   then . else error("not the commit asked for, or no statusCheckRollup field") end
 | [$o[].statusCheckRollup] as $r
 | if ($r | length) == 1 and $r[0] == null then []
@@ -47,7 +47,7 @@ if type != "array" or length == 0 then error("no pages") else . end
         or (.__typename == "StatusContext" and (.context | type) == "string" and (.state | type) == "string"))
       and ((if .__typename == "CheckRun" then .name else .context end) | length) > 0)
   then . else error("a check node is not a CheckRun or StatusContext with a name") end
-| if all(.[]; (.id | type) == "string") and (map(.id) | unique | length) == length
+| if all(.[]; (.id | type) == "string" and (.id | length) > 0) and (map(.id) | unique | length) == length
   then . else error("check nodes without an id, or one node twice") end
 | .[]
 | (if .__typename == "CheckRun" then .name else .context end) as $n

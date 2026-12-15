@@ -503,6 +503,12 @@ done
 fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" '[]'
 jq -c 'del(.data.repository.object.statusCheckRollup)' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
 run 7 o/r "$REPO"; expect "a commit object with no statusCheckRollup field is exit 12" 12
+fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]"
+jq -c '.data.repository.object.__typename = "Tree"' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
+run 7 o/r "$REPO"; expect "an object that is not a Commit is exit 12" 12
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","id":"","name":"shellcheck","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x"}]'
+run 7 o/r "$REPO"; expect "a node with an empty id is exit 12" 12
 fresh "$LOCK" "$CLEAN"
 gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 1
 echo "{\"data\":{\"repository\":{\"object\":{\"__typename\":\"Commit\",\"oid\":\"$HEAD_OID\",\"statusCheckRollup\":null}}}}" > "$T/p2"

@@ -22,7 +22,23 @@ const CFG_WORDS = ['eslint', 'prettier', 'biome.json', 'ruff.toml', '.shellcheck
 const FOLDS = ['\u{131}', '\u{17f}', '\u{212a}', '\u{fb00}', '\u{fb05}', '\u{fb06}']
 const CFG_ROW = [...CFG_WORDS.map(w => w.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)),
   ...FOLDS.map(c => '$' + [...Buffer.from(c)].map(b => B + 'x' + b.toString(16)).join(''))]
-const cfgHas = (r: string) => CFG_WORDS.some(w => r.replace(/[A-Z]/g, c => c.toLowerCase()).includes(w)) || FOLDS.some(c => r.includes(c))
+const CFG_NEEDLES = [...CFG_WORDS, ...FOLDS]
+const cfgHas = (r: string) => {
+  const lower = r.replace(/[A-Z]/g, c => c.toLowerCase())
+  return CFG_NEEDLES.some(w => lower.includes(w))
+}
+const foldsIntoWord = (s: string) => {
+  const f = s.toUpperCase().toLowerCase()
+  return CFG_WORDS.some(w => w.includes(f))
+}
+function nonAsciiSources() {
+  const found: string[] = []
+  for (let c = 0x80; c < 0x110000; c++) {
+    const s = String.fromCodePoint(c)
+    if (foldsIntoWord(s)) found.push(s)
+  }
+  return found
+}
 const PROTECTED: string[] = [...req(path.join(root, CFG_REL)).PROTECTED_FILES]
 const RECASED = [
   ...PROTECTED.map(n => n.replace(/[a-z]/, c => c.toUpperCase())), ...PROTECTED.map(n => n.toUpperCase()),
@@ -210,14 +226,7 @@ describe('sanitized-node.sh skip literals', () => {
     expect(PROTECTED.length).toBeGreaterThan(30)
     expect(PROTECTED.filter(n => !CFG_WORDS.some(w => n.includes(w)))).toEqual([])
     // The fold has no other non-ASCII source for a letter of these words.
-    const sources: string[] = []
-    for (let c = 0x80; c < 0x110000; c++) {
-      if (c >= 0xd800 && c < 0xe000) continue
-      const s = String.fromCodePoint(c)
-      const f = s.toUpperCase().toLowerCase()
-      if (CFG_WORDS.some(w => w.includes(f))) sources.push(s)
-    }
-    expect(sources).toEqual(FOLDS)
+    expect(nonAsciiSources()).toEqual(FOLDS)
     const src = readFileSync(path.join(root, CFG_REL), 'utf8')
     expect(src).toContain([
       '  const input = parseInput(inputOrRaw);',

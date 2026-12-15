@@ -1,3 +1,10 @@
+## [6.4.54](https://github.com/chris-yyau/busdriver/compare/v6.4.53...v6.4.54) (2026-12-15)
+
+
+### Bug Fixes
+
+* **gate:** decode $'…' escapes in a third marker_check reading ([#1239](https://github.com/chris-yyau/busdriver/issues/1239)) ([#1424](https://github.com/chris-yyau/busdriver/issues/1424)) ([bcabc5f](https://github.com/chris-yyau/busdriver/commit/bcabc5f292eac5c606078bb3cd54f6070fd6329d)), closes [#1085](https://github.com/chris-yyau/busdriver/issues/1085)
+
 ## [6.4.53](https://github.com/chris-yyau/busdriver/compare/v6.4.52...v6.4.53) (2026-12-15)
 
 

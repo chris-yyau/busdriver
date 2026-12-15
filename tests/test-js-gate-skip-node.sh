@@ -126,6 +126,11 @@ def suite():
         esc = cmd(bad).replace(lit.encode(), ('\\u%04x' % ord(lit[0]) + lit[1:]).encode())
         ok(lit.encode() not in esc and blocked(launch(hook, plain, input=esc)), f'{name}: an escaped letter still blocks')
         ok(launch(hook, plain, input=cmd(lit.upper() + ' x')).starts != [], f'{name}: an upper-case literal goes to the hook')
+    # #1415: a re-cased git word runs git on a case-insensitive file system, and the hook blocks it.
+    recased = NV_CMD.replace('git', 'GIT')
+    for label, data in (('JSON', cmd(recased)), ('plain text', recased.encode()), ('JSON, escaped letter', cmd(recased).replace(b'GIT', b'\\u0047IT'))):
+        r = launch(NV, plain, input=data)
+        ok(blocked(r) and len(r.starts) == 2, f'block-no-verify: re-cased word as {label}: node starts and blocks')
 
     print('-- size cap')
     for tail in (b'', b'\n\n\n'):

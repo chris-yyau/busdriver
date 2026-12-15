@@ -1,3 +1,10 @@
+## [6.4.53](https://github.com/chris-yyau/busdriver/compare/v6.4.52...v6.4.53) (2026-12-15)
+
+
+### Bug Fixes
+
+* **gates:** block-no-verify checks the plain spelling of re-cased git words ([#1415](https://github.com/chris-yyau/busdriver/issues/1415)) ([#1443](https://github.com/chris-yyau/busdriver/issues/1443)) ([a9bfcf1](https://github.com/chris-yyau/busdriver/commit/a9bfcf16064bf600da07e18fab67e5b183c073a8)), closes [#1440](https://github.com/chris-yyau/busdriver/issues/1440) [#1437](https://github.com/chris-yyau/busdriver/issues/1437)
+
 ## [6.4.52](https://github.com/chris-yyau/busdriver/compare/v6.4.51...v6.4.52) (2026-12-15)
 
 

@@ -953,7 +953,7 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         # _base_oid answers "<tip> <branch>" with a checked 40-hex tip.
         if ! { [[ -n "$BASE_OID" && "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] \
             && GATE_FILES_CHANGED=$(cd "$REPO_DIR" && gh api "repos/{owner}/{repo}/compare/${BASE_OID%% *}...$HEAD_OID" \
-                --jq '[(.files | arrays)[].filename | strings | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length' 2>/dev/null) \
+                --jq 'if (.files | type) != "array" then error("no file list") else [.files[].filename | strings | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length end' 2>/dev/null) \
             && [[ "$GATE_FILES_CHANGED" =~ ^[0-9]+$ ]]; }; then
             block_emit "Pre-merge gate: pr-grind has not declared PR #$MERGE_PR_NUM clean, and its base tip, head commit or the files that commit changes could not be read from GitHub, so whether it may use the gate-file bootstrap exception cannot be decided (#1210, #1406). Resolve GitHub CLI/auth/network issues and retry, or run \`/pr-grind $MERGE_PR_NUM\` first."
             exit 0

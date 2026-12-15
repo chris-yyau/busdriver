@@ -947,13 +947,17 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
     # (`gh pr diff` is PR-relative and cannot be pinned). Without both OIDs nothing is
     # read and the exception cannot apply. A list cut at GitHub's 300-file cap can only
     # miss a gate file, which blocks. jq counts whole filenames, so a name holding a
-    # newline cannot pass for a gate file; a failed read counts 0.
+    # newline cannot pass for a gate file. A read that fails blocks here, by name.
     GATE_FILES_CHANGED=0
-    # _base_oid answers "<tip> <branch>" with a checked 40-hex tip.
-    if [[ -n "$BASE_OID" && "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]]; then
-        GATE_FILES_CHANGED=$(cd "$REPO_DIR" && gh api "repos/{owner}/{repo}/compare/${BASE_OID%% *}...$HEAD_OID" \
-            --jq '[.files[].filename | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length' 2>/dev/null) || GATE_FILES_CHANGED=0
-        [[ "$GATE_FILES_CHANGED" =~ ^[0-9]+$ ]] || GATE_FILES_CHANGED=0
+    if [[ "$IS_BUSDRIVER_REPO" == true ]]; then
+        # _base_oid answers "<tip> <branch>" with a checked 40-hex tip.
+        if ! { [[ -n "$BASE_OID" && "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] \
+            && GATE_FILES_CHANGED=$(cd "$REPO_DIR" && gh api "repos/{owner}/{repo}/compare/${BASE_OID%% *}...$HEAD_OID" \
+                --jq '[.files[].filename | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length' 2>/dev/null) \
+            && [[ "$GATE_FILES_CHANGED" =~ ^[0-9]+$ ]]; }; then
+            block_emit "Pre-merge gate: pr-grind has not declared PR #$MERGE_PR_NUM clean, and its base tip, head commit or the files that commit changes could not be read from GitHub, so whether it may use the gate-file bootstrap exception cannot be decided (#1210, #1406). Resolve GitHub CLI/auth/network issues and retry, or run \`/pr-grind $MERGE_PR_NUM\` first."
+            exit 0
+        fi
     fi
     if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
         # #1406: the checks of the head read above, by that commit.

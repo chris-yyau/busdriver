@@ -120,6 +120,7 @@ if [ "${1:-}" = "api" ] && [[ "${2:-}" == */compare/* ]]; then
   [ -n "${GH_STUB_COMPARE_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_STUB_COMPARE_LOG"
   # The answer goes through the gate's own --jq filter. GH_STUB_COMPARE_JSON is a raw answer.
   q=""; prev=""; for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
+  [ "${GH_STUB_COMPARE_JSON:-}" = ERR ] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
   if [ -n "${GH_STUB_COMPARE_JSON:-}" ]; then j=$GH_STUB_COMPARE_JSON
   else j=$(printf '%s' "${GH_STUB_COMPARE_DIFF-${GH_STUB_DIFF:-}}" | jq -Rsc '{files: [split("\n")[] | select(length > 0) | {filename: .}]}'); fi
   printf '%s\n' "$j" | jq -r "$q"
@@ -606,6 +607,15 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 # A filename holding a newline does not pass for a gate file.
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
     run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
+# The head commit's changes cannot be read: block, and say so.
+TOTAL=$((TOTAL + 1))
+_cmp_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+    | BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON=ERR bash "$GATE_SCRIPT" 2>/dev/null || true)
+if grep -q '"decision": *"block"' <<<"$_cmp_out" && grep -q 'could not be read from GitHub' <<<"$_cmp_out"; then
+    PASS=$((PASS + 1)); printf "  PASS  bootstrap path: an unreadable compare blocks and names the read (#1406)\n"
+else
+    FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path: an unreadable compare blocks and names the read (#1406) (got: %s)\n" "$_cmp_out"
+fi
 rm -rf "$R1406"; rm -f "$ISO_LOG" "$ISO_STATE/skip-pr-grind.local" "$ISO_STATE/.merge-bypass-pending.local"
 
 # ── 2b-2e. Marker must authorize the COMMIT, not just the PR (#505) ──────

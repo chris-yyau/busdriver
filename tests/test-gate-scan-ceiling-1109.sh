@@ -185,6 +185,31 @@ for label, repo in (("nothing pending", CLEAN), ("a design pending", ARMED)):
         ok("32,768-char heredoc shape: full gate decides (%s) with %s in %.2fs" % (d, label, dt))
     else:
         no("32,768-char heredoc shape: full gate decides with %s" % label, "len=%d decision=%s %.2fs %s" % (len(HD), d, dt, why[:120]))
+# #1446: #1239 added a third reading that decodes $'...' spans; it runs only up to
+# marker_check._THIRD_READING_MAX characters. A command at that cap with a live span runs all
+# three readings, so each shape is timed there through the whole gate. One character more must
+# fail closed, which proves the row really reaches the third reading.
+m3 = re.search(r"^_THIRD_READING_MAX = (\d+)$", src_mc, re.M)
+if not m3:
+    no("marker_check._THIRD_READING_MAX is defined", "not found")
+else:
+    T3 = int(m3.group(1))
+    PRE = "echo $'" + chr(92) + "x41' ; "
+    for name, unit in SHAPES:
+        at, past = PRE + shaped(unit, T3 - len(PRE)), PRE + shaped(unit, T3 + 1 - len(PRE))
+        v, _ = marker(past)
+        if len(past) == T3 + 1 and v == "BLOCK_UNSCANNABLE":
+            ok("%d-char %s shape with a $' span fails closed past the third-reading cap" % (T3 + 1, name))
+        else:
+            no("%d-char %s shape with a $' span fails closed past the third-reading cap" % (T3 + 1, name), "len=%d verdict=%r" % (len(past), v))
+        for label, repo in (("nothing pending", CLEAN), ("a design pending", ARMED)):
+            d, why, dt = gate(at, repo)
+            decided = d == "allow" if repo == CLEAN else (
+                d == "allow" or (d == "block" and has(why, DESIGN_REASON)))
+            if len(at) == T3 and decided and dt < 4.0:
+                ok("%d-char %s shape, three readings: full gate decides (%s) with %s in %.2fs" % (T3, name, d, label, dt))
+            else:
+                no("%d-char %s shape, three readings: full gate decides with %s" % (T3, name, label), "len=%d decision=%s %.2fs %s" % (len(at), d, dt, why[:120]))
 for name, unit in SHAPES:
     cmd = shaped(unit, 65000)
     v, dt = marker(cmd)

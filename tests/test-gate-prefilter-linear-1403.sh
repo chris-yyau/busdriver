@@ -64,6 +64,9 @@ for hook, cmd, out in (
         ("codex-nudge-premerge.sh", "echo " + fill("pr view "), None),
         ("post-commit-consume-marker.sh", "git status", fill("git status ")),
         ("post-commit-consume-marker.sh", "git log", fill("commit abc git log ")),
+        # In-order words, so the rebase/amend scan itself runs on the whole payload.
+        ("post-commit-consume-marker.sh", "git log", fill("git status ") + "rebase"),
+        ("post-commit-consume-marker.sh", "git log", fill("git commit ") + "--amend"),
         ("post-pr-consume-marker.sh", "gh pr list", fill("gh pr view ")),
         ("codex-nudge-precreate.sh", "gh pr list", fill("pr view "))):
     r, dt, _ = run(hook, cmd, out)

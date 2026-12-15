@@ -63,7 +63,7 @@ const ATOMS = [
   'git', 'git ', 'git commit ', 'git push ', 'git -c core.hooksPath=/x commit ', 'commit ', 'push ',
   '--no-verify ', ' --no-verify', '-n ', '-nm ', '-m x ', '-c core.hooksPath=x ',
   'dev', 'npm run dev ', 'yarn dev ', 'pnpm dev', 'bun run dev', 'npm run ', 'yarn ', 'pnpm ', 'bun ', 'tmux ',
-  'gi', 'de', 'g', 'i', 't', 'd', 'e', 'v', 'GIT ', 'Git ', 'DEV ', 'g""it ', "d''ev ", 'env ', 'sudo ', 'x',
+  'gi', 'de', 'g', 'i', 't', 'd', 'e', 'v', 'GIT ', 'Git ', '/usr/bin/GIT ', 'gIt ', 'GIT.EXE ', 'DEV ', 'g""it ', "d''ev ", 'env ', 'sudo ', 'x',
   B, B + B, B + '\n', '"', "'", '`', '$(', ')', '(', '{ ', '; }', '&&', '||', ';', '&', '|', ' ', '\n', '\t', '#', "$'",
 ]
 
@@ -186,6 +186,11 @@ describe('sanitized-node.sh skip literals', () => {
   it('the hook patterns still need the literals', () => {
     const noVerify = readFileSync(path.join(root, GATES[0].rel), 'utf8')
     expect(noVerify.match(/const idx = input\.indexOf\(([^,]+),/)?.[1]).toBe("'git'")
+    // #1415: the second check runs on the plain spelling, which only lowercases g-i-t runs.
+    expect(noVerify).toContain('const GIT_WORD = /git/gi;')
+    expect(noVerify).toContain("const plain = input.replace(GIT_WORD, 'git');")
+    expect(noVerify).toContain("const CHECK_SCRIPT = new vm.Script('checkCommand(cmd)');")
+    expect(noVerify).toContain('const result = checkCommandAll(command);')
     const dev = readFileSync(path.join(root, GATES[1].rel), 'utf8')
     const alternatives = dev.match(/const DEV_PATTERN = \/\\b\((.+)\)\(\?!\[\\w-\]\)\/;/)?.[1].split('|') ?? []
     expect(alternatives.length).toBeGreaterThan(3)

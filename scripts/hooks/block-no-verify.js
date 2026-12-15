@@ -15,6 +15,8 @@
 
 'use strict';
 
+const vm = require('vm');
+
 const MAX_STDIN = 1024 * 1024;
 let raw = '';
 
@@ -305,7 +307,8 @@ function isInComment(input, idx) {
  * Find the next 'git' token in the input starting from a position.
  *
  * sanitized-node.sh skips this hook when the payload holds no 'git' in any case (#1314).
- * Matching a spelling without those letters (g""it, #1415) needs its _need row changed too.
+ * run() also checks the plain spelling, every git word lowercase (checkCommandAll, #1415).
+ * Matching a spelling without those letters (g""it, #1440) needs its _need row changed too.
  */
 function findGit(input, start) {
   let pos = start;
@@ -523,6 +526,43 @@ function checkCommand(input) {
   return { blocked: false };
 }
 
+// Every run of the letters g, i, t in any case (#1415). Non-unicode /i folds only ASCII here.
+const GIT_WORD = /git/gi;
+
+// Today's check first, unchanged, so nothing it blocks is ever allowed. Then the same check on
+// the plain spelling (every git word lowercase): GIT, Git and /usr/bin/GIT run git on a
+// case-insensitive file system (#1415).
+// Time: each check runs inside its own 5000 ms deadline below, which blocks a check that runs past
+// it (#1437), so the second check never shortens today's; a command costs at most twice that.
+function checkCommandAll(input) {
+  const result = checkWithinDeadline(input);
+  if (result.blocked) return result;
+  const plain = input.replace(GIT_WORD, 'git');
+  return plain === input ? result : checkWithinDeadline(plain);
+}
+
+// The subcommand search is superlinear in repeated git words, and in-process there is no
+// spawnSync timeout to stop it. A hook killed at its timeout lets the command through, so a vm
+// timeout, which interrupts even synchronous code, blocks it instead (#1437, as #1339 did for
+// dev-server-block).
+const CHECK_TIMEOUT_MS = 5000;
+const CHECK_CONTEXT = vm.createContext({ checkCommand });
+const CHECK_SCRIPT = new vm.Script('checkCommand(cmd)');
+const TIMEOUT_REASON = 'BLOCKED: block-no-verify could not classify this command within '
+  + CHECK_TIMEOUT_MS + ' ms; simplify or split it';
+
+function checkWithinDeadline(cmd) {
+  CHECK_CONTEXT.cmd = cmd;
+  try {
+    return CHECK_SCRIPT.runInContext(CHECK_CONTEXT, { timeout: CHECK_TIMEOUT_MS });
+  } catch (err) {
+    if (err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return { blocked: true, reason: TIMEOUT_REASON };
+    throw err;
+  } finally {
+    CHECK_CONTEXT.cmd = '';
+  }
+}
+
 /**
  * Extract the command string from hook input (JSON or plain text).
  */
@@ -554,7 +594,7 @@ function extractCommand(rawInput) {
  */
 function run(rawInput) {
   const command = extractCommand(rawInput);
-  const result = checkCommand(command);
+  const result = checkCommandAll(command);
 
   if (result.blocked) {
     return {
@@ -580,7 +620,7 @@ if (require.main === module) {
 
   process.stdin.on('end', () => {
     const command = extractCommand(raw);
-    const result = checkCommand(command);
+    const result = checkCommandAll(command);
 
     if (result.blocked) {
       process.stderr.write(result.reason + '\n');

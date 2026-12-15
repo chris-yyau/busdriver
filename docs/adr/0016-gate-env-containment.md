@@ -240,7 +240,7 @@ In `config-protection`, a malformed payload whose `file_path || file` is a truth
 **Unchanged:** with no executable `node`, no runner or no hook script, every call blocks.
 
 **The cost is a second copy of each trigger.** A hook that starts matching a spelling without its
-literal (#1415) must change the wrapper's `_need` row in the same PR.
+literal (#1440) must change the wrapper's `_need` row in the same PR.
 `__tests__/js-gate-skip-literals.test.ts` checks the rows against the hooks, and
 `tests/test-js-gate-skip-node.sh` checks the wrapper.
 

@@ -94,6 +94,7 @@ _fn = next(n for n in ast.parse(_src).body
 _ns = {"_ansi_c_reading": [False], "_lex_reading": [False], "_THIRD_READING_MAX": 32768}
 exec(compile(ast.Module(body=[_fn], type_ignores=[]), CLASSIFIER, "exec"), _ns)
 for cmd, want in [(": " + B + "\n$'" + chr(10) + "echo x", [False]),          # a continuation only
+                  ('echo "' + B + '$"', [False]),                          # a backslash, no quote to open a span
                   ("$'" + B + "x74ouch' " + M, [False, True]),
                   ("echo it" + B + "'s; $'x' " + M, [False, True]),       # an escaped quote
                   ("echo " + B + B + "\n$'x'", [False, True])]:          # \\ then newline keeps one
@@ -111,6 +112,9 @@ for n, want in ((24576, "OK|"), (32768, "BLOCK_UNSCANNABLE|")):
     check(v == want, "a %d-char command with an escape: %s" % (n, want), v)
 v = verdict("echo " + "y" * 32760)
 check(v == "OK|", "a 32,765-char command with no backslash is still scanned", v)
+head = 'echo "' + B + '$" ; : '
+v = verdict(head + "y" * (32768 - len(head)))
+check(v == "OK|", "a 32,768-char command with a backslash but no ANSI-C span is still scanned", v)
 
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

@@ -2012,7 +2012,8 @@ def _ansi_c_readings(cmd, scan, found=bool):
     # backslash left once continuations are joined (as _ansi_c_differs joins them) it would
     # rescan the same text: skip it. Every reading is a full walk against the 5s deadline.
     _joined = cmd.replace("\r\n", "\n").replace("\r", "\n").replace(chr(92) + "\n", "")
-    for third in ((False, True) if chr(92) in _joined else (False,)):
+    _need_third = chr(92) in _joined and "$" in _joined and "'" in _joined  # only a real $'...' span can decode differently
+    for third in ((False, True) if _need_third else (False,)):
         if third and len(cmd) > _THIRD_READING_MAX:
             # Past this the third walk does not fit the 5s deadline: fail CLOSED, never skip it.
             print("BLOCK_UNSCANNABLE|")

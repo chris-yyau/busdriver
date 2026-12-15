@@ -189,7 +189,8 @@ describe('sanitized-node.sh skip literals', () => {
     // #1415: the second check runs on the plain spelling, which only lowercases g-i-t runs.
     expect(noVerify).toContain('const GIT_WORD = /git/gi;')
     expect(noVerify).toContain("const plain = input.replace(GIT_WORD, 'git');")
-    expect(noVerify).toContain("const CHECK_SCRIPT = new vm.Script('checkCommandAll(cmd)');")
+    expect(noVerify).toContain("const CHECK_SCRIPT = new vm.Script('checkCommand(cmd)');")
+    expect(noVerify).toContain('const result = checkCommandAll(command);')
     const dev = readFileSync(path.join(root, GATES[1].rel), 'utf8')
     const alternatives = dev.match(/const DEV_PATTERN = \/\\b\((.+)\)\(\?!\[\\w-\]\)\/;/)?.[1].split('|') ?? []
     expect(alternatives.length).toBeGreaterThan(3)

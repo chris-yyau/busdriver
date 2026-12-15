@@ -3,7 +3,8 @@
  * g, i, t in any case written lowercase), because GIT, Git and /usr/bin/GIT run git on a
  * case-insensitive file system. Quote and backslash splits (g""it) stay open, tracked in #1440.
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
+import vm from 'node:vm'
 import { spawnSync } from 'node:child_process'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,11 +100,23 @@ describe('block-no-verify: re-cased git words (#1415)', () => {
   })
 
   // Today's check skips GIT, so only the plain-spelling check meets this slow input; without the
-  // shared deadline it runs for minutes and then allows.
+  // deadline it runs for minutes and then allows.
   // A child process, so a regressed deadline fails at the spawn timeout instead of blocking vitest.
   it('the 5000 ms deadline (#1437) covers the plain-spelling check too', () => {
     const input = JSON.stringify({ tool_input: { command: 'GIT status commit '.repeat(3000) } })
     const r = spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', timeout: 15000 })
     expect([r.status, r.stderr.trim()]).toEqual([2, 'BLOCKED: block-no-verify could not classify this command within 5000 ms; simplify or split it'])
   }, 30000)
+
+  // A shared deadline would cut today's check short on a slow allowed command with a re-cased
+  // git run (GITHUB_TOKEN=), and block it. Counting the bounded runs keeps this off the clock.
+  it('each check gets its own 5000 ms deadline', () => {
+    const spy = vi.spyOn(vm.Script.prototype, 'runInContext')
+    try {
+      expect(exit('GITHUB_TOKEN=x gh pr list')).toBe(0)
+      expect(spy.mock.calls.map(c => c[1])).toEqual([{ timeout: 5000 }, { timeout: 5000 }])
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

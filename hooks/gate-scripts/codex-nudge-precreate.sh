@@ -95,8 +95,9 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # Fast pre-filter: bail on anything that can't be a `gh pr create` before paying
 # for python/gh. `pr`+`create` are the subcommand tokens the caller always writes
 # unquoted; a near-no-op for the vast majority of Bash calls.
+# One single-star glob per word: a glob with two stars backtracks on a large payload (#1403).
 case "$HOOK_DATA" in
-    *pr*create*) ;;
+    *pr*) case "$HOOK_DATA" in *create*) ;; *) exit 0 ;; esac ;;
     *) exit 0 ;;
 esac
 

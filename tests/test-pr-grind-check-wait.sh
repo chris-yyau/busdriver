@@ -16,6 +16,9 @@ no() { FAIL=$((FAIL + 1)); printf '  FAIL  %s :: %s\n' "$1" "${2:-}"; }
 T="$(mktemp -d)" && [ -n "$T" ] && [ -d "$T" ] || { echo "mktemp failed" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/bin"
+# Copies of the script in $T/<dir>/ load the check reader from ../hooks/gate-scripts/lib (#1406).
+mkdir -p "$T/hooks/gate-scripts/lib" \
+  && cp "$ROOT/hooks/gate-scripts/lib/head-commit-checks.sh" "$T/hooks/gate-scripts/lib/" || exit 1
 # gh: "pr view" serves $FX/view (or fails when $FX/view.fail exists); "pr checks --watch"
 # prints noise that must stay off stdout. "api graphql" (the commit-pinned check read, #1384)
 # answers the n-th call (the last one repeats) with $FX/gql.<n> as written, or else turns
@@ -500,6 +503,12 @@ done
 fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" '[]'
 jq -c 'del(.data.repository.object.statusCheckRollup)' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
 run 7 o/r "$REPO"; expect "a commit object with no statusCheckRollup field is exit 12" 12
+fresh "$LOCK" "$CLEAN"; gql "$FX/gql.1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]"
+jq -c '.data.repository.object.__typename = "Tree"' "$FX/gql.1" > "$T/g" && mv "$T/g" "$FX/gql.1" || exit 1
+run 7 o/r "$REPO"; expect "an object that is not a Commit is exit 12" 12
+fresh "$LOCK" "$CLEAN"
+gql "$FX/gql.1" "$HEAD_OID" '[{"__typename":"CheckRun","id":"","name":"shellcheck","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x"}]'
+run 7 o/r "$REPO"; expect "a node with an empty id is exit 12" 12
 fresh "$LOCK" "$CLEAN"
 gql "$T/p1" "$HEAD_OID" "[$(cr shellcheck COMPLETED SUCCESS)]" true 1
 echo "{\"data\":{\"repository\":{\"object\":{\"__typename\":\"Commit\",\"oid\":\"$HEAD_OID\",\"statusCheckRollup\":null}}}}" > "$T/p2"

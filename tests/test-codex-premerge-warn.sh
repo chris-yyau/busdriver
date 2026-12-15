@@ -32,6 +32,7 @@ GATE="hooks/gate-scripts/pre-merge-gate.sh"
 # ── Hermetic gh stub ──────────────────────────────────────────────────
 # One stub covers all three consumers, branching on argv:
 #   * `pr checks`                 → every required check passes (gate CI verify)
+#   * `api graphql …statusCheckRollup` → the same, for the commit asked for (#1406)
 #   * `api graphql …pullRequests` → active-repo fixture (STUB_ACTIVE)
 #   * `api --paginate …/reviews|/reactions --jq …` → engagement fixture
 #                                   (STUB_ENGAGEMENT: engaged|none|unknown)
@@ -62,6 +63,20 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
     *headRefOid*) printf '%s\n' "${STUB_HEAD_OID:-}" ;;
   esac
   exit 0
+fi
+if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [[ "$*" == *statusCheckRollup* ]]; then
+  # #1406: the gate reads the checks of the marker's commit; every required check passes.
+  oid=""; for a in "$@"; do case "$a" in oid=*) oid=${a#oid=} ;; esac; done
+  OID="$oid" python3 - <<'PY'
+import json, os
+try:
+    names=[c["name"] for c in json.load(open(".github/required-checks.lock")).get("required",[])]
+except Exception:
+    names=[]
+nodes=[{"__typename":"CheckRun","id":"n%d"%i,"name":n,"status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x"} for i,n in enumerate(names or ["shellcheck"])]
+print(json.dumps({"data":{"repository":{"object":{"__typename":"Commit","oid":os.environ["OID"],"statusCheckRollup":{"contexts":{"totalCount":len(nodes),"nodes":nodes,"pageInfo":{"hasNextPage":False,"endCursor":None}}}}}}}))
+PY
+  exit $?
 fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [[ "$*" == *baseRef* ]]; then
   echo "0123456789abcdef0123456789abcdef01234567 main"; exit 0   # #1210: the PR's base branch and tip

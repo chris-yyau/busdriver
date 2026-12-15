@@ -145,6 +145,16 @@ START
   │                               acks were classified against — do NOT re-derive it
   │                               at merge time or at marker-write time; re-deriving
   │                               stamps a post-classification push as reviewed.
+  │     ORIGINAL_WORKTREE_PATH  = the absolute repo root of the checkout Step 0 runs
+  │                               in (`git rev-parse --show-toplevel` at the
+  │                               session cwd, before Step 0). It is the
+  │                               `<original-worktree-path>` placeholder in
+  │                               references/completion.md and the bail cleanup.
+  │                               Step 0 creates `pr-grind-<PR_NUMBER>` beside this
+  │                               root (scripts/resolve-pr-worktree.sh), which is why
+  │                               the cleanup runs `git worktree remove
+  │                               "../pr-grind-<PR_NUMBER>"` from it. Not used when
+  │                               NO_WORKTREE=1 (#1209).
   │     # These are NOT exported as shell env vars — bash exports do NOT survive
   │     # across Claude Bash tool calls (each tool call gets a fresh shell). The
   │     # dispatcher (Claude) MUST remember each flag's resolved value in

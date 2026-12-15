@@ -1217,6 +1217,15 @@ if [ -n "$K5J_SRC" ] && [ "$(_k5j 1)" = "" ] && [ "$(_k5j 0)" = "fffffffffffffff
 else
   fail "post-wait head lookup ignores gh's exit status: src=[$K5J_SRC] failed=[$(_k5j 1)]"
 fi
+# (#1209) <original-worktree-path> is a placeholder completion.md substitutes; SKILL.md START must
+# define it, and the definition must match where scripts/resolve-pr-worktree.sh puts the worktree.
+if grep -qF '<original-worktree-path>' "$SCRIPT_DIR/skills/pr-grind/references/completion.md" \
+   && grep -qF 'ORIGINAL_WORKTREE_PATH  = the absolute repo root of the checkout Step 0 runs' "$SCRIPT_DIR/skills/pr-grind/SKILL.md" \
+   && grep -qF 'WORKTREE_DIR="$(dirname "$REPO_ROOT")/pr-grind-${PR_NUMBER}"' "$SCRIPT_DIR/scripts/resolve-pr-worktree.sh"; then
+  ok "<original-worktree-path> is defined in SKILL.md START, beside which Step 0 creates pr-grind-<N> (#1209)"
+else
+  fail "<original-worktree-path> used by completion.md but not defined in SKILL.md START, or the resolver moved the worktree"
+fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then
   ok "worker Step 2 Source 3 /reviews fetch uses --paginate"

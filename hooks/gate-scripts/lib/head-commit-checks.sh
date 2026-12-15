@@ -22,6 +22,9 @@
 # between pages, or a page repeats), the same node id twice, a page cut short (hasNextPage left true), a later page with no rollup, a missing
 # rollup field, a page without a node list, a page carrying GraphQL errors, or a node that is
 # not a CheckRun or StatusContext with a name (and a string or null conclusion) is a parse failure; only a lone null rollup means the commit has no checks.
+# Accepted residual (#1447): over 100 contexts, a rerun on the same commit between pages can
+# leave an earlier result in the rows; no client read closes that, as a rerun just after any
+# read shows.
 # shellcheck disable=SC2016  # GraphQL variables, not shell
 HEAD_CHECKS_QUERY='query($owner:String!,$name:String!,$oid:GitObjectID!,$endCursor:String){repository(owner:$owner,name:$name){object(oid:$oid){__typename ...on Commit{oid statusCheckRollup{contexts(first:100,after:$endCursor){totalCount nodes{__typename ...on StatusContext{id context state targetUrl} ...on CheckRun{id name status conclusion detailsUrl}} pageInfo{hasNextPage endCursor}}}}}}}'
 # shellcheck disable=SC2016  # jq program, not shell

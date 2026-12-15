@@ -76,10 +76,22 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # Bash calls by the literal tool name, as before #1287: the pre-filter above also admits a
 # payload holding a \u escape. A raw-text scan; parsing it is #1399.
 case "$HOOK_DATA" in *\"Bash\"*) _REBASE_SCAN=$HOOK_DATA ;; *) _REBASE_SCAN= ;; esac
-# The words in order, as *git*rebase* matched, but by a regex: a glob with two stars
-# backtracks on a large payload (#1403), the regex does not.
-_REBASE_RE='git.*rebase|git.*commit.*--amend'
-[[ $_REBASE_SCAN =~ $_REBASE_RE ]] || _REBASE_SCAN=
+# The words in order, as *git*rebase* matched. A glob with two stars backtracks on a large
+# payload (#1403), and so does bash's regex on glibc (12.8 s on 256 KB), so awk's index()
+# scans from the first git, line by line with no copying: linear. Only a clean "0" from awk
+# skips; a failed scan deletes.
+# The words in any order first, so most calls skip the awk.
+_pf_all "$_REBASE_SCAN" git rebase || _pf_all "$_REBASE_SCAN" git commit --amend || _REBASE_SCAN=
+if [ -n "$_REBASE_SCAN" ] && _RB=$(printf '%s' "$_REBASE_SCAN" | LC_ALL=C awk '
+    { t = $0
+      if (!g) { i = index(t, "git"); if (!i) next; g = 1; t = substr(t, i + 3) }
+      if (index(t, "rebase")) { r = 1; exit }
+      if (!c) { j = index(t, "commit"); if (!j) next; c = 1; t = substr(t, j + 6) }
+      if (index(t, "--amend")) { r = 1; exit }
+    }
+    END { print r ? 1 : 0 }') && [ "$_RB" = 0 ]; then
+    _REBASE_SCAN=
+fi
 case "$_REBASE_SCAN" in
     ?*)
         # Anchor to the PreToolUse payload cwd via the shared resolver, NOT the

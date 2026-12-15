@@ -84,7 +84,9 @@ stamp = os.path.join(REPO, ".claude", "reviewed-commits.local")
 for cmd, out, gone in (("git log", "x", False), ("git log", "rebase", True),
                        ("echo rebase && git status", "x", False),
                        ("git commit --amend --no-edit", "x", True),
-                       ("echo --amend; git log", "commit", False)):
+                       ("echo --amend; git log", "commit", False),
+                       ("git log", "x\ncommit\n--amend", True),
+                       ("git log", "x\n" * 50000 + "rebase", True)):
     with open(stamp, "w") as f:
         f.write("main:abc\n")
     r, _, _ = run("post-commit-consume-marker.sh", cmd, out)

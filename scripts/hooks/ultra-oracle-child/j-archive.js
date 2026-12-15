@@ -59,6 +59,9 @@
       if (!Array.isArray(a)) fail('ERR schema');
       if (!a.some((x) => x && x.name === name)) fail('ERR binding');
     };
+    // Pro is a *-pro model, or a gpt model run at the "ultra" effort ChatGPT's picker labels Pro (E30).
+    const isPro = (md) => typeof md.model_slug === 'string' && (/^gpt-[0-9]+([.-][0-9]+)*-pro$/.test(md.model_slug)
+      || (/^gpt-[0-9][a-z0-9.-]*$/.test(md.model_slug) && md.thinking_effort === 'ultra'));
     // ---- end uora fetch helpers ----
     const NAME = 'uora-__UORA_TAG__.txt';
     const id = idOf(); const tok = await session(); const j = await tree(id, tok);
@@ -67,8 +70,7 @@
     // would otherwise skip the answer and bind the original user turn.
     const msg = j.mapping[j.current_node].message;
     if (!fin(msg)) fail('ERR binding');
-    const model = (msg.metadata || {}).model_slug;
-    if (typeof model !== 'string' || !/^gpt-[0-9]+(\.[0-9]+)*-pro$/.test(model)) fail('ERR binding');
+    if (!isPro(msg.metadata || {})) fail('ERR binding');
     const uid = userTurn(j); attached(j, uid, NAME);
     await call('/backend-api/conversation/' + id, { method: 'PATCH',
       headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' },

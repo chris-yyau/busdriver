@@ -56,6 +56,16 @@ chk "an answer carrying ChatGPT citation markup" ok - ""
 dl() { printf '{"download":%s}' "$1"; }
 uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".model = \"gpt-6\""}')" get close exit0
 chk "non-Pro model in the file -> binding" error binding
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".model = \"gpt-6.3-astra-wm\" | .effort = \"max\""}')" get close exit0
+chk "Astra below the Pro effort -> binding" error binding
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".model = \"gpt-6.3-astra-wm\" | .effort = \"ultra\""}')" get archive close exit0
+chk "Astra Pro (ultra effort) -> ok" ok - ""
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".model = \"gpt-5-6-pro\""}')" get archive close exit0
+chk "a hyphenated Pro version -> ok" ok - ""
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":"del(.effort)"}')" get close exit0
+chk "a missing effort -> schema" error schema
+uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".effort = null"}')" get close exit0
+chk "a non-string effort -> schema" error schema
 uora_run blocking ctx nav home find recheck upload attached send id poll "$(dl '{"mutate":".attachment = \"uora-ffffffffffffffff.txt\""}')" get close exit0
 chk "wrong attachment tag in the file -> binding" error binding
 uora_run blocking ctx nav home find recheck upload attached send id 'poll=ERR binding' close exit0

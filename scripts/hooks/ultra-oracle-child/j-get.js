@@ -59,18 +59,22 @@
       if (!Array.isArray(a)) fail('ERR schema');
       if (!a.some((x) => x && x.name === name)) fail('ERR binding');
     };
+    // Pro is a *-pro model, or a gpt model run at the "ultra" effort ChatGPT's picker labels Pro (E30).
+    const isPro = (md) => typeof md.model_slug === 'string' && (/^gpt-[0-9]+([.-][0-9]+)*-pro$/.test(md.model_slug)
+      || (/^gpt-[0-9][a-z0-9.-]*$/.test(md.model_slug) && md.thinking_effort === 'ultra'));
     // ---- end uora fetch helpers ----
     const TAG = '__UORA_TAG__', NAME = 'uora-' + TAG + '.txt';
     const id = idOf(); const j = await tree(id, await session());
     const msg = j.mapping[j.current_node].message;
     if (!fin(msg)) fail('ERR binding');
-    const model = (msg.metadata || {}).model_slug;
-    if (typeof model !== 'string' || !/^gpt-[0-9]+(\.[0-9]+)*-pro$/.test(model)) fail('ERR binding');
+    const md = msg.metadata || {};
+    if (!isPro(md)) fail('ERR binding');
     const uid = userTurn(j); attached(j, uid, NAME);
     const parts = msg.content.parts;
     if (!Array.isArray(parts) || parts.some((p) => typeof p !== 'string')) fail('ERR schema');
     const obj = { tag: TAG, id, user_message_id: uid, assistant_message_id: j.current_node, role: 'assistant',
-      content_type: 'text', status: msg.status, end_turn: true, model, attachment: NAME, text: parts.join('') };
+      content_type: 'text', status: msg.status, end_turn: true, model: md.model_slug,
+      effort: typeof md.thinking_effort === 'string' ? md.thinking_effort : '', attachment: NAME, text: parts.join('') };
     const bytes = new TextEncoder().encode(JSON.stringify(obj));
     const dig = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     const hex = Array.from(dig, (b) => b.toString(16).padStart(2, '0')).join('');

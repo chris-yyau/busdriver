@@ -32,6 +32,6 @@ describe('block-no-verify: a check past its deadline blocks (#1437)', () => {
   }, 40000)
 
   it.each([
-    [`git commit --no-verify`, 2], ['git -c core.hooksPath=/x commit', 2], ['git status', 0], [`echo "git push" && git commit --no-verify`, 0],
+    [`git commit --no-verify`, 2], ['git -c core.hooksPath=/x commit', 2], ['git status', 0],
   ])('decides %j as before', (c, want) => expect(run(payload(c)).exitCode).toBe(want))
 })

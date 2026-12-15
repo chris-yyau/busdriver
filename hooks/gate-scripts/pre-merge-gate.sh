@@ -234,7 +234,7 @@ _head_checks() {
     local rows now
     # shellcheck disable=SC2016  # gh placeholders, not shell
     rows=$(head_commit_checks "$2" _gh_in_repo --paginate -F owner='{owner}' -F name='{repo}') || return 1
-    now=$(cd "$REPO_DIR" && gh pr view "$1" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]' | tr 'A-F' 'a-f') || return 1
+    now=$(cd "$REPO_DIR" && gh pr view "$1" --json headRefOid -q .headRefOid 2>/dev/null | tr 'A-F' 'a-f') || return 1
     [[ -n "$now" && "$now" == "$(printf '%s' "$2" | tr 'A-F' 'a-f')" ]] || return 1
     [[ -z "$rows" ]] || printf '%s\n' "$rows"
 }
@@ -940,7 +940,7 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         BASE_OID=$(_base_oid "$REPO_DIR" "$MERGE_PR_NUM") || BASE_OID=""
         # #1406: the head commit whose own changes (the compare below) and own checks
         # decide the exception; _head_checks confirms it is still the head after them.
-        HEAD_OID=$(cd "$REPO_DIR" && gh pr view "$MERGE_PR_NUM" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]') || HEAD_OID=""
+        HEAD_OID=$(cd "$REPO_DIR" && gh pr view "$MERGE_PR_NUM" --json headRefOid -q .headRefOid 2>/dev/null) || HEAD_OID=""
     fi
     # #1406: the files the head commit itself changes against the base tip, so the
     # gate-file test, the checks and _head_checks' head re-read all concern one commit
@@ -953,7 +953,7 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         # _base_oid answers "<tip> <branch>" with a checked 40-hex tip.
         if ! { [[ -n "$BASE_OID" && "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] \
             && GATE_FILES_CHANGED=$(cd "$REPO_DIR" && gh api "repos/{owner}/{repo}/compare/${BASE_OID%% *}...$HEAD_OID" \
-                --jq 'if (.files | type) != "array" or any(.files[]; (.filename | type) != "string" or .filename == "") then error("no file list") else [.files[].filename | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length end' 2>/dev/null) \
+                --jq 'if (.files | type) != "array" or any(.files[]; (.filename | type) != "string" or .filename == "") then error("no file list") else [.files[].filename | select(startswith("hooks/gate-scripts/") or . == "hooks/hooks.json")] | length end' 2>/dev/null) \
             && [[ "$GATE_FILES_CHANGED" =~ ^[0-9]+$ ]]; }; then
             block_emit "Pre-merge gate: pr-grind has not declared PR #$MERGE_PR_NUM clean, and its base tip, head commit or the files that commit changes could not be read from GitHub, so whether it may use the gate-file bootstrap exception cannot be decided (#1210, #1406). Resolve GitHub CLI/auth/network issues and retry, or run \`/pr-grind $MERGE_PR_NUM\` first."
             exit 0

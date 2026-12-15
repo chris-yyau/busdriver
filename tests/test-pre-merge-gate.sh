@@ -616,6 +616,13 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 # A filename holding a newline does not pass for a gate file.
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
     run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
+# Only hooks/hooks.json itself counts, not a name that starts with it.
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/hooks.json.bak" \
+    run_gate_test "bootstrap path: hooks/hooks.json.bak is not a gate file (#1406)" "block" "$MERGE_INPUT"
+# A head read split over two lines is not a head commit.
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
+GH_STUB_HEAD_OID=$'deadbeef00112233445566778899\naabbccddeeff' \
+    run_gate_test "bootstrap path: a head read split over two lines blocks (#1406)" "block" "$MERGE_INPUT"
 # A files field that is not a list of named files is an unreadable compare, named as such.
 for _fo_json in '{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{}]}' \
     '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{"filename":""}]}'; do

@@ -33,7 +33,7 @@ f9290dfa0fd8f425ecf9c4840bc44e9ab81207d9b6c833db871be72f9ba4869e  hooks/gate-scr
 c9ed9eeb77c0cd1ee683c8bed12b67bc842e92adac3e668048ff63279fe1fa6f  hooks/gate-scripts/post-pr-consume-marker.sh
 7e8609280421cbf04f31238d8bdd52b954432978fdf432d5045fd95794d8a921  hooks/gate-scripts/pre-commit-gate.sh
 91acb07d79893f5b65e732dfda824b45f728a72f865e11ac7351d3cb1937e08f  hooks/gate-scripts/pre-implementation-gate.sh
-9a4aaaa6f93b8b95b3fc776d2d4996cae28d6b7b9d9591c2abd7429f4e873205  hooks/gate-scripts/pre-merge-gate.sh
+87bbcf4027a50494b02900f4b81f16874c7ace3f00ac4953a5c1e298f545a560  hooks/gate-scripts/pre-merge-gate.sh
 13bb27a736d268dc63a800559af7d3da3f70fb733afc4336b6e85294389ac134  hooks/gate-scripts/pre-pr-gate.sh
 b913b130be867e332ba9fcfb7f6657fc43856fbd22fa99bd8ad1c8190ef687b9  hooks/gate-scripts/ref-ff-gate.sh
 dec00222734ca46d32bfd7f0263bd354622e6a866ccfaf4cc01337ccca8be95b  scripts/hooks/block-no-verify.js

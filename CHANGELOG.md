@@ -1,3 +1,10 @@
+## [6.4.55](https://github.com/chris-yyau/busdriver/compare/v6.4.54...v6.4.55) (2026-12-15)
+
+
+### Bug Fixes
+
+* **gates:** merge gate and completion count the head commit's own checks ([#1406](https://github.com/chris-yyau/busdriver/issues/1406)) ([#1448](https://github.com/chris-yyau/busdriver/issues/1448)) ([4fe08fe](https://github.com/chris-yyau/busdriver/commit/4fe08fec7cafc79ad69a99f52e97f03b5b30818d)), closes [#1384](https://github.com/chris-yyau/busdriver/issues/1384) [#1447](https://github.com/chris-yyau/busdriver/issues/1447)
+
 ## [6.4.54](https://github.com/chris-yyau/busdriver/compare/v6.4.53...v6.4.54) (2026-12-15)
 
 

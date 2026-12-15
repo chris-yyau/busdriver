@@ -19,6 +19,7 @@ const path = require('path');
 const MAX_STDIN = 1024 * 1024;
 let raw = '';
 
+// Names are lower case: the edited file's name is folded before the lookup (#1432).
 // Every name must contain an element of config-protection's _need row in
 // hooks/gate-scripts/lib/sanitized-node.sh, or the wrapper skips node for it (#1314).
 const PROTECTED_FILES = new Set([
@@ -128,7 +129,9 @@ function run(inputOrRaw, options = {}) {
   if (!filePath) return { exitCode: 0 };
 
   const basename = path.basename(filePath);
-  if (!PROTECTED_FILES.has(basename)) return { exitCode: 0 };
+  // On a case-insensitive file system .ESLintrc.json opens .eslintrc.json. Upper then lower
+  // also folds the long s, the Kelvin sign and the ligatures, as APFS does.
+  if (!PROTECTED_FILES.has(basename.toUpperCase().toLowerCase())) return { exitCode: 0 };
 
   const absPath = resolveProtectedPath(filePath, input.cwd);
   if (absPath === null) {

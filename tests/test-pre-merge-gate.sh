@@ -97,7 +97,8 @@ if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ] && [[ "$*" == *statusCheckRo
   if [ -n "${GH_STUB_ROLLUP_FAIL:-}" ] && [ "$oid" = "$GH_STUB_ROLLUP_FAIL" ]; then
     rows=$(printf '%s\nshellcheck\tfail\t1s\thttps://x' "$rows")
   fi
-  printf '%s\n' "$rows" | OID="$oid" python3 -c '
+  # GitHub answers with the lowercase oid, whatever case was asked.
+  printf '%s\n' "$rows" | OID="$(printf '%s' "$oid" | tr 'A-F' 'a-f')" python3 -c '
 import json, os, sys
 st = {"pass": ("COMPLETED", "SUCCESS"), "fail": ("COMPLETED", "FAILURE"),
       "skipping": ("COMPLETED", "SKIPPED"), "cancel": ("COMPLETED", "CANCELLED")}
@@ -615,6 +616,9 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 # A filename holding a newline does not pass for a gate file.
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
     run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
+# A files field that is not a list counts no gate files.
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' \
+    run_gate_test "bootstrap path: a files object is not a list of gate files (#1406)" "block" "$MERGE_INPUT"
 # The head commit's changes cannot be read: block, and say so.
 TOTAL=$((TOTAL + 1))
 _cmp_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \

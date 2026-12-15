@@ -14,7 +14,7 @@ f44e785825a9df9573d4147a3da67e9008bb68c94ac31830224648856598504d  hooks/gate-scr
 398b0a1069ef9f488d8958fcf7074e6664ef8eab56eddada21aca61442d408e1  hooks/gate-scripts/lib/design_effect.py
 12953aa750864dfd5166c1656f7fcf81f4c5b31ae5d628db884f0f9d344729ec  hooks/gate-scripts/lib/exclude-state.sh
 65211c3f77afd1a36e2f1ec2193c004eb03635c8f5d900ff94daa8b22a434654  hooks/gate-scripts/lib/gitcmd_detect.py
-d26cb247364dc4eaf2b0dec027d660e10846ab0cc51d2575b4e132c7240dc2ec  hooks/gate-scripts/lib/head-commit-checks.sh
+25341b88fb5b361c9fc0e751e9b424cfa626af6ee094b4b7514e4d022b7193d7  hooks/gate-scripts/lib/head-commit-checks.sh
 8fc69144aede4ee5654874d739a3b83591d1bea6dd72213646954d4418a46cfb  hooks/gate-scripts/lib/lease_slot.py
 8f6d40987ae8679ade2597b0200ad499cf1e09065da8025e486e57118169e66e  hooks/gate-scripts/lib/load_instincts.py
 a858a61178878b888138fa3a7935882856d36f062bd9e0667baf0ecbc0a3d5d5  hooks/gate-scripts/lib/marker_check.py
@@ -33,7 +33,7 @@ f9290dfa0fd8f425ecf9c4840bc44e9ab81207d9b6c833db871be72f9ba4869e  hooks/gate-scr
 c9ed9eeb77c0cd1ee683c8bed12b67bc842e92adac3e668048ff63279fe1fa6f  hooks/gate-scripts/post-pr-consume-marker.sh
 7e8609280421cbf04f31238d8bdd52b954432978fdf432d5045fd95794d8a921  hooks/gate-scripts/pre-commit-gate.sh
 91acb07d79893f5b65e732dfda824b45f728a72f865e11ac7351d3cb1937e08f  hooks/gate-scripts/pre-implementation-gate.sh
-4419574af9e41a21590ce1c4081ddbcbf5d67dd126279740ba15647bf94e8342  hooks/gate-scripts/pre-merge-gate.sh
+c967d41c29c7a7c5ff48d03ce014d36aa70b2b35f4c63ced1a7c64b41fd3ae1b  hooks/gate-scripts/pre-merge-gate.sh
 13bb27a736d268dc63a800559af7d3da3f70fb733afc4336b6e85294389ac134  hooks/gate-scripts/pre-pr-gate.sh
 b913b130be867e332ba9fcfb7f6657fc43856fbd22fa99bd8ad1c8190ef687b9  hooks/gate-scripts/ref-ff-gate.sh
 dec00222734ca46d32bfd7f0263bd354622e6a866ccfaf4cc01337ccca8be95b  scripts/hooks/block-no-verify.js

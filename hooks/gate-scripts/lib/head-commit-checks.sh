@@ -29,7 +29,7 @@ HEAD_CHECKS_JQ='
 if type != "array" or length == 0 then error("no pages") else . end
 | if any(.[]; type != "object" or ((.errors // []) | length) > 0) then error("a page carries GraphQL errors") else . end
 | [.[].data.repository.object] as $o
-| if all($o[]; type == "object" and .oid == $oid and has("statusCheckRollup"))
+| if all($o[]; type == "object" and (.oid | type) == "string" and (.oid | ascii_downcase) == ($oid | ascii_downcase) and has("statusCheckRollup"))
   then . else error("not the commit asked for, or no statusCheckRollup field") end
 | [$o[].statusCheckRollup] as $r
 | if ($r | length) == 1 and $r[0] == null then []

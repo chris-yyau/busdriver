@@ -608,7 +608,7 @@ fi
 
 # ── Cross-repo guard (covers BOTH evidence-based allow paths) ────────
 # Every check the allow paths below perform — the marker's head SHA, the head's checks,
-# and the bootstrap path's `gh pr diff` — resolves against REPO_DIR's origin. A
+# and the bootstrap path's compare read — resolves against REPO_DIR's origin. A
 # repo/host selector on the MERGE makes it target a different repo, where "PR #N" is
 # an unrelated pull request none of that evidence covers.
 #
@@ -935,22 +935,28 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
     # confirmation after the lock read also covers a retarget during the diff.
     # Only here, where the exception can apply: other repos never use it.
     BASE_OID=""
+    HEAD_OID=""
     if [[ "$IS_BUSDRIVER_REPO" == true ]]; then
         BASE_OID=$(_base_oid "$REPO_DIR" "$MERGE_PR_NUM") || BASE_OID=""
-    fi
-    # Subshell groups the cd+gh chain so SC2015's A && B || C pattern doesn't
-    # apply: the `|| true` catches grep -c exiting 1 (no matches), not the
-    # cd or gh failure modes (those are intended to suppress to empty output
-    # via the inner `2>/dev/null` and absent stdout, then grep -c yields 0).
-    GATE_FILES_CHANGED=$( (cd "$REPO_DIR" && gh pr diff "$MERGE_PR_NUM" --name-only 2>/dev/null) \
-        | grep -cE "^hooks/(gate-scripts/|hooks\.json)" || true)
-    if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
-        if [[ -z "$BASE_OID" ]]; then
-            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but the tip of its base branch could not be read on GitHub, so which checks are required cannot be taken from reviewed code (#1210). Resolve GitHub CLI/auth/network issues and retry."
-            exit 0
-        fi
-        # #1406: the checks of the PR's head commit, read by that commit.
+        # #1406: the head commit whose own changes (the compare below) and own checks
+        # decide the exception; _head_checks confirms it is still the head after them.
         HEAD_OID=$(cd "$REPO_DIR" && gh pr view "$MERGE_PR_NUM" --json headRefOid -q .headRefOid 2>/dev/null | tr -d '[:space:]') || HEAD_OID=""
+    fi
+    # #1406: the files the head commit itself changes against the base tip, so the
+    # gate-file test, the checks and _head_checks' head re-read all concern one commit
+    # (`gh pr diff` is PR-relative and cannot be pinned). Without both OIDs nothing is
+    # read and the exception cannot apply. A list cut at GitHub's 300-file cap can only
+    # miss a gate file, which blocks. jq counts whole filenames, so a name holding a
+    # newline cannot pass for a gate file; a failed read counts 0.
+    GATE_FILES_CHANGED=0
+    # _base_oid answers "<tip> <branch>" with a checked 40-hex tip.
+    if [[ -n "$BASE_OID" && "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]]; then
+        GATE_FILES_CHANGED=$(cd "$REPO_DIR" && gh api "repos/{owner}/{repo}/compare/${BASE_OID%% *}...$HEAD_OID" \
+            --jq '[.files[].filename | select(startswith("hooks/gate-scripts/") or startswith("hooks/hooks.json"))] | length' 2>/dev/null) || GATE_FILES_CHANGED=0
+        [[ "$GATE_FILES_CHANGED" =~ ^[0-9]+$ ]] || GATE_FILES_CHANGED=0
+    fi
+    if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
+        # #1406: the checks of the head read above, by that commit.
         CHECKS_OK=0
         if [[ "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] && CHECKS_OUTPUT=$(_head_checks "$MERGE_PR_NUM" "$HEAD_OID" 2>/dev/null); then
             CHECKS_OK=1

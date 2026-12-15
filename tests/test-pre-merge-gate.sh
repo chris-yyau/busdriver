@@ -112,9 +112,22 @@ print(json.dumps({"data": {"repository": {"object": {"__typename": "Commit", "oi
     "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}}}))'
   exit $?
 fi
+if [ "${1:-}" = "api" ] && [[ "${2:-}" == */compare/* ]]; then
+  # #1406: the files the head commit changes against the base tip (the gate's diff read).
+  # GH_STUB_COMPARE_DIFF, when set (even empty), differs from the PR-relative `pr diff`.
+  [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_ON_DIFF"   # #1210
+  [ -n "${GH_STUB_MOVE_ON_DIFF:-}" ] && printf '%s\n' "$GH_STUB_MOVED_TO" > "$GH_STUB_MOVE_ON_DIFF"   # #1406
+  [ -n "${GH_STUB_COMPARE_LOG:-}" ] && printf '%s\n' "$2" >> "$GH_STUB_COMPARE_LOG"
+  # The answer goes through the gate's own --jq filter. GH_STUB_COMPARE_JSON is a raw answer.
+  q=""; prev=""; for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
+  if [ -n "${GH_STUB_COMPARE_JSON:-}" ]; then j=$GH_STUB_COMPARE_JSON
+  else j=$(printf '%s' "${GH_STUB_COMPARE_DIFF-${GH_STUB_DIFF:-}}" | jq -Rsc '{files: [split("\n")[] | select(length > 0) | {filename: .}]}'); fi
+  printf '%s\n' "$j" | jq -r "$q"
+  exit $?
+fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
   # #1210: the PR's CURRENT base branch and its live tip, answered together; after
-  # a retarget (see `pr checks` / `pr diff`), the new tip, or a new branch name.
+  # a retarget (see `pr checks` / the compare read), the new tip, or a new branch name.
   if [ -n "${GH_STUB_RETARGET_FILE:-}" ] && [ -f "$GH_STUB_RETARGET_FILE" ]; then
     oid=$(cat "$GH_STUB_RETARGET_FILE")
   elif [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ] && [ -f "$GH_STUB_RETARGET_ON_DIFF" ]; then
@@ -167,9 +180,6 @@ for n in (names or ["shellcheck"]):
 PY
   exit 0
 fi
-if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ] && [ -n "${GH_STUB_RETARGET_ON_DIFF:-}" ]; then
-  printf '%s\n' "$GH_STUB_RETARGET_TO" > "$GH_STUB_RETARGET_ON_DIFF"   # #1210: retarget during the diff
-fi
 if [ "${1:-}" = "pr" ] && [ "${2:-}" = "diff" ]; then
   # #719: GH_STUB_DIFF names a changed gate file; unset keeps today's empty diff.
   [ -n "${GH_STUB_DIFF:-}" ] && printf '%s\n' "$GH_STUB_DIFF"
@@ -184,6 +194,7 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
   case "$*" in
     *headRefOid*)
       if [ -n "${GH_STUB_MOVE_FILE:-}" ] && [ -f "$GH_STUB_MOVE_FILE" ]; then cat "$GH_STUB_MOVE_FILE"
+      elif [ -n "${GH_STUB_MOVE_ON_DIFF:-}" ] && [ -f "$GH_STUB_MOVE_ON_DIFF" ]; then cat "$GH_STUB_MOVE_ON_DIFF"
       else printf '%s\n' "${GH_STUB_HEAD_OID:-}"; fi ;;
     *"--json state"*)
       # -R <repo> present → answer from GH_STUB_PR_STATE_NAMED, so a test can
@@ -532,7 +543,8 @@ rm -f "$ISO_LOG" "$ISO_STATE/skip-pr-grind.local" "$ISO_STATE/.merge-bypass-pend
 # and the checks read could have B's results counted for A. The gate reads the checks of
 # the marker's commit. GH_STUB_ROLLUP_FAIL adds a failure to that commit's own checks only,
 # which the PR-relative `pr checks` rows (green) do not show.
-R1406=$(mktemp -d)
+R1406=$(mktemp -d) || R1406=""
+if [[ -z "$R1406" || ! -d "$R1406" ]]; then echo "mktemp failed" >&2; exit 1; fi
 write_marker 31
 GH_STUB_ROLLUP_LOG="$R1406/asked" run_gate_test "allows when the marker commit's own checks pass (#1406)" "allow" "$MERGE_INPUT"
 TOTAL=$((TOTAL + 1))
@@ -553,10 +565,18 @@ else
     FAIL=$((FAIL + 1)); printf "  FAIL  keeps the marker when the checks cannot be read (#1406)\n"
 fi
 # Bootstrap path (no marker in ISO_STATE): the live head's own checks decide.
+# The read-error case above keeps its marker, which would send these through the marker path.
+rm -f "$CLEAN_MARKER"
 : > "$R1406/asked"
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
-GH_STUB_ROLLUP_LOG="$R1406/asked" GH_STUB_ROLLUP_FAIL="$GH_STUB_HEAD_OID_DEFAULT" \
+GH_STUB_ROLLUP_LOG="$R1406/asked" GH_STUB_ROLLUP_FAIL="$GH_STUB_HEAD_OID_DEFAULT" GH_STUB_COMPARE_LOG="$R1406/compare" \
     run_gate_test "bootstrap path: the head commit's own failing check blocks (#1406)" "block" "$MERGE_INPUT"
+TOTAL=$((TOTAL + 1))
+if [ "$(cat "$R1406/compare" 2>/dev/null)" = "repos/{owner}/{repo}/compare/0123456789abcdef0123456789abcdef01234567...$GH_STUB_HEAD_OID_DEFAULT" ]; then
+    PASS=$((PASS + 1)); printf "  PASS  bootstrap path compares the base tip with the head commit (#1406)\n"
+else
+    FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path compares the base tip with the head commit (#1406) (asked: %s)\n" "$(tr '\n' ' ' < "$R1406/compare" 2>/dev/null)"
+fi
 TOTAL=$((TOTAL + 1))
 if [ "$(cat "$R1406/asked" 2>/dev/null)" = "$GH_STUB_HEAD_OID_DEFAULT" ]; then
     PASS=$((PASS + 1)); printf "  PASS  bootstrap path reads the checks of the PR's head commit (#1406)\n"
@@ -570,10 +590,22 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 write_marker 31
 GH_STUB_MOVE_FILE="$R1406/moved" GH_STUB_MOVED_TO="9999999999888888888877777777776666666666" \
     run_gate_test "blocks when the head moves while the marker commit's checks are read (#1406)" "block" "$MERGE_INPUT"
-rm -f "$R1406/moved"
+rm -f "$R1406/moved" "$CLEAN_MARKER"
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
 GH_STUB_MOVE_FILE="$R1406/moved" GH_STUB_MOVED_TO="9999999999888888888877777777776666666666" \
     run_gate_test "bootstrap path: blocks when the head moves while its checks are read (#1406)" "block" "$MERGE_INPUT"
+rm -f "$R1406/moved"
+# The head moves while the diff is read: the diff then belongs to the old head, so the
+# checks must too, and the head read after them no longer matches (#1406).
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" \
+GH_STUB_MOVE_ON_DIFF="$R1406/moved-on-diff" GH_STUB_MOVED_TO="9999999999888888888877777777776666666666" \
+    run_gate_test "bootstrap path: blocks when the head moves after the diff is read (#1406)" "block" "$MERGE_INPUT"
+# The PR-relative diff names a gate file, but the head commit's own changes do not.
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh" GH_STUB_COMPARE_DIFF="" \
+    run_gate_test "bootstrap path: eligibility comes from the head commit's own changes (#1406)" "block" "$MERGE_INPUT"
+# A filename holding a newline does not pass for a gate file.
+BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
+    run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
 rm -rf "$R1406"; rm -f "$ISO_LOG" "$ISO_STATE/skip-pr-grind.local" "$ISO_STATE/.merge-bypass-pending.local"
 
 # ── 2b-2e. Marker must authorize the COMMIT, not just the PR (#505) ──────

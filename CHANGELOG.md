@@ -1,3 +1,10 @@
+## [6.4.56](https://github.com/chris-yyau/busdriver/compare/v6.4.55...v6.4.56) (2026-12-15)
+
+
+### Bug Fixes
+
+* **pr-grind:** route a verdict-less ack re-query to env, and check the head lookup's exit ([#1209](https://github.com/chris-yyau/busdriver/issues/1209)) ([#1450](https://github.com/chris-yyau/busdriver/issues/1450)) ([70ff1d9](https://github.com/chris-yyau/busdriver/commit/70ff1d9fe74be8d9888007573b5a700526162d60)), closes [#1167](https://github.com/chris-yyau/busdriver/issues/1167)
+
 ## [6.4.55](https://github.com/chris-yyau/busdriver/compare/v6.4.54...v6.4.55) (2026-12-15)
 
 

@@ -15,6 +15,8 @@
 
 'use strict';
 
+const vm = require('vm');
+
 const MAX_STDIN = 1024 * 1024;
 let raw = '';
 
@@ -523,6 +525,28 @@ function checkCommand(input) {
   return { blocked: false };
 }
 
+// The subcommand search is superlinear in repeated git words, and in-process there is no
+// spawnSync timeout to stop it. A hook killed at its timeout lets the command through, so a vm
+// timeout, which interrupts even synchronous code, blocks it instead (#1437, as #1339 did for
+// dev-server-block).
+const CHECK_TIMEOUT_MS = 5000;
+const CHECK_CONTEXT = vm.createContext({ checkCommand });
+const CHECK_SCRIPT = new vm.Script('checkCommand(cmd)');
+const TIMEOUT_REASON = 'BLOCKED: block-no-verify could not classify this command within '
+  + CHECK_TIMEOUT_MS + ' ms; simplify or split it';
+
+function checkWithinDeadline(cmd) {
+  CHECK_CONTEXT.cmd = cmd;
+  try {
+    return CHECK_SCRIPT.runInContext(CHECK_CONTEXT, { timeout: CHECK_TIMEOUT_MS });
+  } catch (err) {
+    if (err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return { blocked: true, reason: TIMEOUT_REASON };
+    throw err;
+  } finally {
+    CHECK_CONTEXT.cmd = '';
+  }
+}
+
 /**
  * Extract the command string from hook input (JSON or plain text).
  */
@@ -554,7 +578,7 @@ function extractCommand(rawInput) {
  */
 function run(rawInput) {
   const command = extractCommand(rawInput);
-  const result = checkCommand(command);
+  const result = checkWithinDeadline(command);
 
   if (result.blocked) {
     return {
@@ -580,7 +604,7 @@ if (require.main === module) {
 
   process.stdin.on('end', () => {
     const command = extractCommand(raw);
-    const result = checkCommand(command);
+    const result = checkWithinDeadline(command);
 
     if (result.blocked) {
       process.stderr.write(result.reason + '\n');

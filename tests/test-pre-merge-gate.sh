@@ -617,7 +617,8 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
     run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
 # A files field that is not a list of named files is an unreadable compare, named as such.
-for _fo_json in '{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{}]}'; do
+for _fo_json in '{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{}]}' \
+    '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{"filename":""}]}'; do
     TOTAL=$((TOTAL + 1))
     _fo_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
         | BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON="$_fo_json" bash "$GATE_SCRIPT" 2>/dev/null || true)

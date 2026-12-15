@@ -616,15 +616,17 @@ BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate
 # A filename holding a newline does not pass for a gate file.
 BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":[{"filename":"docs/a\nhooks/gate-scripts/x.sh"}]}' \
     run_gate_test "bootstrap path: a filename with a newline is not a gate file (#1406)" "block" "$MERGE_INPUT"
-# A files field that is not a list is an unreadable compare, named as such.
-TOTAL=$((TOTAL + 1))
-_fo_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
-    | BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON='{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' bash "$GATE_SCRIPT" 2>/dev/null || true)
-if grep -q '"decision": *"block"' <<<"$_fo_out" && grep -q 'could not be read from GitHub' <<<"$_fo_out"; then
-    PASS=$((PASS + 1)); printf "  PASS  bootstrap path: a files object is an unreadable compare (#1406)\n"
-else
-    FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path: a files object is an unreadable compare (#1406) (got: %s)\n" "$_fo_out"
-fi
+# A files field that is not a list of named files is an unreadable compare, named as such.
+for _fo_json in '{"files":{"x":{"filename":"hooks/gate-scripts/x.sh"}}}' '{"files":[{"filename":"hooks/gate-scripts/x.sh"},{}]}'; do
+    TOTAL=$((TOTAL + 1))
+    _fo_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+        | BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_COMPARE_JSON="$_fo_json" bash "$GATE_SCRIPT" 2>/dev/null || true)
+    if grep -q '"decision": *"block"' <<<"$_fo_out" && grep -q 'could not be read from GitHub' <<<"$_fo_out"; then
+        PASS=$((PASS + 1)); printf "  PASS  bootstrap path: %s is an unreadable compare (#1406)\n" "$_fo_json"
+    else
+        FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path: %s is an unreadable compare (#1406) (got: %s)\n" "$_fo_json" "$_fo_out"
+    fi
+done
 # The head commit's changes cannot be read: block, and say so.
 TOTAL=$((TOTAL + 1))
 _cmp_out=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \

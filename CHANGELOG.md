@@ -1,3 +1,10 @@
+## [6.4.57](https://github.com/chris-yyau/busdriver/compare/v6.4.56...v6.4.57) (2026-12-15)
+
+
+### Bug Fixes
+
+* **gates:** config-protection matches config names in any letter case ([#1432](https://github.com/chris-yyau/busdriver/issues/1432)) ([#1454](https://github.com/chris-yyau/busdriver/issues/1454)) ([2dd85c5](https://github.com/chris-yyau/busdriver/commit/2dd85c5cd26e3311a4032cc2ebe12440197c5b50))
+
 ## [6.4.56](https://github.com/chris-yyau/busdriver/compare/v6.4.55...v6.4.56) (2026-12-15)
 
 

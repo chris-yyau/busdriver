@@ -17,18 +17,44 @@ const wrapperSource = readFileSync(path.join(root, 'hooks/gate-scripts/lib/sanit
 const B = '\\'
 
 const CFG_REL = 'scripts/hooks/config-protection.js'
-const CFG_ROW = ['eslint', 'prettier', 'biome.json', 'ruff.toml', '.shellcheckrc', '.stylelintrc', '.markdownlint']
+const CFG_WORDS = ['eslint', 'prettier', 'biome.json', 'ruff.toml', '.shellcheckrc', '.stylelintrc', '.markdownlint']
+// #1432: the characters outside ASCII that the hook's fold turns into letters of CFG_WORDS.
+const FOLDS = ['\u{131}', '\u{17f}', '\u{212a}', '\u{fb00}', '\u{fb05}', '\u{fb06}']
+const CFG_ROW = [...CFG_WORDS.map(w => w.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)),
+  ...FOLDS.map(c => '$' + [...Buffer.from(c)].map(b => B + 'x' + b.toString(16)).join(''))]
+const CFG_NEEDLES = [...CFG_WORDS, ...FOLDS]
+const cfgHas = (r: string) => {
+  const lower = r.replace(/[A-Z]/g, c => c.toLowerCase())
+  return CFG_NEEDLES.some(w => lower.includes(w))
+}
+const foldsIntoWord = (s: string) => {
+  const f = s.toUpperCase().toLowerCase()
+  return CFG_WORDS.some(w => w.includes(f))
+}
+function nonAsciiSources() {
+  const found: string[] = []
+  for (let c = 0x80; c < 0x110000; c++) {
+    const s = String.fromCodePoint(c)
+    if (foldsIntoWord(s)) found.push(s)
+  }
+  return found
+}
 const PROTECTED: string[] = [...req(path.join(root, CFG_REL)).PROTECTED_FILES]
-// Every protected name exists here, so an edit naming one blocks. No literal may be in its path.
+const RECASED = [
+  ...PROTECTED.map(n => n.replace(/[a-z]/, c => c.toUpperCase())), ...PROTECTED.map(n => n.toUpperCase()),
+  ...PROTECTED.map(n => n.replace('ff', '\u{fb00}').replace('st', '\u{fb06}').replace('i', '\u{131}').replace('s', '\u{17f}').replace('k', '\u{212a}')),
+]
+// Every protected name exists here in each spelling, so an edit naming one blocks on any file
+// system. No literal may be in its path.
 const DIR = realpathSync(mkdtempSync(path.join(tmpdir(), 'jsgate-')))
-for (const n of PROTECTED) writeFileSync(path.join(DIR, n), '')
+for (const n of [...PROTECTED, ...RECASED]) writeFileSync(path.join(DIR, n), '')
 afterAll(() => rmSync(DIR, { recursive: true, force: true }))
 
 type Gate = { rel: string, id: string, row: string[], has: (raw: string) => boolean, gen: (n: number) => string[] }
 const GATES = ([
   { rel: 'scripts/hooks/block-no-verify.js', id: 'pre:bash:block-no-verify', row: ['[gG][iI][tT]'], has: (r: string) => /git/i.test(r), gen: (n: number) => payloads(n) },
   { rel: 'scripts/hooks/pre-bash-dev-server-block.js', id: 'pre:bash:dev-server-block', row: ['[dD][eE][vV]'], has: (r: string) => /dev/i.test(r), gen: (n: number) => payloads(n) },
-  { rel: CFG_REL, id: 'pre:config-protection', row: CFG_ROW, has: (r: string) => CFG_ROW.some(w => r.includes(w)), gen: (n: number) => edits(n) },
+  { rel: CFG_REL, id: 'pre:config-protection', row: CFG_ROW, has: cfgHas, gen: (n: number) => edits(n) },
 ] as Gate[]).map(g => ({ ...g, run: req(path.join(root, g.rel)).run as (raw: string) => unknown }))
 
 // The wrapper's condition, for a payload within its size cap.
@@ -91,8 +117,7 @@ function payloads(n: number) {
   })
 }
 
-const NAMES = [...PROTECTED, ...PROTECTED.map(n => n.replace(/[a-z]/, c => c.toUpperCase())),
-  ...PROTECTED.map(n => n.toUpperCase())]
+const NAMES = [...PROTECTED, ...RECASED]
 const PIECES = [
   ...NAMES, 'eslintrc', '.Eslintrc', 'prettier.config.ts', 'biome', 'ruff', '.shellcheck', 'stylelint.json',
   'markdownlint.json', 'src/', 'a/b/', DIR + '/', '/', '..', '../', './', '.', B, '"', "'", ' ', 'x', 'README.md', 'é',
@@ -137,7 +162,7 @@ function tally(g: Run, corpus: string[]) {
   for (const raw of corpus) {
     const v = verdict(g, raw)
     const skip = skips(g, raw)
-    // For config-protection only an exact name resolving to a planted file counts.
+    // For config-protection only a protected name resolving to a planted file counts.
     const block = v === 'block' && (g.rel !== CFG_REL || /^BLOCKED: Modifying/.test((g.run(raw) as { stderr: string }).stderr))
     t.blocks += +block
     t.skipped += +skip
@@ -163,7 +188,7 @@ function wantStatus(g: Run, raw: string) {
 describe('sanitized-node.sh skip literals', () => {
   it('the wrapper has exactly these rows', () => {
     const rows = [...wrapperSource.matchAll(/^\s*(scripts\/hooks\/\S+\.js)\)\s+_need=\(([^)]*)\)/gm)]
-      .map(m => [m[1], (m[2].match(/'[^']*'|\S+/g) ?? []).map(w => w.replace(/^'|'$/g, ''))])
+      .map(m => [m[1], (m[2].match(/\$?'[^']*'|\S+/g) ?? []).map(w => w.replace(/'/g, ''))])
     expect(rows).toEqual(GATES.map(g => [g.rel, g.row]))
   })
 
@@ -199,7 +224,9 @@ describe('sanitized-node.sh skip literals', () => {
 
   it('config-protection: every protected name contains a literal, and the comparison is unchanged', () => {
     expect(PROTECTED.length).toBeGreaterThan(30)
-    expect(PROTECTED.filter(n => !CFG_ROW.some(w => n.includes(w)))).toEqual([])
+    expect(PROTECTED.filter(n => !CFG_WORDS.some(w => n.includes(w)))).toEqual([])
+    // The fold has no other non-ASCII source for a letter of these words.
+    expect(nonAsciiSources()).toEqual(FOLDS)
     const src = readFileSync(path.join(root, CFG_REL), 'utf8')
     expect(src).toContain([
       '  const input = parseInput(inputOrRaw);',
@@ -207,8 +234,9 @@ describe('sanitized-node.sh skip literals', () => {
       '  if (!filePath) return { exitCode: 0 };',
       '',
       '  const basename = path.basename(filePath);',
-      '  if (!PROTECTED_FILES.has(basename)) return { exitCode: 0 };',
     ].join('\n'))
+    expect(src).toContain('  if (!PROTECTED_FILES.has(basename.toUpperCase().toLowerCase())) return { exitCode: 0 };')
+    expect(src.match(/PROTECTED_FILES\.has/g)?.length).toBe(1)
     expect(src.match(/exitCode: 2,/g)?.length).toBe(3)
   })
 

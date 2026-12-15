@@ -223,6 +223,12 @@ else
   echo "  FAIL pr-grinder.md Step 1 no longer calls pr-grind-check-wait.sh through /bin/bash"; FAIL=$((FAIL+1))
 fi
 assert_wired "pre-merge-gate.sh" "$REPO_ROOT/hooks/gate-scripts/pre-merge-gate.sh"
+# #1406: completion's head-check read pins Step 0's host; a bare gh api follows GH_HOST.
+if grep -vE '^\s*#' "$REPO_ROOT/skills/pr-grind/references/completion.md" | grep 'head_commit_checks "' | grep -qF ' gh --hostname github.com '; then
+  echo "  ok   completion.md reads the head checks from github.com"; PASS=$((PASS+1))
+else
+  echo "  FAIL completion.md's head-check read does not pin --hostname github.com"; FAIL=$((FAIL+1))
+fi
 
 # pr-grinder.md must no longer reference the removed $REQUIRED variable.
 if ! grep -qE 'REQUIRED=\$\(echo "\$CHECKS_RAW"' "$REPO_ROOT/agents/pr-grinder.md"; then

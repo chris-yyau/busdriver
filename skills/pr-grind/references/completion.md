@@ -45,7 +45,7 @@ Never write a clean marker, merge, or re-wait after a non-zero exit. The marker 
 # whose rows name no commit. A failed read or an answer that does not parse is an error,
 # never an empty table (#522). Substitute the same 40-char HEAD_FULL_SHA as below.
 . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/head-commit-checks.sh" || exit 1
-if ! CHECKS_RAW=$(head_commit_checks "<full 40-char HEAD_FULL_SHA from the classification block>" gh --paginate -f owner="<owner>" -f name="<repo>"); then
+if ! CHECKS_RAW=$(head_commit_checks "<full 40-char HEAD_FULL_SHA from the classification block>" gh --hostname github.com --paginate -f owner="<owner>" -f name="<repo>"); then
   echo "❌ cannot read the checks of the reviewed head (gh api graphql failed or its answer did not parse). Resolve CLI/auth issues."
   exit 1
 fi

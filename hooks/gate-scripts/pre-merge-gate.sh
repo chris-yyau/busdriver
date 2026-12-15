@@ -229,6 +229,7 @@ ADVISORY_PATTERN="CodeScene"
 # The PR's head is then read again and must still be $2, so a push during the read is not
 # merged on the checks of the commit it replaced. Non-zero when gh fails, the answer does not
 # parse (that also needs jq), or the head moved; nothing is printed then.
+# shellcheck disable=SC2329  # invoked indirectly, by head_commit_checks.
 _gh_in_repo() { (cd "$REPO_DIR" && gh "$@"); }
 _head_checks() {
     local rows now
@@ -848,6 +849,11 @@ sys.stdout.write(data.decode("utf-8", "replace"))
             fi
             # The checks of the marker's commit, which the comparison above found to be
             # the PR's head and which must still be its head after they are read (#1406).
+            # That read parses with jq, which main's gate did not need: name it when absent.
+            if ! command -v jq &>/dev/null; then
+                block_emit "Pre-merge gate: jq is not installed, and the CI checks of PR #$PR_NUM's head commit are read with it (#1406). Install jq (\`brew install jq\` or \`apt-get install jq\`) and retry. Marker preserved."
+                exit 0
+            fi
             if ! CHECKS_OUTPUT=$(_head_checks "$PR_NUM" "$MARKER_SHA" 2>/dev/null); then
                 block_emit "Pre-merge gate: unable to read the CI checks of PR #$PR_NUM's head commit ${MARKER_SHA:0:9}, or the head moved while they were read (\`gh api graphql\` failed, its answer did not parse, or \`gh pr view\` no longer names that commit; the read also needs \`jq\`). Resolve GitHub CLI/auth/network issues and retry; if the head moved, run \`/pr-grind $MERGE_PR_NUM\` on it first. Marker preserved."
                 exit 0
@@ -960,7 +966,11 @@ if [ -n "$MERGE_PR_NUM" ] && command -v gh &>/dev/null; then
         fi
     fi
     if [[ "$GATE_FILES_CHANGED" -gt 0 ]] && [[ "$IS_BUSDRIVER_REPO" == true ]]; then
-        # #1406: the checks of the head read above, by that commit.
+        # #1406: the checks of the head read above, by that commit; the read needs jq.
+        if ! command -v jq &>/dev/null; then
+            block_emit "Pre-merge gate: PR #$MERGE_PR_NUM changes gate files, but jq is not installed, and the CI checks of its head commit are read with it (#1406). Install jq (\`brew install jq\` or \`apt-get install jq\`) and retry."
+            exit 0
+        fi
         CHECKS_OK=0
         if [[ "$HEAD_OID" =~ ^[0-9a-fA-F]{40}$ ]] && CHECKS_OUTPUT=$(_head_checks "$MERGE_PR_NUM" "$HEAD_OID" 2>/dev/null); then
             CHECKS_OK=1

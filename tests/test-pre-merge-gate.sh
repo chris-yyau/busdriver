@@ -123,8 +123,8 @@ if [ "${1:-}" = "api" ] && [[ "${2:-}" == */compare/* ]]; then
   q=""; prev=""; for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
   [ "${GH_STUB_COMPARE_JSON:-}" = ERR ] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
   if [ -n "${GH_STUB_COMPARE_JSON:-}" ]; then j=$GH_STUB_COMPARE_JSON
-  else j=$(printf '%s' "${GH_STUB_COMPARE_DIFF-${GH_STUB_DIFF:-}}" | jq -Rsc '{files: [split("\n")[] | select(length > 0) | {filename: .}]}'); fi
-  printf '%s\n' "$j" | jq -r "$q"
+  else j=$(printf '%s' "${GH_STUB_COMPARE_DIFF-${GH_STUB_DIFF:-}}" | "${STUB_JQ:-jq}" -Rsc '{files: [split("\n")[] | select(length > 0) | {filename: .}]}'); fi
+  printf '%s\n' "$j" | "${STUB_JQ:-jq}" -r "$q"
   exit $?
 fi
 if [ "${1:-}" = "api" ] && [ "${2:-}" = "graphql" ]; then
@@ -595,6 +595,38 @@ if grep -q 'could not be read, or the head moved' <<<"$_rl_out"; then
 else
     FAIL=$((FAIL + 1)); printf "  FAIL  bootstrap path: an unreadable check read names the read (#1406) (got: %s)\n" "$_rl_out"
 fi
+# The head-check read needs jq, which main's gate did not: a host without it gets a block
+# that names jq, on both allow paths. NOJQ holds every command on PATH except jq.
+NOJQ="$R1406/nojq"; mkdir -p "$NOJQ"
+# One process for the links: a PATH can hold thousands of commands.
+python3 - "$NOJQ" <<'PY' || { echo "could not build the no-jq PATH" >&2; exit 1; }
+import os, sys
+dst = sys.argv[1]
+for d in os.environ.get("PATH", "").split(os.pathsep):
+    try:
+        names = os.listdir(d)
+    except OSError:
+        continue
+    for n in names:
+        p = os.path.join(d, n)
+        if n == "jq" or os.path.lexists(os.path.join(dst, n)) or not (os.path.isfile(p) and os.access(p, os.X_OK)):
+            continue
+        os.symlink(p, os.path.join(dst, n))
+PY
+_JQ=$(command -v jq)
+nojq_check() { # <name> [VAR=value ...]: the gate, without jq, must block naming jq
+    local name=$1 r; shift
+    TOTAL=$((TOTAL + 1))
+    r=$(jq -c --arg c "$PWD" '.cwd //= $c' <<<"$MERGE_INPUT" \
+        | env "$@" STUB_JQ="$_JQ" PATH="$NOJQ" bash "$GATE_SCRIPT" 2>/dev/null \
+        | jq -r 'select(.decision == "block") | .reason // empty' 2>/dev/null)
+    if [[ "$r" == *"jq is not installed"* ]]; then PASS=$((PASS + 1)); printf "  PASS  %s\n" "$name"
+    else FAIL=$((FAIL + 1)); printf "  FAIL  %s (reason: %s)\n" "$name" "${r:0:200}"; fi
+}
+write_marker 31
+nojq_check "marker path: no jq blocks and names jq (#1406)"
+rm -f "$CLEAN_MARKER"
+nojq_check "bootstrap path: no jq blocks and names jq (#1406)" BUSDRIVER_STATE_DIR="$ISO_STATE" GH_STUB_DIFF="hooks/gate-scripts/pre-merge-gate.sh"
 # A push lands while the checks are read: the head is no longer the commit whose checks
 # passed, so neither path may authorize the merge on them.
 write_marker 31

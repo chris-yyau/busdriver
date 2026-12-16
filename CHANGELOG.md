@@ -1,3 +1,10 @@
+## [6.4.61](https://github.com/chris-yyau/busdriver/compare/v6.4.60...v6.4.61) (2026-12-16)
+
+
+### Bug Fixes
+
+* **litmus:** a backstop FAIL lets a plain commit-mode init retire the PR cycle ([#1429](https://github.com/chris-yyau/busdriver/issues/1429)) ([#1462](https://github.com/chris-yyau/busdriver/issues/1462)) ([dc6afc4](https://github.com/chris-yyau/busdriver/commit/dc6afc491d36269b01b050a606cbd7a044b84efd))
+
 ## [6.4.60](https://github.com/chris-yyau/busdriver/compare/v6.4.59...v6.4.60) (2026-12-16)
 
 

@@ -328,6 +328,10 @@ SCHEMA = {
     # findings, in the cycle own mode. The one record a retirement reads its operand from.
     "verdict": {"lineage_id": str, "cycle_id": str, "status": str, "settles_seq": int,
                 "fingerprint": str, "review_mode": str},
+    # #1429: the PR security backstop FAILed the diff whose lead PASS settled attempt
+    # `settles_seq`. From here that attempt reads as a FAIL: the cycle is no longer owed its
+    # completion, and init may retire it on these findings, state file or not.
+    "backstop": {"lineage_id": str, "cycle_id": str, "settles_seq": int, "fingerprint": str},
     # The cycle completed: without a dispatched verdict (none, excluded_only, short_circuit;
     # builtin — the builtin reviewer PASS, also after a charged attempt failed over to it),
     # or after its newest verdict passed — a commit review (dispatched), the PR
@@ -495,6 +499,17 @@ try:
                                 sys.exit(4)
                             verdicts.setdefault(c, []).append(r)
                         settled.add((c, n))
+                    elif e == "backstop":
+                        # Overrules exactly the PR lead PASS the cycle is owed a completion for,
+                        # at the head that PASS reviewed. The overruled PASS stops being the
+                        # newest verdict, so a second backstop or a pr_dual after it is refused.
+                        fp, v = r["fingerprint"], (verdicts.get(c) or [None])[-1]
+                        if v is None or v["status"] != "pass" or v["review_mode"] != "pr" \
+                           or not (r["settles_seq"] == v["settles_seq"] == charged.get(c, 0)) \
+                           or not v.get("head_sha") or r.get("head_sha") != v["head_sha"] \
+                           or len(fp) != 32 or not all(x in "0123456789abcdef" for x in fp):
+                            sys.exit(4)
+                        verdicts[c][-1] = dict(r, status="fail")
                     elif not all((c, i) in settled for i in range(1, charged.get(c, 0) + 1)):
                         # A completion closes a cycle only when every charged attempt is settled
                         # (that it closes it ONCE is the shared terminal guard above).
@@ -594,6 +609,12 @@ elif op == "fold":
     print(attempts, min(ceilings))
 elif op == "cycle_attempts":
     print(sum(1 for r in ev("attempt") if r.get("cycle_id") == args[0]))
+elif op == "cycle_hash":
+    # The diff the newest charged attempt of a cycle reviewed.
+    print(([""] + [r.get("reviewed_diff_hash") or "" for r in ev("attempt") if r["cycle_id"] == args[0]])[-1])
+elif op == "cycle_tail":
+    # The event of the newest record of a cycle, or nothing for one never charged or completed.
+    print(next((r["event"] for r in reversed(recs) if r["cycle_id"] == args[0]), ""))
 elif op == "cycle_last_iteration":
     print(max([int(r["iteration"]) for r in ev("attempt") if r.get("cycle_id") == args[0]] or [0]))
 elif op == "cycle_mode":
@@ -670,10 +691,10 @@ elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_i
         return last
     def unresolved_rec(last):
         # The newest record of a lineage decides. A charged attempt with no outcome, an
-        # abandon, or a verdict of either status is unresolved work; a later open, retire or
-        # pass supersedes it, so a stale predecessor is never resumed. ONE predicate, because
-        # a cycle is reached two ways: by lineage key, and -- when it has none -- by cycle id.
-        return last if last is not None and last["event"] in ("attempt", "abandon", "verdict") else None
+        # abandon, a verdict of either status, or a backstop FAIL is unresolved work; a later
+        # open, retire or pass supersedes it, so a stale predecessor is never resumed. ONE
+        # predicate, because a cycle is reached two ways: by lineage key, and -- when it has none -- by cycle id.
+        return last if last is not None and last["event"] in ("attempt", "abandon", "verdict", "backstop") else None
     # One pass, not one pass PER LOOKUP. Later records overwrite earlier ones, so the value
     # left standing is the last record of that cycle -- the same answer the scan gave, and
     # the same "no record at all" for a successor that has never started.
@@ -960,7 +981,7 @@ elif op in ("unresolved", "unresolved_any", "unresolved_keyless", "replaceable_i
             # An unsettled or abandoned attempt is dispatched again at its own iteration; a verdict moved on.
             print(json.dumps({"cycle_id": c, "lineage_id": a["lineage_id"], "review_mode": mode,
                               "max_iterations": b["max_iterations"],
-                              "iteration": att[-1]["iteration"] + (a["event"] == "verdict"),
+                              "iteration": att[-1]["iteration"] + (a["event"] in ("verdict", "backstop")),
                               "attempts": len(att), "tail": a["event"],
                               "reviewed_diff_hash": att[-1].get("reviewed_diff_hash") or "unobtainable"}))
 else:
@@ -1019,6 +1040,19 @@ ledger_verdict() {
     && [ "$(ledger_query cycle_mode "$2" || true)" = "$5" ] || return 1
   ledger_append verdict "lineage_id=$1" "cycle_id=$2" "status=$status" "settles_seq=$seq" \
       "fingerprint=$4" "review_mode=$5" ${6:+"head_sha=$6"} && ledger_query usable
+}
+
+# ledger_backstop_fail <lineage> <cycle> <fingerprint> <head> <key> — #1429: the backstop FAILed the
+# diff whose lead PASS left this cycle owed its completion. Every precondition the reader
+# enforces is checked first, so a refusal appends nothing: the cycle must be the one that
+# lineage key owes, at that head, with blocking findings. The caller holds the review lock.
+ledger_backstop_fail() {
+  local seq
+  [[ "$3" =~ ^[0-9a-f]{32}$ ]] && [[ "$4" =~ ^[0-9a-f]+$ ]] \
+    && [ "$(ledger_query owed_completion "$5" || true)" = "$1 $2 $4" ] \
+    && seq=$(ledger_query cycle_attempts "$2") || return 1
+  ledger_append backstop "lineage_id=$1" "cycle_id=$2" "settles_seq=$seq" "fingerprint=$3" "head_sha=$4" \
+    && ledger_query usable
 }
 
 # ledger_admit <lineage> <cycle> — the one admission check before anything is charged to or

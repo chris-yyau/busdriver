@@ -32,6 +32,9 @@ _PF_OK=
 [ -z "$HOOK_DATA" ] && exit 0
 
 # Fast pre-filter: skip if not a Bash tool call involving git
+# One single-star glob per word, in any order: linear, where a glob with two stars backtracks
+# (26 s on 1 MB of tool output on bash 3.2, #1403). It over-matches; the parser decides.
+_pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 case "$HOOK_DATA" in
     # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
@@ -72,9 +75,23 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # and a folded glob would also fire on text that only mentions GIT rebase.
 # Bash calls by the literal tool name, as before #1287: the pre-filter above also admits a
 # payload holding a \u escape. A raw-text scan; parsing it is #1399.
-case "$HOOK_DATA" in *\"Bash\"*) _REBASE_SCAN=$HOOK_DATA ;; *) _REBASE_SCAN= ;; esac
+# The words in order, as *git*rebase* matched: a glob with two stars backtracks on a large
+# payload (#1403), so bash checks only that the words are all there, and the python call that
+# reads the cwd checks their order with find(), which is linear. Exit 3: not in order.
+_REBASE_SCAN=
+if _pf_all "$HOOK_DATA" '"Bash"' git rebase || _pf_all "$HOOK_DATA" '"Bash"' git commit --amend; then
+  _REBASE_SCAN=1
+  _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -c '
+import json, sys
+b = sys.stdin.buffer.read()
+g = b.find(b"git")
+c = b.find(b"commit", g + 3)
+if g < 0 or (b.find(b"rebase", g + 3) < 0 and (c < 0 or b.find(b"--amend", c + 6) < 0)):
+    sys.exit(3)
+print(json.loads(b).get("cwd") or "")' 2>/dev/null) || [ $? != 3 ] || _REBASE_SCAN=
+fi
 case "$_REBASE_SCAN" in
-    *git*rebase*|*git*commit*--amend*)
+    ?*)
         # Anchor to the PreToolUse payload cwd via the shared resolver, NOT the
         # hook process CWD. `git rev-parse` from the process CWD can resolve to a
         # different repo than where the amend/rebase actually ran, deleting the
@@ -88,7 +105,6 @@ case "$_REBASE_SCAN" in
         # full arg grammar is not a boundary worth reimplementing here). In that
         # case invalidation anchors to the payload cwd; the common in-repo
         # `git commit --amend` / `git rebase` case is exact.
-        _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('cwd') or '')" 2>/dev/null || true)
         REPO_DIR=$(gate_repo_dir_lenient "" "$_AMEND_CWD")
         REVIEWED_FILE="$REPO_DIR/$STATE_DIR/reviewed-commits.local"
         if [[ -f "$REVIEWED_FILE" ]]; then
@@ -104,8 +120,7 @@ case "$HOOK_DATA" in
     # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
     *\\u00[0-7][0-9A-Fa-f]*) ;;
     *\"Bash\"*)
-        case "$HOOK_DATA" in
-            *[Gg][Ii][Tt]*commit*) ;;
+        _pf_all "$HOOK_DATA" '[Gg][Ii][Tt]' commit || case "$HOOK_DATA" in
             # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the
             # parser decodes it (#1400).
             *\$[\'\\]*) ;;
@@ -117,7 +132,7 @@ case "$HOOK_DATA" in
                 # A failed sed falls through to the parser. The first pre-filter's text is
                 # reused: a PostToolUse payload carries the whole tool output.
                 if [ -n "$_PF_OK" ] || _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
-                    case "$_PF" in *[Gg][Ii][Tt]*commit*) ;; *) exit 0 ;; esac
+                    _pf_all "$_PF" '[Gg][Ii][Tt]' commit || exit 0
                 fi ;;
             *) exit 0 ;;
         esac ;;

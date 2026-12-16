@@ -142,5 +142,24 @@ else
   fail "references/out-of-scope-dismissals.md is missing a dismissal block or the interpolation rule"
 fi
 
+# Run the spawn block against a stub gh that, like the real one, has no --json on
+# "issue create" and prints the issue URL. The block must end with the bare number.
+# shellcheck disable=SC2016  # expanded by the inner bash, not here
+spawned=$(PR_NUMBER=1 finding='{"threadId":"T","body":"b","permalink":"p","summary":"s"}' bash -c '
+  gh() {
+    [ "$1 $2" = "issue create" ] || return 0
+    case " $* " in *" --json "*) echo "unknown flag: --json" >&2; return 1 ;; esac
+    cat >/dev/null; echo "https://github.com/o/r/issues/42"
+  }
+  SPAWNED_ISSUES=()
+  eval "$1"
+  echo "$ISSUE_NUMBER/${SPAWNED_ISSUES[*]}"
+' _ "$(awk '/^```bash$/ {on=1; next} /^```$/ {if (on) exit} on' "$DISMISS")" 2>/dev/null) || spawned=""
+if [[ "$spawned" == "42/42" ]]; then
+  ok "the spawn block records the issue number from the URL gh prints"
+else
+  fail "the spawn block did not record the issue number (got '$spawned')"
+fi
+
 echo "Results: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

@@ -30,8 +30,8 @@ REASON="<one of: schema-refactor | external-research | follow-up-deferred | cros
 #    variable — heredoc expansion is one-pass over $VAR contents and
 #    does NOT re-evaluate $(...)/backticks inside the expanded value.
 #    Pass via --body-file - so gh reads from stdin (no second shell pass).
-#    --json number --jq .number returns the issue number directly,
-#    avoiding regex parsing of the human-formatted URL output.
+#    `gh issue create` has no --json flag; it prints the new issue's URL,
+#    whose last path segment is the number.
 BODY=$(cat <<EOF
 Spawned from $THREAD_PERMALINK.
 
@@ -43,16 +43,16 @@ Worker classification: $REASON.
 EOF
 )
 
-ISSUE_NUMBER=$(printf '%s' "$BODY" | gh issue create \
+ISSUE_URL=$(printf '%s' "$BODY" | gh issue create \
   --title "<bot> finding from PR #${PR_NUMBER}: ${SUMMARY}" \
   --body-file - \
-  --label "from-pr-grind,scope-deferred" \
-  --json number --jq '.number' 2>/dev/null) || {
+  --label "from-pr-grind,scope-deferred") || {
     echo "❌ gh issue create failed for thread $THREAD_ID" >&2
     exit 1
 }
+ISSUE_NUMBER=${ISSUE_URL##*/}
 [[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]] || {
-    echo "❌ unexpected gh issue create output: '$ISSUE_NUMBER'" >&2
+    echo "❌ unexpected gh issue create output: '$ISSUE_URL'" >&2
     exit 1
 }
 

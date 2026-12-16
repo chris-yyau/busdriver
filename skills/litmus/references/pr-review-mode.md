@@ -135,7 +135,7 @@ On success it writes `pr-backstop-verdict.local.json` (the Step 3a artifact) dir
 | Result | Action |
 |--------|--------|
 | Codex PASS + backstop no `high` | Run `--run-backstop` (writes the 3a artifact) → write marker (3b) → gate passes |
-| Codex PASS + backstop any `high` | Report findings. Fix, then re-run from Step 1 (a code fix changes the `base...HEAD` hash, staling the Codex-lead artifact — re-running Step 2 alone cannot rebind it, so the backstop write / PR marker would fail closed) |
+| Codex PASS + backstop any `high` | Report findings. Fix and commit: once the backstop FAIL is in the lineage ledger, a plain commit-mode init retires this PR cycle (no `--force`, #1429). If that init refuses, follow its message. Then re-run from Step 1 (a code fix changes the `base...HEAD` hash, staling the Codex-lead artifact — re-running Step 2 alone cannot rebind it, so the backstop write / PR marker would fail closed) |
 | Codex FAIL | Short-circuit (no backstop). Fix, re-run from Step 1 |
 | Run ends `pr_branch_cap` (#1259) | Stop and report. The branch's PR budget is spent: no fix round, re-run or rescue. The operator's `.claude/skip-litmus.local` is the route past it |
 

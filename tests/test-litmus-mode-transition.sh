@@ -2668,6 +2668,138 @@ BUILTIN_RUN; arming
 rc=0; WRITER "$P" || rc=$?
 check "control: no ledger at all is still the checkout that minted nothing" '[ "$rc" = 0 ] && [ "$(cat .claude/litmus-passed.local)" = "BUILTIN-$RH" ] && spent'
 
+# === 54. a backstop FAIL after the lead PASS (#1429) ===
+# The lead PASS removed the state file and left the cycle owed its completion, so the commit that
+# fixes what the backstop found was refused at 14 and only --force was left. --run-backstop now
+# records its FAIL against that cycle. Driven through the real --run-backstop with a stub claude.
+bs_pass() {
+    pr_lead_pass
+    mkdir -p agents; cp "$SRC/agents/pr-security-backstop.md" agents/
+    cat > "$S.bin/claude" <<MOCK
+#!/usr/bin/env bash
+case " \$* " in *" --help "*) echo "--tools --setting-sources"; exit 0 ;; esac
+cat > /dev/null
+[ ! -e "$S/.mock/bs-move" ] || git -C "$S" reset -q --hard "\$(cat "$S/.mock/bs-move")"   # HEAD moves mid-review
+[ ! -e "$S/.mock/bs-branch" ] || git -C "$S" checkout -q -b elsewhere                     # the branch changes
+python3 -c 'import json,sys; print(json.dumps({"type":"result","is_error":False,"result":open(sys.argv[1]).read()}))' "$S/.mock/bs-verdict"
+MOCK
+    chmod +x "$S.bin/claude"
+}
+BS() {
+    printf '%s\n' "$1" > "$S/.mock/bs-verdict"
+    PATH="$S.bin:$PATH" LITMUS_PR_BACKSTOP_RETRIES=0 bash "$S/skills/litmus/scripts/run-review-loop.sh" --run-backstop >> "$S/.mock/run.log" 2>&1
+}
+bs_status() { python3 -c 'import json; print(json.load(open(".claude/pr-backstop-verdict.local.json"))["status"])'; }
+BS_HIGH='{"status":"FAIL","issues":[{"file":"test_target.txt","line":1,"severity":"high","confidence":90,"category":"bug","description":"backstop finding"}]}'
+
+bs_pass; before=$(events)
+rc=0; BS "$BS_HIGH" || rc=$?
+check "backstop FAIL: recorded once against the owed cycle — its attempt, its head, a findings fingerprint" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before backstop" ] && [ "$(rec -1 cycle_id)" = "$C1" ] && [ "$(rec -1 settles_seq)" = 1 ] && [ "$(rec -1 head_sha)" = "$H" ] && [[ "$(rec -1 fingerprint)" =~ ^[0-9a-f]{32}$ ]] && [ -z "$(LIB ledger_query owed_completion "$(LKEY)")" ]'
+FP=$(rec -1 fingerprint); rc=0; BS '{"status":"PASS","issues":[]}' || rc=$?; rc2=0; MARKER || rc2=$?
+check "backstop FAIL: a later backstop PASS puts two PASS artifacts side by side, and they still close nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = PASS ] && [ "$rc2" = 1 ] && [ ! -e .claude/pr-review-passed.local ] && [ "$(events)" = "$before backstop" ] && LIB ledger_query usable'
+rc=0; out=$(LITMUS_MODE=commit INIT 4 2>&1) || rc=$?
+check "backstop FAIL: a plain commit-mode init retires the cycle — same lineage, attempts kept, lower ceiling" '[ "$rc" = 0 ] && [ "$(count retire)" = 1 ] && [ "$(count open)" = 1 ] && [ "$(fm review_mode)" = commit ] && [ "$(fm lineage_id)" = "$L1" ] && [ "$(fm cycle_id)" != "$C1" ] && [ "$(fm iteration)" = 2 ] && [ "$(fm max_iterations)" = 4 ] && [ "$(LIB ledger_query fold "$L1")" = "1 4" ]'
+check "backstop FAIL: the retirement binds that FAIL — mode, fingerprint, reviewed head and diff" '[ "$(rec -1 retired_from)" = pr ] && [ "$(rec -1 fingerprint)" = "$FP" ] && [ "$(rec -1 reviewed_head_sha)" = "$H" ] && [ "$(rec -1 reviewed_diff_hash)" = "$(HASH_NOW)" ]'
+check "backstop FAIL: the PR attempt still counts against the branch budget" '[ "$(LIB ledger_query pr_spent "$(LKEY)" "$C1")" = "1 10" ]'
+
+# The point of it: the fix is reviewed and completed in that successor, and the PR review starts anew.
+echo fixed >> test_target.txt; git add test_target.txt; echo pass > .mock/mode
+rc=0; RUN || rc=$?; git commit -q -m fix
+rc2=0; LITMUS_MODE=pr INIT 10 >/dev/null 2>&1 || rc2=$?
+check "backstop FAIL: the fix passes its commit review, and the next PR review opens on the new head" '[ "$rc" = 0 ] && [ -s .claude/litmus-passed.local ] && [ "$rc2" = 0 ] && [ "$(events)" = "$before backstop retire attempt verdict pass open" ] && [ "$(fm review_mode)" = pr ] && [ "$(LIB ledger_query pr_spent "$(LKEY)" "$(fm cycle_id)")" = "1 10" ]'
+
+bs_pass; BS "$BS_HIGH"
+rc=0; LITMUS_MODE=commit INIT 99 >/dev/null 2>&1 || rc=$?
+check "backstop FAIL: a larger request does not raise the lineage ceiling" '[ "$rc" = 0 ] && [ "$(fm max_iterations)" = 10 ]'
+
+bs_pass; BS "$BS_HIGH"; before=$(events)
+rc=0; LITMUS_MODE=pr INIT 10 >/dev/null 2>&1 || rc=$?
+check "backstop FAIL: the same mode still resumes that cycle, its attempt kept" '[ "$rc" = 0 ] && [ "$(events)" = "$before" ] && [ "$(fm cycle_id)" = "$C1" ] && [ "$(fm attempts_consumed)" = 1 ] && [ "$(fm iteration)" = 2 ]'
+
+# A PR init between the lead PASS and the backstop re-installs the state as PENDING.
+bs_pass; LITMUS_MODE=pr INIT 10 >/dev/null 2>&1; BS "$BS_HIGH"
+rc=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc=$?
+check "backstop FAIL with the PR state re-installed: the commit-mode init retires it too" '[ "$rc" = 0 ] && [ "$(count retire)" = 1 ] && [ "$(count open)" = 1 ] && [ "$(fm review_mode)" = commit ] && [ "$(fm lineage_id)" = "$L1" ] && [ "$(fm iteration)" = 2 ]'
+
+# A marker run before the backstop leaves a state file that names no cycle.
+bs_pass; MARKER; before=$(events); BS "$BS_HIGH"
+rc=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc=$?
+check "backstop FAIL after a premature marker run: recorded, and the commit-mode init retires it" '[ "$rc" = 0 ] && [ "$(events)" = "$before backstop retire" ] && [ "$(fm review_mode)" = commit ] && [ "$(fm lineage_id)" = "$L1" ]'
+
+# The init dies between journalling that retirement and installing the successor: same state, the new ledger.
+bs_pass; MARKER; BS "$BS_HIGH"; cp -R .claude .mock/before; LITMUS_MODE=commit INIT 4 >/dev/null 2>&1; succ=$(fm cycle_id)
+cp "$LEDGER" .mock/ledger; rm -rf .claude; cp -R .mock/before .claude; cp .mock/ledger "$LEDGER"; before=$(events)
+rc=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc=$?
+check "...and an init killed before it installed the successor is finished by the next one, budget kept" '[ -n "$succ" ] && [ "$rc" = 0 ] && [ "$(events)" = "$before" ] && [ "$(fm cycle_id)" = "$succ" ] && [ "$(fm lineage_id)" = "$L1" ] && [ "$(fm iteration)" = 2 ] && [ "$(fm max_iterations)" = 4 ]'
+
+# A re-installed PR state followed to another branch: that FAIL is not this branch's to retire.
+bs_pass; LITMUS_MODE=pr INIT 10 >/dev/null 2>&1; BS "$BS_HIGH"; before=$(events); home=$(git symbolic-ref --short HEAD); git checkout -q -b elsewhere
+rc=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc=$?
+check "a backstop FAIL of another branch is not retired here" '[ "$rc" != 0 ] && [ "$(events)" = "$before" ] && [ "$(fm cycle_id)" = "$C1" ]'
+git checkout -q "$home"; rc=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc=$?
+check "...and its own branch still retires it" '[ "$rc" = 0 ] && [ "$(events)" = "$before retire" ] && [ "$(fm lineage_id)" = "$L1" ]'
+
+# What records nothing, so the cycle stays owed and the cross-mode init still refuses at 14.
+bs_pass; before=$(events); rc=0; BS '{"status":"PASS","issues":[]}' || rc=$?; rc2=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc2=$?
+check "control: a backstop PASS records nothing — still owed, cross-mode refuses at 14" '[ "$rc" = 0 ] && [ "$rc2" = 14 ] && [ "$(events)" = "$before" ]'
+rc=0; MARKER || rc=$?
+check "control: both voices still complete that cycle" '[ "$rc" = 0 ] && [ "$(events)" = "$before pass" ]'
+bs_pass; before=$(events); rc=0; BS '{"status":"FAIL","issues":[]}' || rc=$?; rc2=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc2=$?
+check "a backstop FAIL with no blocking finding records nothing — still owed, refused at 14" '[ "$rc" = 0 ] && [ "$rc2" = 14 ] && [ "$(events)" = "$before" ] && [ "$(bs_status)" = FAIL ]'
+rc=0; BS "$BS_HIGH" || rc=$?
+check "...and --run-backstop can run again, and records the finding it now names" '[ "$rc" = 0 ] && [ "$(events)" = "$before backstop" ]'
+bs_pass; before=$(events); GIT_COMMITTER_DATE=2001-01-01T00:00:00 git commit -q --amend --no-edit    # same diff, another head
+rc=0; BS "$BS_HIGH" || rc=$?
+check "a backstop FAIL at a head the lead PASS did not review records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
+bs_pass    # a newer lead PASS of the cycle, at the same head against another base, whose artifact was never published
+ledger_add event=attempt "lineage_id=$L1" "cycle_id=$C1" iteration=2 reviewed_diff_hash=deadbeef "head_sha=$H"
+LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"; before=$(events); rc=0; BS "$BS_HIGH" || rc=$?
+check "a backstop FAIL on a diff the newest attempt did not review records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
+bs_pass; before=$(events); lead_voice feedface "$L1"; rc=0; BS "$BS_HIGH" || rc=$?
+check "a backstop FAIL beside a lead PASS naming another cycle records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
+bs_pass; before=$(events); home=$(git symbolic-ref --short HEAD); git checkout -q -b elsewhere
+rc=0; BS "$BS_HIGH" || rc=$?; git checkout -q "$home"
+check "a backstop FAIL on another branch at the same head records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
+bs_pass; before=$(events); A=$(GIT_COMMITTER_DATE=2001-01-01T00:00:00 git commit-tree -p HEAD~1 -m other "HEAD^{tree}"); echo "$A" > .mock/bs-move
+rc=0; BS "$BS_HIGH" || rc=$?
+check "HEAD moving while the backstop runs leaves the record on the head it reviewed" '[ "$(git rev-parse HEAD)" = "$A" ] && [ "$A" != "$H" ] && [ "$rc" = 0 ] && [ "$(events)" = "$before backstop" ] && [ "$(rec -1 head_sha)" = "$H" ]'
+bs_pass; before=$(events); chmod 400 "$LEDGER"; rc=0; BS "$BS_HIGH" || rc=$?; chmod 600 "$LEDGER"
+check "a backstop FAIL that cannot be recorded says so and leaves the cycle owed" '[ "$rc" = 1 ] && [ "$(events)" = "$before" ] && grep -q "Could not record the backstop FAIL of cycle $C1" .mock/run.log'
+rc=0; BS "$BS_HIGH" || rc=$?
+check "...and the next --run-backstop records it" '[ "$rc" = 0 ] && [ "$(events)" = "$before backstop" ]'
+# A disputed FAIL: the same cycle is reviewed again. The new lead PASS is seeded as pr_lead_pass does.
+bs_pass; before=$(events); BS "$BS_HIGH"
+ledger_add event=attempt "lineage_id=$L1" "cycle_id=$C1" iteration=2 "reviewed_diff_hash=$(HASH_NOW)" "head_sha=$H"
+LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"; lead_voice "$C1" "$L1"
+rc=0; BS '{"status":"PASS","issues":[]}' || rc=$?; rc2=0; MARKER || rc2=$?
+check "a new lead PASS on the same diff and its own backstop PASS complete the cycle" '[ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(events)" = "$before backstop attempt verdict pass" ]'
+bs_pass; echo torn >> "$LEDGER"; before=$(cat "$LEDGER"); rc=0; BS "$BS_HIGH" || rc=$?
+check "over an unreadable ledger a backstop FAIL is written and nothing is recorded" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(cat "$LEDGER")" = "$before" ]'
+bs_pass; before=$(events); home=$(git symbolic-ref --short HEAD); : > .mock/bs-branch
+rc=0; BS "$BS_HIGH" || rc=$?; git checkout -q "$home"; rc2=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc2=$?
+check "a branch change while the backstop runs still records the FAIL against the cycle it reviewed" '[ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(events)" = "$before backstop retire" ]'
+# The reader takes the record only as the one overruling of a PR lead PASS, and refuses the rest.
+_PH=$(printf 'a%.0s' $(seq 40))
+_P_OPEN=${_L_OPEN/\"review_mode\":\"commit\"/\"review_mode\":\"pr\"}
+_P_ATT="${_L_ATT%?},\"head_sha\":\"$_PH\"}"
+_P_VERD=${_L_VERD/\"review_mode\":\"commit\"/\"review_mode\":\"pr\",\"head_sha\":\"$_PH\"}
+_P_BS="{\"event\":\"backstop\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"settles_seq\":1,\"fingerprint\":\"$_L_FP\",\"head_sha\":\"$_PH\"}"
+_P_DUAL="{\"event\":\"pass\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"review_basis\":\"pr_dual\",\"head_sha\":\"$_PH\"}"
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_VERD" "$_P_BS" "${_L_RET_B/\"target_mode\":\"pr\"/\"target_mode\":\"commit\"}" | LEDGER_RC)
+check "ledger control: a lead PASS, its backstop FAIL and a retirement parse" '[ "$led_rc" = 0 ]'
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_VERD" "$_P_DUAL" | LEDGER_RC)
+check "ledger control: a lead PASS and its pr_dual completion parse" '[ "$led_rc" = 0 ]'
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_VERD" "$_P_BS" "$_P_DUAL" | LEDGER_RC)
+check "ledger: a pr_dual completion after the backstop FAIL is refused" '[ "$led_rc" = 4 ]'
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_VERD" "$_P_BS" "$_P_BS" | LEDGER_RC)
+check "ledger: a second backstop FAIL of one attempt is refused" '[ "$led_rc" = 4 ]'
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_BS" | LEDGER_RC)
+check "ledger: a backstop FAIL with no lead PASS is refused" '[ "$led_rc" = 4 ]'
+led_rc=$(printf '%s\n' "$_P_OPEN" "$_P_ATT" "$_P_VERD" "${_P_BS/$_PH/${_PH/a/b}}" | LEDGER_RC)
+check "ledger: a backstop FAIL at another head is refused" '[ "$led_rc" = 4 ]'
+led_rc=$(printf '%s\n' "$_L_OPEN" "$_P_ATT" "${_L_VERD%?},\"head_sha\":\"$_PH\"}" "$_P_BS" | LEDGER_RC)
+check "ledger: a backstop FAIL of a commit-mode cycle is refused" '[ "$led_rc" = 4 ]'
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1160,7 +1160,43 @@ PYEOF
   mv -f "$TMP_VERDICT" "$PR_BACKSTOP_VERDICT_FILE"
   FINAL_STATUS=$(_read_artifact_field "$PR_BACKSTOP_VERDICT_FILE" ".status" || echo "?")
   echo "✅ Backstop verdict written: status=$FINAL_STATUS (hash: ${CURRENT_HASH:0:12}...)"
-  return 0
+  case "$FINAL_STATUS" in
+    PASS) return 0 ;;
+    FAIL) _record_backstop_fail ;;
+    *) echo "❌ Could not read the backstop verdict back from $PR_BACKSTOP_VERDICT_FILE (fail-closed)" >&2; return 1 ;;
+  esac
+}
+
+# _record_backstop_fail — #1429: the lead PASS removed the state file and left its cycle owed a
+# completion, so the commit that fixes a backstop FAIL had no plain way in: commit-mode init
+# refuses an owed cycle. Record the FAIL against that cycle; init then retires it as it does a
+# lead FAIL, attempts and ceiling kept. Only for the cycle the lead PASS names, owed on the branch
+# and at the head this dispatch reviewed ($_BS_KEY, $_BS_OWED, captured before it), and for the
+# diff its newest attempt reviewed.
+#
+# This adds a record and nothing else. Once recorded, the ledger itself refuses a pr_dual
+# completion of the cycle, whatever the artifacts say. A FAIL that is not recorded leaves what it
+# always left: the FAIL artifact, the cycle owed, and --run-backstop free to run again (the
+# trusted-dispatcher residual of ADR 0006).
+_record_backstop_fail() {
+  local lineage cycle head fp
+  if [ -z "$_BS_LEAD" ] || [ "${_BS_OWED#* }" != "$_BS_LEAD $REVIEWED_HEAD" ] \
+     || [ "$(ledger_query cycle_hash "$_BS_LEAD" || true)" != "$REVIEWED_DIFF_HASH" ]; then
+    echo "   Not recorded: the lineage ledger shows no cycle of this branch, head and diff owed this lead PASS's completion."
+    return 0
+  fi
+  read -r lineage cycle head <<<"$_BS_OWED"
+  fp=$(compute_issue_fingerprint "$(cat "$PR_BACKSTOP_VERDICT_FILE")")
+  if [ "$fp" = empty ]; then
+    echo "   Not recorded in the lineage ledger: the FAIL names no high or medium finding, so cycle $cycle stays owed its completion."
+    return 0
+  fi
+  ledger_backstop_fail "$lineage" "$cycle" "$fp" "$head" "$_BS_KEY" || {
+    echo "❌ Could not record the backstop FAIL of cycle $cycle in $LINEAGE_LEDGER_FILE, or could not confirm it. A plain commit-mode init retires the cycle if the record landed; if it refuses, repair the ledger file and re-run --run-backstop" >&2
+    return 1
+  }
+  echo "   Recorded as the FAIL of cycle $cycle. Fix the findings and commit (a plain commit-mode"
+  echo "   init retires this cycle), then re-run the PR review from Step 1."
 }
 
 # --run-backstop: dispatch the read-only security/bugs backstop as a CAPTURED
@@ -1234,8 +1270,13 @@ if [[ "${1:-}" == "--run-backstop" ]]; then
     echo "❌ backstop: agent definition not found: $AGENT_FILE (fail-closed)" >&2
     exit 1
   fi
-  PR_BASE=$(resolve_pr_base_branch)
-  REVIEWED_DIFF_HASH=$(compute_pr_diff_hash "$PR_BASE") || {
+  # The two commits this dispatch reviews. Everything below reads them, never a ref that can move.
+  if ! PR_BASE=$(git rev-parse --verify "$(resolve_pr_base_branch)^{commit}" 2>/dev/null) \
+     || ! REVIEWED_HEAD=$(git rev-parse --verify HEAD 2>/dev/null); then
+    echo "❌ backstop: cannot resolve the PR base or HEAD — fail-closed" >&2
+    exit 1
+  fi
+  REVIEWED_DIFF_HASH=$(compute_pr_diff_hash "$PR_BASE" "$REVIEWED_HEAD") || {
     echo "❌ backstop: cannot compute PR diff hash (missing base / empty diff) — fail-closed" >&2
     exit 1
   }
@@ -1245,7 +1286,14 @@ if [[ "${1:-}" == "--run-backstop" ]]; then
     echo "❌ backstop: no fresh Codex-lead PASS for the current diff — run Step 1 first (fail-closed)" >&2
     exit 1
   fi
-  MERGE_BASE=$(git merge-base "$PR_BASE" HEAD 2>/dev/null) || {
+  # #1429: the cycle a FAIL of this dispatch settles, captured before it: the checkout can move
+  # while it runs. Used only to record that FAIL (_record_backstop_fail).
+  # shellcheck source=lib/iteration-history.sh
+  source "$SCRIPT_DIR/lib/iteration-history.sh"
+  _BS_KEY=$(lineage_key || true)
+  _BS_OWED=$(ledger_query owed_completion "$_BS_KEY" || true)
+  _BS_LEAD=$(_read_artifact_field "$PR_CODEX_LEAD_FILE" ".cycle_id" || true)
+  MERGE_BASE=$(git merge-base "$PR_BASE" "$REVIEWED_HEAD" 2>/dev/null) || {
     echo "❌ backstop: cannot resolve merge-base against $PR_BASE — fail-closed" >&2
     exit 1
   }
@@ -1256,12 +1304,12 @@ if [[ "${1:-}" == "--run-backstop" ]]; then
   # textconv driver can't corrupt the material actually reviewed — without
   # --no-ext-diff --no-textconv here, the backstop could still exit on a
   # garbled/empty diff even after the hash-divergence bug is fixed.
-  DIFF=$(git -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv "${MERGE_BASE}...HEAD" 2>/dev/null)
-  NAMES=$(git diff "${MERGE_BASE}...HEAD" --name-only 2>/dev/null)
+  DIFF=$(git -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv "${MERGE_BASE}...${REVIEWED_HEAD}" 2>/dev/null)
+  NAMES=$(git diff "${MERGE_BASE}...${REVIEWED_HEAD}" --name-only 2>/dev/null)
   # `|| true`: under `set -o pipefail`, head closing the pipe early can leave
   # git log killed by SIGPIPE (nonzero) and abort the script — the substitution
   # has already captured head's 200 lines, so swallow the pipeline's exit code.
-  HISTORY=$(git log --oneline --stat "${MERGE_BASE}..HEAD" 2>/dev/null | head -n 200) || true
+  HISTORY=$(git log --oneline --stat "${MERGE_BASE}..${REVIEWED_HEAD}" 2>/dev/null | head -n 200) || true
   # Oversize diff → fail closed BEFORE dispatch (mirrors --write-backstop-verdict,
   # same env var + semantics): never hand the CLI a diff so large it would silently
   # truncate the review into a PASS. 0 (default) = no cap.

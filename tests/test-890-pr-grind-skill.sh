@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/test-890-pr-grind-skill.sh — executes the #890 snippets published in
-# skills/pr-grind/SKILL.md (design docs/plans/2026-10-01-issue-890-explicit-push-destination.md):
+# skills/pr-grind/SKILL.md and its references/push-bail-recovery.md (design docs/plans/2026-10-01-issue-890-explicit-push-destination.md):
 #   - the envelope wrapper (extracted between its markers, run against a stub dispatcher)
 #   - "Push bail recovery (manual only)": steps 0, 1 and 5, and the row-2 rebase path
 #   - grep guards on the published text (required / forbidden strings, eval guard)
@@ -14,6 +14,7 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$REPO_ROOT/skills/pr-grind/SKILL.md"
+RECOVERY="$REPO_ROOT/skills/pr-grind/references/push-bail-recovery.md"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
 # Fixture repos must not inherit a caller's repository, config or plugin root.
 unset BUSDRIVER_PLUGIN_ROOT CLAUDE_PLUGIN_ROOT
@@ -37,7 +38,7 @@ wrapper_block() {   # lines strictly between the two markers
 }
 
 recovery_section() {
-    awk '/^### Push bail recovery \(manual only\)$/{on=1} on && /^## /{exit} on' "$SKILL"
+    awk '/^### Push bail recovery \(manual only\)$/{on=1} on && /^## /{exit} on' "$RECOVERY"
 }
 
 recovery_fence() {   # recovery_fence <n> — the n-th ```bash fence of the recovery section
@@ -673,7 +674,18 @@ test_recovery_section_text() {
     for s in 'count==1' 'RESULT/log' 'grind RESULT' 'CLAUDE_PLUGIN_ROOT' 'SCRIPT_LIB' 'HEAD~1'; do
         ck "section lacks: $s" lacks "$sec" "$s"
     done
-    ck "no empty-source refspec in file" eq "$(grep -cE 'push origin "?:' "$SKILL" || true)" 0
+    ck "no empty-source refspec in file" eq "$(cat "$SKILL" "$RECOVERY" | grep -cE 'push origin "?:' || true)" 0
+}
+
+# #1316: SKILL.md is loaded on every grind, so it keeps only a pointer. The bail
+# messages name its "Push bail recovery" section, which must lead to the procedure.
+test_skill_points_at_recovery() {
+    local stub
+    stub=$(awk '/^### Push bail recovery \(manual only\)$/{on=1; print; next} on && /^##/{exit} on' "$SKILL")
+    ck "stub names the file" has "$stub" '`references/push-bail-recovery.md`'
+    ck "stub keeps the rule" has "$stub" 'never improvise a push, reset or rebase'
+    ck "stub holds no procedure" lacks "$stub" '```bash'
+    ck "bd_stop is not inlined" eq "$(grep -c 'bd_stop' "$SKILL" || true)" 0
 }
 
 # eval in a command position, or a nested shell string, inside a ```bash fence.

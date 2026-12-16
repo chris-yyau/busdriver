@@ -1221,6 +1221,7 @@ fi
 # define it, and the definition must match where scripts/resolve-pr-worktree.sh puts the worktree.
 if grep -qF '<original-worktree-path>' "$SCRIPT_DIR/skills/pr-grind/references/completion.md" \
    && grep -qF 'ORIGINAL_WORKTREE_PATH  = the absolute repo root of the checkout Step 0 runs' "$SCRIPT_DIR/skills/pr-grind/SKILL.md" \
+   && grep -qF 'created an ephemeral worktree, `cd "<original-worktree-path>"` and' "$SCRIPT_DIR/skills/pr-grind/SKILL.md" \
    && grep -qF 'WORKTREE_DIR="$(dirname "$REPO_ROOT")/pr-grind-${PR_NUMBER}"' "$SCRIPT_DIR/scripts/resolve-pr-worktree.sh"; then
   ok "<original-worktree-path> is defined in SKILL.md START, beside which Step 0 creates pr-grind-<N> (#1209)"
 else

@@ -206,6 +206,11 @@ const WRAPPER_OPERANDS = {
   },
 };
 
+function isBlockingGate(hook, event) {
+  return event === 'PreToolUse' && hook.command === CONTAINED_LAUNCHER
+    && Array.isArray(hook.args) && hook.args[0] === 'closed';
+}
+
 function validateContainedLaunch(hook, label, eventType, matcher) {
   const argv = [hook.command, ...(Array.isArray(hook.args) ? hook.args : [])];
   const names = argv.filter(a => typeof a === 'string');
@@ -335,6 +340,13 @@ function validateContainedLaunch(hook, label, eventType, matcher) {
   // makes the roster the single place any of it can change.
   if (operands.length) rosterSeen.push(`${scope}|${operands.join(' ')}`);
 
+  // #1317: the launcher only converts failures it lives to see. A timeout, a kill, or a
+  // launcher that is missing leaves no exit code of ours, and Claude Code then runs the call
+  // unless the registration itself says `onFailure: "block"` (Claude Code 2.1.295 or later).
+  // validateHookEntry refuses the field on every other hook.
+  if (isBlockingGate(hook, event) && hook.onFailure !== 'block') {
+    fail('a fail-closed PreToolUse gate must carry `onFailure: "block"`; without it a timed-out or killed gate lets the call run (#1317)');
+  }
   if (args.includes('||') || args.some(a => a.startsWith('|| '))) {
     fail('exec form has no shell: a `|| exit N` tail cannot run and must not be present (#713 / R8)');
   }
@@ -374,6 +386,12 @@ function validateHookEntry(hook, label, eventType, matcher) {
 
   if ('timeout' in hook && (typeof hook.timeout !== 'number' || hook.timeout < 0)) {
     console.error(`ERROR: ${label} 'timeout' must be a non-negative number`);
+    hasErrors = true;
+  }
+
+  // #1317: elsewhere it would turn an advisory hook's failure into a refused call.
+  if ('onFailure' in hook && !isBlockingGate(hook, eventType)) {
+    console.error(`ERROR: ${label} only a fail-closed PreToolUse gate may carry 'onFailure' (#1317)`);
     hasErrors = true;
   }
 

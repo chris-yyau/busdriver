@@ -63,8 +63,23 @@ silence them via the outer `/bin/sh`, and the first hop runs `#!/bin/bash -p`, w
 ignores SHELLOPTS/BASHOPTS, skips BASH_ENV and ENV, and refuses to import shell functions.
 The launcher exits 2 with no output when a client drops `args` (closes R7), and converts a
 launch failure that never produced a decision into the registration's declared disposition
-(closes R8 — first arg `closed` or `open`). Remaining residual, tracked in #777: R3
-(XDG_CONFIG_HOME and BUSDRIVER_ORIG_HOME are no longer forwarded).
+(closes R8 — first arg `closed` or `open`). A timeout, a kill or a missing launcher is out of
+its reach, so every `closed` PreToolUse gate also carries `onFailure: "block"` (see below).
+Remaining residual, tracked in #777: R3 (XDG_CONFIG_HOME and BUSDRIVER_ORIG_HOME are no longer
+forwarded).
+
+### A gate that cannot answer blocks (#1317)
+
+With `onFailure: "block"`, Claude Code 2.1.295 or later refuses the tool call when the gate
+times out, is killed, cannot start, or prints broken JSON. Older versions ignore the field and
+let the call run. `scripts/ci/validate-hooks.js` requires the field on every `closed` PreToolUse
+gate and refuses it anywhere else.
+
+The refusal reads `timed out; blocking because onFailure is "block"` or `failed; blocking …`.
+For a timeout, try again when the machine is less busy. If every call is refused because a file
+is missing, the plugin folder was removed or replaced during the session: restart Claude Code.
+
+### Per-gate notes
 
 - **`pre-merge-gate.sh`** — also R9: PR_GRIND_CODEX_RETRIGGER is no longer forwarded, so
   this gate's non-gating missing-Codex advisory (codex_none_warning, read-only, posts

@@ -1,3 +1,10 @@
+## [6.4.60](https://github.com/chris-yyau/busdriver/compare/v6.4.59...v6.4.60) (2026-12-16)
+
+
+### Performance Improvements
+
+* **pr-grind:** load the manual push recovery only when needed ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1463](https://github.com/chris-yyau/busdriver/issues/1463)) ([afbca47](https://github.com/chris-yyau/busdriver/commit/afbca47a9b6117357a777f8db9c8cba7f069d2d8))
+
 ## [6.4.59](https://github.com/chris-yyau/busdriver/compare/v6.4.58...v6.4.59) (2026-12-16)
 
 

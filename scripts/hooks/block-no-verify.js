@@ -293,6 +293,12 @@ function isCommitNoVerifyShortFlag(value) {
   return false;
 }
 
+function startsComment(input, idx) {
+  if (input.charAt(idx) !== '#') return false;
+  const prev = idx > 0 ? input.charAt(idx - 1) : '';
+  return prev !== '$' && prev !== '\\';
+}
+
 /**
  * For each position, whether it is inside a shell comment.
  */
@@ -301,13 +307,8 @@ function commentPositions(input) {
   let seen = 0;
   for (let i = 0; i < input.length; i++) {
     inComment[i] = seen;
-    const char = input.charAt(i);
-    if (char === '\n') {
-      seen = 0;
-    } else if (char === '#') {
-      const prev = i > 0 ? input.charAt(i - 1) : '';
-      if (prev !== '$' && prev !== '\\') seen = 1;
-    }
+    if (input.charAt(i) === '\n') seen = 0;
+    else if (startsComment(input, i)) seen = 1;
   }
   inComment[input.length] = seen;
   return inComment;
@@ -352,14 +353,12 @@ function wordEnds(input) {
   for (let i = size - 1; i >= 0; i--) {
     const char = input.charAt(i);
     single[i] = char === "'" ? plain[i + 1] : single[i + 1];
-    if (char === '\\') {
-      plain[i] = plain[i + 2];
-      double[i] = double[i + 2];
-    } else {
-      double[i] = char === '"' ? plain[i + 1] : double[i + 1];
-      if (/\s/.test(char)) plain[i] = i;
-      else plain[i] = char === '"' ? double[i + 1] : char === "'" ? single[i + 1] : plain[i + 1];
-    }
+    const next = char === '\\' ? i + 2 : i + 1;
+    double[i] = char === '"' ? plain[next] : double[next];
+    let rest = plain;
+    if (char === '"') rest = double;
+    else if (char === "'") rest = single;
+    plain[i] = /\s/.test(char) ? i : rest[next];
   }
   return plain;
 }
@@ -376,6 +375,23 @@ function optionName(input, start, end) {
   }
 }
 
+function skipSpaces(input, start) {
+  SPACES.lastIndex = start;
+  return start + SPACES.exec(input)[0].length;
+}
+
+/**
+ * Keeps the answer for each option passed, last one first, and returns the first one's.
+ */
+function keepAnswers(known, passed, last) {
+  let found = last;
+  for (const { at, inside } of passed.reverse()) {
+    found = inside || found;
+    if (at !== -1) known.set(at, found);
+  }
+  return found;
+}
+
 /**
  * Finds the subcommand of a git word: the returned function takes the end of that word and gives
  * the subcommand's { index, name }, or null.
@@ -388,11 +404,16 @@ function optionName(input, start, end) {
 function subcommandFinder(input, { ends, names, nameFrom }) {
   const known = new Map();
 
-  function firstName(start, end, accepts) {
-    for (let at = nameFrom[start]; at < names.length && names[at].index < end; at++) {
-      if (accepts(names[at])) return names[at];
-    }
-    return null;
+  function firstName(start, end, accepts = () => true) {
+    let at = nameFrom[start];
+    while (at < names.length && names[at].index < end && !accepts(names[at])) at++;
+    return at < names.length && names[at].index < end ? names[at] : null;
+  }
+
+  // An option passed: a name inside it counts, unless the option cut there takes a value, which
+  // makes the name that value.
+  function passOption(at, end) {
+    return { at, inside: firstName(at + 1, end, ({ index }) => !GIT_VALUE_OPTS.has(optionName(input, at, index))) };
   }
 
   return gitEnd => {
@@ -400,38 +421,20 @@ function subcommandFinder(input, { ends, names, nameFrom }) {
     let expectValue = false;
     let found = null;
 
-    for (let at = gitEnd; ;) {
-      SPACES.lastIndex = at;
-      at += SPACES.exec(input)[0].length;
-      if (at >= input.length) break;
-      const end = ends[at];
-
-      if (expectValue) {
-        expectValue = false;
-        passed.push({ at: -1, inside: firstName(at + 1, end, () => true) });
-      } else if (known.has(at)) {
+    for (let at = skipSpaces(input, gitEnd); at < input.length; at = skipSpaces(input, ends[at])) {
+      if (!expectValue && known.has(at)) {
         found = known.get(at);
         break;
-      } else {
-        const option = optionName(input, at, end);
-        if (!option.startsWith('-')) {
-          found = firstName(at, at + 1, () => true);
-          break;
-        }
-        expectValue = GIT_VALUE_OPTS.has(option);
-        // Cut at the name, an option that takes a value makes the name that value.
-        const start = at;
-        const inside = firstName(at + 1, end, ({ index }) => !GIT_VALUE_OPTS.has(optionName(input, start, index)));
-        passed.push({ at, inside });
       }
-      at = end;
+      const option = expectValue ? null : optionName(input, at, ends[at]);
+      if (option !== null && !option.startsWith('-')) {
+        found = firstName(at, at + 1);
+        break;
+      }
+      passed.push(expectValue ? { at: -1, inside: firstName(at + 1, ends[at]) } : passOption(at, ends[at]));
+      expectValue = GIT_VALUE_OPTS.has(option);
     }
-
-    for (const { at, inside } of passed.reverse()) {
-      if (inside) found = inside;
-      if (at !== -1) known.set(at, found);
-    }
-    return found;
+    return keepAnswers(known, passed, found);
   };
 }
 

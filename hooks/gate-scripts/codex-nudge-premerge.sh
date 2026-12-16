@@ -113,8 +113,9 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # quoted/escaped executable forms (g"h" pr merge, g\h pr merge) still reach the
 # quote-aware detector; the `pr`+`merge` subcommand tokens are what the caller
 # always writes unquoted. Still a near-no-op for the vast majority of Bash calls.
+# One single-star glob per word: a glob with two stars backtracks on a large payload (#1403).
 case "$HOOK_DATA" in
-    *pr*merge*) ;;
+    *pr*) case "$HOOK_DATA" in *merge*) ;; *) exit 0 ;; esac ;;
     *) exit 0 ;;
 esac
 

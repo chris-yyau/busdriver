@@ -293,11 +293,15 @@ STATE_FILE="$STATE_DIR/litmus-state.md"
 
 # #847: retire a SETTLED FAIL into a cycle of the other mode, without --force.
 #
-# Exactly one shape qualifies: active, review_status FAIL, terminal_status
+# One shape of state file qualifies: active, review_status FAIL, terminal_status
 # review_findings, and a requested mode different from the recorded one. Everything
 # else falls through to the guard below unchanged — PENDING (#363), stall and
 # max_iterations (retiring those is the restart-to-evade move) and the aborts, which
-# are not verdicts. An init that INHERITED the lock (the pr-grind commit block,
+# are not verdicts. The ledger may hold that FAIL instead (#1429): a PR init between a
+# lead PASS and its backstop re-installs the state as PENDING, and the backstop FAIL is
+# then the cycle's newest record, which rules out an attempt in flight. Only on the branch
+# the cycle was started on.
+# An init that INHERITED the lock (the pr-grind commit block,
 # --auto-pr-review) may retire too, so the verdict is never taken as proof that no
 # review is in flight — clear_terminal_status only warns when it cannot clear. The
 # ledger is: an attempt debited at the state's current iteration refuses (see below).
@@ -400,6 +404,17 @@ _t_operand() {
         *) _t_refuse "the lineage ledger $LINEAGE_LEDGER_FILE is unreadable, not a regular file, or corrupt" ;;
     esac
 }
+# _t_journal — append the retirement of $_T_CYCLE described by the _T_*/_O_* values, naming a
+# freshly minted successor, and read it back into $_T_JOURNAL for _t_adopt.
+_t_journal() {
+    _T_SUCC=$(mint_litmus_id) || _t_refuse "could not mint a successor cycle id"
+    ledger_append retire "lineage_id=$_T_LINEAGE" "cycle_id=$_T_CYCLE" "successor_cycle_id=$_T_SUCC" \
+        "target_mode=$_T_REQ" "max_iterations=$_T_MAX" "iteration=$_T_ITER" "reviewed_diff_hash=$_O_HASH" \
+        ${_T_LK:+"lineage_key=$_T_LK"} ${_O_FP:+"retired_from=$_T_MODE" "fingerprint=$_O_FP" "reviewed_head_sha=$_O_HEAD"} \
+        || _t_refuse "could not append the retirement to $LINEAGE_LEDGER_FILE"
+    _T_JOURNAL=$(ledger_query retire_of "$_T_CYCLE") || _t_refuse "the retirement could not be read back"
+}
+_p_refuse() { _t_refuse "cycle $_T_CYCLE (mode=$_T_MODE) cannot retire on its ledger evidence: $1" 14; }
 if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
     # shellcheck source=lib/validation.sh
     source "$SCRIPT_DIR/lib/validation.sh"
@@ -426,10 +441,14 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
             exit 0
         fi
     fi
+    # Read once: the branch whose cycle this is found to be is the branch its retirement names.
+    _T_LK=$(lineage_key || true)
     if [ -z "$_T_JOURNAL" ] \
        && [ "$(get_yaml_value active "$STATE_FILE" 2>/dev/null)" = "true" ] \
-       && [ "$(get_yaml_value review_status "$STATE_FILE" 2>/dev/null)" = "FAIL" ] \
-       && [ "$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null)" = "review_findings" ]; then
+       && { { [ "$(get_yaml_value review_status "$STATE_FILE" 2>/dev/null)" = "FAIL" ] \
+              && [ "$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null)" = "review_findings" ]; } \
+            || { [ -n "$_T_CYCLE" ] && [ "$(ledger_query cycle_tail "$_T_CYCLE")" = backstop ] \
+                 && [ "$(ledger_query birth_key "$_T_CYCLE")" = "$_T_LK" ]; }; }; then
         _T_MODE=$(get_yaml_value review_mode "$STATE_FILE" 2>/dev/null || true)
         if { [ "$_T_MODE" = "pr" ] || [ "$_T_MODE" = "commit" ]; } && [ "$_T_MODE" != "$_T_REQ" ]; then
             [ -n "$_T_CYCLE" ] \
@@ -464,13 +483,10 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
             # With settling records the ledger's FAIL verdict is the operand — its findings
             # fingerprint and the diff that attempt reviewed — not what the state file last held.
             _O_FP=""; _O_HEAD=""
-            _p_refuse() { _t_refuse "cycle $_T_CYCLE (mode=$_T_MODE) cannot retire on its ledger evidence: $1" 14; }
             if ! _t_operand "$_T_CYCLE" _p_refuse; then
                 _O_HASH=$(get_yaml_value reviewed_diff_hash "$STATE_FILE" 2>/dev/null || true)
                 case "$_O_HASH" in ""|null) _O_HASH="unobtainable" ;; esac
             fi
-            _T_SUCC=$(mint_litmus_id) || _t_refuse "could not mint a successor cycle id"
-            _T_LK=$(lineage_key || true)
             # #1259: PR attempts are counted per (root commit, branch) key, so a PR cycle that
             # no key names would be counted by nothing. Refused before the retire is appended.
             if [ "$_T_REQ" = pr ] && [ -z "$_T_LK" ]; then
@@ -487,11 +503,7 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
                 [ "$_T_BK" = "$_T_LK" ] \
                     || _t_refuse "cycle $_T_CYCLE was started on another branch; check that branch out and re-run this init there, or LITMUS_MODE=pr init-review-loop.sh --force here to discard it"
             fi
-            ledger_append retire "lineage_id=$_T_LINEAGE" "cycle_id=$_T_CYCLE" "successor_cycle_id=$_T_SUCC" \
-                "target_mode=$_T_REQ" "max_iterations=$_T_MAX" "iteration=$_T_ITER" "reviewed_diff_hash=$_O_HASH" \
-                ${_T_LK:+"lineage_key=$_T_LK"} ${_O_FP:+"retired_from=$_T_MODE" "fingerprint=$_O_FP" "reviewed_head_sha=$_O_HEAD"} \
-                || _t_refuse "could not append the retirement to $LINEAGE_LEDGER_FILE"
-            _T_JOURNAL=$(ledger_query retire_of "$_T_CYCLE") || _t_refuse "the retirement could not be read back"
+            _t_journal
         fi
     fi
     [ -z "$_T_JOURNAL" ] || _t_adopt
@@ -569,10 +581,12 @@ fi
 # (root, branch) key in the ledger, never through the state file an `rm` removes. The same
 # mode RESUMES it, debits and history kept. The other mode is REFUSED at 14: retirement
 # happens only above, from a settled state file, so deleting the state of a stall, an
-# abort or a killed run can never turn it into a retirable FAIL. A retirement that is the
-# key's newest record is installed from its journal, never cold-started past. --force still
-# opens a new cycle, and that `open` supersedes the tail. A checkout whose key cannot be
-# proved may not cold-start past an unresolved cycle it might own.
+# abort or a killed run can never turn it into a retirable FAIL. The one exception is a cycle
+# whose newest record is a backstop FAIL (#1429): the lead PASS before it removed the state by
+# design, and only --run-backstop writes that record, so no `rm` can produce it. A retirement
+# that is the key's newest record is installed from its journal, never cold-started past.
+# --force still opens a new cycle, and that `open` supersedes the tail. A checkout whose key
+# cannot be proved may not cold-start past an unresolved cycle it might own.
 ADMIT=0
 _LK=$(lineage_key || true)
 if [ "$FORCE" != "true" ] && [ "$TRANSITION" != "1" ]; then
@@ -625,20 +639,34 @@ if [ "$FORCE" != "true" ] && [ "$TRANSITION" != "1" ]; then
                 || _a_refuse "the lineage ledger $LINEAGE_LEDGER_FILE is unreadable, not a regular file, or corrupt"
             _A_KJN=0
             [ -n "$_A_KJRN" ] && _A_KJN=$(printf '%s\n' "$_A_KJRN" | wc -l | tr -d ' ')
-            if [ -n "$_T_JOURNAL" ] && [ ! -e "$STATE_FILE" ]; then
+            # A state file that gets here is inactive and names no cycle (a marker run before the
+            # backstop leaves one), so it holds nothing the journal's successor would lose.
+            if [ -n "$_T_JOURNAL" ] && { [ ! -e "$STATE_FILE" ] || [ -f "$STATE_FILE" ]; }; then
                 _T_CYCLE=$(printf '%s' "$_T_JOURNAL" | PATH="$_PR_HISTORY_PATH" /usr/bin/env python3 -I -c 'import json,sys; print(json.load(sys.stdin)["cycle_id"])' 2>/dev/null || true)
                 _t_adopt
             elif [ -n "$_A_REC" ]; then
+                _T_MAX="$MAX_ITERATIONS"
                 read -r _ID_CYCLE _ID_LINEAGE _A_MODE MAX_ITERATIONS _ID_ITER _A_USED _A_HASH _A_TAIL <<<"$(printf '%s' "$_A_REC" \
                     | PATH="$_PR_HISTORY_PATH" /usr/bin/env python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(r["cycle_id"], r["lineage_id"], r["review_mode"], r["max_iterations"], r["iteration"], r["attempts"], r["reviewed_diff_hash"], r["tail"])' 2>/dev/null || true)"
                 case "${_ID_ITER:-x}${_A_USED:-x}${MAX_ITERATIONS:-x}" in *[!0-9]*) _a_refuse "the stopped cycle's record in $LINEAGE_LEDGER_FILE is malformed" ;; esac
                 _A_WHY="its last attempt found no lead reviewer"
                 [ "$_A_TAIL" = verdict ] && _A_WHY="its last attempt's verdict is recorded and no state file holds it"
+                [ "$_A_TAIL" = backstop ] && _A_WHY="its PR security backstop found blocking issues"
                 [ "$_A_TAIL" = attempt ] && _A_WHY="its last attempt was dispatched and has no recorded verdict (killed mid-review; a live one holds the review lock)"
                 _A_REQ="${LITMUS_MODE:-commit}"; [ "$_A_REQ" != "pr" ] && _A_REQ="commit"
-                [ "$_A_MODE" = "$_A_REQ" ] \
-                    || _t_refuse "cycle $_ID_CYCLE of this branch (mode=$_A_MODE, $_A_USED attempt(s) charged) is unresolved — $_A_WHY — and a cycle whose state file is gone is never retired. Resume it with LITMUS_MODE=$_A_MODE, or --force to open a new cycle" 14
-                ADMIT=1
+                if [ "$_A_MODE" != "$_A_REQ" ] && [ "$_A_TAIL" = backstop ]; then
+                    _T_CYCLE="$_ID_CYCLE"; _T_LINEAGE="$_ID_LINEAGE"; _T_MODE="$_A_MODE"; _T_ITER="$_ID_ITER"; _T_LK="$_LK"
+                    _t_operand "$_T_CYCLE" _p_refuse || _p_refuse "it holds no settling record"
+                    read -r _T_USED _T_CEIL <<<"$(ledger_query fold "$_T_LINEAGE" || true)"
+                    case "${_T_USED:-x}${_T_CEIL:-x}" in *[!0-9]*) _t_refuse "the lineage ledger holds no ceiling for lineage $_T_LINEAGE" ;; esac
+                    [ "$_T_CEIL" -lt "$_T_MAX" ] && _T_MAX="$_T_CEIL"
+                    _t_journal
+                    _t_adopt
+                elif [ "$_A_MODE" != "$_A_REQ" ]; then
+                    _t_refuse "cycle $_ID_CYCLE of this branch (mode=$_A_MODE, $_A_USED attempt(s) charged) is unresolved — $_A_WHY — and a cycle whose state file is gone is never retired. Resume it with LITMUS_MODE=$_A_MODE, or --force to open a new cycle" 14
+                else
+                    ADMIT=1
+                fi
             elif [ "$_A_KEYLESS" != "0" ]; then
                 # A keyless cycle names no branch, so BOTH queries above are structurally blind
                 # to it — they match on lineage_key and it has none — and this checkout cannot

@@ -20,7 +20,7 @@ NV = ('pre:bash:block-no-verify', 'scripts/hooks/block-no-verify.js', 'standard,
 DEV = ('pre:bash:dev-server-block', 'scripts/hooks/pre-bash-dev-server-block.js', 'standard,strict')
 CFG = ('pre:config-protection', 'scripts/hooks/config-protection.js', 'standard,strict')
 MCP = ('pre:mcp-health-check', 'scripts/hooks/mcp-health-check.js', 'standard,strict')
-CFG_ROW = '_need=(eslint prettier biome.json ruff.toml .shellcheckrc .stylelintrc .markdownlint)'
+CFG_WORDS = ('eslint', 'prettier', 'biome.json', 'ruff.toml', '.shellcheckrc', '.stylelintrc', '.markdownlint')
 PROTECTED = json.loads(subprocess.run([NODE, '-p', 'JSON.stringify([...require(process.argv[1]).PROTECTED_FILES])',
                                        REPO + '/scripts/hooks/config-protection.js'], capture_output=True, check=True).stdout)
 GG = ('--fail-open', 'pre:bash:gateguard-fact-force', 'scripts/hooks/gateguard-fact-force.js', 'minimal,standard,strict')
@@ -200,7 +200,7 @@ def suite():
     os.makedirs(cfg, exist_ok=True)
     for n in PROTECTED:
         open(f'{cfg}/{n}', 'w').close()
-    ok(not any(w in cfg for w in CFG_ROW[7:-1].split()), 'the planted directory holds no literal')
+    ok(not any(w in cfg.lower() for w in CFG_WORDS), 'the planted directory holds no literal')
 
     def edit(field, path):
         return json.dumps({'tool_name': 'Edit', 'cwd': cfg, 'tool_input': {field: path, 'old_string': 'a', 'new_string': 'b'}}).encode()
@@ -214,7 +214,17 @@ def suite():
         data = edit(field, f'{cfg}/{n}')
         r = launch(CFG, plain, input=data)
         ok(blocked(r) and len(r.starts) == 2 and seen() == data, f'{n} (tool_input.{field}): node starts on the same bytes and blocks')
-    empty_row = variant('emptyrow', edits=[(CFG_ROW, "_need=('')")])
+    # #1432: on a case-insensitive file system these open the protected file. Each is planted
+    # under its own spelling too, so the case holds on a case-sensitive one.
+    for n in ('.ESLintrc.json', 'Prettier.config.js', 'BIOME.JSON', 'Ruff.toml', '.ShellCheckrc', '.StyleLintrc', '.MarkdownLint.json',
+              f'.e{chr(0x17f)}lintrc.json', f'b{chr(0x131)}ome.json', f'ru{chr(0xfb00)}.toml', f'.shellchec{chr(0x212a)}rc',
+              f'.{chr(0xfb05)}ylelintrc', f'.{chr(0xfb06)}ylelintrc'):
+        open(f'{cfg}/{n}', 'w').close()
+        data = json.dumps({'tool_name': 'Edit', 'cwd': cfg, 'tool_input': {'file_path': f'{cfg}/{n}'}}, ensure_ascii=False).encode()
+        r = launch(CFG, plain, input=data)
+        ok(blocked(r) and len(r.starts) == 2, f'{ascii(n)}: node starts and blocks')
+    row = SRC[SRC.index('_need=(', SRC.index('scripts/hooks/config-protection.js)')):]
+    empty_row = variant('emptyrow', edits=[(row[:row.index(')') + 1], "_need=('')")])
     r = launch(CFG, empty_row, input=edit('file_path', cfg + '/src/app.js'))
     ok(r.returncode == 0 and len(r.starts) == 2, "a row of ('') sends an ordinary file to node")
     data = edit('file_path', cfg + '/.eslintrc.json')

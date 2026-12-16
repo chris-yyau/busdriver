@@ -3,7 +3,7 @@
 # two or more stars (*[Gg][Ii][Tt]*commit*), which bash matches by backtracking. A marker
 # consumer's payload carries the whole tool output, and on 1 MB of "git ..." text one such
 # glob took 26 s on bash 3.2, past the hook timeout, so the marker stayed unconsumed.
-# Every hook must exit well inside its timeout on a 1 MB payload, on /bin/bash too.
+# Every hook must exit well inside its timeout on a multi-MB payload, on /bin/bash too.
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
@@ -54,12 +54,12 @@ def run(hook, cmd, out=None, trace=False, pcwd=REPO):
         time.time() - t, r.stderr
 
 
-MB = 1 << 20
+SIZE = 2 << 20
 def fill(unit):
-    return unit * (MB // len(unit))
+    return unit * (SIZE // len(unit))
 
 
-print("=== A. 1 MB payloads finish inside the hook timeout (%s) ===" % SHELL)
+print("=== A. 2 MB payloads finish inside the hook timeout (%s) ===" % SHELL)
 for hook, cmd, out in (
         ("pre-commit-gate.sh", "echo " + fill("git status "), None),
         ("pre-pr-gate.sh", "echo " + fill("gh pr list "), None),

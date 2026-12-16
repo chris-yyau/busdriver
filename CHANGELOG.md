@@ -1,3 +1,10 @@
+## [6.4.62](https://github.com/chris-yyau/busdriver/compare/v6.4.61...v6.4.62) (2026-12-16)
+
+
+### Performance Improvements
+
+* **pr-grinder:** load the dismissal commands only when needed ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1464](https://github.com/chris-yyau/busdriver/issues/1464)) ([92bc63d](https://github.com/chris-yyau/busdriver/commit/92bc63ddd78808316d31c8dcf5e7e0a3a79a25ac))
+
 ## [6.4.61](https://github.com/chris-yyau/busdriver/compare/v6.4.60...v6.4.61) (2026-12-16)
 
 

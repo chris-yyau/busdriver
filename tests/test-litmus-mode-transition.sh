@@ -2757,6 +2757,9 @@ LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"; before=$(events); rc=0; BS "$
 check "a backstop FAIL on a diff the newest attempt did not review records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
 bs_pass; before=$(events); lead_voice feedface "$L1"; rc=0; BS "$BS_HIGH" || rc=$?
 check "a backstop FAIL beside a lead PASS naming another cycle records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'
+bs_pass; before=$(events); voice pr-codex-lead.local.json codex; rc=0; BS "$BS_HIGH" || rc=$?    # the lead PASS names no cycle
+home=$(git symbolic-ref --short HEAD); lead_voice "$C1" "$L1"; git checkout -q --detach; rc2=0; BS "$BS_HIGH" || rc2=$?; git checkout -q "$home"
+check "a backstop FAIL that cannot name its cycle or its branch is an error, and records nothing" '[ "$rc" = 1 ] && [ "$rc2" = 1 ] && [ "$(events)" = "$before" ]'
 bs_pass; before=$(events); home=$(git symbolic-ref --short HEAD); git checkout -q -b elsewhere
 rc=0; BS "$BS_HIGH" || rc=$?; git checkout -q "$home"
 check "a backstop FAIL on another branch at the same head records nothing" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(events)" = "$before" ]'

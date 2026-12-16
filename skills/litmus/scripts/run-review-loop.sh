@@ -1190,6 +1190,10 @@ _record_backstop_fail() {
     echo "❌ Could not read $LINEAGE_LEDGER_FILE, so the backstop FAIL is not recorded in it. Repair the ledger file and re-run --run-backstop" >&2
     return 1
   fi
+  if { [ -z "$_BS_KEY" ] || [ -z "$_BS_LEAD" ]; } && ! ledger_query empty; then
+    echo "❌ The backstop FAIL is not recorded: this checkout has no branch key, or the lead PASS names no cycle. On the PR branch, re-run --run-backstop; if that says the same, re-run the PR review from Step 1" >&2
+    return 1
+  fi
   if [ -z "$_BS_LEAD" ] || [ "${_BS_OWED#* }" != "$_BS_LEAD $REVIEWED_HEAD" ] \
      || [ "$_BS_HASH" != "$REVIEWED_DIFF_HASH" ]; then
     echo "   Not recorded: the lineage ledger shows no cycle of this branch, head and diff owed this lead PASS's completion."

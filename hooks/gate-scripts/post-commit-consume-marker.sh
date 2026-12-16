@@ -81,7 +81,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 _REBASE_SCAN=
 if _pf_all "$HOOK_DATA" '"Bash"' git rebase || _pf_all "$HOOK_DATA" '"Bash"' git commit --amend; then
   _REBASE_SCAN=1
-  _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -c '
+  _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -I -c '
 import json, sys
 b = sys.stdin.buffer.read()
 g = b.find(b"git")

@@ -100,6 +100,13 @@ for cmd, out, gone in (("git log", "x", False), ("git log", "rebase", True),
     check(r == "allow" and os.path.exists(stamp) != gone,
           "reviewed-commits.local %s  %r %r" % ("removed" if gone else "kept", cmd, out[:20]), r)
 
+# The cwd's json.py must not be imported: python3 -c puts the cwd on sys.path without -I.
+planted = os.path.join(REPO, "ran")
+with open(os.path.join(REPO, "json.py"), "w") as f:
+    f.write("open(%r, 'w').close()\n" % planted)
+run("post-commit-consume-marker.sh", "git rebase main", "x")
+check(not os.path.exists(planted), "the cwd's json.py is not imported")
+
 print("passed %d, failed %d" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
 EOF

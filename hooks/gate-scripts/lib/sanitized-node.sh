@@ -273,12 +273,18 @@ fi
 # Required literals per closed hook (globs): with none of them in the payload the hook cannot
 # block on its content. __tests__/js-gate-skip-literals.test.ts pins these rows and runs the
 # hooks against them. A hook whose pattern stops needing a literal MUST change its row.
+# config-protection folds case (#1432), so its last line lists the non-ASCII characters that
+# fold to letters of these words: dotless i, long s, the Kelvin sign, and the ff and st ligatures.
 _need=()
 if [[ "$_disposition" == "closed" ]]; then
     case "$hook_rel" in
         scripts/hooks/block-no-verify.js)           _need=('[gG][iI][tT]') ;;
         scripts/hooks/pre-bash-dev-server-block.js) _need=('[dD][eE][vV]') ;;
-        scripts/hooks/config-protection.js)         _need=(eslint prettier biome.json ruff.toml .shellcheckrc .stylelintrc .markdownlint) ;;
+        scripts/hooks/config-protection.js)
+            _need=('[eE][sS][lL][iI][nN][tT]' '[pP][rR][eE][tT][tT][iI][eE][rR]' '[bB][iI][oO][mM][eE].[jJ][sS][oO][nN]'
+                '[rR][uU][fF][fF].[tT][oO][mM][lL]' '.[sS][hH][eE][lL][lL][cC][hH][eE][cC][kK][rR][cC]'
+                '.[sS][tT][yY][lL][eE][lL][iI][nN][tT][rR][cC]' '.[mM][aA][rR][kK][dD][oO][wW][nN][lL][iI][nN][tT]'
+                $'\xc4\xb1' $'\xc5\xbf' $'\xe2\x84\xaa' $'\xef\xac\x80' $'\xef\xac\x85' $'\xef\xac\x86') ;;
     esac
 fi
 # bash reads a pipe byte by byte (71 ms at 256 KB), so larger payloads go to node.

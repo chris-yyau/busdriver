@@ -182,12 +182,16 @@ requery_acks() {
     fi
     refuse env "completion-ack-requery.sh did not reach a verdict (exit $_rc): ${_why:-no reason printed}"
   fi
+  # An exit 0 that does not end in a verdict and a head is a broken contract, not a review
+  # outcome: env. Only a well-formed verdict for ANOTHER head sends the loop round again (#1209).
   _last=$(printf '%s\n' "$_OUT" | tail -n 1)
-  [ "$_last" = "HEAD_FULL_SHA=$REVIEWED_HEAD" ] \
-    || refuse acks "the re-query classified '${_last#HEAD_FULL_SHA=}', not the reviewed head $REVIEWED_HEAD"
+  [[ $_last =~ ^HEAD_FULL_SHA=[0-9a-f]{40}$ ]] \
+    || refuse env "completion-ack-requery.sh exited 0 without a HEAD_FULL_SHA line"
   _prev=$(printf '%s\n' "$_OUT" | tail -n 2 | head -n 1)
   [ "$_prev" = "ACK_VERDICT=clean" ] \
-    || refuse acks "the re-query printed no ACK_VERDICT=clean line before its HEAD_FULL_SHA"
+    || refuse env "completion-ack-requery.sh exited 0 without an ACK_VERDICT=clean line before its HEAD_FULL_SHA"
+  [ "$_last" = "HEAD_FULL_SHA=$REVIEWED_HEAD" ] \
+    || refuse acks "the re-query classified '${_last#HEAD_FULL_SHA=}', not the reviewed head $REVIEWED_HEAD"
 }
 requery_acks
 

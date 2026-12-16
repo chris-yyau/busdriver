@@ -521,7 +521,8 @@ if [ "$CODEX_DONE" = "none" ]; then
   # `--match-head-commit`, which makes GitHub itself refuse a moved head. That
   # touches the merge invocations in several blocks and is tracked separately in
   # #427; do NOT read this guard as making the merge atomic.
-  CODEX_HEAD_NOW=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid' 2>/dev/null || echo "")
+  # The exit status counts too: a gh that prints a head and then fails is not a lookup (#1209).
+  CODEX_HEAD_NOW=$(gh pr view "$PR" --json headRefOid --jq '.headRefOid' 2>/dev/null) || CODEX_HEAD_NOW=""
   # A lookup that failed is no evidence the head moved: the script's own failure, routed to env (#1167).
   [[ $CODEX_HEAD_NOW =~ ^[0-9a-fA-F]{40}$ ]] || exit "$(echo "completion-ack-requery: cannot read the PR head after the Codex grace" >&2; echo 1)"
   if [ -z "$CODEX_HEAD_NOW" ] || [ "$CODEX_HEAD_NOW" != "$HEAD_FULL_SHA" ]; then

@@ -117,8 +117,9 @@ reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="completion-ack-requery: cannot read HEAD 
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: cannot resolve the repository of WORKTREE_DIR\n"; std; refused "  ...and so does its repository-lookup block (env)" env
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: cannot resolve the repository: x\n❌ BLOCKED: AI reviewer(s) with stale ack at merge time: y\n"; std; refused "  ...even when its error text carries the stale-ack phrase (env)" env
 reset; seed; FAKE_RQ_RC=2 FAKE_RQ_OUT=""; std; refused "a re-query that cannot run to a verdict refuses (env), not as an ack" env
-reset; seed; FAKE_RQ_OUT="HEAD_FULL_SHA=ffffffffffffffffffffffffffffffffffffffff\n"; std; refused "a re-query of another head refuses (acks)" acks
-reset; seed; FAKE_RQ_OUT="ok\nHEAD_FULL_SHA=$SHA\n"; std; refused "a re-query with no ACK_VERDICT=clean line refuses (acks)" acks
+reset; seed; FAKE_RQ_OUT="ACK_VERDICT=clean\nHEAD_FULL_SHA=ffffffffffffffffffffffffffffffffffffffff\n"; std; refused "a re-query of another head refuses (acks)" acks
+reset; seed; FAKE_RQ_OUT="ok\nHEAD_FULL_SHA=$SHA\n"; std; refused "a re-query that exits 0 with no ACK_VERDICT=clean line refuses (env), not as an ack (#1209)" env
+reset; seed; FAKE_RQ_OUT="ok\nACK_VERDICT=clean\n"; std; refused "a re-query that exits 0 with no HEAD_FULL_SHA line refuses (env) (#1209)" env
 # A leading CR: the gate reads PR 41 from '\r 41 <sha>', so it is another PR's marker and stays.
 reset; mkdir -p "$MAIN/.claude"; printf '\r 41 %s\n' "$SHA" >"$MK"; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std
 if [ "$RC" -eq 1 ] && [ "$(od -An -c "$MK" | tr -d ' \n' | cut -c1-4)" = '\r41' ]; then ok "a CR-led marker for another PR is read as the gate reads it, and left"

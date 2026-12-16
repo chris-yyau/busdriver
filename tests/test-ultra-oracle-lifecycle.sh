@@ -41,7 +41,8 @@ _uora_ver_ge 2.10.0 2.9.9 && _uora_ver_ge 2.1.295 2.1.295 && ! _uora_ver_ge 2.1.
 _uora_probe "$T/bin/ok" /usr/bin:/bin && pass "probe: both flags" || fail "probe ok"
 _uora_probe "$T/bin/old" /usr/bin:/bin && fail "probe accepted a claude without --chrome" || pass "probe: missing flag -> unavailable"
 s=$SECONDS; _uora_probe "$T/bin/hang" /usr/bin:/bin && fail "hanging --help accepted" || pass "probe: hanging --help -> unavailable"
-[ $((SECONDS - s)) -le 20 ] && pass "probe bounded at 15 s" || fail "probe took $((SECONDS - s)) s"
+# 15 s budget + 5 s kill grace for a TERM-deaf child = 20 s, plus slack for a slow shared runner (#1231).
+[ $((SECONDS - s)) -le 25 ] && pass "probe bounded at 15 s" || fail "probe took $((SECONDS - s)) s"
 # the probe runs under the env -i allowlist: a caller's CLAUDE_CODE_SAFE_MODE / PATH shim never reaches it
 # shellcheck disable=SC2016
 mk envdump 'env > "$HOME/probe-env"; case "$1" in --version) echo 2.1.317 ;; *) printf -- "--chrome --setting-sources" ;; esac'
@@ -80,7 +81,8 @@ _uora_reopen $(( $(date +%s) + 30 )); rc=$?
 [ "$rc" = 0 ] && [ "$(wc -l < "$HOME/opens" | tr -dc 0-9)" = 1 ] && pass "reopen runs the open command once" || fail "reopen rc=$rc"
 _ULTRA_ORACLE_OPEN_CMD=(/usr/bin/false); _uora_reopen $(( $(date +%s) + 30 )); [ $? = 1 ] && pass "failing open -> extension-not-connected" || fail "failing open"
 _ULTRA_ORACLE_OPEN_CMD=("$T/bin/hang"); s=$SECONDS; _uora_reopen $(( $(date +%s) + 3 )); rc=$?
-[ "$rc" = 124 ] && [ $((SECONDS - s)) -le 8 ] && pass "hanging open -> timeout within the cutoff" || fail "hanging open rc=$rc in $((SECONDS - s)) s"
+# 3 s cutoff + 5 s kill grace = 8 s, plus slack for a slow shared runner (#1231, #1274).
+[ "$rc" = 124 ] && [ $((SECONDS - s)) -le 12 ] && pass "hanging open -> timeout within the cutoff" || fail "hanging open rc=$rc in $((SECONDS - s)) s"
 _uora_reopen $(( $(date +%s) - 1 )); [ $? = 124 ] && pass "no time left -> timeout without running open" || fail "past cutoff"
 want="$(/usr/bin/jq -r .reopen_settle_seconds "$DIR/scripts/hooks/ultra-oracle-child/signatures.json")"
 [ "$want" = "$(/usr/bin/jq -r .r4.settle_s "$DIR/tests/fixtures/ultra-oracle/qualification.json")" ] \

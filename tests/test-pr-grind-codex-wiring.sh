@@ -476,7 +476,7 @@ POSTWAIT_MATCH_PREV=$(awk -v m="$POSTWAIT_MATCH_LINE" 'NR == m-1 && (/^[[:space:
 POSTWAIT_MATCH_NEXT=$(awk -v m="$POSTWAIT_MATCH_LINE" 'NR == m+1 && /^[[:space:]]*\)/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_INV_PREV=$(awk -v i="$POSTWAIT_INVALIDATION_LINE" 'NR == i-1 && /^[[:space:]]*\(/ { print NR; exit }' "$SKILL" || true)
 POSTWAIT_INV_NEXT=$(awk -v i="$POSTWAIT_INVALIDATION_LINE" 'NR == i+1 && /^[[:space:]]*\)/ { print NR; exit }' "$SKILL" || true)
-POSTWAIT_HEAD_LOOKUP_LINE=$(grep -n "^[[:space:]]*CODEX_HEAD_NOW=\$(gh pr view \"\$PR\" --json headRefOid --jq '.headRefOid' 2>/dev/null || echo \"\")$" "$SKILL" | head -1 | cut -d: -f1 || true)
+POSTWAIT_HEAD_LOOKUP_LINE=$(grep -n "^[[:space:]]*CODEX_HEAD_NOW=\$(gh pr view \"\$PR\" --json headRefOid --jq '.headRefOid' 2>/dev/null) || CODEX_HEAD_NOW=\"\"$" "$SKILL" | head -1 | cut -d: -f1 || true)
 # shellcheck disable=SC2016  # OPENER_CLASS is an awk ERE fragment interpolated into the scans below
 OPENER_CLASS='(^|[;])[[:space:]]*(if|case|while|for|until)[[:space:]]|(^|[;[:space:]])[[:space:]]*(else|elif)([[:space:]]|;|$)|^[[:space:]]*\(|^[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*\(\)[[:space:]]*\{|(^|[[:space:]]|;|&&)[[:space:]]*\{|\\$|<<[[:space:]]*'"'"'?[A-Za-z_]+'"'"'?'
 # The normalization chain must sit at the block's own nesting level: a block opener
@@ -1207,6 +1207,15 @@ if [[ $K5I_SRC == *'CODEX_HEAD_NOW =~'* ]] && [ -z "$K5I_BAD" ]; then
   ok "a failed post-wait head lookup exits as the re-query's own failure (#1167)"
 else
   fail "post-wait head lookup failure: src=[$K5I_SRC]$K5I_BAD"
+fi
+# (k5j) #1209: the lookup's exit status counts. A gh that prints a head and then fails is not a
+# lookup, so the head reads empty and the line after it exits as the script's own failure.
+K5J_SRC=$(grep -F "CODEX_HEAD_NOW=\$(gh pr view" "$ACK_REQUERY" | head -1 || true)
+_k5j() { env GH_RC="$1" bash -c 'gh() { echo ffffffffffffffffffffffffffffffffffffffff; return "$GH_RC"; }; PR=1; '"$K5J_SRC"'; printf "%s" "$CODEX_HEAD_NOW"'; }
+if [ -n "$K5J_SRC" ] && [ "$(_k5j 1)" = "" ] && [ "$(_k5j 0)" = "ffffffffffffffffffffffffffffffffffffffff" ]; then
+  ok "a post-wait head lookup whose gh fails reads as no head, even when gh printed one (#1209)"
+else
+  fail "post-wait head lookup ignores gh's exit status: src=[$K5J_SRC] failed=[$(_k5j 1)]"
 fi
 # (k6) Worker Source 3 /reviews fetch (Step 2) paginates — anchored on its comment.
 if awk '/^# Source 3: Review-level comments/ {on=1} on && /gh api/ { found = ($0 ~ /--paginate/); exit } END { exit !found }' "$GRINDER"; then

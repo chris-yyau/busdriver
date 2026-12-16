@@ -229,7 +229,7 @@ _uora_hint() { # <reason> [<detail>]
     send) printf 'The composer could not send the prompt; a draft with the attachment may remain in the consult tab.' ;;
     tab-cleanup) printf 'A consult tab could not be closed: tab %s.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;
-    submit-uncertain) printf 'A send may have happened; check ChatGPT for an unarchived consult chat before retrying.' ;;
+    submit-uncertain) printf 'A send may have happened; check ChatGPT for an unarchived consult chat before retrying. If there is none, a ChatGPT notice may have held the send: send one Pro message in Chrome, dismiss the notice, and re-run the consult.' ;;
     child-died) printf 'The browser child exited before an answer was captured; re-run the consult.' ;;
     binding|schema|origin) printf "ChatGPT's page or answer did not match this consult (wrong model, attachment or page)." ;;
     not-home) printf "ChatGPT's page or answer did not match this consult (wrong model, attachment or page). The consult needs ChatGPT's UI in English (Attach files, Send, Remove <name>)." ;;
@@ -280,13 +280,14 @@ _uora_accept() { # <rd> <tag> <bytes> <sha> <uora_id> <deadline> <out>
   why="$($_UORA_JQ -r --arg tag "$tag" --arg id "$uid" '
     def str: type == "string";
     if type != "object"
-       or (keys != ["assistant_message_id","attachment","content_type","end_turn","id","model","role","status","tag","text","user_message_id"])
-       or ([.tag, .id, .user_message_id, .assistant_message_id, .role, .content_type, .status, .model, .attachment, .text] | all(str) | not)
+       or (keys != ["assistant_message_id","attachment","content_type","effort","end_turn","id","model","role","status","tag","text","user_message_id"])
+       or ([.tag, .id, .user_message_id, .assistant_message_id, .role, .content_type, .status, .model, .effort, .attachment, .text] | all(str) | not)
        or ((.end_turn | type) != "boolean")
     then "schema"
     elif .tag != $tag or .id != $id or .role != "assistant" or .content_type != "text"
        or .status != "finished_successfully" or .end_turn != true
-       or (.model | test("\\Agpt-[0-9]+(\\.[0-9]+)*-pro\\z") | not)
+       or ((.model | test("\\Agpt-[0-9]+([.-][0-9]+)*-pro\\z"))
+           or ((.model | test("\\Agpt-[0-9][a-z0-9.-]*\\z")) and .effort == "ultra") | not)
        or .attachment != ("uora-" + $tag + ".txt")
     then "binding" else "ok" end' "$rd/answer.json" 2>/dev/null)" || why=schema
   [ "$why" = ok ] || { printf '%s' "${why:-schema}"; return 0; }

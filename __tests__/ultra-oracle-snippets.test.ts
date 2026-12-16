@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { webcrypto, createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import vm from 'node:vm'
 import path from 'node:path'
 
@@ -581,6 +582,13 @@ describe('J-poll', () => {
   })
 })
 
+// "Pro" is a *-pro model, or a gpt model run at the "ultra" effort ChatGPT's picker labels Pro (E30).
+const PRO_ANSWERS: { model_slug: string; thinking_effort?: string }[] = [
+  { model_slug: 'gpt-6-pro' }, { model_slug: 'gpt-5.5-pro' }, { model_slug: 'gpt-5-6-pro' }, { model_slug: 'gpt-6.3-astra-wm', thinking_effort: 'ultra' }]
+const OTHER_ANSWERS = [
+  { model_slug: 'gpt-6.3-astra-wm' }, { model_slug: 'gpt-6.3-astra-wm', thinking_effort: 'max' }, { model_slug: 'research', thinking_effort: 'ultra' },
+  { model_slug: 'gpt-6-profile' }, { thinking_effort: 'ultra' }, { model_slug: ['gpt-6-pro'] }]
+
 describe('J-get', () => {
   it('SAVED with the UTF-8 byte count and SHA-256 of exactly the downloaded bytes (CJK + non-BMP)', async () => {
     const g = getCtx({ status: 200, body: conv() })
@@ -588,9 +596,20 @@ describe('J-get', () => {
     const bytes = new Uint8Array(await (g.blob() as Blob).arrayBuffer())
     expect(out).toBe(`SAVED ${bytes.length} ${createHash('sha256').update(bytes).digest('hex')}`)
     const obj = JSON.parse(new TextDecoder().decode(bytes))
-    expect(Object.keys(obj).sort()).toEqual(['assistant_message_id', 'attachment', 'content_type', 'end_turn', 'id', 'model', 'role', 'status', 'tag', 'text', 'user_message_id'])
-    expect(obj).toMatchObject({ tag: TAG, id: ID, text: 'Verdict: sound — 結論 😀', attachment: `uora-${TAG}.txt`, model: 'gpt-6-pro' })
+    expect(Object.keys(obj).sort()).toEqual(['assistant_message_id', 'attachment', 'content_type', 'effort', 'end_turn', 'id', 'model', 'role', 'status', 'tag', 'text', 'user_message_id'])
+    expect(obj).toMatchObject({ tag: TAG, id: ID, text: 'Verdict: sound — 結論 😀', attachment: `uora-${TAG}.txt`, model: 'gpt-6-pro', effort: '' })
     expect(g.d.calls.download).toEqual([`uora-${TAG}.json`])
+  })
+  it.each(PRO_ANSWERS)('SAVED for Pro answer metadata %j', async (metadata) => {
+    const g = getCtx({ status: 200, body: conv({ final: { metadata } }) })
+    expect(await run('j-get', g.ctx)).toMatch(/^SAVED /)
+    const obj = JSON.parse(await (g.blob() as Blob).text())
+    expect(obj).toMatchObject({ model: metadata.model_slug, effort: metadata.thinking_effort ?? '' })
+  })
+  it.each(OTHER_ANSWERS)('ERR binding, no download, for other answer metadata %j', async (metadata) => {
+    const g = getCtx({ status: 200, body: conv({ final: { metadata } }) })
+    expect(await run('j-get', g.ctx)).toBe('ERR binding')
+    expect(g.d.calls.download).toHaveLength(0)
   })
   it.each([
     ['an intermediate assistant node', { currentIntermediate: true }, 'ERR binding'],
@@ -618,11 +637,37 @@ describe('J-get', () => {
   })
 })
 
+describe('Pro rule parity', () => {
+  it('J-get, J-archive and the parent check agree on every generated model and effort', async () => {
+    const sh = readFileSync(path.join(__dirname, '../scripts/lib/ultra-oracle-verdict.sh'), 'utf8')
+    const rule = /or \((\(\.model \| test[\s\S]*?\.effort == "ultra"\)) \| not\)/.exec(sh)![1]
+    const versions = ['6', '6.3', '5-6', '6.', 'x', '']
+    const suffixes = ['', '-pro', '-astra-wm', '-pro-wm', '-profile', '-PRO', '-pro\n', '_pro']
+    const answers = ['gpt-', 'xgpt-'].flatMap((p) => versions.flatMap((v) => suffixes.flatMap((s) =>
+      ['', 'ultra', 'max'].map((effort) => ({ model: `${p}${v}${s}`, effort })))))
+    const parent = JSON.parse(execFileSync('/usr/bin/jq', ['-c', `map((${rule}))`], { input: JSON.stringify(answers), encoding: 'utf8' })) as boolean[]
+    const page = async (name: string, a: { model: string; effort: string }) =>
+      !(await run(name, getCtx({ status: 200, body: conv({ final: { metadata: { model_slug: a.model, thinking_effort: a.effort } } }) }).ctx)).startsWith('ERR')
+    for (const [i, a] of answers.entries()) {
+      expect([a, await page('j-get', a), await page('j-archive', a)]).toEqual([a, parent[i], parent[i]])
+    }
+    expect(new Set(parent)).toEqual(new Set([true, false]))
+  })
+})
+
 describe('J-archive', () => {
   it('ARCHIVED after a PATCH {is_archived:true}', async () => {
     const g = getCtx({ status: 200, body: conv() })
     expect(await run('j-archive', g.ctx)).toBe('ARCHIVED')
     expect(g.fm.log.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+  })
+  it.each(PRO_ANSWERS)('ARCHIVED for Pro answer metadata %j', async (metadata) => {
+    expect(await run('j-archive', getCtx({ status: 200, body: conv({ final: { metadata } }) }).ctx)).toBe('ARCHIVED')
+  })
+  it.each(OTHER_ANSWERS)('no PATCH for other answer metadata %j', async (metadata) => {
+    const g = getCtx({ status: 200, body: conv({ final: { metadata } }) })
+    expect(await run('j-archive', g.ctx)).toBe('ERR binding')
+    expect(g.fm.log.filter((c) => c.method === 'PATCH')).toHaveLength(0)
   })
   it('a wrong attachment tag sends no PATCH', async () => {
     const g = getCtx({ status: 200, body: conv({ attach: 'uora-ffffffffffffffff.txt' }) })

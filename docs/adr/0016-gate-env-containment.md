@@ -220,9 +220,10 @@ hook's verdict is already known:
 - **`block-no-verify` and `pre-bash-dev-server-block`**: each can block on a command's content only
   if the payload contains `git` or `dev` (in any letter case).
 - **`config-protection`** (#1314, 2026-12-13): it can block only an edit of a file whose name is
-  in `PROTECTED_FILES`, compared exactly, and every such name contains one of `eslint`,
-  `prettier`, `biome.json`, `ruff.toml`, `.shellcheckrc`, `.stylelintrc`, `.markdownlint`
-  (lower case only, as the hook compares).
+  in `PROTECTED_FILES`, and every such name contains one of `eslint`, `prettier`,
+  `biome.json`, `ruff.toml`, `.shellcheckrc`, `.stylelintrc`, `.markdownlint`. Since #1432
+  the hook folds case first, because on APFS `.ESLintrc.json` opens `.eslintrc.json`; the row
+  matches any letter case, and the non-ASCII characters that fold to letters of these words.
 
   For these three gates the wrapper skips node when it has read the whole payload (end of input
   reached within 16,384 bytes, no NUL) and finds none of the gate's literals nor a backslash-`u`

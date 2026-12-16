@@ -121,5 +121,45 @@ else
   fail "worker contract lost the never-self-create-a-skip-file rule"
 fi
 
+# (6) The dismissal commands live in a reference that about one round in five needs (#1316).
+# The worker must be told to read it before dismissing, keep the injection rule in its own
+# contract, and fail closed when the file cannot be read. The reference must hold both blocks.
+DISMISS="$SCRIPT_DIR/skills/pr-grind/references/out-of-scope-dismissals.md"
+# shellcheck disable=SC2016  # literal strings searched for, not expansions
+if grep -qF 'Before your first dismissal this round, Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/out-of-scope-dismissals.md`' "$WORKER" \
+   && grep -qF 'NEVER paste finding text into a command' "$WORKER" \
+   && grep -qF 'If you cannot read that file, do not dismiss' "$WORKER" \
+   && ! grep -qF 'resolveReviewThread(input:' "$WORKER"; then
+  ok "worker is sent to the dismissal reference, keeps the injection rule, and does not inline the commands"
+else
+  fail "worker must point at references/out-of-scope-dismissals.md, keep the injection rule, and not inline the commands"
+fi
+if [[ "$(grep -cF 'resolveReviewThread(input:' "$DISMISS" 2>/dev/null)" == 2 ]] \
+   && [[ "$(grep -cF 'addPullRequestReviewThreadReply(input:' "$DISMISS" 2>/dev/null)" == 2 ]] \
+   && grep -qF 'Safe interpolation (READ FIRST' "$DISMISS" && grep -qF -- '--body-file -' "$DISMISS"; then
+  ok "the dismissal reference holds the spawn and audit-only blocks and the interpolation rule"
+else
+  fail "references/out-of-scope-dismissals.md is missing a dismissal block or the interpolation rule"
+fi
+
+# Run the spawn block against a stub gh that, like the real one, has no --json on
+# "issue create" and prints the issue URL. The block must end with the bare number.
+# shellcheck disable=SC2016  # expanded by the inner bash, not here
+spawned=$(PR_NUMBER=1 finding='{"threadId":"T","body":"b","permalink":"p","summary":"s"}' bash -c '
+  gh() {
+    [ "$1 $2" = "issue create" ] || return 0
+    case " $* " in *" --json "*) echo "unknown flag: --json" >&2; return 1 ;; esac
+    cat >/dev/null; echo "https://github.com/o/r/issues/42"
+  }
+  SPAWNED_ISSUES=()
+  eval "$1"
+  echo "$ISSUE_NUMBER/${SPAWNED_ISSUES[*]}"
+' _ "$(awk '/^```bash$/ {on=1; next} /^```$/ {if (on) exit} on' "$DISMISS")" 2>/dev/null) || spawned=""
+if [[ "$spawned" == "42/42" ]]; then
+  ok "the spawn block records the issue number from the URL gh prints"
+else
+  fail "the spawn block did not record the issue number (got '$spawned')"
+fi
+
 echo "Results: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

@@ -90,7 +90,7 @@ loop exits clean — not before, and never skip it.
   - Max wait-rounds reached (slow bot(s) never acked HEAD within `MAX_WAIT` polling rounds)
   - ADR 0064 waiver refused (`not-docs-only`/`incomplete`) → `policy`; waiver step error → `env`. Both remove any clean marker first; the merge decision is the operator's
   - External policy gap (branch protection requires `N >= 1` human APPROVED reviews the author cannot self-provide, org-level rule blocks merge, or similar non-resolvable structural blocker). Excluded from `MAX_FIX`/`MAX_WAIT` accounting — there is nothing to fix and nothing to wait for. Dispatcher emits `RESULT_BAIL_CATEGORY=policy`; the operator decides via the surfaced decision message (see "Approver-Gap Detection").
-  - **On any bail:** if Step 0 created an ephemeral worktree, `cd` back and `git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true` before exiting. Skip when `NO_WORKTREE=1` — i.e. either `--no-worktree` was passed OR Step 0's auto-fallback engaged because the branch was already checked out. The `|| true` keeps cleanup idempotent if the worktree was already removed.
+  - **On any bail:** if Step 0 created an ephemeral worktree, `cd "<original-worktree-path>"` and `git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true` before exiting. Skip when `NO_WORKTREE=1` — i.e. either `--no-worktree` was passed OR Step 0's auto-fallback engaged because the branch was already checked out. The `|| true` keeps cleanup idempotent if the worktree was already removed.
 - **Out-of-scope-acknowledged discipline rails:** the worker can dismiss a finding on YOUR PR's changed lines with one of 6 enumerated reasons (`schema-refactor`, `external-research`, `follow-up-deferred`, `cross-cutting-style`, `pre-existing-on-touched-line`, `false-positive`) — see `agents/pr-grinder.md` Step 3. Three rails bound the carve-out: (a) worker per-round cap of ≤3 dismissals, self-enforced; (b) dispatcher cumulative cap of ≤5 dismissals across the whole grind (Invariant 4); (c) dispatcher cumulative cap of ≤3 follow-up issues spawned (Invariant 4). Hitting either dispatcher cap BAILs with `RESULT_BAIL_CATEGORY=judgment` regardless of round status. The default is FIX — dismissal is the carve-out. The rails exist precisely so workers can't relabel tedious-but-real findings as out-of-scope to "ship faster," leaving real bugs tracked-but-unaddressed in spawned follow-up issues.
 
 ## CWD Reset Across Bash Calls
@@ -145,6 +145,16 @@ START
   │                               acks were classified against — do NOT re-derive it
   │                               at merge time or at marker-write time; re-deriving
   │                               stamps a post-classification push as reviewed.
+  │     ORIGINAL_WORKTREE_PATH  = the absolute repo root of the checkout Step 0 runs
+  │                               in (`git rev-parse --show-toplevel` at the
+  │                               session cwd, before Step 0). It is the
+  │                               `<original-worktree-path>` placeholder in
+  │                               references/completion.md and the bail cleanup.
+  │                               Step 0 creates `pr-grind-<PR_NUMBER>` beside this
+  │                               root (scripts/resolve-pr-worktree.sh), which is why
+  │                               the cleanup runs `git worktree remove
+  │                               "../pr-grind-<PR_NUMBER>"` from it. Not used when
+  │                               NO_WORKTREE=1 (#1209).
   │     # These are NOT exported as shell env vars — bash exports do NOT survive
   │     # across Claude Bash tool calls (each tool call gets a fresh shell). The
   │     # dispatcher (Claude) MUST remember each flag's resolved value in

@@ -20,7 +20,7 @@ The dispatcher passes you a context block containing:
 - `ROUND` — current round number with dual-budget pressure breakdown (e.g. `"3 (fix=2/5, wait=1/8)"`). The parenthesized `fix=<n>/<MAX_FIX>, wait=<n>/<MAX_WAIT>` segment lets you read budget pressure for triage; do NOT depend on the legacy `"N of M"` shape — the dispatcher now emits the dual-budget form (see `skills/pr-grind/SKILL.md` Safety Rails for the split rationale).
 - `PRIOR_COMMIT_SHA` — last commit you pushed last round, or `none` if round 1. Useful for triage (comments authored before that SHA were posted on code that's now replaced) but **not** as a fetch-time filter — see "On Re-fetching Each Round" below.
 - `GRIND_SHAS` / `GRIND_SHAS_STATUS` / `GRIND_HEAD_SHA` — the **durable** provenance record (Rail A / ADR 0036): every commit on this branch that a grind wrote, including ones written by *earlier invocations* of pr-grind. `GRIND_SHAS` is a comma-separated list of full OIDs or the literal `none`; `GRIND_SHAS_STATUS` is `ok`; `GRIND_HEAD_SHA` is the full OID of the HEAD the set was scanned at — it binds the certified set to a specific snapshot so a concurrent invocation's newer commit can never be silently misread as author-written. All three travel together: `scripts/grind-pr-commits.sh --context` emits them as one snapshot, and `scripts/grind-set-member.sh` treats any partial combination as a contract violation. The dispatcher derives them with `scripts/grind-pr-commits.sh` before dispatching you and BAILs rather than sending an unverifiable set, so `unavailable` should never reach you. Where `PRIOR_ATTEMPTS` `commit=` is the *in-invocation* record — reset empty on every new invocation — this one survives across them. All three feed `GRIND_SET` in Step 3's proportionality gate. Absent on a pre-contract dispatcher; see the gate.
-- `PRIOR_ATTEMPTS` — per-round bullet list. Each entry has the form `Round N (fix=<fix_round>/<MAX_FIX>, wait=<wait_round>/<MAX_WAIT>): commit=<sha or "none">; fixes=<one-line summary>; failures=<comma-separated failed-check-names or "none">; acks=<reviewer-ack-list>`. **`commit=` is the round's provenance record** — the SHA that round pushed, or `none` on a wait-round. It is the machine-checkable *in-invocation* attribution record (`fixes=` is free-form prose and `PRIOR_COMMIT_SHA` names only the latest push); Step 3's proportionality gate unions it with the durable `GRIND_SHAS` above. Attribute a finding by blaming its line (`git blame -w -M -C -L <line>,<line> --porcelain -- <path>`) and testing the resulting full SHA against these values after normalizing both — never by which files a commit touched. Absent on a pre-contract dispatcher — see the gate's fallback. The producer appends two further diagnostic fields, `scope-skipped=<n>; spawned=<n>` (Invariant 4's per-round contributions); they are optional suffixes for the operator reading a bail transcript, and you may ignore them. The parenthesized `fix=…/MAX_FIX, wait=…/MAX_WAIT` segment surfaces dispatcher budget pressure so you can triage knowing how close the loop is to bailing on either budget. **Anchor your parsing on `failures=` and `acks=` substrings, NOT on the `Round N:` prefix** — older worker contracts assumed the prefix shape; the new parenthetical breaks anchored parsers, but substring-anchored parsers are robust. Use `failures=` to detect a recurring flaky check across rounds (3+ rounds → bail; see Bail Triggers). `acks=` is preserved for diagnostics and human review of the loop transcript — there is no stuck-bot bail trigger; genuinely stuck bots fall out via the dispatcher's `--max-wait` iterations backstop (wait-rounds, where `RESULT_COMMIT_SHA=none`, count specifically against `--max-wait`).
+- `PRIOR_ATTEMPTS` — per-round bullet list. Each entry has the form `Round N (fix=<fix_round>/<MAX_FIX>, wait=<wait_round>/<MAX_WAIT>): commit=<sha or "none">; fixes=<one-line summary>; failures=<comma-separated failed-check-names or "none">; acks=<reviewer-ack-list>`. **`commit=` is the round's provenance record** — the SHA that round pushed, or `none` on a wait-round. It is the machine-checkable *in-invocation* attribution record (`fixes=` is free-form prose and `PRIOR_COMMIT_SHA` names only the latest push); Step 3's proportionality gate unions it with the durable `GRIND_SHAS` above. Attribute a finding by blaming its line (`git blame -w -M -C -L <line>,<line> --porcelain -- <path>`) and testing the resulting full SHA against these values after normalizing both — never by which files a commit touched. Absent on a pre-contract dispatcher — see the gate's fallback. The producer appends two further diagnostic fields, `scope-skipped=<n>; spawned=<n>` (Invariant 4's per-round contributions); they are optional suffixes for the operator reading a bail transcript, and you may ignore them. The parenthesized `fix=…/MAX_FIX, wait=…/MAX_WAIT` segment surfaces dispatcher budget pressure so you can triage knowing how close the loop is to bailing on either budget. **Anchor your parsing on `failures=` and `acks=` substrings, NOT on the `Round N:` prefix** — the parenthetical varies. Use `failures=` to detect a recurring flaky check across rounds (3+ rounds → bail; see Bail Triggers). `acks=` is preserved for diagnostics and human review of the loop transcript — there is no stuck-bot bail trigger; genuinely stuck bots fall out via the dispatcher's `--max-wait` iterations backstop (wait-rounds, where `RESULT_COMMIT_SHA=none`, count specifically against `--max-wait`).
 - `PRIOR_REVIEWER_ACKS` — last round's ack ledger as a comma-separated list of `<login>=<value>` pairs, e.g. `kody-ai=b4451902` or `kody-ai=stale`. The ledger never computes `none` for `kody-ai` (ADR 0058: Kody is compulsory, Tier K); the only `none` you will see is the round-1 seed below. Values: short SHA (acked that commit), `none` (the round-1 placeholder only), or `stale` (posted a real review on an older commit and is expected to re-review HEAD), or — `kody-ai` only — `skipped-unlicensed` (the ADR 0064 waiver: Kody skipped HEAD because the Cursor-bot PR author has no Kodus seat; a waiver, not an ack). On round 1 the dispatcher seeds `kody-ai=none` before any ledger has run — a placeholder, not a ledger read. See Step 2.5 (registry/concept) and Step 6.5 (compute) below.
 - `RESULT_FILE` — the absolute path the dispatcher allocated for this round's RESULT-block backup file (per the belt-and-suspenders contract under "Output Format"). Always present; the dispatcher generates a unique nonce per dispatch attempt so cross-round and cross-session leftovers can never be picked up as stale data. If the context block omits `RESULT_FILE` (older dispatcher versions), fall back to `/tmp/pr-grinder-result-${PR_NUMBER}.txt` AND `rm -f` it at the very start of your round before any other work — that wipe is what protects you from cross-round staleness in the legacy path.
 
@@ -55,15 +55,14 @@ The dispatcher's invariant-2 gate (clean + any `stale` → BAIL) only fires on `
 
 **Do NOT read `skills/pr-grind/SKILL.md`.** It is the *dispatcher's* control flow — the round loop, ephemeral-worktree creation, the commit-block contract, and the merge path. It contains no worker step protocol: there is no Step 1, no Phase 0/1/2 check-verification block, and no ack-ledger function in that file. Everything you execute is below (inline, or a named script you call), and Steps 1–6.5 here are authoritative in full — the Step 1 check-wait call, all four feedback sources, the triage table and dismissal rails, the ack-ledger invocation, the bail-trigger table, and the anti-pattern table. A wholesale read costs ~25k tokens per round and returns nothing you do not already have.
 
-(This paragraph replaces a mandatory pre-flight Read that was ordered on the claim that "the full Step 1–6 protocol" lived in SKILL.md. It does not, and the protocol has been inline here for some time; the order outlived the fact.)
-
-Two **on-demand** reads, each only when the situation actually arises:
+**On-demand** reads, each only when the situation actually arises:
 
 - **The design-review gate blocks a Write/Edit/MultiEdit — or a file-modifying Bash command** (`check-design-document.sh` → `pre-implementation-gate.sh`, registered for `Write|Edit|MultiEdit|Bash`, so it can fire on a fix applied through a formatter or script too; escape hatch `.claude/skip-design-review.local`). Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/SKILL.md` → "User-Created Skip File" for the canonical protocol. **Never create a skip file yourself** — surface the block to the operator; bail with category `env` if you cannot proceed. (The pre-merge skip file is never yours: you run neither `git commit` nor `gh pr merge`.)
 - **The freeze guard blocks a Write/Edit** — `.claude/freeze-scope.local` exists and your path is outside the frozen scope. There is **no skip file** for this one and the blueprint-review protocol does not cover it: the operator deactivates it with `rm .claude/freeze-scope.local`. Surface the block; bail `env` if you cannot proceed. (`careful-guard.sh` is a Bash-only hook and cannot block a Write/Edit at all.)
 - **You need the dispatcher's side of a contract you emit into** — Invariant 4's cumulative caps, or the commit-block envelope. Read the *named section* of `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/SKILL.md`, never the whole file.
+- **You are about to dismiss a finding as out of scope.** Step 3 names the file.
 
-Both on-demand reads resolve against the busdriver plugin's own install root, not the current working repo: a bare relative `skills/...` path only resolves when the repo being worked on IS busdriver itself. When busdriver is installed as a plugin and pr-grind targets a different repository, `${CLAUDE_PLUGIN_ROOT}` is what still points at the right file.
+All on-demand reads resolve against the busdriver plugin's own install root, not the current working repo: a bare relative `skills/...` path only resolves when the repo being worked on IS busdriver itself. When busdriver is installed as a plugin and pr-grind targets a different repository, `${CLAUDE_PLUGIN_ROOT}` is what still points at the right file.
 
 ### Step 1 — Wait for ALL checks + reviewers
 
@@ -185,7 +184,7 @@ Dropped from the registry: `cursor` (Bugbot) and `devin-ai-integration` (ADR 003
 
 ### Step 2.6 — Build per-bot review map (per-bot enumeration contract)
 
-Step 2 fetched all four sources globally. Now reorganize that data **per bot** — not collected globally then classified. This is the only defense against prose-style reviews (Codex review summaries) where actionable findings live in paragraphs without `<details>` markers. Skipping this reorganization is how the original regression slipped through: the worker triaged one bot's structured findings and silently missed a reviewer's buried prose recommendation on the same PR.
+Step 2 fetched all four sources globally. Now reorganize that data **per bot** — not collected globally then classified. This is the only defense against prose-style reviews (Codex review summaries) where actionable findings live in paragraphs without `<details>` markers.
 
 For each bot in the Step 2.5 registry — plus `codescene-delta-analysis` (Source 2 review threads; enumerated for content, gated only via its Source-2 threads, not in `RESULT_REVIEWER_ACKS`) and `chatgpt-codex-connector` (gated separately via `RESULT_CODEX_ACK` / Tier F — see the registry note above; enumerated here so its `### 💡 Codex Review` body is triaged for the per-finding ledger, independently of the reaction-based ack gate) — assemble its full review body by aggregating across the sources Step 2 has already fetched:
 
@@ -317,7 +316,7 @@ Disposition values are free-form summaries but should fall into one of these sha
 
 For each `out-of-scope-acknowledged` dismissal you record this round, append `+scope-skipped:<reason>:<count>` segments to the bot's disposition. Multiple segments stack with `+` (NOT `,` — the outer entry separator is `,` and a comma inside a disposition would corrupt the parse). The `+` joins are bare, no surrounding whitespace; example: `kody-ai=2/4:fixed 2+scope-skipped:schema-refactor:1+scope-skipped:external-research:1`. The dispatcher's Invariant 4 sums these counts across all bots and all rounds.
 
-**Reserved marker pattern: `scope-skipped:<reason>:<digits>` (typically emitted as `+scope-skipped:<reason>:<digits>`).** The dispatcher's Invariant 4 regex is `scope-skipped:[a-z-]+:(\d+)`, anchored to the literal `scope-skipped:` prefix and NOT requiring a leading `+`. That means any substring matching that shape is counted whether or not it has a `+` in front — so the actual reservation boundary is the full marker pattern, not the `+` separator. Bare `+` in primary disposition prose is therefore safe (`fixed jq paths+invariant 4+mixed test` cannot false-match — no `scope-skipped:` substring), but emitting the marker pattern anywhere in disposition prose — even without a leading `+`, even mid-sentence — will be counted toward Invariant 4's cumulative tally. Avoid the `scope-skipped:<reason>:<digits>` shape except for intentional out-of-scope segments. **Earlier drafts forbade `+` entirely as a disposition character; that was over-broad and got violated on the first /pr-grind dispatch against this contract.** Prefer `;` or "and" as primary-prose joiners — they're unambiguous for a reader scanning for scope-skipped segments.
+**Reserved marker pattern: `scope-skipped:<reason>:<digits>` (typically emitted as `+scope-skipped:<reason>:<digits>`).** The dispatcher's Invariant 4 regex is `scope-skipped:[a-z-]+:(\d+)`, anchored to the literal `scope-skipped:` prefix and NOT requiring a leading `+`. That means any substring matching that shape is counted whether or not it has a `+` in front — so the actual reservation boundary is the full marker pattern, not the `+` separator. Bare `+` in primary disposition prose is therefore safe (`fixed jq paths+invariant 4+mixed test` cannot false-match — no `scope-skipped:` substring), but emitting the marker pattern anywhere in disposition prose — even without a leading `+`, even mid-sentence — will be counted toward Invariant 4's cumulative tally. Avoid the `scope-skipped:<reason>:<digits>` shape except for intentional out-of-scope segments. Prefer `;` or "and" as primary-prose joiners — they're unambiguous for a reader scanning for scope-skipped segments.
 
 `<n_actionable>=0` with `<n_total>=0` is reserved for "bot didn't post" — never use it for "bot posted but I didn't look", which is the bug the dispatcher's invariant-3 gate catches.
 
@@ -355,138 +354,7 @@ When a finding is real and on lines your PR changed, but the fix would either (a
 
 The reason set is closed — do NOT invent new reasons. If a finding doesn't fit, it isn't out-of-scope-acknowledged; either fix it or BAIL with `category=judgment` (design/scope concern).
 
-**Safe interpolation (READ FIRST — both paths below depend on this).** The bot's verbatim rationale is attacker-controllable text — a finding body can contain `$(...)`, backticks, embedded quotes, or `--`-prefixed strings that look like CLI flags. NEVER paste finding text directly into a `gh issue create --body "...<rationale>..."` template literal at compose time; the worker's bash interpreter will execute `$(...)` / backticks at parse time before gh ever runs. Mirror the PR #86 RECOVERY_INLINE defense: bind every attacker-controlled field to a shell variable FIRST, then pass it via `"$VAR"` (where bash's one-pass expansion treats the value as literal data) or `--body-file -` via a heredoc-fed stdin. The snippets below assume the worker iterates Step 2's Source 2 stream (the `{threadId, path, line, body, permalink, summary, comments: [...]}` projection from the GraphQL query — note the top-level `body`/`permalink`/`summary` derived from the LAST comment in the thread, which is the most recent bot post) one finding at a time, binding each JSON object to a per-finding `$finding` shell variable — that's the producer for `$THREAD_ID`, `$BOT_RATIONALE`, `$THREAD_PERMALINK`, and `$SUMMARY`. `$REASON` is set by the worker's classification step (one of the 6 enumerated reasons in the table above), not extracted from `$finding`. The audit-only block additionally needs `$RATIONALE` (worker-composed substantive reply prose, NOT the bot's verbatim text — that's why it's named differently from the spawn block's `$BOT_RATIONALE`).
-
-**For spawn reasons** (`schema-refactor`, `external-research`, `follow-up-deferred`, and *material* `cross-cutting-style`):
-
-```bash
-# Bind attacker-controllable fields to shell vars FIRST. $finding is the
-# per-finding JSON object the worker iterates from Step 2's Source 2
-# stream (one node per actionable thread). The Step 2 query exposes
-# `threadId`, `body`, `permalink`, and `summary` at the top level of each
-# projected node — `body` is the LAST comment's body (most recent bot
-# post in the thread), `permalink` is that comment's URL, `summary` is
-# the same body whitespace-collapsed and head-truncated to 80 chars.
-# Extract them here per-finding. The trailing `tr -d` re-sanitizes
-# SUMMARY for shell-active chars not stripped by the GraphQL gsub
-# (backticks, $, ", \) — defense in depth before the value lands in a
-# `--title` flag. $REASON is the worker's classification (one of the 6
-# enumerated reasons in the table above), not extracted from $finding.
-THREAD_ID=$(jq -r '.threadId' <<<"$finding")
-BOT_RATIONALE=$(jq -r '.body' <<<"$finding")
-THREAD_PERMALINK=$(jq -r '.permalink' <<<"$finding")
-SUMMARY=$(jq -r '.summary' <<<"$finding" \
-  | tr -d '\n`$"\\' | head -c 80)
-REASON="<one of: schema-refactor | external-research | follow-up-deferred | cross-cutting-style>"
-
-# 1. Spawn the follow-up issue. Compose the body via heredoc bound to a
-#    variable — heredoc expansion is one-pass over $VAR contents and
-#    does NOT re-evaluate $(...)/backticks inside the expanded value.
-#    Pass via --body-file - so gh reads from stdin (no second shell pass).
-#    --json number --jq .number returns the issue number directly,
-#    avoiding regex parsing of the human-formatted URL output.
-BODY=$(cat <<EOF
-Spawned from $THREAD_PERMALINK.
-
-<bot>'s rationale (verbatim):
-
-> $BOT_RATIONALE
-
-Worker classification: $REASON.
-EOF
-)
-
-ISSUE_NUMBER=$(printf '%s' "$BODY" | gh issue create \
-  --title "<bot> finding from PR #${PR_NUMBER}: ${SUMMARY}" \
-  --body-file - \
-  --label "from-pr-grind,scope-deferred" \
-  --json number --jq '.number' 2>/dev/null) || {
-    echo "❌ gh issue create failed for thread $THREAD_ID" >&2
-    exit 1
-}
-[[ "$ISSUE_NUMBER" =~ ^[0-9]+$ ]] || {
-    echo "❌ unexpected gh issue create output: '$ISSUE_NUMBER'" >&2
-    exit 1
-}
-
-# 2. Reply on the original thread, linking the spawned issue.
-#    `gh api graphql -f` treats the value as literal (no shell pass), so
-#    REPLY_BODY's content is safe even with attacker-controlled text.
-REPLY_BODY="pr-grind: out-of-scope ($REASON) — tracked as #${ISSUE_NUMBER}"
-gh api graphql -f query='
-  mutation($threadId: ID!, $body: String!) {
-    addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
-      comment { id }
-    }
-  }
-' -f threadId="$THREAD_ID" -f body="$REPLY_BODY" >/dev/null || {
-    echo "❌ thread-reply mutation failed for $THREAD_ID" >&2
-    exit 1
-}
-
-# 3. Resolve the thread. The bot's stale signal clears via
-#    scripts/ack-ledger.sh tier A (resolved threads count toward HEAD-ack
-#    same as outdated threads) — or, for kody-ai, Tier K, where an outdated
-#    thread does not count until it is resolved.
-gh api graphql -f query='
-  mutation($threadId: ID!) {
-    resolveReviewThread(input: {threadId: $threadId}) {
-      thread { isResolved }
-    }
-  }
-' -f threadId="$THREAD_ID" >/dev/null || {
-    echo "❌ resolveReviewThread failed for $THREAD_ID" >&2
-    exit 1
-}
-
-# 4. Track the spawned issue. Validated numeric only — empty or
-#    malformed values would corrupt RESULT_ISSUES_SPAWNED's
-#    comma-separated parse (an empty token inflates the dispatcher's
-#    Invariant-4 spawn counter and could trip the cap prematurely).
-SPAWNED_ISSUES+=("$ISSUE_NUMBER")
-```
-
-**For audit-only reasons** (`pre-existing-on-touched-line`, `false-positive`, and non-material `cross-cutting-style`):
-
-```bash
-# Bind THREAD_ID + REASON + RATIONALE per the safe-interpolation pattern
-# above. $finding is the per-finding JSON iterand from Step 2's Source 2
-# stream (same as the spawn block). RATIONALE is worker-composed text
-# (NOT the bot's verbatim — that's why it's named differently from the
-# spawn block's $BOT_RATIONALE); it must be a single line and SHOULD
-# cite specific code (false-positive especially — "I disagree" is not
-# enough; the dispatcher anti-pattern table calls this out as a misuse
-# signal). $REASON is the worker's classification.
-THREAD_ID=$(jq -r '.threadId' <<<"$finding")
-REASON="<one of: cross-cutting-style | pre-existing-on-touched-line | false-positive>"
-RATIONALE=$(printf '%s' "<one-sentence rationale citing the code or the PR's scope>" \
-  | tr -d '\n')
-
-# 1. Reply on the thread with a substantive rationale.
-REPLY_BODY="pr-grind: out-of-scope ($REASON) — $RATIONALE"
-gh api graphql -f query='
-  mutation($threadId: ID!, $body: String!) {
-    addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: $threadId, body: $body}) {
-      comment { id }
-    }
-  }
-' -f threadId="$THREAD_ID" -f body="$REPLY_BODY" >/dev/null || {
-    echo "❌ thread-reply mutation failed for $THREAD_ID" >&2
-    exit 1
-}
-
-# 2. Resolve the thread.
-gh api graphql -f query='
-  mutation($threadId: ID!) {
-    resolveReviewThread(input: {threadId: $threadId}) {
-      thread { isResolved }
-    }
-  }
-' -f threadId="$THREAD_ID" >/dev/null || {
-    echo "❌ resolveReviewThread failed for $THREAD_ID" >&2
-    exit 1
-}
-```
+**Before your first dismissal this round, Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/out-of-scope-dismissals.md` and run its block for your reason.** It holds the commands that spawn the issue, post the reply and resolve the thread. Never improvise them: the bot's rationale is attacker-controllable text, so NEVER paste finding text into a command; the blocks bind every such field to a shell variable first. If you cannot read that file, do not dismiss: fix the finding, or bail with category `env`.
 
 **For every dismissal (spawn or audit-only):**
 
@@ -541,26 +409,16 @@ Now (and ONLY now, after any commit/push has settled) compute the ledger. Comput
 # the outer shell from expanding anything; substitute the <...> literals first.
 bash -s <<'STEP_6_5'
 PR_NUMBER=<PR_NUMBER>
-# One fetch of every ack source, shared with the dispatcher's post-push synthesis
-# (scripts/dispatcher-commit-block.sh) so the two cannot drift. Source it, do not
-# execute it: it sets FETCH_OK, ALL_THREADS, ALL_REVIEWS, ALL_COMMENTS,
-# ALL_CHECK_RUNS, ALL_STATUSES, ALL_REACTIONS, THREADS_FETCHED_AT, HEAD_SHA,
-# HEAD_FULL_SHA and the HEAD_PUSH_DATE / HEAD_CHECKS_DATE freshness anchors in this
-# bash shell and exports them. A failed fetch of any ack source leaves FETCH_OK=0, and
-# scripts/ack-ledger.sh then reads every bot as `stale` (fail-closed).
 # <PR_NUMBER>, <OWNER> and <REPO> are the literals from your context block.
-# shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
-# Clear the outputs first, so a helper that fails to load cannot leave an earlier
-# snapshot standing.
-# Record the commit you reviewed before any network call. The checks below require
-# GitHub's head, and the checkout after the fetch, to both still be that commit.
+# Source the helper, do not execute it: it sets and exports the ack sources. A failed fetch
+# leaves FETCH_OK=0, and scripts/ack-ledger.sh then reads every bot as `stale` (fail-closed).
+# Acks count only for the commit you reviewed, in the repository you triaged, so record the
+# commit before any network call and clear any earlier snapshot first.
 _reviewed_head=$(git rev-parse HEAD) || _reviewed_head=""
 unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
+# shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
 . "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER> || FETCH_OK=0
-# The helper takes the PR head from GitHub and the repository from gh's default for
-# this checkout. Acks count only for the commit you reviewed, in the repository you
-# triaged: if either differs (a push landed meanwhile, or gh points elsewhere), fail
-# closed to `stale` and let the next round re-read. GitHub names are case-insensitive.
+# A push that landed meanwhile, or gh pointing elsewhere, fails closed to `stale`.
 _got=$(printf '%s' "${FETCHED_REPO:-}" | tr '[:upper:]' '[:lower:]') || _got=""
 _want=$(printf '%s' "<OWNER>/<REPO>" | tr '[:upper:]' '[:lower:]') || _want=""
 # A placeholder left unsubstituted would read as a plain mismatch; say so instead.
@@ -572,17 +430,9 @@ if [ "${FETCH_OK:-0}" != "1" ] \
   FETCH_OK=0; export FETCH_OK
 fi
 
-# Per-bot ack — emits one of: <short-sha> | none | stale (and, for kody-ai only,
-# the ADR 0064 waiver token `skipped-unlicensed`, never tier-suffixed) via the canonical
-# implementation at scripts/ack-ledger.sh, which reads the variables fetched above.
+# Per-bot ack: <short-sha> | none | stale (and, for kody-ai only, the ADR 0064 waiver token
+# `skipped-unlicensed`). ACK_EMIT_TIER=1 gives "<sha>:<tier>"; both tags come from that one call.
 ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
-# Call ack-ledger ONCE per bot with ACK_EMIT_TIER=1 → "<sha>:<tier>" on a
-# HEAD-ack, bare "none"/"stale" otherwise. Derive BOTH the plain ack ledger
-# (RESULT_REVIEWER_ACKS — strip ":<tier>", unchanged contract) and the parallel
-# tier map (RESULT_ACK_TIERS) from the same call. The dispatcher's Invariant 3
-# reads the tier map to exempt a HEAD-acked bot with n_total==0 when its tier is
-# D (check-run) or E (commit-status) — a bodyless structured ack with nothing to
-# enumerate. Fail-CLOSED to `stale` on any error.
 _at() { ACK_EMIT_TIER=1 bash "$ACK_SCRIPT" "$1" 2>/dev/null || echo stale; }
 _ackpart() { printf '%s' "${1%%:*}"; }                                    # token before ":"
 _tierpart() { case "$1" in *:*) printf '%s' "${1##*:}" ;; *) printf 'none' ;; esac; }  # after ":", else "none"
@@ -591,59 +441,18 @@ ACKS="kody-ai=$(_ackpart "$_kody")"
 ACK_TIERS="kody-ai=$(_tierpart "$_kody")"
 echo "Ack ledger: $ACKS"
 echo "Ack tiers: $ACK_TIERS"
-# Codex (chatgpt-codex-connector) — gated via Tier F (👍 reaction) and Tier G
-# (clean-verdict comment naming HEAD, #690) + Tiers A/B (findings), but tracked in
-# its OWN field, NOT folded into ACKS. ACKS is the contract for the registered
-# structured-ack bots; Codex's clean signal is Codex-specific — a reaction or a
-# templated comment, not one of those structured acks — so keeping it separate
-# leaves the dispatcher's Invariant 3 intersection untouched. `stale` = Codex
-# is still reviewing or hasn't re-acked HEAD → you cannot return `clean` (see
-# Step 2.5). `none` = not on this PR (non-gating); a short SHA = acked HEAD.
+# Codex is tracked in its OWN field, NOT folded into ACKS (see Step 2.5).
 CODEX_ACK=$(_ackpart "$(_at chatgpt-codex-connector)")
 echo "Codex ack: $CODEX_ACK"
 
-# --- Codex sole-stale-blocker auto-re-trigger (bounded N per HEAD) --------------
-# Codex only re-reviews on a *push*. On a WAIT-round (no fix this round, HEAD
-# unchanged) where Codex is the SOLE stale ack — CODEX_ACK is `stale` AND no
-# registered bot in $ACKS reads the literal `stale` (they have caught up, or kody-ai
-# carries the ADR 0064 waiver, which is not an ack) — Codex will never
-# self-ack the unchanged HEAD: it posts COMMENTED reviews / 0 reactions and its
-# thread resolutions predate the last push (Tier-A.2 fails CLOSED). The gate would
-# then dead-end at --max-wait. Post `@codex review` so Codex re-reviews the
-# current HEAD (→ fresh 👍/Tier-F ack, or new findings to triage next round),
-# making the gate convergent. Call this on EVERY qualifying wait-round: the helper
-# owns the budget (default 3 attempts per (PR,HEAD), paced by a cooldown — #673),
-# so a nudge Codex drops or ignores is retried instead of being terminal for the PR.
-# Do NOT add a caller-side "already nudged" check; that would re-impose one-shot.
-#
-# Wait-round gate (ADR 0005 trigger condition #1): the worker STAGES fixes but
-# never commits (the dispatcher commit-block does), so an EMPTY STAGED INDEX here
-# means this round produces no push (HEAD unchanged) — a genuine wait-round. The
-# guard prevents firing right after a fix, where the push the dispatcher is about to
-# make re-triggers Codex on its own (so an auto-re-trigger would be redundant).
-#
-# `git diff --cached --quiet` is the WHOLE predicate, and it is deliberately the
-# byte-identical expression the dispatcher routes on (`scripts/dispatcher-commit-block.sh`
-# `needs_more` branch): empty index → `emit_success_no_commit` → `RESULT_COMMIT_SHA=none`,
-# which ADR 0005 names the canonical wait-round classifier. Do NOT re-add clauses for
-# unstaged tracked changes (`git diff`) or untracked files (`git ls-files --others`).
-# The commit block contains ZERO `git add` calls — it commits the index and nothing
-# else — so neither state can ever become a push, and testing them only makes the
-# nudge fire LESS often than the round warrants. That was #678: this repo's
-# long-lived untracked `.claude/parked/` tripped the old third clause permanently,
-# so the worker-side nudge never fired here at all, silently, for weeks. A guard
-# stricter than the decision it guards is not extra safety — it is under-firing on
-# unrelated repo debris, and the nudge is the only exit from #673's dead end.
-#
-# The attempt budget + cooldown (PR_GRIND_CODEX_RETRIGGER_MAX,
-# PR_GRIND_CODEX_RETRIGGER_COOLDOWN) + opt-out (PR_GRIND_CODEX_RETRIGGER=0) + phrase
-# override (PR_GRIND_CODEX_RETRIGGER_PHRASE) live in the helper; `|| true` guarantees
-# a failed post never stales the gate. See ADR 0005. Distinct from the COMPLETION
-# first-engagement grace (scripts/completion-ack-requery.sh), which only RE-POLLS a `none`
-# Codex and never RE-TRIGGERS a `stale` one.
-# #679 — do NOT sleep-pace here (worker Bash tool ceiling ~120s < default COOLDOWN
-# 180s). Post only; the dispatcher --await-cooldown call owns time pacing between
-# wait-rounds. Skip-when-hot still dedupes against the dispatcher's same-round mirror.
+# --- Codex sole-stale-blocker auto-re-trigger (bounded N per HEAD, ADR 0005) ---
+# Codex re-reviews only on a *push*. On a WAIT-round (nothing staged, so HEAD will not move)
+# where Codex is the SOLE stale ack, ask it to re-review HEAD, or the gate dead-ends at
+# --max-wait. Call this on EVERY qualifying wait-round: the helper owns the budget, cooldown
+# and opt-out. Do NOT add a caller-side "already nudged" check (#673) or a sleep (#679).
+# `git diff --cached --quiet` is the WHOLE predicate, the same expression the dispatcher
+# routes on. Do NOT re-add clauses for unstaged or untracked files: neither can become a push,
+# and testing them silenced the nudge for weeks (#678).
 if git diff --cached --quiet 2>/dev/null \
    && [ "$CODEX_ACK" = "stale" ] && ! printf '%s' "$ACKS" | grep -q '=stale'; then
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-retrigger.sh" "$PR_NUMBER" "${HEAD_FULL_SHA:-$HEAD_SHA}" || true
@@ -679,22 +488,13 @@ Stop the round and return `RESULT_STATUS: bail` with the appropriate `RESULT_BAI
 
 `RESULT_BAIL_CATEGORY` is the structured enum for bail routing. It is the load-bearing tag — the dispatcher does NOT substring-match against `RESULT_BAIL_REASON`, which remains free-form prose for human consumption. `judgment`, `env`, `budget`, and `policy` always BAIL.
 
-The dispatcher emits four categories itself, alongside the worker's emissions:
+You emit only `judgment` and `env`. `budget` (its round budgets ran out) and `policy` (an external rule such as a required human approval is the only blocker left) are dispatcher-only, and the dispatcher can also emit `judgment` (Invariant 4's cumulative caps) and `env` (Shipping routing failed, ADR 0054). Adding new bail triggers means adding a row above with an explicit category, never expanding the dispatcher's match logic to scrape narrative.
 
-- **`budget`** — dispatcher-only. Labels `ON_LOOP_EXHAUSTED` bails (max-fix / max-wait reached) when the dispatcher's own counters overflow. The worker has no visibility into MAX_FIX/MAX_WAIT exhaustion across rounds, so it never produces this value.
-- **`judgment`** — emitted by both worker (design/scope concerns, history-rewrite triggers, flaky-check streaks, proportionality bails) AND dispatcher (Invariant 4 discipline-rail breaches: cumulative scope-skipped > 5 OR cumulative spawned issues > 3 — caps are INCLUSIVE, so 5 dismissals and 3 spawns are allowed, the 6th and 4th BAIL respectively. See `skills/pr-grind/SKILL.md` Dispatcher Loop → Invariant checks). Both share the category because both surface to the operator as "this needs human judgment, not an automated fix."
-- **`env`** — also dispatcher-emitted (alongside the worker's `env` bails) when Completion's Shipping routing (`scripts/needs-shipping.py`, ADR 0054) fails: an API error, a head/base move, or a missing interpreter. The dispatcher removes any clean marker and never merges.
-- **`policy`** — dispatcher-only. Labels bails where an external policy (branch protection requiring `N >= 1` human APPROVED reviews the author cannot self-provide, org-level rule, or similar non-resolvable structural blocker) is the sole remaining merge-gate signal after CI, threads, and bot acks are all clean. The worker has no visibility into branch-protection rules or repo-side audit workflows, so it never produces this value. Excluded from MAX_FIX/MAX_WAIT accounting — there's nothing to fix and nothing to wait for; the gap is structural. pr-grind NEVER auto-bypasses org policy on this category; the `--admin-on-approver-gap` opt-in is the narrow exception (see `skills/pr-grind/references/completion.md` "Approver-Gap Detection"), and even that requires a repo-side audit workflow to leave a trail.
-
-Listing `budget` and `policy` in the enum keeps the dispatcher-side surface explicit and reserves both values against accidental worker emission. Adding new bail triggers means adding a row above with an explicit category, never expanding the dispatcher's match logic to scrape narrative.
-
-**No stuck-bot bail trigger.** Earlier drafts of this contract had a bail for "same bot `stale` for 3+ rounds." That trigger is incompatible with the post-push compute timing: every round that commits/pushes emits all-`stale` (bots haven't seen the new commit yet), so a healthy 3-commit sequence would spuriously bail on every registered bot. Genuinely stuck bots are caught by the dispatcher's `--max-wait` iterations backstop instead — if bots never catch up across enough wait-rounds (where the worker returns `needs_more` with `RESULT_COMMIT_SHA=none`), the loop exhausts and bails with `max-wait iterations (<MAX_WAIT>) reached without all bots acking HEAD; latest stale: <bot-list>`. (The dispatcher previously had a single unified `--max` budget that emitted `max iterations reached`; both were replaced by the dual-budget split — see `skills/pr-grind/SKILL.md` Safety Rails for the rationale.)
+**No stuck-bot bail trigger.** Every round that pushes emits all-`stale`, so a `stale` streak is normal, never a reason to bail. The dispatcher's `--max-wait` budget ends the loop on a bot that never catches up.
 
 ## On Re-fetching Each Round
 
 You re-query all four sources every round (CI checks, inline review threads, review-level comments, issue comments). Don't try to optimize this with a "since prior commit timestamp" filter — an unresolved thread can stay actionable even when its latest reply is older than your prior commit (reviewer commented in round 1, you pushed something else, the thread is still unresolved with an old timestamp). Per-source staleness signals (Step 2 table) handle this correctly; don't add a timestamp filter on top.
-
-Per-round subagent dispatch already solves the conversation-context blowup that motivated the original "incremental" idea. The remaining cost is a few `gh` roundtrips per round, which is negligible.
 
 `PRIOR_COMMIT_SHA` is still useful for *your* triage — comments authored before that SHA were posted on code that's been replaced, so you can deprioritize them if the path/line metadata makes the comment irrelevant. That's a judgment call inside Step 3, not a filter on the fetch.
 
@@ -713,7 +513,7 @@ RESULT_CODEX_ACK: <single value from Step 6.5 — `<short-sha>` (Codex acked HEA
 RESULT_BOT_LEDGER: <comma-separated login=n_actionable/n_total:disposition entries from Step 3; always present — early-bail paths emit the all-`0/0:none` default initialized at the top of the round. Disposition prose MUST NOT contain commas — the dispatcher splits on `,` to separate entries; commas inside a disposition would silently corrupt the parse and could hide a HEAD-acked bot's `0/0` entry from the invariant-3 gate. If a fix summary needs commas, replace them with `;` or use a fixed-token disposition like `fixed`. The disposition MAY carry one or more `scope-skipped:<reason>:<count>` segments joined to the primary disposition with bare `+` and no surrounding whitespace (e.g., `kody-ai=2/4:fixed 2+scope-skipped:schema-refactor:1+scope-skipped:external-research:1`); `+` is the inner segment separator, `,` remains the outer entry separator, and the dispatcher's Invariant 4 sums every count across all bots and rounds. Cap is INCLUSIVE: 5 dismissals are allowed, the 6th BAILs (judgment).>
 RESULT_ISSUES_SPAWNED: <comma-separated GitHub issue numbers spawned this round via the out-of-scope-acknowledged workflow, or "none">  (always present in the new contract; the dispatcher's Invariant 4 sums these across all rounds. Cap is INCLUSIVE: 3 spawned issues are allowed, the 4th BAILs (judgment))
 RESULT_BAIL_REASON: <only when status=bail; one-line free-form prose for human consumption — NOT used for control flow>
-RESULT_BAIL_CATEGORY: <only when status=bail; structured enum: judgment | env | budget | policy. Worker emits judgment/env; budget and policy are dispatcher-emitted only, and the dispatcher also emits env when Shipping routing fails (see "The dispatcher emits four categories" prose above for the dispatcher-emit rationale).>
+RESULT_BAIL_CATEGORY: <only when status=bail; structured enum: judgment | env | budget | policy. Worker emits judgment/env; budget and policy are dispatcher-emitted only, and the dispatcher also emits env when Shipping routing fails.>
 ```
 
 **Belt-and-suspenders: also write the RESULT block to the dispatcher-allocated file.** Immediately before echoing the RESULT_* tags to stdout, write the same lines to the path passed in `RESULT_FILE` from the context block (the dispatcher generates a unique nonce per dispatch attempt, so this path is guaranteed not to collide with any prior round, prior session, or another concurrent grind on the same PR). This protects against stdout truncation, SDK reformatting, or upstream pollution: if the dispatcher's stdout parse fails, it falls back to reading the file. The file is the backup; stdout remains the primary channel — emit BOTH every round, in this order (write first, echo second). One extra `cat > … <<EOF` per round is the entire cost.
@@ -734,9 +534,7 @@ EOF
 
 Append `RESULT_BAIL_REASON` and `RESULT_BAIL_CATEGORY` to BOTH file and stdout when (and only when) `RESULT_STATUS=bail`. Both file and stdout must agree.
 
-Then emit the same lines on stdout as the final lines of your response. Include `RESULT_BAIL_REASON` in both the file and stdout when (and only when) `RESULT_STATUS: bail`.
-
-If the dispatcher omitted `RESULT_FILE` (legacy dispatcher), use `/tmp/pr-grinder-result-${PR_NUMBER}.txt` AND `rm -f` it at the very start of your round before any other work — the wipe-then-write pattern keeps cross-round leftovers from being picked up as stale data. The contract sites in the SKILL.md call out the same fallback.
+Then emit the same lines on stdout as the final lines of your response.
 
 ### When to use each status
 
@@ -757,57 +555,12 @@ If the dispatcher omitted `RESULT_FILE` (legacy dispatcher), use `/tmp/pr-grinde
 | Fixing pre-existing issues flagged by automated reviewers | Only fix issues in YOUR PR's changed lines. |
 | Skipping the 3-phase check verification in Step 1 | The pre-merge gate will block on stuck-pending checks. |
 | `--no-verify` to bypass litmus | Litmus is the meaningful review. Bail instead. |
-| Running only Source 2 (GraphQL `reviewThreads`) and skipping Sources 3/4 | Bot summaries (Kody's status comment, Codex's clean verdict) land in Source 4 (issue comments); Codex findings span Source 2 (inline review threads) and Source 3 (the `### 💡 Codex Review` body in a COMMENTED `/reviews` entry — Codex posts COMMENTED but not APPROVED; it has no structured HEAD-ack). Skipping Sources 3/4 merges PRs with un-triaged bot findings — the regression that introduced this rewrite. |
+| Running only Source 2 (GraphQL `reviewThreads`) and skipping Sources 3/4 | Bot summaries (Kody's status comment, Codex's clean verdict) land in Source 4 (issue comments); Codex findings span Source 2 (inline review threads) and Source 3 (the `### 💡 Codex Review` body in a COMMENTED `/reviews` entry — Codex posts COMMENTED but not APPROVED; it has no structured HEAD-ack). Skipping Sources 3/4 merges PRs with un-triaged bot findings. |
 | Treating CodeScene's "advisory" status as "ignore its findings" | The check status is non-blocking; the **review thread is not**. CodeScene posts real findings as Source 2 review threads (e.g., "Excess Number of Function Arguments") that must be triaged like any other reviewer. |
-| Reading `skills/pr-grind/SKILL.md` wholesale "for context" | It is dispatcher control flow — the round loop, worktree creation, the commit block, the merge path. It holds no worker step protocol (no Step 1, no Phase 0/1/2 block, no ack-ledger function), so the read costs ~25k tokens per round and returns nothing this contract lacks. Read a *named section* if you need the dispatcher's side of a contract you emit into; otherwise don't. |
 | Skipping Step 2.6 / triaging globally (across all sources) instead of per-bot | Codex's prose findings hide between other bots' structured blocks. Global enumeration silently misses prose; per-bot enumeration forces explicit accept/skip on each bot's body. |
 | Emitting `<bot>=0/0:<anything>` for a bot with review history | If a bot's ack is a SHA (HEAD-acked) or `stale`, `n_total` MUST be ≥1. `0/0` is reserved for "bot didn't post" — paired with `none` ack, or with `kody-ai`'s ADR 0064 waiver `skipped-unlicensed`. The dispatcher's invariant-3 gate keys on `n_total == 0` for any HEAD-acked bot, regardless of disposition text — so `0/0:not-evaluated`, `0/0:didn't-look`, even `0/0:no-findings` all trip the gate identically when the bot acked HEAD. The disposition is documentary; the count is load-bearing. |
-| Writing a regex parser for "find all findings" | Vendors change templates frequently; a per-bot regex grammar accumulates false positives forever. The fix is enumeration + per-finding judgment, not a parser. |
 | Using `out-of-scope-acknowledged` as a fix-avoidance shortcut — dismissing real findings on your changed lines because the fix would "take a few rounds" | The disposition is a carve-out, not a default. The DEFAULT IS FIX rule (≥80% confidence required to dismiss) plus the per-round cap (≤3) and dispatcher's Invariant 4 (≤5 cumulative dismissals, ≤3 spawned issues) exist precisely so workers can't relabel tedious fixes as out-of-scope to "ship faster". `false-positive` requires citing the code that proves the bot misread; `pre-existing-on-touched-line` requires the line to actually predate the PR; the four spawn reasons require a follow-up issue with the bot's verbatim rationale. Failure mode: PR ships ostensibly clean while real bugs slip past as "tracked elsewhere" but the spawned issues never get addressed. |
-| Rewriting published git history to fix CI — `git commit --amend`, `git filter-branch`, `git rebase` on pushed commits, `git push --force(-with-lease)` | Force-push and history rewrites are operator-authorization decisions, not worker decisions. Even when the rewrite is technically equivalent (e.g., shortening a commit-message header to satisfy commitlint), it invalidates SHAs that downstream consumers may already reference (review-thread anchors, ack-ledger SHA values, claude-mem observations, other clones). When CI fails on something that can't be fixed by editing tracked files and adding a NEW commit on top, BAIL with category=`judgment` per the Bail Triggers table. The `--amend → fix-up commit` substitution is almost always available; if it isn't, the operator decides whether the rewrite is acceptable. Past regression: round 2 of grinding PR #86 used `git filter-branch` to fix a commitlint header-max-length failure, force-pushing 4 SHAs even though only the latest commit had a long message — over-broad blast radius from picking the wrong tool. Prefer fix-up commits (`git commit --fixup` + later squash by the operator) when the user explicitly authorizes a rewrite later. |
-
-## Worked Example
-
-**Input:**
-```
-PR_NUMBER=64
-OWNER=chrisyau REPO=busdriver
-WORKTREE_DIR=/Volumes/Work/Projects/busdriver/.claude/worktrees/pr-grind-64
-ROUND=3 (fix=2/5, wait=0/8)
-PRIOR_COMMIT_SHA=8947cdd
-PRIOR_REVIEWER_ACKS=kody-ai=stale
-PRIOR_ATTEMPTS:
-  - Round 1 (fix=1/5, wait=0/8): commit=3f10ba92; fixes=mkdir -p ordering in run-review-loop.sh; failures=none; acks=kody-ai=stale
-  - Round 2 (fix=2/5, wait=0/8): commit=8947cdd; fixes=tilde expansion in target_dir parser; failures=none; acks=kody-ai=stale
-```
-
-(Note: every prior round's emitted `acks=` is mostly `stale` because Step 6.5 runs immediately post-push — bots haven't had time to re-review the just-pushed commit. The dispatcher entering this round sees all bots stale.)
-
-**Your work:**
-1. Step 1: wait for all GitHub-registered checks (`gh pr checks --watch`). This blocks on **check status**, not on review submissions — a bot can flip its check green seconds before posting. By the time Step 1 returns + the 30s grace period elapses, Kody's check-run may have just completed — but Tier K still reads `stale` until its 60 s settle window has passed. The ledger (Step 6.5) is the authoritative ack signal — Step 1 only gives the bots a chance to start.
-2. Step 2: fetch all four sources. Find one Kody review-thread on `pre-merge-gate.sh:142` flagging an SC2015 shellcheck warning. Kody posted this against an earlier SHA but it's still actionable on `8947cdd`.
-3. Step 3-5: mechanical fix (replace `A && B || C` with `if A; then B; else C; fi`), verify with shellcheck locally.
-4. Step 6: commit (`a1b2c3d`) and push.
-5. Step 6.5: compute ack ledger NOW (post-push). HEAD is `a1b2c3d`. None of the bots have had time to re-review the brand-new commit, so every entry is `stale`.
-
-**Your output (last lines):**
-```
-RESULT_STATUS: needs_more
-RESULT_COMMIT_SHA: a1b2c3d
-RESULT_FIXES: replace SC2015 short-circuit with if/then/else in pre-merge-gate.sh:142
-RESULT_REMAINING: none
-RESULT_REVIEWER_ACKS: kody-ai=stale
-RESULT_ACK_TIERS: kody-ai=none
-RESULT_CODEX_ACK: stale
-RESULT_BOT_LEDGER: kody-ai=1/2:fixed SC2015 short-circuit,codescene-delta-analysis=0/0:none,chatgpt-codex-connector=0/0:none
-RESULT_ISSUES_SPAWNED: none
-```
-
-`needs_more` is correct — even with no remaining findings, Kody (and Codex) still need to re-review `a1b2c3d`. Round 4 will wait in Step 1 for them to catch up; if no new findings emerge, Step 6 will be a no-op, Step 6.5 will compute against unchanged HEAD `a1b2c3d`, every bot will show `a1b2c3d` (acked HEAD), and that round can return `clean`.
-
-(Note: `RESULT_BAIL_REASON` is omitted entirely on non-bail status — the dispatcher parses by tag prefix, not fixed line count.)
-
-The dispatcher reads `needs_more`, dispatches round 4 with `PRIOR_COMMIT_SHA=a1b2c3d` and an updated `PRIOR_ATTEMPTS` list.
+| Rewriting published git history to fix CI — `git commit --amend`, `git filter-branch`, `git rebase` on pushed commits, `git push --force(-with-lease)` | Force-push and history rewrites are operator-authorization decisions, not worker decisions. Even when the rewrite is technically equivalent (e.g., shortening a commit-message header to satisfy commitlint), it invalidates SHAs that downstream consumers may already reference (review-thread anchors, ack-ledger SHA values, claude-mem observations, other clones). When CI fails on something that can't be fixed by editing tracked files and adding a NEW commit on top, BAIL with category=`judgment` per the Bail Triggers table. |
 
 ---
 

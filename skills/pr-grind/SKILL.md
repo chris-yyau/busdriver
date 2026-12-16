@@ -55,7 +55,7 @@ paying ~25k tokens per round for dispatcher control flow it never executes; that
 was removed. Do not restore it — if the worker needs the dispatcher's side of a contract
 it emits into, it reads the *named section*.
 
-**This skill is three files.** The merge path — everything from `RESULT_STATUS=clean`
+**This skill is four files.** The merge path — everything from `RESULT_STATUS=clean`
 through the `pr-grind-clean.local` marker and `gh pr merge` — lives in
 `references/completion.md`, and is **mandatory reading before any merge-path
 action**. It is split out because it is ~48% of the document and is consulted
@@ -63,6 +63,7 @@ exactly once per grind, at the end; keeping it inline made every fix and wait
 round re-read ~23k tokens of merge machinery it never uses. Read it when the
 loop exits clean — not before, and never skip it. The manual push recovery lives in
 `references/push-bail-recovery.md`; read it only to help an operator recover a push bail.
+`references/out-of-scope-dismissals.md` is for the worker, not for you.
 
 ## Anti-Patterns (DO NOT)
 
@@ -460,7 +461,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        whose login is NOT in RESULT_REVIEWER_ACKS, this invariant
   │        does not apply — codescene and chatgpt-codex-connector are
   │        enumerated for content but their coverage is gated through the
-  │        worked-example "always include codescene and
+  │        default-ledger "always include codescene and
   │        chatgpt-codex-connector in the default ledger" rule, not through this
   │        invariant. The intersection rule keeps Invariant 3 strictly
   │        scoped to the registered ack-bots that the worker can

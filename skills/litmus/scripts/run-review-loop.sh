@@ -1157,22 +1157,28 @@ PYEOF
     return 1
   fi
   chmod 600 "$TMP_VERDICT" 2>/dev/null || true
-  mv -f "$TMP_VERDICT" "$PR_BACKSTOP_VERDICT_FILE"
-  FINAL_STATUS=$(_read_artifact_field "$PR_BACKSTOP_VERDICT_FILE" ".status" || echo "?")
-  echo "✅ Backstop verdict written: status=$FINAL_STATUS (hash: ${CURRENT_HASH:0:12}...)"
-  case "$FINAL_STATUS" in
-    PASS) return 0 ;;
-    FAIL) _record_backstop_fail ;;
-    *) echo "❌ Could not read the backstop verdict back from $PR_BACKSTOP_VERDICT_FILE (fail-closed)" >&2; return 1 ;;
+  # Read once, before it is published: its status and the findings recorded below are one verdict.
+  local verdict
+  verdict=$(cat "$TMP_VERDICT") && [ ! -d "$PR_BACKSTOP_VERDICT_FILE" ] && mv -f "$TMP_VERDICT" "$PR_BACKSTOP_VERDICT_FILE" || {
+    rm -f "$TMP_VERDICT"
+    echo "❌ Could not write the backstop verdict to $PR_BACKSTOP_VERDICT_FILE (fail-closed)" >&2
+    return 1
+  }
+  case "$verdict" in    # the validator writes compact JSON, status first
+    '{"status":"PASS",'*) FINAL_STATUS=PASS ;;
+    '{"status":"FAIL",'*) FINAL_STATUS=FAIL ;;
+    *) echo "❌ The backstop verdict has no readable status (fail-closed)" >&2; return 1 ;;
   esac
+  echo "✅ Backstop verdict written: status=$FINAL_STATUS (hash: ${CURRENT_HASH:0:12}...)"
+  [ "$FINAL_STATUS" = PASS ] || _record_backstop_fail "$verdict"
 }
 
-# _record_backstop_fail — #1429: the lead PASS removed the state file and left its cycle owed a
+# _record_backstop_fail <verdict> — #1429: the lead PASS removed the state file and left its cycle owed a
 # completion, so the commit that fixes a backstop FAIL had no plain way in: commit-mode init
 # refuses an owed cycle. Record the FAIL against that cycle; init then retires it as it does a
 # lead FAIL, attempts and ceiling kept. Only for the cycle the lead PASS names, owed on the branch
 # and at the head this dispatch reviewed ($_BS_KEY, $_BS_OWED, captured before it), and for the
-# diff its newest attempt reviewed.
+# diff its newest attempt reviewed ($_BS_HASH). A ledger that could not be read is an error.
 #
 # This adds a record and nothing else. Once recorded, the ledger itself refuses a pr_dual
 # completion of the cycle, whatever the artifacts say. A FAIL that is not recorded leaves what it
@@ -1180,13 +1186,17 @@ PYEOF
 # trusted-dispatcher residual of ADR 0006).
 _record_backstop_fail() {
   local lineage cycle head fp
+  if [ "$_BS_LEDGER" != ok ]; then
+    echo "❌ Could not read $LINEAGE_LEDGER_FILE, so the backstop FAIL is not recorded in it. Repair the ledger file and re-run --run-backstop" >&2
+    return 1
+  fi
   if [ -z "$_BS_LEAD" ] || [ "${_BS_OWED#* }" != "$_BS_LEAD $REVIEWED_HEAD" ] \
-     || [ "$(ledger_query cycle_hash "$_BS_LEAD" || true)" != "$REVIEWED_DIFF_HASH" ]; then
+     || [ "$_BS_HASH" != "$REVIEWED_DIFF_HASH" ]; then
     echo "   Not recorded: the lineage ledger shows no cycle of this branch, head and diff owed this lead PASS's completion."
     return 0
   fi
   read -r lineage cycle head <<<"$_BS_OWED"
-  fp=$(compute_issue_fingerprint "$(cat "$PR_BACKSTOP_VERDICT_FILE")")
+  fp=$(compute_issue_fingerprint "$1")
   if [ "$fp" = empty ]; then
     echo "   Not recorded in the lineage ledger: the FAIL names no high or medium finding, so cycle $cycle stays owed its completion."
     return 0
@@ -1291,8 +1301,10 @@ if [[ "${1:-}" == "--run-backstop" ]]; then
   # shellcheck source=lib/iteration-history.sh
   source "$SCRIPT_DIR/lib/iteration-history.sh"
   _BS_KEY=$(lineage_key || true)
-  _BS_OWED=$(ledger_query owed_completion "$_BS_KEY" || true)
   _BS_LEAD=$(_read_artifact_field "$PR_CODEX_LEAD_FILE" ".cycle_id" || true)
+  _BS_LEDGER=ok
+  _BS_OWED=$(ledger_query owed_completion "$_BS_KEY") && _BS_HASH=$(ledger_query cycle_hash "$_BS_LEAD") \
+    || _BS_LEDGER=unreadable
   MERGE_BASE=$(git merge-base "$PR_BASE" "$REVIEWED_HEAD" 2>/dev/null) || {
     echo "❌ backstop: cannot resolve merge-base against $PR_BASE — fail-closed" >&2
     exit 1

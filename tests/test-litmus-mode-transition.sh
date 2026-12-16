@@ -2774,7 +2774,9 @@ LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"; lead_voice "$C1" "$L1"
 rc=0; BS '{"status":"PASS","issues":[]}' || rc=$?; rc2=0; MARKER || rc2=$?
 check "a new lead PASS on the same diff and its own backstop PASS complete the cycle" '[ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(events)" = "$before backstop attempt verdict pass" ]'
 bs_pass; echo torn >> "$LEDGER"; before=$(cat "$LEDGER"); rc=0; BS "$BS_HIGH" || rc=$?
-check "over an unreadable ledger a backstop FAIL is written and nothing is recorded" '[ "$rc" = 0 ] && [ "$(bs_status)" = FAIL ] && [ "$(cat "$LEDGER")" = "$before" ]'
+check "over an unreadable ledger a backstop FAIL is written, not recorded, and an error" '[ "$rc" = 1 ] && grep -q "the backstop FAIL is not recorded" .mock/run.log && [ "$(bs_status)" = FAIL ] && [ "$(cat "$LEDGER")" = "$before" ]'
+bs_pass; before=$(events); mkdir .claude/pr-backstop-verdict.local.json; rc=0; BS "$BS_HIGH" || rc=$?
+check "a backstop FAIL with nowhere to write its verdict is an error, and records nothing" '[ "$rc" = 1 ] && [ "$(events)" = "$before" ] && [ -z "$(ls -A .claude/pr-backstop-verdict.local.json)" ]'
 bs_pass; before=$(events); home=$(git symbolic-ref --short HEAD); : > .mock/bs-branch
 rc=0; BS "$BS_HIGH" || rc=$?; git checkout -q "$home"; rc2=0; LITMUS_MODE=commit INIT 10 >/dev/null 2>&1 || rc2=$?
 check "a branch change while the backstop runs still records the FAIL against the cycle it reviewed" '[ "$rc" = 0 ] && [ "$rc2" = 0 ] && [ "$(events)" = "$before backstop retire" ]'

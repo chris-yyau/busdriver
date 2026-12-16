@@ -77,18 +77,18 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 # payload holding a \u escape. A raw-text scan; parsing it is #1399.
 # The words in order, as *git*rebase* matched: a glob with two stars backtracks on a large
 # payload (#1403), so bash checks only that the words are all there, and the python call that
-# reads the cwd checks their order with find(), which is linear. Exit 3: not in order.
+# reads the cwd checks their order with find(), which is linear. A failed call deletes
+# nothing: the order and the repo are both unknown, and no gate reads the file.
 _REBASE_SCAN=
 if _pf_all "$HOOK_DATA" '"Bash"' git rebase || _pf_all "$HOOK_DATA" '"Bash"' git commit --amend; then
-  _REBASE_SCAN=1
-  _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -I -c '
+  if _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -I -c '
 import json, sys
 b = sys.stdin.buffer.read()
 g = b.find(b"git")
 c = b.find(b"commit", g + 3)
 if g < 0 or (b.find(b"rebase", g + 3) < 0 and (c < 0 or b.find(b"--amend", c + 6) < 0)):
-    sys.exit(3)
-print(json.loads(b).get("cwd") or "")' 2>/dev/null) || [ $? != 3 ] || _REBASE_SCAN=
+    sys.exit(1)
+print(json.loads(b).get("cwd") or "")' 2>/dev/null); then _REBASE_SCAN=1; fi
 fi
 case "$_REBASE_SCAN" in
     ?*)

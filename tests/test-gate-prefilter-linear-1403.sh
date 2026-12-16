@@ -35,7 +35,7 @@ def check(cond, label, why=""):
         print("  FAIL  %s :: %s" % (label, why))
 
 
-def run(hook, cmd, out=None, trace=False):
+def run(hook, cmd, out=None, trace=False, pcwd=REPO):
     p = {"tool_name": "Bash", "tool_input": {"command": cmd}}
     if out is not None:
         p["tool_response"] = {"stdout": out}
@@ -46,7 +46,7 @@ def run(hook, cmd, out=None, trace=False):
     try:
         r = subprocess.run([SHELL] + (["-p", "-x"] if trace else []) +
                            ["%s/hooks/gate-scripts/%s" % (ROOT, hook)],
-                           input=json.dumps(p), cwd=REPO, capture_output=True, text=True,
+                           input=json.dumps(p), cwd=pcwd, capture_output=True, text=True,
                            timeout=60, env=env)
     except subprocess.TimeoutExpired:
         return "timeout", time.time() - t, ""
@@ -96,7 +96,8 @@ for cmd, out, gone in (("git log", "x", False), ("git log", "rebase", True),
                        ("git log", "x\n" * 50000 + "rebase", True)):
     with open(stamp, "w") as f:
         f.write("main:abc\n")
-    r, _, _ = run("post-commit-consume-marker.sh", cmd, out)
+    # From another directory, so the repo comes from the payload's cwd.
+    r, _, _ = run("post-commit-consume-marker.sh", cmd, out, pcwd="/tmp")
     check(r == "allow" and os.path.exists(stamp) != gone,
           "reviewed-commits.local %s  %r %r" % ("removed" if gone else "kept", cmd, out[:20]), r)
 

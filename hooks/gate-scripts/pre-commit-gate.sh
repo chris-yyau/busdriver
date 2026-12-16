@@ -179,16 +179,18 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # Fast pre-filter: skip if hook data doesn't look like it could contain a git commit.
 # NOTE: We require "Bash" tool_name to avoid false positives when prompt text piped
 # to other tools (agy, codex) contains "git commit" as prose.
-# Uses *git*commit* (not *git commit*) to also match `git -C <dir> commit`.
+# Matches git and commit as separate words, so `git -C <dir> commit` matches too.
 # The Python parser handles precision — this pre-filter just rejects obvious non-matches.
+# One single-star glob per word, in any order: linear, where a glob with two stars backtracks
+# (26 s on 1 MB of tool output on bash 3.2, #1403). It over-matches; the parser decides.
+_pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 case "$HOOK_DATA" in
     # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
     # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
     *\\u00[0-7][0-9A-Fa-f]*) ;;
     *\"Bash\"*)
-        case "$HOOK_DATA" in
-            *[Gg][Ii][Tt]*commit*) ;;
+        _pf_all "$HOOK_DATA" '[Gg][Ii][Tt]' commit || case "$HOOK_DATA" in
             # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the
             # parser decodes it (#1400).
             *\$[\'\\]*) ;;
@@ -199,7 +201,7 @@ case "$HOOK_DATA" in
                 # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
                 # A failed sed falls through to the parser.
                 if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
-                    case "$_PF" in *[Gg][Ii][Tt]*commit*) ;; *) exit 0 ;; esac
+                    _pf_all "$_PF" '[Gg][Ii][Tt]' commit || exit 0
                 fi ;;
             *) exit 0 ;;
         esac ;;

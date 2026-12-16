@@ -1,3 +1,10 @@
+## [6.4.59](https://github.com/chris-yyau/busdriver/compare/v6.4.58...v6.4.59) (2026-12-16)
+
+
+### Bug Fixes
+
+* **gates:** match pre-filter words with linear globs ([#1403](https://github.com/chris-yyau/busdriver/issues/1403)) ([#1459](https://github.com/chris-yyau/busdriver/issues/1459)) ([8138a0d](https://github.com/chris-yyau/busdriver/commit/8138a0d291335fb4465da5d55f1885a9a722356b))
+
 ## [6.4.58](https://github.com/chris-yyau/busdriver/compare/v6.4.57...v6.4.58) (2026-12-15)
 
 

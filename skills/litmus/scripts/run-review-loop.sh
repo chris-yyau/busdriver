@@ -2404,6 +2404,12 @@ if _HEAD_SHA=$(git rev-parse --verify HEAD 2>/dev/null); then
 else
   _HEAD_SHA=""
 fi
+# What the reviewer's diff is taken against. The same commit, except in a merge of the
+# remote's default branch, where it is git's own automatic merge (ADR 0067, set below).
+# The marker hash and the short-circuit's path list always use _HEAD_BASE.
+_REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})
+_MERGING=""
+_MERGE_VIEW=""
 
 # Source auto-generated file exclusion (hardcoded defaults + .claude/review-exclude)
 #
@@ -2832,6 +2838,23 @@ else
     exit 1
   fi
 
+  # ADR 0067 (#1365): a merge of main into a branch would otherwise be reviewed on main's own
+  # landed code. The helper answers NARROWED only when it proved every condition and logged it;
+  # anything else, its own failure included, keeps the review against HEAD.
+  if [ -n "$_HEAD_SHA" ] && [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" ]; then
+    _MERGING=1
+    _merge_answer=$(/usr/bin/env python3 -I -B "$SCRIPT_DIR/lib/merge_review_base.py" "$_HEAD_SHA" "$STATE_DIR" \
+      ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}) || _merge_answer="FULL the merge check did not run"
+    read -r _merge_kind _merge_tree _merge_commit _merge_default <<<"$_merge_answer"
+    if [ "$_merge_kind" = NARROWED ]; then
+      _REVIEW_BASE=("$_merge_tree")
+      _MERGE_VIEW=1
+      echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
+    else
+      echo "ℹ️  Reviewing the whole merge: ${_merge_answer#FULL }"
+    fi
+  fi
+
   # THE CANONICAL MARKER-HASH FORM — byte-identical to pre-commit-gate.sh (which
   # documents why each flag is load-bearing) and to the three sites in
   # dispatcher-commit-block.sh. Asserted by tests/test-litmus-marker-binding.sh.
@@ -2841,7 +2864,7 @@ else
     write_terminal_status setup_error
     exit 1
   fi
-  if ! ALL_STAGED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"}); then
+  if ! ALL_STAGED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"}); then
     echo "❌ Could not list staged files from the index snapshot — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -2916,7 +2939,7 @@ else
   # Every step guarded: under `set -euo pipefail` an unwritable temp, a failed `head`,
   # or a failed read would abort the script without write_terminal_status. The temps are
   # also on the EXIT trap, so no exit path here can leak them.
-  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
+  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
     echo "❌ Could not capture the diff — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -2967,8 +2990,14 @@ else
     write_terminal_status setup_error
     exit 1
   fi
-  if ! FILTERED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}); then
+  if ! FILTERED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}); then
     echo "❌ Could not list reviewable files from the index snapshot — refusing to review" >&2
+    write_terminal_status setup_error
+    exit 1
+  fi
+  if [ -n "$_MERGE_VIEW" ] && [ -z "$STAGED_DIFF" ]; then
+    # The helper saw a difference, so this is a failed read, never "nothing to review".
+    echo "❌ The merge review came out empty — refusing to pass it unread" >&2
     write_terminal_status setup_error
     exit 1
   fi
@@ -3210,7 +3239,7 @@ while IFS=$'\t' read -r added removed _file; do
   [ "$removed" = "-" ] && removed=0
   ADDITION_LINES=$((ADDITION_LINES + added))
   DELETION_LINES=$((DELETION_LINES + removed))
-done < <(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else git diff --cached --numstat ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; fi)
+done < <(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; fi)
 WEIGHTED_LINES=$(( ADDITION_LINES + DELETION_LINES / 4 ))
 echo "   Staged files: $STAGED_FILE_COUNT"
 echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELETION_LINES, weighted: $WEIGHTED_LINES)"
@@ -3295,7 +3324,7 @@ else
     while IFS=$'\t' read -r added _removed _file; do
       [ "$added" = "-" ] && added=0
       [ "$added" -gt 0 ] 2>/dev/null && FILES_WITH_ADDITIONS=$((FILES_WITH_ADDITIONS + 1))
-    done < <(git diff --cached --numstat ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null)
+    done < <(git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null)
     if [ "$FILES_WITH_ADDITIONS" -gt "$MAX_STAGED_FILES" ]; then
       TOO_LARGE=true
       TOO_LARGE_REASON="files with additions ($FILES_WITH_ADDITIONS) > $MAX_STAGED_FILES (total: $STAGED_FILE_COUNT)"
@@ -3320,6 +3349,10 @@ else
     # the load-bearing part; the split advice is not.
     write_terminal_status too_large
     # Run suggest-split helper to show grouping advice (only useful for multi-file diffs)
+    if [ -n "$_MERGING" ]; then
+      echo "EXIT_CODE=2 (TOO_LARGE: a merge cannot be split; raise the limits above)"
+      exit 2
+    fi
     if [[ "$STAGED_FILE_COUNT" -gt 1 ]]; then
       /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" || true
       echo ""
@@ -3361,7 +3394,7 @@ else
   # before the exclusion checks and long before this point, so every `--cached` read in
   # this process resolves to the snapshot the reviewer and the marker were derived from.
   # An index mutation after the capture therefore cannot change what gets filtered.
-  if ! DIFF_FOR_FILTER=$(git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --unified=0 ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null); then
+  if ! DIFF_FOR_FILTER=$(git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --unified=0 ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null); then
     echo "❌ Could not compute the diff used to scope findings — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -3434,7 +3467,7 @@ MD_COUNT=$(echo "$MARKDOWN_FINDINGS" | python3 -c "import sys,json; print(len(js
 #   - No changed files match sensitive-path pattern
 # Fail-closed: ANY condition failing falls through to normal Codex review.
 # Disable entirely with LITMUS_SHORTCIRCUIT_DISABLED=1.
-if [ "$REVIEW_MODE" = "commit" ] && [ "${LITMUS_SHORTCIRCUIT_DISABLED:-0}" != "1" ]; then
+if [ "$REVIEW_MODE" = "commit" ] && [ -z "$_MERGE_VIEW" ] && [ "${LITMUS_SHORTCIRCUIT_DISABLED:-0}" != "1" ]; then
   SC_MAX_LINES="${LITMUS_SHORTCIRCUIT_MAX_LINES:-10}"
   case "$SC_MAX_LINES" in
     ''|*[!0-9]*) SC_MAX_LINES=10 ;;
@@ -3696,6 +3729,12 @@ if [ "$REVIEW_MODE" = "pr" ]; then
     HISTORY_CONTEXT_OUTPUT=$(git log --oneline --stat "${_HIST_MERGE_BASE}..HEAD" 2>/dev/null \
       | head -n "$MAX_ENRICHMENT_LINES" || true)
   fi
+fi
+# ADR 0067: the template says "staged changes (git diff --cached)", which is not this diff.
+if [ -n "$_MERGE_VIEW" ]; then
+  PROMPT="This commit merges $_merge_commit from origin's default branch '$_merge_default' into the branch. The diff below is NOT git diff --cached: it compares the staged files with git's own automatic merge of the two sides (tree $_merge_tree). It shows how the conflicts were resolved and anything else done by hand. What git merged by itself is not shown and is not part of this review. Removed lines that start with <<<<<<<, ======= or >>>>>>> are git's conflict markers and are expected; added ones are an unresolved conflict. A removed line between them, or anywhere else, may be a change lost from either side: check that it was dropped on purpose.
+
+${PROMPT/" (git diff --cached)"/}"
 fi
 # Splice every value into the template in one forward pass. Single pass (not
 # seven ${var/}/inject calls) so an injected value that itself contains a
@@ -4296,10 +4335,11 @@ elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
   echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
   echo "   only if that still times out." >&2
+  if [ -n "$_MERGING" ]; then echo "   A merge cannot be split: give it more time." >&2; fi
   # Before the advisory helper, as in the TOO_LARGE path: its failure must not cost the status.
   write_terminal_status infra_failure
   # The plan reads the staged index, which is not the reviewed diff in PR mode.
-  if [ "$REVIEW_MODE" != "pr" ]; then
+  if [ "$REVIEW_MODE" != "pr" ] && [ -z "$_MERGING" ]; then
     echo "   A suggested split for that case:" >&2
     echo "" >&2
     /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2 || true
@@ -4431,7 +4471,7 @@ if [ -n "$CYCLE_ID" ]; then
 fi
 
 # Log metrics for persistent trend analysis
-log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT"
+log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$_merge_tree}"
 
 # Record the verdict against the commit it reviewed so the next PR-mode run can
 # start from it instead of cold (#811). Here rather than in the PASS/FAIL

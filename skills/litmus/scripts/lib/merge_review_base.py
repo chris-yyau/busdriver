@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Pick the tree a merge-in-progress is reviewed against (ADR 0067, #1365).
+
+Usage: merge_review_base.py <pinned HEAD commit> <state dir> [exclusion pathspec ...]
+Run from the repository root, with GIT_INDEX_FILE naming the review's index snapshot.
+
+Prints one line:
+  NARROWED <automatic merge tree> <merged commit> <default branch>
+  FULL <reason>
+NARROWED means every condition of the ADR held and the audit line was written. Any failure,
+timeout or unexpected answer is FULL, which is the review against HEAD.
+"""
+
+import json
+import os
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+DEADLINE_S = 30
+MAX_BYTES = 1 << 16
+MAX_BLOB_BYTES = 10 << 20
+OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+# The conventional default names hooks/gate-scripts/ref-ff-gate.sh protects; the #1365 test
+# fails when the two lists differ.
+CONVENTIONAL = ("main", "master", "trunk", "develop", "development", "default")
+VISIBLE_STEPS = (b"Auto-merging", b"CONFLICT (contents)")
+
+_END = time.monotonic() + DEADLINE_S
+# No replacement refs or grafts (either can forge ancestry), and no fetch started by a local
+# command: GIT_ALLOW_PROTOCOL overrides every protocol.* setting, and no protocol is "none".
+_LOCAL = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull,
+              GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
+
+
+class Full(Exception):
+    """The review stays the full one; the message is the reason."""
+
+
+def git(*args, env=_LOCAL, ok=(0,), feed=b""):
+    # A new session has no terminal, so nothing (ssh included) can stop to prompt on one, and it
+    # is one process group to stop at the deadline.
+    proc = subprocess.Popen(("git",) + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    try:
+        out, _ = proc.communicate(feed, timeout=max(0.0, _END - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)  # ssh and remote helpers too
+        proc.wait()
+        raise Full("git %s ran past the %d s limit" % (args[0], DEADLINE_S)) from None
+    if proc.returncode not in ok:
+        raise Full("git %s failed (exit %d)" % (args[0], proc.returncode))
+    return proc.returncode, out
+
+
+def text(*args, **kw):
+    return os.fsdecode(git(*args, **kw)[1]).strip()
+
+
+def config(key):
+    return text("config", "--get", key, ok=(0, 1))
+
+
+def read_regular(fd):
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise Full("not a regular file")
+        data = os.read(fd, MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_BYTES or b"\0" in data:
+        raise Full("too large, or not text")
+    return os.fsdecode(data)
+
+
+def merged_commit():
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        body = read_regular(os.open(text("rev-parse", "--git-path", "MERGE_HEAD"), flags))
+    except (OSError, Full):
+        raise Full("MERGE_HEAD is not a readable regular file") from None
+    oid = body[:-1] if body.endswith("\n") else body
+    if not OID.match(oid):
+        raise Full("MERGE_HEAD does not hold exactly one commit (an octopus merge?)")
+    if text("cat-file", "-t", oid) != "commit":
+        raise Full("MERGE_HEAD does not name a commit")
+    return oid
+
+
+def declared_branches(state_dir):
+    """Names in <state dir>/ref-ff-protected.local; none when the file is absent."""
+    name = "ref-ff-protected.local"
+    parts = [p for p in state_dir.split("/") if p not in ("", ".")]
+    if state_dir.startswith("/") or ".." in parts:
+        raise Full("the state directory is not inside the repository")
+    here = os.open(".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in parts:
+            below = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=here)
+            os.close(here)
+            here = below
+        body = read_regular(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                                    dir_fd=here))
+    except FileNotFoundError:
+        return []
+    except (OSError, Full):
+        raise Full("%s/%s could not be read safely" % (state_dir, name)) from None
+    finally:
+        os.close(here)
+    if git("ls-files", "-z", "--", ":(top,icase)" + "/".join(parts + [name]))[1]:
+        raise Full("%s/%s is tracked by the repository" % (state_dir, name))
+    return [line for line in (raw.rstrip("\r") for raw in body.split("\n")) if line]
+
+
+def receiving_branch(head, state_dir):
+    rc, out = git("symbolic-ref", "-q", "HEAD", ok=(0, 1))
+    ref = os.fsdecode(out).strip()
+    if rc or not ref.startswith("refs/heads/"):
+        raise Full("HEAD is not on a local branch")
+    if text("rev-parse", "--verify", ref) != head:
+        raise Full("the branch moved during the review")
+    branch = ref[len("refs/heads/"):]
+    # casefold: on a case-insensitive filesystem Main and main are one branch.
+    guarded = {n.casefold() for n in CONVENTIONAL}
+    guarded.update(n.casefold() for n in
+                   declared_branches(state_dir) + [config("init.defaultBranch")])
+    if branch.casefold() in guarded:
+        raise Full("'%s' is a protected or default branch" % branch)
+    remotes = text("remote").split("\n")
+    if "origin" not in remotes:  # git would take the name for a local path
+        raise Full("there is no remote named origin")
+    if "upstream" in remotes:
+        raise Full("a remote named upstream exists, so origin may be a fork")
+    return branch
+
+
+def listing(out, oid_field):
+    """{path: object id} from NUL-terminated '<fields> TAB <path>' records."""
+    rows = (record.split(b"\t", 1) for record in out.split(b"\0")[:-1])
+    return {path: info.split(b" ")[oid_field] for info, path in rows}
+
+
+def automatic_merge(head, merged):
+    """(tree, whether git found conflicts), only when the tree shows every conflict."""
+    # Before merge-tree, which would run a configured driver.
+    if config("merge.default") or text("config", "--name-only", "--get-regexp",
+                                       r"^merge\..*\.driver$", ok=(0, 1)):
+        raise Full("a custom merge driver (merge.*.driver or merge.default) is configured")
+    if text("config", "--type=bool", "--get", "merge.renormalize", ok=(0, 1)) == "true":
+        raise Full("merge.renormalize is on")
+    if git("ls-files", "--unmerged", "-z", "--", ":/")[1]:
+        raise Full("the index still has unmerged files")
+    rc, out = git("merge-tree", "--write-tree", "-z", "--messages", head, merged, ok=(0, 1))
+    records = out.split(b"\0")
+    tree = os.fsdecode(records[0])
+    if not OID.match(tree):
+        raise Full("git merge-tree did not name a tree")
+    stages, at = {}, 1
+    while records[at]:
+        info, path = records[at].split(b"\t", 1)
+        stages.setdefault(path, []).append(info.split(b" ")[:2])
+        at += 1
+    at += 1
+    while at < len(records) and records[at]:
+        at += 1 + int(records[at])
+        if records[at] not in VISIBLE_STEPS:
+            raise Full("git reports a conflict that leaves no markers: %s" % os.fsdecode(records[at]))
+        at += 2
+    if bool(rc) != bool(stages):
+        raise Full("git reports a conflict without naming a path")
+    # Whole listings, matched here: git would read a name such as ":x" as a pattern.
+    merge = listing(git("ls-tree", "-r", "-z", "--full-tree", tree)[1], 2)
+    index = listing(git("ls-files", "-s", "-z", "--full-name", "--", ":/")[1], 1)
+    staged = []
+    for path, sides in stages.items():
+        name = os.fsdecode(path)
+        if len({mode for mode, _ in sides}) != 1:  # git picks one mode without a marker
+            raise Full("the sides of the conflict in %s differ in file mode" % name)
+        if merge.get(path) in [None] + [blob for _, blob in sides]:
+            raise Full("the conflict in %s leaves no markers" % name)
+        if path in index:
+            staged.append(index[path])
+    # merge-tree labels its markers with the two commit ids, a real merge with HEAD, so only
+    # a conflict copied from this tree could sit in the index without showing in the diff.
+    # One bracket, because an attribute can set any marker size.
+    if staged:
+        ask = b"\n".join(staged) + b"\n"
+        sizes = git("cat-file", "--batch-check=%(objectsize)", feed=ask)[1].split()
+        if sum(map(int, sizes)) > MAX_BLOB_BYTES:
+            raise Full("the resolved files are too large to check for conflict markers")
+        body = git("cat-file", "--batch", feed=ask)[1]
+        if b"< " + head.encode() in body or b"> " + merged.encode() in body:
+            raise Full("a staged file still holds git's own conflict markers")
+    return tree, bool(rc)
+
+
+def prove_landed(merged):
+    """Ask origin itself; a local refs/remotes/origin/* can be overwritten by any fetch."""
+    ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand") or "ssh"
+    env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
+               SSH_ASKPASS_REQUIRE="never")
+    if "GIT_SSH" not in os.environ:
+        env["GIT_SSH_COMMAND"] = ssh + " -o BatchMode=yes"
+    rows = [line.split("\t") for line in
+            text("ls-remote", "--symref", "origin", "HEAD", env=env).split("\n")]
+    heads = [r[0] for r in rows if r[1:] == ["HEAD"]]
+    refs = [h[len("ref: "):] for h in heads if h.startswith("ref: refs/heads/")]
+    tips = [h for h in heads if OID.match(h)]
+    if len(heads) != 2 or len(refs) != 1 or len(tips) != 1:
+        raise Full("origin does not name a default branch")
+    tip = tips[0]
+    if git("cat-file", "-e", tip + "^{commit}", ok=(0, 1, 128))[0]:
+        git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=",
+            "--no-recurse-submodules", "--no-auto-maintenance", "origin", tip, env=env)
+    if git("merge-base", "--is-ancestor", merged, tip, ok=(0, 1))[0]:
+        raise Full("the merged commit is not on origin's default branch")
+    return refs[0][len("refs/heads/"):], tip
+
+
+def record(state_dir, **fields):
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                       "../../../../hooks/gate-scripts/lib")
+    sys.path.append(os.path.normpath(lib))
+    from audit_append import append
+    line = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                event="merge-review-narrowed", gate="pre-commit", **fields)
+    if not append(state_dir, json.dumps(line, separators=(",", ":"))):
+        raise Full("the audit line could not be written")
+
+
+def main(head, state_dir, *excludes):
+    merged = merged_commit()
+    branch = receiving_branch(head, state_dir)
+    tree, conflicted = automatic_merge(head, merged)
+    if git("diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv",
+           "--ignore-submodules=none", tree, "--", ":/", *excludes, ok=(0, 1))[0] == 0:
+        raise Full("only excluded files differ from git's automatic merge" if conflicted else
+                   "nothing differs from git's automatic merge; without conflicts, "
+                   "'gh pr update-branch' updates the branch without a local commit")
+    default, tip = prove_landed(merged)
+    if branch.casefold() == default.casefold():
+        raise Full("'%s' is origin's default branch" % branch)
+    record(state_dir, head=head, merged_commit=merged, automatic_merge=tree, remote_tip=tip,
+           default_branch=default, branch=branch)
+    return "NARROWED %s %s %s" % (tree, merged, default)
+
+
+if __name__ == "__main__":
+    try:
+        answer = main(*sys.argv[1:])
+    except Full as why:
+        answer = "FULL %s" % why
+    except Exception as err:  # an unforeseen failure is also the full review, with its name
+        answer = "FULL %s: %s" % (type(err).__name__, err)
+    print(answer.replace("\n", " "))

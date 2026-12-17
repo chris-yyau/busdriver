@@ -8,7 +8,8 @@ STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
 #
 # Usage (sourced):
 #   source "$SCRIPT_DIR/lib/log-metrics.sh"
-#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output"
+#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$base"]
+#   base: in commit mode, the tree the review compared the index with, when that is not HEAD
 #
 # Output: appends one JSON line to $STATE_DIR/review-metrics.jsonl
 #
@@ -22,6 +23,7 @@ log_review_metrics() {
   local mode="${4:-commit}"       # commit | pr
   local cli="${5:-unknown}"       # codex | claude | etc
   local json_output="${6:-"{}"}"
+  local base="${7:-}"
 
   mkdir -p "$(dirname "$METRICS_FILE")"
 
@@ -48,7 +50,7 @@ log_review_metrics() {
   if [[ "$mode" == "pr" ]]; then
     diff_lines=$(git diff "${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
-    diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
+    diff_lines=$(git diff --cached --stat ${base:+"$base"} 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   fi
 
   # Use jq to build JSON safely (handles escaping of branch names, etc.)

@@ -157,6 +157,12 @@ print("=== F. the two readings do not double the work at each level ===")
 for unit, most in (('"\'" <(', 150), ('"\'"=(', 20)):
     got = len(g._all_chunks(unit * 1500))
     check(got <= most, "at most %d texts for %r" % (most, unit), got)
+import shell_lex
+real, calls = shell_lex._heredoc_terminator, []
+shell_lex._heredoc_terminator = lambda *a: calls.append(1) or real(*a)
+g._all_chunks('echo "it\'s"\n' + "".join("cat <<'a%d'\nx\na%d\n" % (n, n) for n in range(50)))
+shell_lex._heredoc_terminator = real
+check(not calls, "no search for the end of a here-document whose text was taken out", "%d" % len(calls))
 
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

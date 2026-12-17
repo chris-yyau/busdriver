@@ -504,12 +504,12 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False):
     import shell_lex
     found, quoted = [], []
     for delim, own in texts:        # its last line may look like a comment: `<<'#E'`
+        if data and cmd.startswith(_GONE, i):       # its text was taken out, and its last line
+            i = min(i + len(_GONE) + 1, len(cmd))
+            continue
         at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
         if data:
-            if cmd.startswith(_GONE, at):       # its text was taken out
-                i = min(at + len(_GONE) + 1, len(cmd))
-            elif own == 'quoted':
-                quoted.append((at + 1, i - 1))
+            quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
         found += [(at + a, at + b, left) for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
@@ -2649,10 +2649,10 @@ def _command_substitutions(cmd):
     ACCEPTED OVER-BLOCK: below a shape that either reading misreads, a literal
     `'$(git commit)'` counts though the shell runs none; for the first, `echo "it's"`
     is enough. A misread can only add a find here, never drop one.
-    Process substitutions are detected UNCONDITIONALLY inside double quotes (by the
-    first reading): the shells suppress them there, so over-scanning inert text only
-    ever fails CLOSED. `name=(...)` is an array assignment, not a process
-    substitution, so =( counts only at a word boundary."""
+    The first reading detects process substitutions inside double quotes too: the shells
+    suppress them there, so over-scanning inert text only ever fails CLOSED. The other
+    does not, so `echo "don't use <(git commit)"` stays allowed. `name=(...)` is an
+    array assignment, not a process substitution, so =( counts only at a word boundary."""
     subs = dict(_both_readings(cmd))
     # Where one reading finds a substitution and the other only one inside it, the inner one
     # counts once if `_all_chunks` will find it there again: two of them were twice the work

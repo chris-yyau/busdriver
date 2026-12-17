@@ -15,6 +15,7 @@ import json
 import os
 import re
 import select
+import shlex
 import signal
 import stat
 import subprocess
@@ -262,13 +263,13 @@ def automatic_merge(head, merged):
 
 def prove_landed(merged):
     """Ask origin itself; a local refs/remotes/origin/* can be overwritten by any fetch."""
-    ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand")
+    ssh = (os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand")
+           or shlex.quote(os.environ.get("GIT_SSH") or "ssh"))
     # Nothing may ask: an empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS.
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
-               GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never", GCM_INTERACTIVE="never")
+               GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never", GCM_INTERACTIVE="never",
+               GIT_SSH_COMMAND=ssh + " -o BatchMode=yes")
     quiet = ("-c", "credential.interactive=false")
-    if ssh or "GIT_SSH" not in os.environ:  # both take precedence over GIT_SSH
-        env["GIT_SSH_COMMAND"] = (ssh or "ssh") + " -o BatchMode=yes"
     rows = [line.split("\t") for line in
             text("ls-remote", "--symref", "origin", "HEAD", env=env, opts=quiet).split("\n")]
     heads = [r[0] for r in rows if r[1:] == ["HEAD"]]

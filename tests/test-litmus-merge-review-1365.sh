@@ -132,8 +132,10 @@ if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-remote ran past' <<<"$a
 sleep 1
 if [ -s "$TMP/sshpid" ] && ! kill -0 "$(cat "$TMP/sshpid")" 2>/dev/null; then ok "the stalled transport is stopped"; else bad "the stalled transport is stopped"; fi
 printf '#!/bin/sh\necho "$@" > "%s/sshargs"\n' "$TMP" > "$TMP/ssh"
-GIT_SSH="$TMP/ssh" GIT_SSH_COMMAND="$TMP/ssh" full "a remote over ssh that does not answer" "ls-remote failed"
-if grep -q 'BatchMode=yes' "$TMP/sshargs"; then ok "ssh cannot prompt, with GIT_SSH set too"; else bad "ssh cannot prompt, with GIT_SSH set too"; fi
+for with in GIT_SSH_COMMAND=x GIT_SSH=x "GIT_SSH=x GIT_SSH_COMMAND=x"; do
+    rm -f "$TMP/sshargs"; a=$(env ${with//=x/="$TMP/ssh"} python3 -I -B "$HELPER" "$(git rev-parse HEAD)" .claude)
+    if grep -q 'BatchMode=yes' "$TMP/sshargs" && [ "${a#FULL git ls-remote failed}" != "$a" ]; then ok "ssh cannot prompt, with $with"; else bad "ssh cannot prompt, with $with"; fi
+done
 mkdir "$TMP/env"
 printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) { echo "$*"; env; } > "%s/netenv" ;; esac\nexec "%s" "$@"\n' "$TMP" "$(command -v git)" > "$TMP/env/git"; chmod +x "$TMP/env/git"
 GIT_ASKPASS=ask PATH="$TMP/env:$PATH" python3 -I -B "$TMP/short.py" "$(git rev-parse HEAD)" .claude >/dev/null
@@ -294,10 +296,14 @@ want=$(git diff --cached --numstat "$(git merge-tree --write-tree "$(git rev-par
 
 mk "{ echo a; seq 1001 1041; echo c; } > shared"; merge_main; git checkout -q main -- shared; review GIT_DIFF_OPTS=-u0
 has "one side of a long conflict kept whole is shown whole" " 1021"
+# The gate runs under env -i, so without the variable.
+if a=$(gate) && [ -z "$a" ]; then ok "the gate accepts a marker made with GIT_DIFF_OPTS set"; else bad "the gate accepts a marker made with GIT_DIFF_OPTS set" "$a"; fi
 
 mk "seq 1 60 > two; sed -i.b s/^30$/M/ two; rm two.b" "seq 1 60 > two; sed -i.b s/^30$/F/ two; rm two.b" "seq 1 60 > two"
 merge_main; resolve; sed -e '/^[<>=]/d' two > moved; git rm -qf two; git add -A; review A=1
 has "a conflicted file that was moved is shown whole" "+60"
+grep -q 'added: 61, removed: 67' <<<"$OUT" && ok "and counted whole" || bad "and counted whole" "$OUT"
+[ "$(python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])')" -eq 128 ] && ok "and recorded whole" || bad "and recorded whole"
 
 mk; merge_main; resolve; mkdir -p "$TMP/cut/skills"; cp -R "$ROOT/skills/litmus" "$TMP/cut/skills/"
 cp -R "$ROOT/hooks" "$ROOT/scripts" "$TMP/cut/"

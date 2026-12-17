@@ -200,6 +200,9 @@ set -euo pipefail
 # all, and the explicit --no-replace-objects on the canonical hash stays as
 # documentation of the invariant.
 export GIT_NO_REPLACE_OBJECTS=1
+# It overrides --unified in every diff below. The gates never see it (contained-launch.sh re-execs
+# through `env -i`), so a marker hash computed with it would not match theirs either.
+unset GIT_DIFF_OPTS
 # #576: put the system directories FIRST so security-critical tools resolve to the real
 # binaries. Privileged mode stops exported FUNCTIONS from being imported, but it leaves
 # PATH alone — and PATH is repo-injectable the same way env is (#325 / ADR 0016). A
@@ -2411,7 +2414,6 @@ _REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})
 _MERGING=""
 _MERGE_VIEW=""
 _MERGE_CONTEXT=()
-unset GIT_DIFF_OPTS  # it overrides --unified
 
 # Source auto-generated file exclusion (hardcoded defaults + .claude/review-exclude)
 #
@@ -2850,9 +2852,9 @@ else
     _merge_form='^NARROWED ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([0-9]{1,3}) ([^[:space:]]+)$'
     if [[ "$_merge_answer" =~ $_merge_form ]]; then
       _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
-      _REVIEW_BASE=("$_merge_tree")
       # No renames: a conflicted file that was moved would show only the lines changed since.
-      _MERGE_CONTEXT=(--no-renames "--unified=${BASH_REMATCH[3]}")
+      _REVIEW_BASE=(--no-renames "$_merge_tree")
+      _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
     else

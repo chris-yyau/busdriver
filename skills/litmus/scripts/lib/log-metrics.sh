@@ -50,7 +50,7 @@ log_review_metrics() {
   if [[ "$mode" == "pr" ]]; then
     diff_lines=$(git diff "${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
-    diff_lines=$(git diff --cached --stat ${base:+"$base"} 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
+    diff_lines=$(git diff --cached --stat ${base:+--no-renames "$base"} 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   fi
 
   # Use jq to build JSON safely (handles escaping of branch names, etc.)

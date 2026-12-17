@@ -9,6 +9,7 @@ Accepted over-block: gitcmd_detect reads some text as commands on purpose, such 
 unquoted here-document (see _past_comments and _all_chunks there).
 Accepted miss: a flag that only an expansion or another program produces, such as `git push $flag`.
 """
+import itertools
 import json
 import os
 import re
@@ -53,6 +54,11 @@ _STEP_IN_QUOTES = re.compile(r'''\\.|%s|\$[({]|[^"\\`$}]+|.''' % _BACKTICKS, re.
 _CLOSERS = {'$(': ')', '<(': ')', '>(': ')', '${': '}', '(': ')'}
 
 
+def _opens(step, closer, quoted):
+    """Whether `step` starts one. A parenthesis is plain text in quotes and in `${...}`."""
+    return step in _CLOSERS and not (step == '(' and (quoted or closer == '}'))
+
+
 def _spans(text):
     """(start, end) of each substitution, `${...}` and group that is closed, an inner one before the outer."""
     spans, at = [], 0
@@ -60,15 +66,15 @@ def _spans(text):
     while at < len(text):
         start, closer, opened_in, quoted = levels[-1]
         step = (_STEP_IN_QUOTES if quoted else _STEP).match(text, at).group()
-        if step in _CLOSERS and (step != '(' or closer != '}' and not quoted):
+        if _opens(step, closer, quoted):
             inside = quoted and step == '${'
             levels.append([at, _CLOSERS[step], inside, inside])
-        elif step == closer and quoted == opened_in:
-            levels.pop()
-            spans.append((start, at + 1))
         elif step == '"':
             levels[-1][3] = not quoted
-        elif step[0] == '`' and len(step) > 1:
+        elif (step, quoted) == (closer, opened_in):
+            levels.pop()
+            spans.append((start, at + 1))
+        elif re.match('`.', step, re.S):
             spans.append((at, at + len(step)))
         at += len(step)
     return spans
@@ -116,15 +122,13 @@ def _words(raws):
     """The words the shell passes on: without redirections and their targets, and only up to a
     comment or the parenthesis that closes a group around the command."""
     words, target = [], False
-    for raw in raws:
-        if raw[0] == '#':
+    raws = itertools.takewhile(lambda raw: raw[0] != '#', raws)
+    for text, operator in itertools.chain.from_iterable(map(_pieces, raws)):
+        if text and not target:
+            words.append(_unquoted(text))
+        if operator == ')':
             break
-        for text, operator in _pieces(raw):
-            if text and not target:
-                words.append(_unquoted(text))
-            if operator == ')':
-                return words
-            target = bool(operator) or target and not text
+        target = bool(operator) or target and not text
     return words
 
 
@@ -196,14 +200,17 @@ def _letters(word, with_value):
     return re.match('[^%s]*.?' % with_value, word[1:], re.S).group()
 
 
+def _is_no_verify(command, word, letters):
+    short_flag = command in ('commit', 'am') and 'n' in letters
+    return short_flag or word[:6] == '--no-v' and _names(word, {'--no-verify'})
+
+
 def _has_no_verify(command, words):
     short, inline, long = VALUE_OPTIONS[command]
     words = iter(words)
-    for word in words:
-        if word == '--':
-            return False
+    for word in itertools.takewhile(lambda word: word != '--', words):
         letters = _letters(word, short + inline)
-        if 'n' in letters and command in ('commit', 'am') or word[:6] == '--no-v' and _names(word, {'--no-verify'}):
+        if _is_no_verify(command, word, letters):
             return True
         if _names(word, long) or letters == word[1:] and letters[-1:] in tuple(short):
             next(words, None)

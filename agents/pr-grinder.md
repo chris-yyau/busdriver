@@ -168,7 +168,7 @@ The earlier guidance "the GraphQL `isResolved == false AND isOutdated == false` 
 
 ### Step 2.5 — Reviewer ack-ledger registry (conceptual)
 
-The ack ledger is computed in **Step 6.5**, after any commit or push, so it reflects the SHA the dispatcher gates on. This step only says which bots are tracked and what their values mean. How each value is derived lives in `scripts/ack-ledger.sh`: its tiers A–K, the content-identity carry-forward that keeps a message-only force-push from dead-ending the gate (ADR 0004; `ACK_CONTENT_IDENTITY=0` disables it) and the `[bot]` login suffix. Read the script for those, not this file.
+The ack ledger is computed in **Step 6.5**, against the HEAD you reviewed; after it pushes a fix, the dispatcher computes it again. This step only says which bots are tracked and what their values mean. How each value is derived lives in `scripts/ack-ledger.sh`: its tiers A–K, the content-identity carry-forward that keeps a message-only force-push from dead-ending the gate (ADR 0004; `ACK_CONTENT_IDENTITY=0` disables it) and the `[bot]` login suffix. Read the script for those, not this file.
 
 **Registered bots (`RESULT_REVIEWER_ACKS`):**
 
@@ -388,7 +388,7 @@ After applying fixes (Steps 4-5):
 
 The complete RESULT block format is documented in the "Output Format" section below. If you find yourself wanting to commit (e.g., to "checkpoint progress"), STOP — the inversion exists specifically to keep commit work out of the worker.
 
-If you didn't change any files this round (no fixes needed — you're just waiting on bots), skip the commit and proceed to Step 6.5; HEAD will be unchanged and the ledger will reflect bot acks relative to the existing HEAD.
+If you didn't change any files this round (no fixes needed — you're just waiting on bots), stage nothing and proceed to Step 6.5; HEAD will be unchanged and the ledger will reflect bot acks relative to the existing HEAD.
 
 ### Step 6.5 — Ack-ledger fetch + per-bot invoke (advisory under inversion)
 
@@ -400,7 +400,7 @@ post-push fetch — see `skills/pr-grind/SKILL.md` dispatcher commit block. The
 worker computes Step 6.5 unconditionally for transport simplicity, but the
 non-clean values are advisory and may differ from the dispatcher's final value.
 
-Now (and ONLY now, after any commit/push has settled) compute the ledger. Computing this BEFORE Step 6 would emit acks against pre-push HEAD — defeating the whole point.
+Now compute the ledger, against the HEAD you reviewed. A fix you staged is not on the PR yet; the dispatcher computes the ledger again after it pushes.
 
 ```bash
 # Run the whole step under bash, never in the Bash tool's own shell: that can be zsh,
@@ -539,8 +539,8 @@ Then emit the same lines on stdout as the final lines of your response.
 
 | Status | When |
 |---|---|
-| `clean` | All of: (1) zero failed required checks; (2) zero unresolved actionable comments across all four sources, and nothing staged this round; (3) every registered bot in `RESULT_REVIEWER_ACKS` other than `kody-ai` is either `<HEAD-short-SHA>` or `none` (no `stale` values), and `kody-ai` is `<HEAD-short-SHA>` or the ADR 0064 waiver `skipped-unlicensed` (`kody-ai=none` and `stale` still block). Verified by re-reading `gh pr checks` and recomputing the ack ledger. |
-| `needs_more` | Either (a) you staged a fix, which the dispatcher commits and pushes, or (b) nothing is staged, but a registered bot or Codex is still `stale` in the ack ledger. Dispatcher should dispatch another round. |
+| `clean` | All of: (1) zero failed required checks; (2) zero unresolved actionable comments across all four sources, and the index has no staged changes; (3) every registered bot in `RESULT_REVIEWER_ACKS` other than `kody-ai` is either `<HEAD-short-SHA>` or `none` (no `stale` values), and `kody-ai` is `<HEAD-short-SHA>` or the ADR 0064 waiver `skipped-unlicensed` (`kody-ai=none` and `stale` still block). Verified by re-reading `gh pr checks` and recomputing the ack ledger. |
+| `needs_more` | Either (a) a fix is staged, which the dispatcher commits and pushes, or (b) the index has no staged changes, but a registered bot or Codex is still `stale` in the ack ledger. Dispatcher should dispatch another round. |
 | `bail` | One of the bail triggers fired. Dispatcher surfaces to user and stops. |
 
 ## Anti-Patterns (DO NOT)

@@ -162,8 +162,8 @@ else
 fi
 
 # (7) Step 6 forbids the worker to commit or push, so no other line may say it did (#1465).
-PUSH_CLAIMS=$(grep -niE 'you (have )?(just )?(pushed|committed)|your push|fixes, commits and pushes|local commitlint check' "$WORKER" | cut -c1-160)
-if [[ -z "$PUSH_CLAIMS" ]] && grep -qF 'Do NOT call `git push`' "$WORKER"; then
+PUSH_CLAIMS=$(grep -niE 'you (have )?(just )?(pushed|committed)|your push|fixes, commits and pushes|local commitlint check|skip the commit|any commit( or |/)push|pre-push HEAD' "$WORKER" | cut -c1-160)
+if [[ -z "$PUSH_CLAIMS" ]] && grep -qF 'The dispatcher owns commit, push, litmus' "$WORKER"; then
   ok "no line says the worker commits or pushes, and Step 6 still forbids it"
 else
   fail "worker contract says the worker commits or pushes, or Step 6 lost the rule:"

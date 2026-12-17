@@ -4545,7 +4545,9 @@ def _interpreter_name(tok):
     if name in _INTERPRETERS:
         return name
     if any(ch in name for ch in '*?['):
-        for i in _INTERPRETERS:
+        # A `[` after the last `]` never closes, so it is literal and no interpreter
+        # matches. fnmatch would look for its `]` again from every `[` (#1493).
+        for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
             if fnmatch.fnmatchcase(i, name):
                 return i
         # fnmatch is not bash: it has no POSIX bracket CLASSES, so

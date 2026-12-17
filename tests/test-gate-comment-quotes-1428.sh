@@ -27,7 +27,7 @@ if ! { git init -q -b main "$REPO" && "${g[@]}" commit -q --allow-empty -m init 
 fi
 
 python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
-import json, subprocess, sys, time
+import importlib, json, subprocess, sys, time
 ROOT, LIB, REPO = sys.argv[1:4]
 sys.path.insert(0, LIB)
 import gitcmd_detect as g
@@ -256,6 +256,12 @@ for read in (g.gh_pr_count, g.gh_pr_auto_merge, g.gh_pr_repo_override):
         read(c, "merge")
         check(len(calls) <= most, "%s reads %r at most %d times" % (read.__name__, c, most), len(calls))
 g._all_chunks = chunks
+# A long command repeats the same few texts: each is searched for payloads once (#1485).
+argv, calls = g._command_argv, []
+g._command_argv = lambda seg, target, **kw: calls.append((seg, "eval" in target)) or argv(seg, target, **kw)
+g.gh_pr_count("$(a)\n" * 500, "merge")       # only _shell_payloads looks for `eval`
+check(calls.count(("a", True)) == 1, "a repeated text is searched for payloads once", calls.count(("a", True)))
+g._command_argv = argv
 
 print("=== D. the gates block; on main they let the call through ===")
 for gate, c in (("pre-commit-gate.sh", "git commit -m x"), ("pre-pr-gate.sh", "gh pr create --fill"),
@@ -281,6 +287,7 @@ for pre, unit in [("", u) for u in ("# it's\n", " # '", "` # '", "$(# '\n", "\"$
     t = 0                       # the slowest gate's readers; CPU time, as the machine may be busy
     for readers in ((commit,), (ref,), (merge, merges, lambda c: g.gh_pr_repo_override(c, "merge"),
                                         lambda c: g.gh_pr_auto_merge(c, "merge"))):
+        importlib.reload(g)     # each gate is its own process: nothing is cached yet
         start = time.process_time()
         for read in readers:
             read(c)

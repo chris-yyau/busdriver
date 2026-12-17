@@ -644,7 +644,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
                     raise _CaseInside
                 if cases[-1][1] == 2:
                     cases.pop()
-            redirect = _drop[0] == 2 and shift is None and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
+            redirect = _drop[0] == 2 and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
             if redirect:
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
@@ -735,7 +735,8 @@ def _uncommented(cmd, handed=False):
     """`cmd` without its comments (and redirections, while _drop is 2), and with _KEPT and _HELD.
     Backticks that held nothing else are left as
     two in a row, which _shell_payloads takes for a command word that runs nothing. A target that
-    runs a command, as in `>$(git commit)`, goes to the end."""
+    runs a command, as in `>$(git commit)`, goes to the end: for a command in a substitution every
+    `cd` counts, before it or after (_nested_cds), so its place changes no reading."""
     cmd = cmd.replace(_KEPT, '\\\n')
     out, at, quoted, moved, runs = [], 0, [], [], []
     try:

@@ -102,6 +102,8 @@ for read, c, want in (
         (commit, "`git 2>f commit` `x`", YES), (commit, "bash -c 'git 2>&1 commit'", YES),
         (commit, 'bash -c "env 2>&1 git commit"', YES), (commit, "bash 2>&1 -c 'git commit'", YES),
         (commit, "2>&1 bash <<< 'git commit'", NO),         # accepted miss: the here-string goes too
+        (commit, "((git 2>f commit -m x); true)", YES), (commit, "x=$((env 2>&1 git commit -m x); true)", (True, "", False, g._TORN_SCOPE)),
+        (commit, "if (( 2 > 1 )); then git 2>f commit; fi", YES), (commit, "(( x = 1 << 2 > 3 )) && git 2>f commit", YES),
         (commit, "git >f commit; (case x in x) :;; esac)", YES),
         (commit, "git >f commit; cat <<E\n$(case x in x) :;; esac)\nE", YES),
         (commit, "(case x in x) :;; esac); git >f commit", NO),     # accepted miss, as with a comment (#1133)
@@ -122,6 +124,10 @@ for read, c, want in (
         # A command in a target is read without its own redirections too, and once.
         (commit, "echo >$(git 2>f commit)", YES), (commit, "echo > >(git 2>f commit) x", YES),
         (commit, "echo >`git 2>f commit`", YES), (commit, "echo >$(echo >$(git 2>f commit))", YES),
+        # Such a command counts every `cd`, as it does without `2>f`: it is read at the end of the text.
+        (commit, "echo >$(git 2>f commit; echo log); cd /other && echo done", (True, "", False, "/other")),
+        (commit, "cd /r && echo >$(git 2>f commit)", (True, "", False, "/r")),
+        (commit, "cd /r; echo >$(git 2>f commit); cd /s", commit("cd /r; echo >$(git commit); cd /s")),
         (merges, "echo 2>&1 >$(gh 2>f pr merge 3)", 1), (commit, "cat <<'E'\n>$(git 2>f commit)\nE", NO),
         (merge, "gh 2>f pr merge 42&>f", (True, "", "42", "")),       # the 42 is no descriptor
         (merge, "gh 2>f pr merge 42\\\n>f", (True, "", "", ""))):     # and here it is
@@ -172,17 +178,18 @@ for c, spent in (("git commit -m x", True), ("git 2>&1 commit -m x", True), ("gi
     got = hook("post-commit-consume-marker.sh", c, tool_output={"output": "[main abc1234] x"})
     check(got == "allow" and os.path.exists(MARK) != spent, "%s the review  %s" % ("spends" if spent else "keeps", c), got)
 
-print("=== E. redirections anywhere hide nothing ===")
+print("=== E. redirections anywhere hide nothing and name no other repository or PR ===")
 rand, bad = random.Random(1362), []
 for _ in range(600):
     read, words = rand.choice((
         (commit, "git commit -m x"), (commit, "git -C /r commit --amend"), (commit, "env -u X git commit"),
         (commit, "true && git commit -m x"), (commit, "if git commit -m x ; then :; fi"), (commit, "timeout 5 git commit -m x"),
         (merge, "gh pr merge 3 --squash"), (merge, "gh -R o/r pr merge 3"), (create, "gh pr create --fill")))
-    words = words.split()
+    words, plain = words.split(), read(words)
     for _ in range(rand.choice((1, 1, 2, 3))):
         words.insert(rand.randint(0, len(words)), rand.choice(REDIRS))
-    if not read(" ".join(words))[0]:
+    got = read(" ".join(words))
+    if got != plain and not (got[0] and got[3] == g._TORN_SCOPE):       # refused, where two readings differ
         bad.append(" ".join(words))
 check(not bad, "600 random placements", bad[:5])
 

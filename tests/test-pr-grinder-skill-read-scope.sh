@@ -161,5 +161,14 @@ else
   fail "the spawn block did not record the issue number (got '$spawned')"
 fi
 
+# (7) Step 6 forbids the worker to commit or push, so no other line may say it did (#1465).
+PUSH_CLAIMS=$(grep -niE 'you (have )?(just )?(pushed|committed)|your push|fixes, commits and pushes|local commitlint check' "$WORKER" | cut -c1-160)
+if [[ -z "$PUSH_CLAIMS" ]] && grep -qF 'Do NOT call `git push`' "$WORKER"; then
+  ok "no line says the worker commits or pushes, and Step 6 still forbids it"
+else
+  fail "worker contract says the worker commits or pushes, or Step 6 lost the rule:"
+  printf '        %s\n' "$PUSH_CLAIMS"
+fi
+
 echo "Results: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

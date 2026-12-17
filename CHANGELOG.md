@@ -1,3 +1,10 @@
+## [6.5.8](https://github.com/chris-yyau/busdriver/compare/v6.5.7...v6.5.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a word of unclosed brackets in linear time ([#1493](https://github.com/chris-yyau/busdriver/issues/1493)) ([#1503](https://github.com/chris-yyau/busdriver/issues/1503)) ([aed3421](https://github.com/chris-yyau/busdriver/commit/aed342132834dbad498a27034ddd37ee1fc9836b))
+
 ## [6.5.7](https://github.com/chris-yyau/busdriver/compare/v6.5.6...v6.5.7) (2026-12-17)
 
 

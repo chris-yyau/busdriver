@@ -708,8 +708,8 @@ def _redirection(cmd, target, end, text_of, top):
     runs = _RUNS_RE.search(cmd, to, end)
     if end == to or text_of and (runs or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
         return []
-    # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; a line of text still ends nothing.
-    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ' * bool(text_of))]
+    # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
+    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ')]
 
 
 # In a command read without its comments, random so that no input holds either:

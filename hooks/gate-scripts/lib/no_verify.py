@@ -30,79 +30,101 @@ COMMIT_VALUE_OPTIONS = {
 COMMIT_SHORT_VALUE_OPTIONS = 'mFCct'
 COMMIT_SHORT_INLINE_OPTIONS = 'uS'      # the rest of the cluster is their value
 
-_QUOTED = r'''\$'(?:[^'\\]|\\.)*'|'[^']*'|"(?:[^"\\]|\\.)*"|\\.'''
+_SINGLE = r'''\$'(?:[^'\\]|\\.)*'|'[^']*'|\\.'''
+_QUOTED = _SINGLE + r'''|"(?:[^"\\]|\\.)*"'''
 _RAW_WORD = re.compile(r'''(?:%s|[^ \t\n'"\\])+''' % _QUOTED, re.S)
-# The part of a word before the next unquoted redirection or parenthesis.
-_HEAD = re.compile(r'''(?:%s|[^'"\\<>()])*''' % _QUOTED, re.S)
-# A backtick substitution: _all_chunks reads its text on its own, so here it is one unread word.
-_BACKTICKS = re.compile(r'''(%s)|`(?:[^`\\]|\\.)*`''' % _QUOTED, re.S)
+# The part of a word before the next unquoted redirection or closing parenthesis.
+_HEAD = re.compile(r'''(?:%s|[^'"\\<>)])*''' % _QUOTED, re.S)
 _REDIRECTION = re.compile(r'<<<|<<-?|[<>][&|>]?')
+# The `&` of `git status & >f git push`, which ends a command; that of `&>f` does not.
+_BACKGROUND = re.compile(r'''(%s)|(?<![&<>])&(?=\s+>)''' % _QUOTED, re.S)
+# One step of _collapsed, outside and inside double quotes, where a single quote is plain text.
+_BACKTICKS = r'''`(?:[^`\\]|\\.)*`'''
+_STEP = re.compile(r'''%s|%s|\$\{|[$<>]\(|[^'"\\`$<>(){}]+|.''' % (_SINGLE, _BACKTICKS), re.S)
+_STEP_IN_QUOTES = re.compile(r'''\\.|%s|\$[({]|[^"\\`$}]+|.''' % _BACKTICKS, re.S)
+
+
+def _collapsed(text):
+    """`text` with each substitution and `${...}` as the plain word `$_`. Its own quotes, separators
+    and comments are not this command's, and _all_chunks reads the commands in it on their own."""
+    out, at, start = [], 0, 0
+    levels = [[False, None, False, 0]]       # in double quotes, closer, in them when opened, open parentheses
+    while at < len(text):
+        quoted, closer, opened_in, parens = levels[-1]
+        step = (_STEP_IN_QUOTES if quoted else _STEP).match(text, at).group()
+        if step in ('$(', '${', '<(', '>('):
+            if len(levels) == 1:
+                out.append(text[start:at])
+                start = at
+            inside = quoted and step == '${'
+            levels.append([inside, '}' if step == '${' else ')', inside, 0])
+        elif step == '"':
+            levels[-1][0] = not quoted
+        elif step == closer and quoted == opened_in and not parens:
+            levels.pop()
+            if len(levels) == 1:
+                out.append('$_')
+                start = at + 1
+        elif step in ('(', ')') and not quoted:
+            levels[-1][3] = max(0, parens + (1 if step == '(' else -1))
+        elif step[0] == '`' and len(step) > 1 and len(levels) == 1:
+            out += text[start:at], '$_'
+            start = at + len(step)
+        at += len(step)
+    return ''.join(out) + text[start:]
 
 
 def _unquoted(text):
     return (g._tokenize(text) or [''])[0]
 
 
-def _skip_group(raw, at, depth):
-    """(index, depth) after reading raw from `at` inside `depth` open parentheses."""
-    while depth and at < len(raw):
-        at = _HEAD.match(raw, at).end()
-        depth += {'(': 1, ')': -1}.get(raw[at:at + 1], 0)
-        at += 1
-    return at, depth
-
-
 def _words(raws):
     """The words the shell passes on: without redirections and their targets, and only up to a
-    comment or the parenthesis that closes a group around the command. A word that holds a
-    substitution keeps its opening parenthesis, so it equals no flag."""
-    words, target, depth = [], False, 0
+    comment or the parenthesis that closes a group around the command."""
+    words, target = [], False
     for raw in raws:
-        at, glued = 0, depth > 0        # glued: the rest of a word already counted
-        if glued:
-            at, depth = _skip_group(raw, 0, depth)
-        elif raw[0] == '#':
+        if raw[0] == '#':
             break
+        at = 0
         while at < len(raw):
             head = _HEAD.match(raw, at)
             text, at = head.group(), head.end()
             stop = raw[at:at + 1]
-            group = stop == '(' or stop in ('<', '>') and raw[at + 1:at + 2] == '('
-            if stop in ('<', '>') and not group:
+            if stop in ('<', '>'):
                 if text.endswith('&'):                          # `&>file`
                     text = text[:-1]
                 elif re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', text):        # `2>file`, `{fd}>file`
                     text = ''
-            if (text or group) and not glued:
+            if text:
                 if not target:
-                    words.append(_unquoted(text) + ('(' if group else ''))
+                    words.append(_unquoted(text))
                 target = False
             if stop == ')':
                 return words
-            if group:
-                at, depth = _skip_group(raw, raw.index('(', at) + 1, 1)
-                glued = True
-            elif stop:
+            if stop:
                 at = _REDIRECTION.match(raw, at).end()
-                target, glued = True, False
+                target = True
     return words
+
+
+def _ends_in_redirection(text):
+    body = text[:-1]
+    return text[-1:] in ('<', '>') and (len(body) - len(body.rstrip('\\'))) % 2 == 0
 
 
 def _segments(chunk):
     """split_segments, with a redirection it cut at its `&` or `|` (`2>&1`, `&>f`, `>|f`) joined again."""
     out = []
-    for op, seg in g.split_segments(chunk):
-        before = out[-1] if out else ''
-        if op in ('&', '|') and (re.search(r'(?<!\\)[<>]$', before) or op == '&' and seg[:1] == '>'):
-            out[-1] = before + op + seg
+    for op, seg in g.split_segments(_BACKGROUND.sub(lambda m: m.group(1) or ';', _collapsed(chunk))):
+        if out and (op in ('&', '|') and _ends_in_redirection(out[-1][-1]) or op == '&' and seg[:1] == '>'):
+            out[-1] += op, seg
         else:
-            out.append(seg)
-    return out
+            out.append([seg])
+    return map(''.join, out)
 
 
 def _git_words(seg):
     """The words of each git command `seg` may run, after the git word."""
-    seg = _BACKTICKS.sub(lambda m: m.group(1) or '$(_)', seg)
     for fold in g._case_readings(seg, 'git'):
         argv = g._command_argv(seg, 'git', wrapper_operands=True, fold=fold)
         if argv and g._is_exe(argv[0], 'git', fold):

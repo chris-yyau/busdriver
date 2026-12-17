@@ -80,6 +80,11 @@ BLOCKED = [
     'git commit &>/dev/null NV', 'git commit >| a NV', 'git commit 2>& 1 NV', "git commit $'NV'>/dev/null",
     'git commit -m 2&>f NV', 'git commit -m <<<- message NV>/dev/null', 'git commit -m "a > b" NV>f',
     'git commit -m $(printf msg)> -- NV', 'git commit -m $(printf "a b")>f NV', 'git commit -m a$(echo b)$(echo c)2>f NV',
+    # A substitution's own quotes, separators and comments.
+    'git commit -m "$(echo "a # b")" NV', 'git commit -m "$(echo "x ) y")" NV', 'git commit -m "${x:-"a # b"}" NV',
+    'echo "git push"; git commit -m $(echo a; echo b) NV', 'echo "git push"; git commit -m `echo a; echo b` NV',
+    'echo "git push"; A=$(echo x y) git commit NV', 'echo "git push"; git commit -m "$(echo $(echo "a # b"))" NV',
+    'echo "git push"; git status & >f git commit NV', 'git status & >f git commit a >|f NV', 'echo "git push"; git commit -m x\\\\>&1 NV',
     # Options.
     'echo "git push"; git commit -am x -n', 'echo "git push"; git commit -anm x', 'echo "git push"; git --git-dir /d commit NV',
     'echo "git push"; git -ccore.hooksPath=/x push', 'echo "git push"; git --config-env=core.HooksPath=X merge a',
@@ -93,17 +98,18 @@ ALLOWED = [
     'git status', 'git commit -m "fix: block NV in git commit"', 'git commit -m "git push; git commit NV is banned"',
     'echo "git push" && git commit -m "a; b" && git push', 'git push origin NV-docs', 'git commit -mn', 'git commit -m -n', 'git commit -uno',
     "git commit -m \"$(cat <<'EOF'\ngit commit NV\nEOF\n)\"", 'git commit -m "$(cat <<EOF\nit\'s git push NV\nEOF\n)"',
-    'git push >NV', 'git commit >-n -m ok', 'git commit -m 2>/dev/null NV>/dev/null', 'git commit -m 2>& 1 NV>/dev/null',
+    'git push >NV', 'echo "git push" &>f git commit NV', 'echo "git push" && >f echo git commit NV', 'git commit >-n -m ok', 'git commit -m 2>/dev/null NV>/dev/null', 'git commit -m 2>& 1 NV>/dev/null',
     'git push # (NV)', 'git push \\\n# NV)', 'echo "git push" && echo \'git commit NV is banned\'', '(echo "git push NV")',
     '(echo $(git push) NV)', 'git push origin $(true; echo NV >/dev/null; echo main)', 'git merge -m "NV>docs" topic', "git merge -m 'NV)' topic",
     'git merge -m NV\\) topic', 'git merge -m NV`printf docs` topic', 'git merge -m NV<(printf docs) topic',
-    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
+    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
     'git -C core.hooksPath=/x commit', 'git push origin a\\>| echo NV',
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
 OVER_BLOCKED = ['cat <<EOF\ngit push NV\nEOF', "git commit -m \"$(cat <<$'EOF'\ngit push NV\nEOF\n)\"", "git commit $'-m' NV>/dev/null"]
-# A command it does not find: a case in a substitution (#1133), and here-documents it ends late (#1410).
-MISSED = ['echo "git push"; x="$(case x in x) git push NV;; esac)"', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
+# A command it does not find: a case in a substitution (#1133), here-documents it ends late (#1410), and
+# a substitution it ends early, at a parenthesis in quotes inside quotes.
+MISSED = ['echo $(git commit -m "$(echo "x ) y")" NV)', 'echo "git push"; x="$(case x in x) git push NV;; esac)"', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
 
 verdicts('A. blocked', BLOCKED, True, True)
 check(no_verify.skipped_hooks('echo "git push"; GIT commit ' + NV), 'a re-cased git word, which macOS runs as git')
@@ -172,7 +178,7 @@ start = time.time()
 check(launch(['/bin/bash', COPY + '/no-verify-gate.sh'], payload('git status')) == 'deny' and 0.9 < time.time() - start < 8, 'past the deadline blocks')
 
 # 60 KB, near the most ref-ff-gate.sh lets through, stays well inside it.
-for unit in ('echo "git push" ; ', 'git status commit ', 'echo "$(', 'cat <<$(', "git commit -m 'a' ; ", 'git x>a ', '# it\'s git\n', 'git commit "a b" <(', 'git a\\ '):
+for unit in ('echo "git push" ; ', 'git status commit ', 'echo "$(', 'cat <<$(', "git commit -m 'a' ; ", 'git x>a ', '# it\'s git\n', 'git commit "a b" <(', 'git commit 2>&1 ', '&>git ', '"git $(', '${git ', 'git a\\ '):
     start = time.time()
     got = launch(BASH, payload(unit * (60000 // len(unit))))
     check(got in ('allow', 'deny') and time.time() - start < no_verify.DEADLINE_SECONDS / 2, '60 KB of %r' % unit, '%s in %.1f s' % (got, time.time() - start))

@@ -2852,8 +2852,8 @@ else
     _merge_form='^NARROWED ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([0-9]{1,3}) ([^[:space:]]+)$'
     if [[ "$_merge_answer" =~ $_merge_form ]]; then
       _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
-      # No renames: a conflicted file that was moved would show only the lines changed since.
-      _REVIEW_BASE=(--no-renames "$_merge_tree")
+      # Size and reviewer must see the same lines: a moved file whole, a "binary" one as text.
+      _REVIEW_BASE=(--text --no-renames "$_merge_tree")
       _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
@@ -3237,16 +3237,36 @@ STAGED_DIFF_LINES=$(echo "$STAGED_DIFF" | wc -l | tr -d ' ')
 # Weighted line count: additions cost 1x, deletions cost 0.25x
 # Rationale: deleted code needs minimal review ("is the delete correct?")
 # while new code needs deep analysis for bugs, security, and correctness.
+# A narrowed merge is counted from its hunk headers: --numstat ignores --text and prints "-" for a
+# file git calls binary, which the reviewer is shown as text.
+commit_numstat() {
+  if [ -z "$_MERGE_VIEW" ]; then
+    git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null
+    return
+  fi
+  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --no-color --unified=0 --inter-hunk-context=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
+    | LC_ALL=C awk '
+      function lines(range,  part) { return split(range, part, ",") > 1 ? part[2] : 1 }
+      /^diff --git / { if (files++) print added "\t" removed "\t-"; added = removed = 0 }
+      /^@@ / { removed += lines($2); added += lines($3) }
+      END { if (files) print added "\t" removed "\t-" }'
+}
 # Use git diff --numstat for reliable counting (avoids grep -c exit code issues
 # and edge cases like lines starting with ++ or --)
+_numstat=$(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else commit_numstat; fi) || {
+  echo "❌ Could not count the lines of the diff — refusing to review" >&2
+  write_terminal_status setup_error
+  exit 1
+}
 ADDITION_LINES=0
 DELETION_LINES=0
 while IFS=$'\t' read -r added removed _file; do
+  [ -n "$added" ] || continue
   [ "$added" = "-" ] && added=0   # binary files
   [ "$removed" = "-" ] && removed=0
   ADDITION_LINES=$((ADDITION_LINES + added))
   DELETION_LINES=$((DELETION_LINES + removed))
-done < <(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; fi)
+done <<<"$_numstat"
 WEIGHTED_LINES=$(( ADDITION_LINES + DELETION_LINES / 4 ))
 echo "   Staged files: $STAGED_FILE_COUNT"
 echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELETION_LINES, weighted: $WEIGHTED_LINES)"
@@ -3331,7 +3351,7 @@ else
     while IFS=$'\t' read -r added _removed _file; do
       [ "$added" = "-" ] && added=0
       [ "$added" -gt 0 ] 2>/dev/null && FILES_WITH_ADDITIONS=$((FILES_WITH_ADDITIONS + 1))
-    done < <(git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null)
+    done <<<"$_numstat"
     if [ "$FILES_WITH_ADDITIONS" -gt "$MAX_STAGED_FILES" ]; then
       TOO_LARGE=true
       TOO_LARGE_REASON="files with additions ($FILES_WITH_ADDITIONS) > $MAX_STAGED_FILES (total: $STAGED_FILE_COUNT)"
@@ -4478,7 +4498,7 @@ if [ -n "$CYCLE_ID" ]; then
 fi
 
 # Log metrics for persistent trend analysis
-log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$_merge_tree}"
+log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$((ADDITION_LINES + DELETION_LINES))}"
 
 # Record the verdict against the commit it reviewed so the next PR-mode run can
 # start from it instead of cold (#811). Here rather than in the PASS/FAIL

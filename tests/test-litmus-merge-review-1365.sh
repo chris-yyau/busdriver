@@ -274,6 +274,7 @@ review() { # runs one commit-mode review; leaves $OUT, $RC and $TMP/prompt
     RC=0; OUT=$(env "$@" bash -p "$LOOP/run-review-loop.sh" 2>&1) || RC=$?
 }
 has()   { if grep -qF -- "$2" "$TMP/prompt" 2>/dev/null; then ok "$1"; else bad "$1" "rc=$RC $(tail -3 <<<"$OUT")"; fi; }
+recorded() { python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])'; }
 hasnt() { if [ -s "$TMP/prompt" ] && ! grep -qF -- "$2" "$TMP/prompt"; then ok "$1"; else bad "$1" "rc=$RC"; fi; }
 
 mk; merge_main; resolve; review A=1
@@ -291,7 +292,7 @@ if a=$(gate) && [ -z "$a" ]; then ok "the commit gate accepts the marker"; else 
 rm -f .claude/litmus-passed.local; a=$(gate) || true
 if grep -q '"block"' <<<"$a"; then ok "and blocks without it"; else bad "and blocks without it" "$a"; fi
 want=$(git diff --cached --numstat "$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)" | head -1)" | awk '{n+=$1+$2} END {print n}') || true
-[ "$(python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])')" = "$want" ] \
+[ "$(recorded)" = "$want" ] \
     && ok "the recorded size is the reviewed diff's" || bad "the recorded size is the reviewed diff's"
 
 mk "{ echo a; seq 1001 1041; echo c; } > shared"; merge_main; git checkout -q main -- shared; review GIT_DIFF_OPTS=-u0
@@ -303,13 +304,24 @@ mk "seq 1 60 > two; sed -i.b s/^30$/M/ two; rm two.b" "seq 1 60 > two; sed -i.b 
 merge_main; resolve; sed -e '/^[<>=]/d' two > moved; git rm -qf two; git add -A; review A=1
 has "a conflicted file that was moved is shown whole" "+60"
 grep -q 'added: 61, removed: 67' <<<"$OUT" && ok "and counted whole" || bad "and counted whole" "$OUT"
-[ "$(python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])')" -eq 128 ] && ok "and recorded whole" || bad "and recorded whole"
+[ "$(recorded)" = 128 ] && ok "and recorded whole" || bad "and recorded whole"
+
+mk; merge_main; resolve; seq 1 50 > big; echo 'big -diff' > .gitattributes; mkdir sub; seq 1 90 > sub/yarn.lock; git add -A; git config diff.interHunkContext 9; review A=1
+want=$(git diff --cached --no-renames --text --unified=0 "$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)" | head -1)" -- . ':!sub' | grep -c '^[-+][^-+]') || true
+grep -q 'added: 51, removed: 3,' <<<"$OUT" && ok "a file marked -diff counts as it is shown" || bad "a file marked -diff counts as it is shown" "$(grep -E 'Diff lines|❌' <<<"$OUT")"
+[ "$(recorded)" = "$want" ] && ok "an excluded file is not recorded" || bad "an excluded file is not recorded" "$(recorded) / $want"
 
 mk; merge_main; resolve; mkdir -p "$TMP/cut/skills"; cp -R "$ROOT/skills/litmus" "$TMP/cut/skills/"
 cp -R "$ROOT/hooks" "$ROOT/scripts" "$TMP/cut/"
 echo 'print("NARROWED 4b825dc642cb6eb9a060e54bf8d69288fbee4904")' > "$TMP/cut/skills/litmus/scripts/lib/merge_review_base.py"
 LOOP="$TMP/cut/skills/litmus/scripts" review A=1
 has "a cut-off answer from the helper means the whole merge" LANDED_ONLY
+for opt in --numstat --inter-hunk-context=0; do # the whole merge, then the narrowed one
+    sed "s/\(git .*diff --cached .*\)$opt/\1--no-such-option/" "$LOOP/run-review-loop.sh" > "$TMP/cut/skills/litmus/scripts/run-review-loop.sh"
+    mk; merge_main; resolve; LOOP="$TMP/cut/skills/litmus/scripts" review A=1
+    if [ "$RC" != 0 ] && grep -q 'Could not count the lines' <<<"$OUT"; then ok "a failed count stops the review ($opt)"; else bad "a failed count stops the review ($opt)" "rc=$RC $(tail -3 <<<"$OUT")"; fi
+    cp "$HELPER" "$TMP/cut/skills/litmus/scripts/lib/merge_review_base.py"
+done
 
 mk; merge_main; resolve; git remote set-url origin "$TMP/gone.git"; review A=1
 has "offline, the reviewer is shown the whole merge" LANDED_ONLY

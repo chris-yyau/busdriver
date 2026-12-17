@@ -4482,9 +4482,12 @@ def _interpreter_name(tok):
     if name in _INTERPRETERS:
         return name
     if any(ch in name for ch in '*?['):
-        for i in _INTERPRETERS:
-            if fnmatch.fnmatchcase(i, name):
-                return i
+        # A `[` after the last `]` never closes, so it is literal and no interpreter
+        # matches. fnmatch would look for its `]` again from every `[` (#1493).
+        if name.rfind('[') <= name.rfind(']'):
+            for i in _INTERPRETERS:
+                if fnmatch.fnmatchcase(i, name):
+                    return i
         # fnmatch is not bash: it has no POSIX bracket CLASSES, so
         # `/bin/ba[[:alpha:]]h` expands to /bin/bash for the shell and to
         # nothing here. Teaching it the class grammar is the ladder one more

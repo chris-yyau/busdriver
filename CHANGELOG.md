@@ -1,3 +1,17 @@
+## [6.5.1](https://github.com/chris-yyau/busdriver/compare/v6.5.0...v6.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **litmus:** drop the 10-minute timeout cap the skill still claimed ([#1473](https://github.com/chris-yyau/busdriver/issues/1473)) ([#1487](https://github.com/chris-yyau/busdriver/issues/1487)) ([722799c](https://github.com/chris-yyau/busdriver/commit/722799c1d0688a798af1581e2488957f694e9734)), closes [#864](https://github.com/chris-yyau/busdriver/issues/864) [#864](https://github.com/chris-yyau/busdriver/issues/864)
+
+# [6.5.0](https://github.com/chris-yyau/busdriver/compare/v6.4.67...v6.5.0) (2026-12-17)
+
+
+### Features
+
+* **gates:** check skipped git hooks on the shared command reader ([#1439](https://github.com/chris-yyau/busdriver/issues/1439), [#1435](https://github.com/chris-yyau/busdriver/issues/1435)) ([#1481](https://github.com/chris-yyau/busdriver/issues/1481)) ([8e324e9](https://github.com/chris-yyau/busdriver/commit/8e324e909d0e853418e69469b77329f61a7c7675))
+
 ## [6.4.67](https://github.com/chris-yyau/busdriver/compare/v6.4.66...v6.4.67) (2026-12-17)
 
 

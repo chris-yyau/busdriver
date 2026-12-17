@@ -54,7 +54,7 @@ The user has asked for an isolated workspace (Step 0 consent). Do you already ha
 
 Native tools handle directory placement, branch creation, and cleanup automatically. Using `git worktree add` when you have a native tool creates phantom state your harness can't see or manage.
 
-Run `git fetch origin` first, and check that the tool starts from the remote's default branch, not from your local HEAD (in Claude Code, `worktree.baseRef` is `fresh`, the default).
+Fetch from the remote first, and check that the tool starts from the remote's default branch, not from your local HEAD (in Claude Code, `worktree.baseRef` is `fresh`, the default).
 
 Only proceed to Step 1b if you have no native worktree tool available.
 

@@ -35,7 +35,7 @@ def check(cond, label, why=""):
         print("  FAIL  %s :: %s" % (label, why))
 
 
-def run(hook, cmd, out=None, trace=False, pcwd=REPO):
+def run(hook, cmd, out=None, trace=False):
     p = {"tool_name": "Bash", "tool_input": {"command": cmd}}
     if out is not None:
         p["tool_response"] = {"stdout": out}
@@ -46,7 +46,7 @@ def run(hook, cmd, out=None, trace=False, pcwd=REPO):
     try:
         r = subprocess.run([SHELL] + (["-p", "-x"] if trace else []) +
                            ["%s/hooks/gate-scripts/%s" % (ROOT, hook)],
-                           input=json.dumps(p), cwd=pcwd, capture_output=True, text=True,
+                           input=json.dumps(p), cwd=REPO, capture_output=True, text=True,
                            timeout=60, env=env)
     except subprocess.TimeoutExpired:
         return "timeout", time.time() - t, ""
@@ -67,9 +67,6 @@ for hook, cmd, out in (
         ("codex-nudge-premerge.sh", "echo " + fill("pr view "), None),
         ("post-commit-consume-marker.sh", "git status", fill("git status ")),
         ("post-commit-consume-marker.sh", "git log", fill("commit abc git log ")),
-        # In-order words, so the rebase/amend scan itself runs on the whole payload.
-        ("post-commit-consume-marker.sh", "git log", fill("git status ") + "rebase"),
-        ("post-commit-consume-marker.sh", "git log", fill("git commit ") + "--amend"),
         ("post-pr-consume-marker.sh", "gh pr list", fill("gh pr view ")),
         ("codex-nudge-precreate.sh", "gh pr list", fill("pr view "))):
     r, dt, _ = run(hook, cmd, out)
@@ -85,27 +82,12 @@ for hook, cmd in (("pre-commit-gate.sh", "echo git status"), ("pre-pr-gate.sh", 
                   ("pre-merge-gate.sh", "echo gh pr list")):
     r, _, err = run(hook, cmd, trace=True)
     check(r == "allow" and "PYTHONPATH=" not in err, "%s exits early  %r" % (hook, cmd), r)
-# The rebase/amend scan still needs the words in order.
-stamp = os.path.join(REPO, ".claude", "reviewed-commits.local")
-for cmd, out, gone in (("git log", "x", False), ("git log", "rebase", True),
-                       ("echo rebase && git status", "x", False),
-                       ("echo rebase && git status", "x" * 70000, False),
-                       ("git commit --amend --no-edit", "x", True),
-                       ("echo --amend; git log", "commit", False),
-                       ("git log", "x\ncommit\n--amend", True),
-                       ("git log", "x\n" * 50000 + "rebase", True)):
-    with open(stamp, "w") as f:
-        f.write("main:abc\n")
-    # From another directory, so the repo comes from the payload's cwd.
-    r, _, _ = run("post-commit-consume-marker.sh", cmd, out, pcwd="/tmp")
-    check(r == "allow" and os.path.exists(stamp) != gone,
-          "reviewed-commits.local %s  %r %r" % ("removed" if gone else "kept", cmd, out[:20]), r)
 
 # The cwd's json.py must not be imported: python3 -c puts the cwd on sys.path without -I.
 planted = os.path.join(REPO, "ran")
 with open(os.path.join(REPO, "json.py"), "w") as f:
     f.write("open(%r, 'w').close()\n" % planted)
-run("post-commit-consume-marker.sh", "git rebase main", "x")
+run("post-commit-consume-marker.sh", "git commit -m x", "x")
 check(not os.path.exists(planted), "the cwd's json.py is not imported")
 
 print("passed %d, failed %d" % (PASS, FAIL))

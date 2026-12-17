@@ -152,19 +152,6 @@ for gate, marker, cmd, out in (
     check(r == "allow" and not os.path.exists(path), "%s consumes  %r" % (gate, cmd), r)
     if os.path.exists(path):
         os.remove(path)
-# The rebase/amend scan runs before the parser and reads what it read on main: the \u
-# arm of the pre-filter must not hand it a payload without a literal Bash tool name.
-stamp = os.path.join(CLAUDE, "reviewed-commits.local")
-for tool, want in (("Bash", False), ("Write", True), ("\\u0057rite", True)):
-    with open(stamp, "w") as f:
-        f.write("main:abc\n")
-    w = '{"tool_name": "%s", "cwd": %s, "tool_input": {"command": "git rebase x \\u0041"}}' % (
-        tool, json.dumps(REPO))
-    r = subprocess.run(["bash", "%s/hooks/gate-scripts/post-commit-consume-marker.sh" % ROOT],
-                       input=w, cwd=REPO, capture_output=True, text=True, timeout=60,
-                       env={k: v for k, v in os.environ.items() if k != "BUSDRIVER_STATE_DIR"})
-    check(r.returncode == 0 and os.path.exists(stamp) == want,
-          "tool %s: reviewed-commits.local %s" % (tool, "kept" if want else "removed"), r.returncode)
 
 print("=== C. other payloads still exit early, and in time ===")
 for gate in ("pre-commit-gate.sh", "pre-pr-gate.sh", "pre-merge-gate.sh"):

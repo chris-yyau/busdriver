@@ -4295,9 +4295,13 @@ elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "" >&2
   echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
   echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
-  echo "   only if that still times out; a suggested split for that case:" >&2
-  echo "" >&2
-  /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2
+  echo "   only if that still times out." >&2
+  # The plan reads the staged index, which is not the reviewed diff in PR mode.
+  if [ "$REVIEW_MODE" != "pr" ]; then
+    echo "   A suggested split for that case:" >&2
+    echo "" >&2
+    /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2
+  fi
   write_terminal_status infra_failure
   exit 124
 elif [[ "$REVIEW_EXIT" -ne 0 ]]; then

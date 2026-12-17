@@ -1,3 +1,10 @@
+## [6.5.2](https://github.com/chris-yyau/busdriver/compare/v6.5.1...v6.5.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **hooks:** judge the dev-server command word as the shell runs it ([#1436](https://github.com/chris-yyau/busdriver/issues/1436)) ([#1490](https://github.com/chris-yyau/busdriver/issues/1490)) ([fd2eaa2](https://github.com/chris-yyau/busdriver/commit/fd2eaa2e8b32720ca48fc3e4d6790516f3ece60f))
+
 ## [6.5.1](https://github.com/chris-yyau/busdriver/compare/v6.5.0...v6.5.1) (2026-12-17)
 
 

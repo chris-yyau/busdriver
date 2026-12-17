@@ -98,14 +98,15 @@ worktree_path="$LOCATION/$BRANCH_NAME"
 
 # Start from the remote's default branch: the local copy may be behind, and nothing here updates it.
 base=HEAD
-if git remote get-url origin >/dev/null 2>&1; then
+remotes=$(git remote) || exit 1
+if [ -n "$remotes" ]; then
   base=$(git ls-remote origin HEAD | awk '$2 == "HEAD" {print $1}')
   [ -n "$base" ] && git fetch origin "$base" || exit 1
 fi
 git worktree add --no-track -b "$BRANCH_NAME" "$worktree_path" "$base" && cd "$worktree_path"
 ```
 
-To build on other work, set `base` to that branch instead. If the fetch fails, report it; do not fall back to the local copy.
+To build on other work, set `base` to that branch instead. If your remote is not called `origin`, use its name. If the fetch fails, report it; do not fall back to the local copy.
 
 **Sandbox fallback:** If `git worktree add` fails with a permission error (sandbox denial), tell the user the sandbox blocked worktree creation and you're working in the current directory instead. Then run setup and baseline tests in place.
 

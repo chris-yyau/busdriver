@@ -57,6 +57,11 @@ for sh in bash zsh; do
   ok "with no remote it starts at HEAD" "$(git -C "$WT" rev-parse HEAD 2> /dev/null)" "$(git -C "$W/alone" rev-parse HEAD)"
   rm -rf "$TMP/wt-$sh"
 
+  git -C "$W/alone" remote add upstream "$W/origin"
+  if create "$W/alone" "$sh" feat/w; then got=created; else got=refused; fi
+  ok "a remote that is not called origin is not ignored" "$got" refused
+  git -C "$W/alone" remote remove upstream
+
   mkdir -p "$TMP/wt-$sh/feat/used" && touch "$TMP/wt-$sh/feat/used/other-work"
   if create "$W/alone" "$sh" feat/used; then got=created; else got=refused; fi
   ok "a path that is already in use is refused" "$got" refused

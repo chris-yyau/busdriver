@@ -209,8 +209,11 @@ for cmd, want in ((BLOCKED[0], 'deny'), (BLOCKED[12], 'deny'), (ALLOWED[2], 'all
 BASH = ['/bin/bash', GATE]
 escaped = payload(BLOCKED[0].replace('NV', NV)).replace('git', '\\' + 'u0067it')
 check('git' not in escaped and launch(BASH, escaped) == 'deny', 'an escaped letter still blocks')
-check(launch(BASH, payload(BLOCKED[0].replace('NV', NV)).replace('"Bash"', '"Write"')) == 'allow', 'another tool is not checked')
-for label, data in (('empty payload', ''), ('broken JSON', '{"git}'), ('a payload cut short', '{"tool_name":"Bash",'), ('a payload without its start', '"tool_name":"Bash"}'), ('a command that is not text', payload(['git']))):
+for data in (payload(BLOCKED[0].replace('NV', NV)).replace('"Bash"', '"Write"'), '{"tool_name": "Write", "tool_input": {"content": "git"}}',
+             '{"tool_name": "Write", "tool_input": {"content": "x"}}', '{}'):
+    check(launch(BASH, data) == 'allow', 'nothing to check: ' + data)
+for label, data in (('empty payload', ''), ('broken JSON', '{"git}'), ('a payload cut short', '{"tool_name":"Bash",'), ('a payload without its start', '"tool_name":"Bash"}'), ('a command that is not text', payload(['git'])),
+                    ('an empty list', payload([]).replace('"cwd": "', '"cwd": "/git'))):
     check(launch(BASH, data) == 'deny', label + ' blocks')
 os.mkdir(TMP + '/tools')
 for tool in ('cat', 'dirname'):

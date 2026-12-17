@@ -7,7 +7,7 @@
 # lib/gitcmd_detect.py). Either one blocks; this one never allows what the hook blocks.
 #
 # No skip file, like the hook: the flag is never the way through a gate.
-# Fail closed: no python3, an unreadable payload, an error or the deadline in no_verify.py blocks.
+# Fail closed: a payload cut short, or with a git word and no readable command, no python3, an error or the deadline in no_verify.py blocks.
 set -uo pipefail
 
 # Fixed text only, so nothing needs escaping.
@@ -17,11 +17,12 @@ block_unchecked() {
     exit 0
 }
 
-# The shortcut below does not parse the payload, so one that is cut short stops here.
+# The part that is missing from a payload cut short could hold a git command.
 COMPLETE='^[[:space:]]*[{].*[}][[:space:]]*$'
 HOOK_DATA=$(cat) && [[ "$HOOK_DATA" =~ $COMPLETE ]] || block_unchecked "empty or incomplete hook payload"
 
-# Only a payload that can hold a git word reaches python3, which costs about 60 ms. As in
+# Only a payload that can hold a git word reaches python3, which costs about 60 ms and checks its form.
+# Without one there is no git command, so nothing for this gate to block, whatever the form. As in
 # sanitized-node.sh for the hook: git in any letter case, or a backslash-u escape or dollar quote that can
 # spell it. A git word split by quotes is #1440.
 case "$HOOK_DATA" in

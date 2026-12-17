@@ -223,7 +223,7 @@ def main():
     tool_input = payload.get('tool_input', payload.get('toolInput', {}))
     if isinstance(tool_input, str):
         tool_input = json.loads(tool_input)
-    command = tool_input.get('command') or ''
+    command = tool_input['command']
     if not isinstance(command, str):
         raise TypeError('the command is not text')
     reason = skipped_hooks(command)

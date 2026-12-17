@@ -513,15 +513,15 @@ assert "... which stays this call's" "1" "$(count_event unreviewed-commit "$NMIN
 echo "PASS" > "$TMP/.claude/litmus-passed.local"
 fire_raw '"tool_use_id":"toolu_FORGE",'
 assert "a commit not built on the gate's HEAD is not stamped" "$RC7" "$(rc_lines)"
-# An amend's parent is the old HEAD's parent: not bound, so no stamp (the amend
-# also clears reviewed-commits.local, as before).
+# An amend's parent is the old HEAD's parent: not bound, so no stamp.
+RCA=$(rc_lines)
 echo namend > "$TMP/f"; git -C "$TMP" add -A
 assert "(amend) the gate allows it" "allowed" "$(gate_sees toolu_AMEND)"
 git -C "$TMP" commit -q --amend -m "feat: amended"
 echo "PASS" > "$TMP/.claude/litmus-passed.local"
 printf '{"tool_name":"Bash","tool_use_id":"toolu_AMEND","cwd":"%s","tool_input":{"command":"git commit --amend -m x"},"tool_output":{"output":"[main %s] x"}}' \
     "$TMP" "$(git -C "$TMP" rev-parse --short HEAD)" > "$TMP/.git/payload.json"; run_hook
-assert "an amend is not stamped" "0" "$(rc_lines)"
+assert "an amend is not stamped" "$RCA" "$(rc_lines)"
 # This call commits A; another session amends it to B before delivery. B is
 # built on the gate's HEAD too, but when the output names A, B is not stamped,
 # and when the output names nothing, B's tree is not the staged one.
@@ -532,11 +532,11 @@ NA=$(git -C "$TMP" rev-parse HEAD)
 echo nrw-other > "$TMP/f"; git -C "$TMP" add -A; git -C "$TMP" commit -q --amend -m "feat: rewritten by another session"
 echo "PASS" > "$TMP/.claude/litmus-passed.local"
 fire_raw '"tool_use_id":"toolu_REWRITE",' "$(git -C "$TMP" rev-parse --short "$NA")"
-assert "a commit another session rewrote is not stamped" "0" "$(rc_lines)"
+assert "a commit another session rewrote is not stamped" "$RCA" "$(rc_lines)"
 echo "PASS" > "$TMP/.claude/litmus-passed.local"
 printf '{"tool_name":"Bash","tool_use_id":"toolu_REWRITE","cwd":"%s","tool_input":{"command":"git commit -q -m x"},"tool_output":{"output":""}}' \
     "$TMP" > "$TMP/.git/payload.json"; run_hook
-assert "... even when the output names nothing" "0" "$(rc_lines)"
+assert "... even when the output names nothing" "$RCA" "$(rc_lines)"
 # A skip lets a commit through without validating a review: it writes no claim,
 # so a PASS left in place for another diff stamps nothing.
 echo nskip > "$TMP/f"; git -C "$TMP" add -A

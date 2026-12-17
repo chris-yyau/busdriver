@@ -1,3 +1,10 @@
+## [6.4.63](https://github.com/chris-yyau/busdriver/compare/v6.4.62...v6.4.63) (2026-12-16)
+
+
+### Performance Improvements
+
+* **gates:** make the block-no-verify subcommand search linear ([#1442](https://github.com/chris-yyau/busdriver/issues/1442)) ([#1466](https://github.com/chris-yyau/busdriver/issues/1466)) ([9437a51](https://github.com/chris-yyau/busdriver/commit/9437a51abdd62ab8e81f18ef4700d0a355ebf63f))
+
 ## [6.4.62](https://github.com/chris-yyau/busdriver/compare/v6.4.61...v6.4.62) (2026-12-16)
 
 

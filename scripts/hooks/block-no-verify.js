@@ -31,6 +31,10 @@ const GIT_COMMANDS_WITH_NO_VERIFY = [
   'rebase',
   'am',
 ];
+// One of them as a whole word.
+const SUBCOMMAND = new RegExp(`(?<=\\s)(?:${GIT_COMMANDS_WITH_NO_VERIFY.join('|')})(?=[\\s;&#|>)\\]}"']|$)`, 'g');
+
+const SPACES = /(?:\s|\\\n)*/y;
 
 /**
  * Characters that can appear immediately before 'git' in a command string.
@@ -48,6 +52,7 @@ const GIT_CONFIG_KEY_PREFIX = 'core.hookspath=';
 // _GIT_VALUE_OPTS in hooks/gate-scripts/lib/gitcmd_detect.py (#1173).
 const GIT_VALUE_OPTS = new Set(['-c', '-C', '--work-tree', '--git-dir', '--namespace',
   '--super-prefix', '--config-env', '--attr-source', '--shallow-file']);
+const LONGEST_VALUE_OPT = Math.max(...Array.from(GIT_VALUE_OPTS, option => option.length));
 
 const COMMIT_OPTIONS_WITH_VALUE = new Set([
   '-m',
@@ -288,19 +293,25 @@ function isCommitNoVerifyShortFlag(value) {
   return false;
 }
 
+function startsComment(input, idx) {
+  if (input.charAt(idx) !== '#') return false;
+  const prev = idx > 0 ? input.charAt(idx - 1) : '';
+  return prev !== '$' && prev !== '\\';
+}
+
 /**
- * Check if a position in the input is inside a shell comment.
+ * For each position, whether it is inside a shell comment.
  */
-function isInComment(input, idx) {
-  const lineStart = input.lastIndexOf('\n', idx - 1) + 1;
-  const before = input.slice(lineStart, idx);
-  for (let i = 0; i < before.length; i++) {
-    if (before.charAt(i) === '#') {
-      const prev = i > 0 ? before.charAt(i - 1) : '';
-      if (prev !== '$' && prev !== '\\') return true;
-    }
+function commentPositions(input) {
+  const inComment = new Uint8Array(input.length + 1);
+  let seen = 0;
+  for (let i = 0; i < input.length; i++) {
+    inComment[i] = seen;
+    if (input.charAt(i) === '\n') seen = 0;
+    else if (startsComment(input, i)) seen = 1;
   }
-  return false;
+  inComment[input.length] = seen;
+  return inComment;
 }
 
 /**
@@ -332,80 +343,150 @@ function findGit(input, start) {
 }
 
 /**
+ * Where each shell word ends, for every position read as unquoted.
+ */
+function wordEnds(input) {
+  const size = input.length;
+  const plain = new Uint32Array(size + 2).fill(size);
+  const single = new Uint32Array(size + 2).fill(size);
+  const double = new Uint32Array(size + 2).fill(size);
+  for (let i = size - 1; i >= 0; i--) {
+    const char = input.charAt(i);
+    single[i] = char === "'" ? plain[i + 1] : single[i + 1];
+    const next = char === '\\' ? i + 2 : i + 1;
+    double[i] = char === '"' ? plain[next] : double[next];
+    let rest = plain;
+    if (char === '"') rest = double;
+    else if (char === "'") rest = single;
+    plain[i] = /\s/.test(char) ? i : rest[next];
+  }
+  return plain;
+}
+
+/**
+ * The value of the word from start to end, or only its first part when it is too long to be one of
+ * GIT_VALUE_OPTS.
+ */
+function optionName(input, start, end) {
+  for (let length = 64; ; length *= 2) {
+    const cut = Math.min(end, start + length);
+    const { value } = tokenizeShellWords(input, start, cut)[0];
+    if (cut === end || value.length > LONGEST_VALUE_OPT + 1) return value;
+  }
+}
+
+function skipSpaces(input, start) {
+  SPACES.lastIndex = start;
+  return start + SPACES.exec(input)[0].length;
+}
+
+/**
+ * Keeps the answer for each option passed, last one first, and returns the first one's.
+ */
+function keepAnswers(known, passed, last) {
+  let found = last;
+  for (const { at, inside } of passed.reverse()) {
+    found = inside || found;
+    if (at !== -1) known.set(at, found);
+  }
+  return found;
+}
+
+/**
+ * Finds the subcommand of a git word: the returned function takes the end of that word and gives
+ * the subcommand's { index, name }, or null.
+ *
+ * It is the first word that is not an option or an option's value, if that spells one. A name after
+ * a space inside a quoted option or value counts too: the quote may belong to the text around.
+ * The answer for each option passed is kept, so git words among options do not read the rest again
+ * (#1442).
+ */
+function subcommandFinder(input, { ends, names, nameFrom }) {
+  const known = new Map();
+
+  function firstName(start, end, accepts = () => true) {
+    let at = nameFrom[start];
+    while (at < names.length && names[at].index < end && !accepts(names[at])) at++;
+    return at < names.length && names[at].index < end ? names[at] : null;
+  }
+
+  // An option passed: a name inside it counts, unless the option cut there takes a value, which
+  // makes the name that value.
+  function passOption(at, end) {
+    return { at, inside: firstName(at + 1, end, ({ index }) => !GIT_VALUE_OPTS.has(optionName(input, at, index))) };
+  }
+
+  return gitEnd => {
+    const passed = [];
+    let expectValue = false;
+    let found = null;
+
+    for (let at = skipSpaces(input, gitEnd); at < input.length; at = skipSpaces(input, ends[at])) {
+      if (!expectValue && known.has(at)) {
+        found = known.get(at);
+        break;
+      }
+      const option = expectValue ? null : optionName(input, at, ends[at]);
+      if (option !== null && !option.startsWith('-')) {
+        found = firstName(at, at + 1);
+        break;
+      }
+      passed.push(expectValue ? { at: -1, inside: firstName(at + 1, ends[at]) } : passOption(at, ends[at]));
+      expectValue = GIT_VALUE_OPTS.has(option);
+    }
+    return keepAnswers(known, passed, found);
+  };
+}
+
+/**
+ * What detectGitCommand needs to know about the input, read once, or null without a subcommand name
+ * outside comments.
+ */
+function readWords(input) {
+  const inComment = commentPositions(input);
+  SUBCOMMAND.lastIndex = 0; // matchAll starts there
+  const names = Array.from(input.matchAll(SUBCOMMAND), m => ({ index: m.index, name: m[0] })).filter(({ index }) => !inComment[index]);
+  if (names.length === 0) return null;
+  const nameFrom = new Uint32Array(input.length + 2).fill(names.length); // the first name at or after each position
+  for (let i = input.length, place = names.length; i >= 0; i--) {
+    if (place > 0 && names[place - 1].index === i) place--;
+    nameFrom[i] = place;
+  }
+  return {
+    inComment,
+    lastName: names[names.length - 1].index,
+    findSubcommand: subcommandFinder(input, { ends: wordEnds(input), names, nameFrom }),
+    separatorBefore: new Map(), // the last ; or | before a subcommand found for an earlier git word
+  };
+}
+
+/**
  * Detect which git subcommand (commit, push, etc.) is being invoked.
  * Returns { command, offset } where offset is the position right after the
  * subcommand keyword, so callers can scope flag checks to only that portion.
  */
-function detectGitCommand(input, start = 0) {
+function detectGitCommand(input, start, words) {
+  const { inComment, lastName, findSubcommand, separatorBefore } = words;
+
   while (start < input.length) {
     const git = findGit(input, start);
     if (!git) return null;
 
-    if (isInComment(input, git.idx)) {
-      start = git.idx + git.len;
-      continue;
+    const gitEnd = git.idx + git.len;
+    if (gitEnd > lastName) return null;
+    start = gitEnd;
+    if (inComment[git.idx]) continue;
+
+    const subcommand = findSubcommand(gitEnd);
+    if (!subcommand) continue;
+    const { index: commandStart, name: command } = subcommand;
+    if (!separatorBefore.has(commandStart)) {
+      const between = input.slice(gitEnd, commandStart);
+      separatorBefore.set(commandStart, gitEnd + Math.max(between.lastIndexOf(';'), between.lastIndexOf('|')));
     }
+    if (separatorBefore.get(commandStart) >= gitEnd) continue;
 
-    // Find the first matching subcommand token after "git".
-    // We pick the one closest to "git" so that argument values like
-    // "git push origin commit" don't misclassify "commit" as the subcommand.
-    let bestCmd = null;
-    let bestIdx = Infinity;
-
-    for (const cmd of GIT_COMMANDS_WITH_NO_VERIFY) {
-      let searchPos = git.idx + git.len;
-      while (searchPos < input.length) {
-        const cmdIdx = input.indexOf(cmd, searchPos);
-        if (cmdIdx === -1) break;
-
-        const before = cmdIdx > 0 ? input[cmdIdx - 1] : ' ';
-        const after = input[cmdIdx + cmd.length] || ' ';
-        if (!/\s/.test(before)) { searchPos = cmdIdx + 1; continue; }
-        if (!/[\s;&#|>)\]}"']/.test(after) && after !== '') { searchPos = cmdIdx + 1; continue; }
-        if (/[;|]/.test(input.slice(git.idx + git.len, cmdIdx))) break;
-        if (isInComment(input, cmdIdx)) { searchPos = cmdIdx + 1; continue; }
-
-        // Verify this token is the first non-flag word after "git" — i.e. the
-        // actual subcommand, not an argument value to a different subcommand.
-        // Shell words, so a quoted or escaped space stays inside one value (#1173).
-        const tokens = tokenizeShellWords(input, git.idx + git.len, cmdIdx).map(t => t.value);
-        // Every token before the candidate must be a flag or a flag argument.
-        // Git global flags like -c take a value argument (e.g. -c key=value).
-        let onlyFlagsAndArgs = true;
-        let expectFlagArg = false;
-        for (const t of tokens) {
-          if (expectFlagArg) { expectFlagArg = false; continue; }
-          if (t.startsWith('-')) {
-            // -c is a git global flag that takes the next token as its argument
-            if (GIT_VALUE_OPTS.has(t)) expectFlagArg = true;
-            continue;
-          }
-          onlyFlagsAndArgs = false;
-          break;
-        }
-        // An option still waiting for its value means the candidate IS that value.
-        if (expectFlagArg) onlyFlagsAndArgs = false;
-        if (!onlyFlagsAndArgs) { searchPos = cmdIdx + 1; continue; }
-
-        if (cmdIdx < bestIdx) {
-          bestIdx = cmdIdx;
-          bestCmd = cmd;
-        }
-        break;
-      }
-    }
-
-    if (bestCmd) {
-      return {
-        command: bestCmd,
-        offset: bestIdx + bestCmd.length,
-        gitStart: git.idx,
-        gitEnd: git.idx + git.len,
-        commandStart: bestIdx,
-      };
-    }
-
-    start = git.idx + git.len;
+    return { command, offset: commandStart + command.length, gitStart: git.idx, gitEnd, commandStart };
   }
   return null;
 }
@@ -498,10 +579,12 @@ function hasHooksPathOverride(input, detected) {
  * Check a command string for git hook bypass attempts.
  */
 function checkCommand(input) {
+  const words = input.includes('git') ? readWords(input) : null;
+  if (!words) return { blocked: false };
   let start = 0;
 
   while (start < input.length) {
-    const detected = detectGitCommand(input, start);
+    const detected = detectGitCommand(input, start, words);
     if (!detected) return { blocked: false };
 
     const { command: gitCommand, offset } = detected;
@@ -541,10 +624,9 @@ function checkCommandAll(input) {
   return plain === input ? result : checkWithinDeadline(plain);
 }
 
-// The subcommand search is superlinear in repeated git words, and in-process there is no
-// spawnSync timeout to stop it. A hook killed at its timeout lets the command through, so a vm
-// timeout, which interrupts even synchronous code, blocks it instead (#1437, as #1339 did for
-// dev-server-block).
+// A check can run long on a very large command, and in-process there is no spawnSync timeout to
+// stop it. A hook killed at its timeout lets the command through, so a vm timeout, which interrupts
+// even synchronous code, blocks it instead (#1437, as #1339 did for dev-server-block).
 const CHECK_TIMEOUT_MS = 5000;
 const CHECK_CONTEXT = vm.createContext({ checkCommand });
 const CHECK_SCRIPT = new vm.Script('checkCommand(cmd)');

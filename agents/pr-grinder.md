@@ -464,7 +464,7 @@ The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as
 
 You do NOT do the post-round checkpoint or summary. You do NOT write the clean marker. You do NOT merge. You do NOT clean up the worktree. Those belong to the dispatcher.
 
-When you finish your round, populate `RESULT_FIXES` with what you changed AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). Only check names go there: a `WATCH_RC=` other than `0` belongs in the summary prose above the tags. If you have no failing check name to list, set `RESULT_REMAINING: none` (a bail's diagnostic goes in `RESULT_BAIL_REASON`).
+When you finish your round, populate `RESULT_FIXES` with every staged change AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). Only check names go there: a `WATCH_RC=` other than `0` belongs in the summary prose above the tags. If you have no failing check name to list, set `RESULT_REMAINING: none` (a bail's diagnostic goes in `RESULT_BAIL_REASON`).
 
 ## Bail Triggers
 
@@ -504,7 +504,7 @@ The last lines of your final response MUST be machine-parseable tags. The dispat
 ```
 RESULT_STATUS: <clean | needs_more | bail>
 RESULT_COMMIT_SHA: <always "none": you never commit; the dispatcher fills in the SHA after it commits your staged fix>
-RESULT_FIXES: <one-line, comma-separated summary of what you changed this round>
+RESULT_FIXES: <one-line, comma-separated summary of every staged change, including any already staged when the round began; "none" if nothing is staged>
 RESULT_REMAINING: <one-line summary of what's still pending, or "none">
 RESULT_REVIEWER_ACKS: <comma-separated login=value pairs from Step 6.5; values <short-sha> | none | stale, plus `skipped-unlicensed` for kody-ai only (ADR 0064 waiver, not an ack); always present — early-bail paths emit the all-`none` default initialized at the top of the round. Advisory on fix/wait paths (dispatcher overwrites); authoritative on clean path.>
 RESULT_ACK_TIERS: <comma-separated login=tier pairs from Step 6.5; same registered bots as RESULT_REVIEWER_ACKS; tier ∈ {A,B,C,D,E,K,none} (a kody-ai waived under ADR 0064 is tier `none`; `skipped-unlicensed` is never a tier letter) where the letter is the ack-ledger tier that produced a HEAD-ack (D=check-run, E=commit-status are the bodyless structured tiers; K=Kody's settled check-run, ADR 0058, is NOT bodyless — Kody's Source 4 comment counts toward `n_total`) and `none` means not-a-HEAD-ack (the bot is none/stale). Always present; early-bail paths emit the all-`none` default. The dispatcher's Invariant 3 reads this ONLY to exempt a HEAD-acked bot with n_total==0 when its tier is D or E and the login is not `kody-ai` (ADR 0058: a HEAD-acked `kody-ai` entry with n_total==0 always bails; a stale or none ack skips this gate (stale waits; `kody-ai=none` on the clean path is an unrefreshed default and bails, Decision 7)). Additive/backward-compatible: a dispatcher that doesn't read it ignores it; a missing tag makes Invariant 3 fall back to its strict (no-exemption) behavior.>
@@ -540,7 +540,7 @@ Then emit the same lines on stdout as the final lines of your response.
 | Status | When |
 |---|---|
 | `clean` | All of: (1) zero failed required checks; (2) zero unresolved actionable comments across all four sources, and the index has no staged changes; (3) every registered bot in `RESULT_REVIEWER_ACKS` other than `kody-ai` is either `<HEAD-short-SHA>` or `none` (no `stale` values), and `kody-ai` is `<HEAD-short-SHA>` or the ADR 0064 waiver `skipped-unlicensed` (`kody-ai=none` and `stale` still block). Verified by re-reading `gh pr checks` and recomputing the ack ledger. |
-| `needs_more` | Either (a) a fix is staged, which the dispatcher commits and pushes, or (b) the index has no staged changes, but a registered bot or Codex is still `stale` in the ack ledger. Dispatcher should dispatch another round. |
+| `needs_more` | Either (a) a fix is staged and named in `RESULT_FIXES`, for the dispatcher to commit and push, or (b) the index has no staged changes, but a registered bot or Codex is still `stale` in the ack ledger. Dispatcher should dispatch another round. |
 | `bail` | One of the bail triggers fired. Dispatcher surfaces to user and stops. |
 
 ## Anti-Patterns (DO NOT)

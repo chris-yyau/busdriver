@@ -176,5 +176,13 @@ else
   printf '        %s\n' "$PUSH_CLAIMS"
 fi
 
+# (8) The dispatcher bails on staged changes with an empty RESULT_FIXES, so the worker must also
+# report edits a stalled attempt left staged (#558).
+if grep -q '^RESULT_FIXES: <.*including any already staged when the round began' "$WORKER"; then
+  ok "RESULT_FIXES covers changes that were staged before the round began"
+else
+  fail "RESULT_FIXES does not cover changes that were staged before the round began"
+fi
+
 echo "Results: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

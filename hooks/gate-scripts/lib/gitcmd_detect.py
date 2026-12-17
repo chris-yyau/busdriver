@@ -759,6 +759,7 @@ def _uncommented(cmd, handed=False):
             continue
         out.append(cmd[at:a])
         if isinstance(new, int):
+            out.append(' ' * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
             runs.append((b, out))
             out, at = [], new
             continue

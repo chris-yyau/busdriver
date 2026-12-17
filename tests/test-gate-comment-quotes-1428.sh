@@ -260,7 +260,7 @@ g._all_chunks = chunks
 argv, calls = g._command_argv, []
 g._command_argv = lambda seg, target, **kw: calls.append((seg, "eval" in target)) or argv(seg, target, **kw)
 g.gh_pr_count("$(a)\n" * 500, "merge")       # only _shell_payloads looks for `eval`
-check(0 < calls.count(("a", True)) < 10, "a repeated text is searched for payloads once", calls.count(("a", True)))
+check(calls.count(("a", True)) == 1, "a repeated text is searched for payloads once", calls.count(("a", True)))
 g._command_argv = argv
 
 print("=== D. the gates block; on main they let the call through ===")

@@ -149,6 +149,7 @@ for read, c, want in (
         (commit, "git -C /r\\&&>log commit", (True, "/r&", False, "")), (commit, "git -C /r'|'&>log commit", (True, "/r|", False, "")),
         (commit, "git -C /r\\&\\\n\\\n&>log commit", (True, "/r&", False, "")),
         (commit, "cd /r&2>g&2>&1 git commit", (True, "", False, "/r")), (commit, "cd /r &2>g& env 2>&1 git commit", (True, "", False, "/r")),
+        (commit, "cd /r&2>$(echo g)& env 2>&1 git commit", (True, "", False, "/r")), (commit, "cd /r&2>`echo g`&2>&1 git commit", (True, "", False, "/r")),
         (commit, "cd /r &\\\n&>log git commit", (True, "/r", False, "")),
         (ref, "git merge --ff-only origin/main 2>&1 | tail",
          ("merge", "", ["origin/main", "-ff-mode=--ff-only"], "", 1, True, [])),

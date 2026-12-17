@@ -100,13 +100,15 @@ worktree_path="$LOCATION/$BRANCH_NAME"
 base=HEAD
 remotes=$(git remote) || exit 1
 if [ -n "$remotes" ]; then
-  git remote get-url origin >/dev/null && base=$(git ls-remote origin HEAD | awk '$2 == "HEAD" {print $1}') &&
-    [ -n "$base" ] && git fetch origin "$base" || exit 1
+  git remote get-url origin >/dev/null &&
+    default=$(git ls-remote --symref origin HEAD | awk '$1 == "ref:" {sub("refs/heads/", "", $2); print $2; exit}') &&
+    [ -n "$default" ] && git fetch origin "+refs/heads/${default}:refs/remotes/origin/${default}" || exit 1
+  base=refs/remotes/origin/$default
 fi
 git worktree add --no-track -b "$BRANCH_NAME" "$worktree_path" "$base" && cd "$worktree_path"
 ```
 
-To build on other work, set `base` to that branch instead. If your remote is not called `origin`, use its name. If the fetch fails, report it; do not fall back to the local copy.
+To build on other work, set `base` to that branch instead. If your remote is not called `origin`, use its name. If the command stops, report its error; do not fall back to the local copy. If it stops with no error, the remote names no default branch (its HEAD is detached): ask which branch to start from.
 
 **Sandbox fallback:** If `git worktree add` fails with a permission error (sandbox denial), tell the user the sandbox blocked worktree creation and you're working in the current directory instead. Then run setup and baseline tests in place.
 

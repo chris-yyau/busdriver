@@ -43,6 +43,7 @@ for sh in bash zsh; do
   commit "$W/origin" three; tip=$(git -C "$W/origin" rev-parse trunk); git -C "$W/origin" branch side
   create "$W/clone" "$sh" feat/z; ok "create succeeds with a narrowed fetch" "$?" 0
   ok "it starts at the remote tip" "$(git -C "$TMP/wt-$sh/feat/z" rev-parse HEAD 2> /dev/null)" "$tip"
+  ok "the remote-tracking branch is current, so later comparisons are right" "$(git -C "$W/clone" rev-parse origin/trunk)" "$tip"
   rm -rf "$TMP/wt-$sh"
 
   # origin was added by hand, so refs/remotes/origin/HEAD does not exist.
@@ -67,6 +68,11 @@ for sh in bash zsh; do
   if create "$W/alone" "$sh" feat/used; then got=created; else got=refused; fi
   ok "a path that is already in use is refused" "$got" refused
   rm -rf "$TMP/wt-$sh"
+
+  # A remote on a detached HEAD names no default branch, so there is nothing to start from.
+  git -C "$W/origin" checkout -q --detach
+  if create "$W/clone" "$sh" feat/v; then got=created; else got=refused; fi
+  ok "a remote with no default branch is refused" "$got" refused
 
   # An unreachable remote stops it: a stale start point must not pass unnoticed.
   mv "$W/origin" "$W/gone"

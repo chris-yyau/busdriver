@@ -2855,7 +2855,7 @@ else
       # Size and reviewer must see the same lines: a moved file whole, a "binary" one as text,
       # a submodule as one changed line, whatever the diff.* settings say. The helper measures the
       # diff with the same options (a test compares them).
-      _REVIEW_BASE=(--text --no-renames --ignore-submodules=none --submodule=short --inter-hunk-context=0 "$_merge_tree")
+      _REVIEW_BASE=(--no-color --text --no-renames --ignore-submodules=none --submodule=short --inter-hunk-context=0 "$_merge_tree")
       _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
@@ -3246,7 +3246,7 @@ commit_numstat() {
     git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null
     return
   fi
-  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --no-color --unified=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
+  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --unified=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
     | LC_ALL=C awk '
       function lines(range,  part) { return split(range, part, ",") > 1 ? part[2] : 1 }
       /^diff --git / { if (files++) print added "\t" removed "\t-"; added = removed = 0 }

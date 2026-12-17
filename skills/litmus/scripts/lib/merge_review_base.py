@@ -15,7 +15,6 @@ import json
 import os
 import re
 import select
-import shlex
 import signal
 import stat
 import subprocess
@@ -44,8 +43,8 @@ _END = time.monotonic() + DEADLINE_S
 _LOCAL = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull,
               GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none", GIT_DIFF_OPTS="")
 # How run-review-loop.sh takes the diff; the #1365 test fails when the two differ.
-REVIEW_DIFF = ("--text", "--no-renames", "--ignore-submodules=none", "--submodule=short",
-               "--inter-hunk-context=0")
+REVIEW_DIFF = ("--no-color", "--text", "--no-renames", "--ignore-submodules=none",
+               "--submodule=short", "--inter-hunk-context=0")
 
 
 class Full(Exception):
@@ -266,12 +265,11 @@ def automatic_merge(head, merged):
 
 def prove_landed(merged):
     """Ask origin itself; a local refs/remotes/origin/* can be overwritten by any fetch."""
-    ssh = (os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand")
-           or shlex.quote(os.environ.get("GIT_SSH") or "ssh"))
-    # Nothing may ask: an empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS.
+    # Nothing may ask. git() gives ssh no terminal, and an empty GIT_ASKPASS turns off git's
+    # core.askPass and SSH_ASKPASS; the last two are for ssh itself, new and old.
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
-               GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never", GCM_INTERACTIVE="never",
-               GIT_SSH_COMMAND=ssh + " -o BatchMode=yes")
+               GCM_INTERACTIVE="never", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never",
+               SSH_ASKPASS="/usr/bin/false")
     quiet = ("-c", "credential.interactive=false")
     rows = [line.split("\t") for line in
             text("ls-remote", "--symref", "origin", "HEAD", env=env, opts=quiet).split("\n")]
@@ -319,7 +317,8 @@ def main(head, state_dir, *excludes):
     # Enough context to join the edits at both ends of any conflict, so a side kept whole is shown.
     context = 3 + longest // 2
     shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=%d" % context,
-                    *REVIEW_DIFF, tree, "--", ":/", *excludes)[1])
+                    *REVIEW_DIFF, tree, "--", ":/", *excludes,
+                    opts=("-c", "core.quotePath=false"))[1])
     if not shown:
         raise Full("only excluded files differ from git's automatic merge" if longest else
                    "nothing differs from git's automatic merge; without conflicts, "

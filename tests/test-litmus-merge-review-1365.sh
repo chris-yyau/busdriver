@@ -131,11 +131,9 @@ a=$(GIT_SSH_COMMAND="$TMP/ssh" python3 -I -B "$TMP/short.py" "$(git rev-parse HE
 if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a stalled remote"; else bad "a stalled remote" "$a"; fi
 sleep 1
 if [ -s "$TMP/sshpid" ] && ! kill -0 "$(cat "$TMP/sshpid")" 2>/dev/null; then ok "the stalled transport is stopped"; else bad "the stalled transport is stopped"; fi
-printf '#!/bin/sh\necho "$@" > "%s/sshargs"\n' "$TMP" > "$TMP/ssh"
-for with in GIT_SSH_COMMAND=x GIT_SSH=x "GIT_SSH=x GIT_SSH_COMMAND=x"; do
-    rm -f "$TMP/sshargs"; a=$(env ${with//=x/="$TMP/ssh"} python3 -I -B "$HELPER" "$(git rev-parse HEAD)" .claude)
-    if grep -q 'BatchMode=yes' "$TMP/sshargs" && [ "${a#FULL git ls-remote failed}" != "$a" ]; then ok "ssh cannot prompt, with $with"; else bad "ssh cannot prompt, with $with"; fi
-done
+printf '#!/bin/sh\n{ (: < /dev/tty) 2>/dev/null && echo tty; echo "$SSH_ASKPASS_REQUIRE $SSH_ASKPASS"; } > "%s/sshenv"\n' "$TMP" > "$TMP/ssh"
+GIT_SSH_COMMAND="$TMP/ssh" SSH_ASKPASS=ask full "a remote over ssh that does not answer" "ls-remote failed"
+if [ "$(cat "$TMP/sshenv")" = "never /usr/bin/false" ]; then ok "ssh has nothing to ask with"; else bad "ssh has nothing to ask with" "$(cat "$TMP/sshenv")"; fi
 mkdir "$TMP/env"
 printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) { echo "$*"; env; } > "%s/netenv" ;; esac\nexec "%s" "$@"\n' "$TMP" "$(command -v git)" > "$TMP/env/git"; chmod +x "$TMP/env/git"
 GIT_ASKPASS=ask PATH="$TMP/env:$PATH" python3 -I -B "$TMP/short.py" "$(git rev-parse HEAD)" .claude >/dev/null
@@ -323,7 +321,7 @@ cp -R "$ROOT/hooks" "$ROOT/scripts" "$TMP/cut/"
 echo 'print("NARROWED 4b825dc642cb6eb9a060e54bf8d69288fbee4904")' > "$TMP/cut/skills/litmus/scripts/lib/merge_review_base.py"
 LOOP="$TMP/cut/skills/litmus/scripts" review A=1
 has "a cut-off answer from the helper means the whole merge" LANDED_ONLY
-for opt in --numstat "--no-color --unified=0"; do # the whole merge, then the narrowed one
+for opt in --numstat "--no-textconv --unified=0"; do # the whole merge, then the narrowed one
     sed "s/\(git .*diff --cached .*\)$opt/\1--no-such-option/" "$LOOP/run-review-loop.sh" > "$TMP/cut/skills/litmus/scripts/run-review-loop.sh"
     mk; merge_main; resolve; LOOP="$TMP/cut/skills/litmus/scripts" review A=1
     if [ "$RC" != 0 ] && grep -q 'Could not count the lines' <<<"$OUT"; then ok "a failed count stops the review ($opt)"; else bad "a failed count stops the review ($opt)" "rc=$RC $(tail -3 <<<"$OUT")"; fi

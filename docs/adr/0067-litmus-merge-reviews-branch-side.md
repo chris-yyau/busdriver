@@ -76,9 +76,9 @@ one line with the reason.
 
 If the tip is not in the local object store it is fetched by its commit id, with no destination and
 with `--no-tags --no-write-fetch-head --refmap= --no-recurse-submodules`, so no ref is written. The
-network commands run without prompts, with SSH in batch mode. The whole proof has one 30-second limit.
-Every git command in it ignores replacement refs and grafts, and the local ones may use no transport,
-so a partial clone cannot fetch behind the proof's back. A failure, a timeout or an unexpected answer
+network commands have no terminal and no askpass program, so nothing can stop to ask. The whole proof
+has one 30-second limit. Every git command in it ignores replacement refs and grafts, and the local
+ones may use no transport, so a partial clone cannot fetch behind the proof's back. A failure, a timeout or an unexpected answer
 means the full review.
 
 The reviewer's diff gets enough context lines to span the longest conflict, so a side that was kept

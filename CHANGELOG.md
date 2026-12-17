@@ -1,3 +1,10 @@
+## [6.4.64](https://github.com/chris-yyau/busdriver/compare/v6.4.63...v6.4.64) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a command past its comments ([#1469](https://github.com/chris-yyau/busdriver/issues/1469)) ([36d03e4](https://github.com/chris-yyau/busdriver/commit/36d03e4bbf0c8b6e738004e3fd2d1ac45cf4eae7)), closes [#1133](https://github.com/chris-yyau/busdriver/issues/1133) [#1428](https://github.com/chris-yyau/busdriver/issues/1428) [#1252](https://github.com/chris-yyau/busdriver/issues/1252)
+
 ## [6.4.63](https://github.com/chris-yyau/busdriver/compare/v6.4.62...v6.4.63) (2026-12-16)
 
 

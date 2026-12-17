@@ -349,7 +349,7 @@ Bash(command="...", timeout=1260000)  # clamped to 600000, killed at 10 min,
 LITMUS_MODE=pr /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/init-review-loop.sh" --force 10
 ```
 
-**A settled FAIL changes mode with a plain init, without `--force`** (#847): a state file with `review_status: "FAIL"` and `terminal_status: "review_findings"`, or a cycle whose newest ledger record is a `backstop` FAIL (#1429). For anything else about cycles, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/cycle-ledger.md`: when init, the loop or the marker writer refuses over a cycle, the lineage ledger, a missing branch key or an owed completion; and before you remove `.claude/litmus-state.md`. If you cannot read that file, stop and report the refusal.
+**A settled FAIL changes mode with a plain init, without `--force`** (#847): a state file with a `cycle_id`, `review_status: "FAIL"` and `terminal_status: "review_findings"`, or a cycle whose newest ledger record is a `backstop` FAIL (#1429). For anything else about cycles, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/cycle-ledger.md`: when init, the loop or the marker writer refuses over a cycle, the lineage ledger, a missing branch key or an owed completion; and before you remove `.claude/litmus-state.md`. If you cannot read that file, stop and report the refusal.
 
 **Note:** If project has pre-commit hooks, just use `git commit` normally.
 

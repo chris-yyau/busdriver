@@ -36,13 +36,14 @@ for phrase in 'A SETTLED FAIL changes mode without `--force` (#847).' \
               'remove that state, the ledger needs no repair'; do
   check "cycle-ledger.md holds: $phrase" moved "$phrase" "$REFS/cycle-ledger.md"
 done
-check "skill points at the PR history section" has "$SKILL" '"Cross-Run PR History"'
+check "skill points at the PR history section" has "$SKILL" 'See `references/pr-review-mode.md` → "Cross-Run PR History".'
 check "pr-review-mode.md has the PR history section" has "$REFS/pr-review-mode.md" '## Cross-Run PR History'
 check "pr-review-mode.md holds the PR history limits" moved 'LITMUS_PR_HISTORY_MAX_AGE' "$REFS/pr-review-mode.md"
 }
 
 named=$(grep -oE 'references/[a-z-]+\.md' "$SKILL" | sort -u)
-check "skill names at least three references" [ "$(printf '%s\n' "$named" | grep -c .)" -ge 3 ]
+count=$(printf '%s\n' "$named" | grep -c .) || count=0
+check "skill names at least three references" [ "$count" -ge 3 ]
 for ref in $named; do check "$ref exists" test -f "$ROOT/skills/litmus/$ref"; done
 
 echo "Results: $pass passed, $fail failed"

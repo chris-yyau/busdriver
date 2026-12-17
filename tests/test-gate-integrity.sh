@@ -241,7 +241,7 @@ fi
 # bytes marshal writes, and on Python 3.15 py_compile's differ from import's (#1309). The gate only
 # has to accept what importing a gate module writes.
 write_pyc() {  # write_pyc <source> <TIMESTAMP|CHECKED_HASH|UNCHECKED_HASH> [python flag]
-    _PYC_SRC="$1" _PYC_MODE="$2" python3 ${3:+"$3"} -c '
+    PYTHONOPTIMIZE='' _PYC_SRC="$1" _PYC_MODE="$2" python3 ${3:+"$3"} -c '
 import importlib.machinery, os, py_compile, sys
 src, mode = os.environ["_PYC_SRC"], os.environ["_PYC_MODE"]
 sys.dont_write_bytecode, sys.pycache_prefix = False, None  # always write beside the source

@@ -198,8 +198,9 @@ _state_write() {
 # _lock: bash's exclusive create (noclobber opens with O_EXCL), not mkdir(1): uutils mkdir
 # (ubuntu-26.04) also reports success when a racing process created the dir first, so two calls
 # could both hold the lock and both allow a once-only step (#1470, #1047). No python3 here: on a
-# Mac without the command line tools /usr/bin/python3 is only an installer stub.
-_lock() { ( set -C; : > "$RD/guard.lock" ) 2>/dev/null; }
+# Mac without the command line tools /usr/bin/python3 is only an installer stub. The -e test keeps
+# an existing fifo or device a held lock: noclobber would open one without O_EXCL.
+_lock() { [ ! -e "$RD/guard.lock" ] && ( set -C; : > "$RD/guard.lock" ) 2>/dev/null; }
 
 pre_main() {
   local payload res d r ph ns log upd line

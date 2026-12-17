@@ -95,13 +95,14 @@ grep -q busy "$RD/decisions.jsonl" && fail "busy line written to decisions.jsonl
 [ "$(state .n.find)" = 0 ] && pass "busy spends no counter" || fail "busy spent a counter"
 
 # --- #1470: uutils mkdir (ubuntu-26.04) exits 0 for the loser of a race to create the dir. With that
-# mkdir first on PATH, a held lock (a file, as guard.sh makes it, or a dir) still denies busy.
+# mkdir first on PATH, a held lock (a file, as guard.sh makes it, a dir or a fifo) still denies busy.
 mkdir "$T/uu"; printf '#!/bin/sh\nfor d; do :; done\n[ -d "$d" ] || /bin/mkdir "$@"\n' > "$T/uu/mkdir"; chmod 700 "$T/uu/mkdir"
-for kind in dir file; do
-  to_ready; if [ "$kind" = dir ]; then mkdir "$RD/guard.lock"; else : > "$RD/guard.lock"; fi
+for kind in dir file fifo; do
+  to_ready
+  case "$kind" in dir) mkdir "$RD/guard.lock" ;; file) : > "$RD/guard.lock" ;; fifo) mkfifo "$RD/guard.lock"; exec 9<>"$RD/guard.lock" ;; esac   # fd 9: an open of the fifo fails the row, never hangs
   HOOK_PATH="$T/uu:/usr/bin:/bin" deny busy "${C}find" "$FIND"
   [ -e "$RD/guard.lock" ] && [ "$(state .n.find)" = 0 ] && pass "a held lock ($kind) survives a mkdir that lies" || fail "held lock ($kind) taken over"
-done
+done; exec 9>&-
 to_ready; mkdir "$RD/guard.lock"
 
 # --- a stranded lock: PostToolUse gives up after 5 s and writes post-lost

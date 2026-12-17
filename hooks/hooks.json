@@ -120,6 +120,24 @@
         "hooks": [
           {
             "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/contained-launch.sh",
+            "args": [
+              "closed",
+              "PATH=/usr/bin:/bin",
+              "CLAUDE_PLUGIN_ROOT=${CLAUDE_PLUGIN_ROOT}",
+              "/bin/bash",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
+              "no-verify-gate.sh"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
             "command": "/usr/bin/env -i PATH=/usr/bin:/bin HOME=\"$HOME\" CLAUDE_PLUGIN_ROOT=\"${CLAUDE_PLUGIN_ROOT}\" PR_GRIND_CODEX_RETRIGGER=\"${PR_GRIND_CODEX_RETRIGGER:-}\" PR_GRIND_CODEX_RETRIGGER_MAX=\"${PR_GRIND_CODEX_RETRIGGER_MAX:-}\" PR_GRIND_CODEX_RETRIGGER_COOLDOWN=\"${PR_GRIND_CODEX_RETRIGGER_COOLDOWN:-}\" bash \"${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh\" codex-nudge-premerge.sh",
             "timeout": 20
           }

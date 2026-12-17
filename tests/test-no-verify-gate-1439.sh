@@ -35,7 +35,7 @@ def check(cond, label, why=''):
 BIN, LOG, WORK = TMP + '/bin', TMP + '/log', TMP + '/work'
 os.mkdir(BIN)
 with open(BIN + '/git', 'w') as f:
-    f.write('#!/bin/bash\n{ printf "%%s\\0" "$@"; printf "\\1\\0"; } >> "%s"\n' % LOG)
+    f.write('#!/bin/bash\nprintf "%%s\\0" "$@" $\'\\1\' >> "%s"\n' % LOG)      # one write: a background git logs too
 os.chmod(BIN + '/git', 0o755)
 
 

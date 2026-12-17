@@ -67,52 +67,6 @@ esac
 # shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 
-# ── Rebase/amend detection: invalidate reviewed-commits on SHA change ──
-# Rebasing or amending changes commit SHAs, making the tracking file stale.
-# Only fires after confirming this is a Bash tool call (not Write/Edit with
-# "git rebase" in file content). Uses the raw Bash command text.
-# Stays exact (#1284): no gate reads reviewed-commits.local (scripts/design-clear.sh),
-# and a folded glob would also fire on text that only mentions GIT rebase.
-# Bash calls by the literal tool name, as before #1287: the pre-filter above also admits a
-# payload holding a \u escape. A raw-text scan; parsing it is #1399.
-# The words in order, as *git*rebase* matched: a glob with two stars backtracks on a large
-# payload (#1403), so bash checks only that the words are all there, and the python call that
-# reads the cwd checks their order with find(), which is linear. A failed call deletes
-# nothing: the order and the repo are both unknown, and no gate reads the file.
-_REBASE_SCAN=
-if _pf_all "$HOOK_DATA" '"Bash"' git rebase || _pf_all "$HOOK_DATA" '"Bash"' git commit --amend; then
-  if _AMEND_CWD=$(printf '%s' "$HOOK_DATA" | python3 -I -c '
-import json, sys
-b = sys.stdin.buffer.read()
-g = b.find(b"git")
-c = b.find(b"commit", g + 3)
-if g < 0 or (b.find(b"rebase", g + 3) < 0 and (c < 0 or b.find(b"--amend", c + 6) < 0)):
-    sys.exit(1)
-print(json.loads(b).get("cwd") or "")' 2>/dev/null); then _REBASE_SCAN=1; fi
-fi
-case "$_REBASE_SCAN" in
-    ?*)
-        # Anchor to the PreToolUse payload cwd via the shared resolver, NOT the
-        # hook process CWD. `git rev-parse` from the process CWD can resolve to a
-        # different repo than where the amend/rebase actually ran, deleting the
-        # wrong repo's reviewed-commits.local. Consistent with the marker lookup
-        # at the foot of this script. Empty payload cwd falls back to the process
-        # CWD inside the resolver, preserving prior behavior.
-        # Anchor to the authoritative PreToolUse payload cwd. A rebase/amend
-        # aimed at a DIFFERENT repo via `git -C <other> …` or `cd <other> && …`
-        # is a documented residual — the same wrapper-form limitation
-        # resolve-repo-dir.sh notes for the pre-gates (statically parsing git's
-        # full arg grammar is not a boundary worth reimplementing here). In that
-        # case invalidation anchors to the payload cwd; the common in-repo
-        # `git commit --amend` / `git rebase` case is exact.
-        REPO_DIR=$(gate_repo_dir_lenient "" "$_AMEND_CWD")
-        REVIEWED_FILE="$REPO_DIR/$STATE_DIR/reviewed-commits.local"
-        if [[ -f "$REVIEWED_FILE" ]]; then
-            rm -f "$REVIEWED_FILE"
-        fi
-        ;;
-esac
-
 # Narrow to git commit specifically (not rebase-only or other git commands)
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 case "$HOOK_DATA" in
@@ -287,7 +241,8 @@ sys.exit(0 if os.path.isfile(claim) and not os.path.islink(claim) else 1)
 # branch-scoped to prevent cross-branch carry-over (a SHA reviewed on branch A
 # shouldn't count on branch B after cherry-pick). A repeated delivery does not
 # write an existing line again; two at once may (a duplicate line is harmless:
-# nothing counts them).
+# nothing counts them). A rebase or amend needs no cleanup (#1399): the rewritten
+# commit has a new SHA, which no line written for the old one names.
 stamp_head() {
     local branch line file="$REPO_DIR/$STATE_DIR/reviewed-commits.local"
     branch=$(git -C "$REPO_DIR" symbolic-ref --short HEAD 2>/dev/null || echo "detached")

@@ -447,6 +447,8 @@ if command -v timeout >/dev/null 2>&1 || command -v gtimeout >/dev/null 2>&1; th
     bash "$RL" --run-backstop 2>&1 >/dev/null)
   ok "$(printf '%s' "$_TOERR" | grep -c 'timed out')" "1" "timeout reports the timeout diagnostic"
   ok "$(printf '%s' "$_TOERR" | grep -c 'exceeded')" "0" "timeout is not misreported as an oversize capture"
+  ok "$(printf '%s' "$_TOERR" | grep -c 'Raise LITMUS_PR_BACKSTOP_TIMEOUT and the call.s .timeout. together')" "1" "timeout advises a larger budget first (#1486)"
+  ok "$(printf '%s' "$_TOERR" | grep -c 'detached')" "0" "timeout never advises a detached pass (#1486)"
   # BOTH conditions at once: the stub pads past the ceiling and then hangs. The
   # timeout is the actionable diagnosis (split the PR / raise the budget), so it
   # must win; reporting "oversize envelope" would send the operator after the

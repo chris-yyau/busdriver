@@ -62,6 +62,8 @@ check "script claims no 600s cap over its default budget" \
   lacks "$RL" '(is|now) (under|UNDER) the (600s )?harness'
 check "script's exit-124 message raises the budget first" \
   has "$RL" 'echo "   Raise LITMUS_TIMEOUT and the call'
+check "script's split plan is offered only as the fallback" \
+  has "$RL" 'only if that still times out; a suggested split for that case:'
 }
 
 # Match the whole path, so another skill's references/ file is not looked up under litmus.

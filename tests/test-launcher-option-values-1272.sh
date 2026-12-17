@@ -86,14 +86,18 @@ for cmd in ("doas -L -u git git commit", "env -u git nice -n git git commit",
             "env -i echo env -u git git commit", "env -u git '>x' git commit",
             "env -u '>x' git git commit", "env -u git - -i git commit",
             "builtin env -u git git commit", "doas -s -u git git commit",
-            "env -u git <<< git commit", "sudo -U git git commit", "sudo --other-user git git commit",
-            "env -u git >out< git commit", "sudo -i -s -u git git commit", "sudo -is -u git git commit",
+            "sudo -U git git commit", "sudo --other-user git git commit",
+            "sudo -i -s -u git git commit", "sudo -is -u git git commit",
             "env -u git '-Sprintf %s /tmp/env' git commit", "env -u git A-B=/tmp/env -u FOO git commit",
             "sudo --login -s -u git git commit", "sudo -A -S -u git git commit",
-            "env -u git > out< git commit", "env -u git -u A=1 git commit",            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit", "sudo -C git git commit",
+            "env -u git -u A=1 git commit",            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit", "sudo -C git git commit",
             "sudo -T git git commit", "sudo --close-from git git commit",
             "sudo -u git -- A=1 git commit", "sudo -u git =value git commit", "env -u git =value git commit"):
     check("not a commit: " + cmd, commit(cmd), False)
+# The shell runs `commit` here, with `git` as a file or a here-string. Read without the redirection
+# (#1362) it is `env -u git commit`, which stays a commit (fail-closed).
+for cmd in ("env -u git <<< git commit", "env -u git >out< git commit", "env -u git > out< git commit"):
+    check("a commit, fail-closed: " + cmd, commit(cmd), True)
 
 # A target-shaped value reads like an ordinary one when only known options follow.
 for w, o in (("env", "-u"), ("env", "-C"), ("sudo", "-u"), ("sudo", "--user"), ("sudo", "-g"), ("doas", "-u")):

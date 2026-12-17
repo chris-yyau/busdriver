@@ -51,6 +51,11 @@ class Full(Exception):
     """The review stays the full one; the message is the reason."""
 
 
+def refuse(when, why):
+    if when:
+        raise Full(why)
+
+
 def left():
     return max(0.0, _END - time.monotonic())
 
@@ -102,12 +107,9 @@ def git(*args, env=_LOCAL, ok=(0,), feed=b"", opts=()):
     if chunk != b"":
         stop(proc)
     finish(proc)
-    if len(out) > MAX_OUTPUT:
-        raise Full("git %s printed more than %d bytes" % (args[0], MAX_OUTPUT))
-    if chunk != b"" or not left():
-        raise Full("git %s ran past the %d s limit" % (args[0], DEADLINE_S))
-    if proc.returncode not in ok:
-        raise Full("git %s failed (exit %d)" % (args[0], proc.returncode))
+    refuse(len(out) > MAX_OUTPUT, "git %s printed more than %d bytes" % (args[0], MAX_OUTPUT))
+    refuse(chunk != b"" or not left(), "git %s ran past the %d s limit" % (args[0], DEADLINE_S))
+    refuse(proc.returncode not in ok, "git %s failed (exit %d)" % (args[0], proc.returncode))
     return proc.returncode, bytes(out)
 
 
@@ -275,10 +277,11 @@ def staged_conflicts(stages, merge, index):
     staged = []
     for path, sides in stages.items():
         name = os.fsdecode(path)
-        if len({mode for mode, _ in sides}) != 1:  # git picks one mode without a marker
-            raise Full("the sides of the conflict in %s differ in file mode" % name)
-        if merge.get(path) in [None] + [blob for _, blob in sides]:
-            raise Full("the conflict in %s leaves no markers" % name)
+        # git picks one mode without a marker
+        refuse(len({mode for mode, _ in sides}) != 1,
+               "the sides of the conflict in %s differ in file mode" % name)
+        refuse(merge.get(path) in [None] + [blob for _, blob in sides],
+               "the conflict in %s leaves no markers" % name)
         if path in index:
             staged.append(index[path])
     return staged
@@ -307,17 +310,15 @@ def conflict_length(blobs, head, merged):
 def automatic_merge(head, merged):
     """(tree, lines in its longest conflict), only when the tree shows every conflict."""
     refuse_custom_rules()
-    if git("ls-files", "--unmerged", "-z", "--", ":/")[1]:
-        raise Full("the index still has unmerged files")
+    refuse(git("ls-files", "--unmerged", "-z", "--", ":/")[1],
+           "the index still has unmerged files")
     rc, out = git("merge-tree", "--write-tree", "-z", "--messages", head, merged, ok=(0, 1),
                   opts=DEFAULT_MERGE)
     records = out.split(b"\0")
     tree = os.fsdecode(records[0])
-    if not OID.match(tree):
-        raise Full("git merge-tree did not name a tree")
+    refuse(not OID.match(tree), "git merge-tree did not name a tree")
     stages = conflict_stages(records)
-    if bool(rc) != bool(stages):
-        raise Full("git reports a conflict without naming a path")
+    refuse(bool(rc) != bool(stages), "git reports a conflict without naming a path")
     # Whole listings, matched here: git would read a name such as ":x" as a pattern.
     merge = listing(git("ls-tree", "-r", "-z", "--full-tree", tree)[1], 2)
     index = listing(git("ls-files", "-s", "-z", "--full-name", "--", ":/")[1], 1)

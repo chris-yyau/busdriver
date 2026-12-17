@@ -1,3 +1,10 @@
+## [6.5.9](https://github.com/chris-yyau/busdriver/compare/v6.5.8...v6.5.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **pr-grind:** stop telling the worker it commits and pushes ([#1465](https://github.com/chris-yyau/busdriver/issues/1465)) ([#1499](https://github.com/chris-yyau/busdriver/issues/1499)) ([fd5a5af](https://github.com/chris-yyau/busdriver/commit/fd5a5af72b93a34db2153e7fc9b0b6418b213c96)), closes [#558](https://github.com/chris-yyau/busdriver/issues/558)
+
 ## [6.5.8](https://github.com/chris-yyau/busdriver/compare/v6.5.7...v6.5.8) (2026-12-17)
 
 

@@ -41,7 +41,8 @@ check "pr-review-mode.md has the PR history section" has "$REFS/pr-review-mode.m
 check "pr-review-mode.md holds the PR history limits" moved 'LITMUS_PR_HISTORY_MAX_AGE' "$REFS/pr-review-mode.md"
 }
 
-named=$(grep -oE 'references/[a-z-]+\.md' "$SKILL" | sort -u)
+# Match the whole path, so another skill's references/ file is not looked up under litmus.
+named=$(grep -oE '[[:alnum:]_./{}$-]*references/[a-z-]+\.md' "$SKILL" | sed 's#^.*skills/litmus/##; s#^\./##' | grep '^references/' | sort -u)
 count=$(printf '%s\n' "$named" | grep -c .) || count=0
 check "skill names at least three references" [ "$count" -ge 3 ]
 for ref in $named; do check "$ref exists" test -f "$ROOT/skills/litmus/$ref"; done

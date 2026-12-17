@@ -62,7 +62,7 @@ one line with the reason.
    each step it took and lists each conflicted path with its stage blobs. Every step must be
    `Auto-merging` or `CONFLICT (contents)`; any other kind fails. The stages of a conflicted path must
    share one file mode, the path must have a blob in the automatic merge that equals none of its
-   stages, and the staged file (10 MiB at most) must hold none of the automatic merge's conflict
+   stages, and the staged files (10 MiB in all) must hold none of the automatic merge's conflict
    markers. Those name the two sides by commit id, so markers left by a real merge differ from them
    and show up as added lines. The middle marker has no name, so a staged file with a line of only
    `=` fails too, even where that line is a heading underline. Exit 1 with no listed path fails.

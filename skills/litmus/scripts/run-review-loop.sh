@@ -2853,8 +2853,8 @@ else
     if [[ "$_merge_answer" =~ $_merge_form ]]; then
       _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
       # Size and reviewer must see the same lines: a moved file whole, a "binary" one as text,
-      # a submodule whatever diff.ignoreSubmodules says.
-      _REVIEW_BASE=(--text --no-renames --ignore-submodules=none "$_merge_tree")
+      # a submodule as one changed line, whatever diff.ignoreSubmodules and diff.submodule say.
+      _REVIEW_BASE=(--text --no-renames --ignore-submodules=none --submodule=short "$_merge_tree")
       _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"

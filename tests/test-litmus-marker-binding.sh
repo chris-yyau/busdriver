@@ -421,7 +421,7 @@ case "$(grep -F 'REVIEWED_DIFF_HASH=$(GIT_INDEX_FILE' "$PRODUCER" || true)" in
 esac
 [ "$(grep -cE '^ *_REVIEW_BASE=' "$PRODUCER")" = 2 ] \
     && grep -qF '_REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})' "$PRODUCER" \
-    && grep -qF '_REVIEW_BASE=(--text --no-renames --ignore-submodules=none "$_merge_tree")' "$PRODUCER" \
+    && grep -qF '_REVIEW_BASE=(--text --no-renames --ignore-submodules=none --submodule=short "$_merge_tree")' "$PRODUCER" \
     || missing_base="$missing_base _REVIEW_BASE"
 if [ -z "$missing_base" ]; then
     ok "downstream size/short-circuit reads name the pinned base, not a freshly resolved HEAD"

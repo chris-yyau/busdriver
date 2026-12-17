@@ -51,8 +51,12 @@ one line with the reason.
    branch is not the PR's base.
 4. **Git merged with its own rules.** No custom merge driver (`merge.*.driver`) and no
    `merge.default` is configured, and `merge.renormalize` is not on. This is read before
-   `merge-tree` runs, so no configured command is started. `merge-tree` then exits 0 or 1 with a tree
-   id as its first record. Git older than 2.38 fails this.
+   `merge-tree` runs, so no configured command is started. `merge-tree` reads settings and attributes
+   as they are now, not as they were when the merge stopped, and some would settle a conflict without
+   a trace. So `merge.renames`, `merge.renameLimit` and `merge.directoryRenames` are set to git's
+   defaults for this one command, and a `merge=union` attribute on any file of the result fails.
+   `merge-tree` then exits 0 or 1 with a tree id as its first record. Git older than 2.38 fails this,
+   and so does any git command that prints more than 32 MiB.
 5. **Every conflict is visible.** The index has no unmerged path. `merge-tree -z --messages` reports
    each step it took and lists each conflicted path with its stage blobs. Every step must be
    `Auto-merging` or `CONFLICT (contents)`; any other kind fails. The stages of a conflicted path must

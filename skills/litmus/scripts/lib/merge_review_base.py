@@ -14,20 +14,26 @@ timeout or unexpected answer is FULL, which is the review against HEAD.
 import json
 import os
 import re
+import select
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 DEADLINE_S = 30
 MAX_BYTES = 1 << 16
 MAX_BLOB_BYTES = 10 << 20
+MAX_OUTPUT = 32 << 20
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 # The conventional default names hooks/gate-scripts/ref-ff-gate.sh protects; the #1365 test
 # fails when the two lists differ.
 CONVENTIONAL = ("main", "master", "trunk", "develop", "development", "default")
 VISIBLE_STEPS = (b"Auto-merging", b"CONFLICT (contents)")
+# git's defaults. Set otherwise since the merge stopped, each can settle a conflict silently.
+DEFAULT_MERGE = ("-c", "merge.renames=true", "-c", "merge.renameLimit=7000",
+                 "-c", "merge.directoryRenames=conflict")
 
 _END = time.monotonic() + DEADLINE_S
 # No replacement refs or grafts (either can forge ancestry), and no fetch started by a local
@@ -40,20 +46,46 @@ class Full(Exception):
     """The review stays the full one; the message is the reason."""
 
 
-def git(*args, env=_LOCAL, ok=(0,), feed=b""):
+def left():
+    return max(0.0, _END - time.monotonic())
+
+
+def stop(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # the whole group: ssh and remote helpers too
+    except OSError:
+        pass  # it has already exited; macOS reports that as EPERM
+
+
+def git(*args, env=_LOCAL, ok=(0,), feed=b"", opts=()):
     # A new session has no terminal, so nothing (ssh included) can stop to prompt on one, and it
     # is one process group to stop at the deadline.
-    proc = subprocess.Popen(("git",) + args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    with tempfile.TemporaryFile() as given:
+        given.write(feed)
+        given.seek(0)
+        proc = subprocess.Popen(("git",) + opts + args, stdin=given, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+    out, chunk = bytearray(), None
+    # Not a blocking read: a helper in a session of its own can hold the pipe open past the limit.
+    with proc.stdout as pipe:
+        while (chunk != b"" and len(out) <= MAX_OUTPUT and left()
+               and select.select([pipe], [], [], left())[0]):
+            chunk = os.read(pipe.fileno(), MAX_BYTES)
+            out += chunk
+    if chunk != b"":
+        stop(proc)
     try:
-        out, _ = proc.communicate(feed, timeout=max(0.0, _END - time.monotonic()))
+        proc.wait(left())
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)  # ssh and remote helpers too
+        stop(proc)
         proc.wait()
-        raise Full("git %s ran past the %d s limit" % (args[0], DEADLINE_S)) from None
+    if len(out) > MAX_OUTPUT:
+        raise Full("git %s printed more than %d bytes" % (args[0], MAX_OUTPUT))
+    if chunk != b"" or not left():
+        raise Full("git %s ran past the %d s limit" % (args[0], DEADLINE_S))
     if proc.returncode not in ok:
         raise Full("git %s failed (exit %d)" % (args[0], proc.returncode))
-    return proc.returncode, out
+    return proc.returncode, bytes(out)
 
 
 def text(*args, **kw):
@@ -153,7 +185,8 @@ def automatic_merge(head, merged):
         raise Full("merge.renormalize is on")
     if git("ls-files", "--unmerged", "-z", "--", ":/")[1]:
         raise Full("the index still has unmerged files")
-    rc, out = git("merge-tree", "--write-tree", "-z", "--messages", head, merged, ok=(0, 1))
+    rc, out = git("merge-tree", "--write-tree", "-z", "--messages", head, merged, ok=(0, 1),
+                  opts=DEFAULT_MERGE)
     records = out.split(b"\0")
     tree = os.fsdecode(records[0])
     if not OID.match(tree):
@@ -174,6 +207,10 @@ def automatic_merge(head, merged):
     # Whole listings, matched here: git would read a name such as ":x" as a pattern.
     merge = listing(git("ls-tree", "-r", "-z", "--full-tree", tree)[1], 2)
     index = listing(git("ls-files", "-s", "-z", "--full-name", "--", ":/")[1], 1)
+    # merge-tree takes the attributes of now, not those of when the merge stopped.
+    if merge and b"union" in git("check-attr", "-z", "--stdin", "merge",
+                                 feed=b"\0".join(merge) + b"\0")[1].split(b"\0")[2::3]:
+        raise Full("a merge=union attribute settles conflicts without a marker")
     staged = []
     for path, sides in stages.items():
         name = os.fsdecode(path)

@@ -131,6 +131,10 @@ a=$(GIT_SSH_COMMAND="$TMP/ssh" python3 -I -B "$TMP/short.py" "$(git rev-parse HE
 if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a stalled remote"; else bad "a stalled remote" "$a"; fi
 sleep 1
 if [ -s "$TMP/sshpid" ] && ! kill -0 "$(cat "$TMP/sshpid")" 2>/dev/null; then ok "the stalled transport is stopped"; else bad "the stalled transport is stopped"; fi
+mkdir "$TMP/hold"; head=$(git rev-parse HEAD)
+printf '#!/bin/sh\n[ "$1" = ls-remote ] || exec "%s" "$@"\nexec perl -MPOSIX -e "fork and exit; setsid; sleep 25"\n' "$(command -v git)" > "$TMP/hold/git"; chmod +x "$TMP/hold/git"
+t0=$SECONDS; a=$(PATH="$TMP/hold:$PATH" python3 -I -B "$TMP/short.py" "$head" .claude 2>&1 </dev/null)
+if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a detached helper that keeps the pipe"; else bad "a detached helper that keeps the pipe" "$((SECONDS - t0))s $a"; fi
 
 mk; git branch -m main tmp; git branch -m feat main; merge_main tmp; resolve
 full "the default branch itself" "protected or default branch"
@@ -178,7 +182,7 @@ full "a binary conflict kept as git left it" "leaves no markers"
 mkdir "$TMP/oldgit"; real=$(command -v git)
 cat > "$TMP/oldgit/git" <<EOF
 #!/bin/sh
-[ "\$1" = merge-tree ] || exec "$real" "\$@"
+case " \$* " in *" merge-tree "*) ;; *) exec "$real" "\$@" ;; esac
 "$real" "\$@" > "$TMP/oldgit/out"; rc=\$?
 perl -pe 's/CONFLICT \(binary\)/CONFLICT (contents)/g' "$TMP/oldgit/out"; exit \$rc
 EOF
@@ -188,6 +192,27 @@ PATH=${PATH#"$TMP/oldgit:"}
 mk "mkdir -p d; echo new > d/new" "mkdir e f; git mv d/a e/a; git mv d/b f/b" "mkdir d; seq 1 20 > d/a; seq 30 60 > d/b"
 merge_main; resolve
 full "a directory-rename conflict kept as git left it" "leaves no markers"
+# Set after the merge stopped, each of these makes git settle the conflict silently.
+mk; merge_main; resolve; echo extra > extra; git add -A
+narrowed "before the merge=union attribute" '^\+extra'
+mkdir -p .git/info; echo 'shared merge=union' > .git/info/attributes
+full "a merge=union attribute" "merge=union"
+mk "echo new > d/new" "git mv d e" "mkdir d; seq 1 20 > d/a"; merge_main
+mkdir -p d; git mv e/new d/new 2>/dev/null || echo new > d/new; rm -f e/new; resolve; echo extra > extra; git add -A
+git config merge.directoryRenames false
+full "merge.directoryRenames" "leaves no markers"
+two_names() { mk "git mv p p1; echo M >> p1; git mv q q1; echo M >> q1" "git mv p p2; echo F >> p2; git mv q q2; echo F >> q2" \
+    "seq 1 30 > p; seq 50 90 > q"; merge_main; git rm -q --cached --ignore-unmatch p q; resolve; echo extra > extra; git add -A; }
+two_names; git config merge.renames false
+full "merge.renames" "leaves no markers"
+two_names; git config merge.renameLimit 1
+full "merge.renameLimit" "leaves no markers"
+mk; merge_main; resolve; sed 's/^MAX_OUTPUT = .*/MAX_OUTPUT = 100/' "$HELPER" > "$TMP/small.py"
+a=$(python3 -I -B "$TMP/small.py" "$(git rev-parse HEAD)" .claude)
+case "$a" in "FULL git "*" printed more than 100 bytes") ok "output over the limit" ;; *) bad "output over the limit" "$a" ;; esac
+mkdir "$TMP/yes"; printf '#!/bin/sh\ncase " $* " in *" ls-tree "*) exec yes ;; *) exec "%s" "$@" ;; esac\n' "$real" > "$TMP/yes/git"; chmod +x "$TMP/yes/git"; head=$(git rev-parse HEAD); t0=$SECONDS
+a=$(PATH="$TMP/yes:$PATH" python3 -I -B "$HELPER" "$head" .claude)
+if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-tree printed more' <<<"$a"; then ok "endless output is stopped"; else bad "endless output is stopped" "$a"; fi
 mk "echo M > s" "echo F > s; chmod 755 s"; merge_main; echo both > s; resolve
 full "two files added with different modes" "differ in file mode"
 mk "echo M > :s" "echo F > :s" "echo B > :s; echo plain > s"; merge_main; echo both > :s; resolve

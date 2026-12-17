@@ -1,3 +1,10 @@
+## [6.5.10](https://github.com/chris-yyau/busdriver/compare/v6.5.9...v6.5.10) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** see a git or gh command five substitutions deep again ([#1502](https://github.com/chris-yyau/busdriver/issues/1502)) ([#1506](https://github.com/chris-yyau/busdriver/issues/1506)) ([1775a66](https://github.com/chris-yyau/busdriver/commit/1775a669d236af2e827f08733f3fe614c5645bb8))
+
 ## [6.5.9](https://github.com/chris-yyau/busdriver/compare/v6.5.8...v6.5.9) (2026-12-17)
 
 

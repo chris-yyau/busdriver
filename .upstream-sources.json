@@ -1575,8 +1575,9 @@
     {
       "path": "skills/using-git-worktrees/SKILL.md",
       "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/using-git-worktrees/SKILL.md"
+      "status": "custom",
+      "upstream_path": "skills/using-git-worktrees/SKILL.md",
+      "custom_reason": "new worktrees start from the remote's default branch, not the local HEAD (CHR-59); upstream runs git worktree add with no start point"
     },
     {
       "path": "skills/using-superpowers/SKILL.md",

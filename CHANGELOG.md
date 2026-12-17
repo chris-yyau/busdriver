@@ -1,3 +1,10 @@
+# [6.5.0](https://github.com/chris-yyau/busdriver/compare/v6.4.67...v6.5.0) (2026-12-17)
+
+
+### Features
+
+* **gates:** check skipped git hooks on the shared command reader ([#1439](https://github.com/chris-yyau/busdriver/issues/1439), [#1435](https://github.com/chris-yyau/busdriver/issues/1435)) ([#1481](https://github.com/chris-yyau/busdriver/issues/1481)) ([8e324e9](https://github.com/chris-yyau/busdriver/commit/8e324e909d0e853418e69469b77329f61a7c7675))
+
 ## [6.4.67](https://github.com/chris-yyau/busdriver/compare/v6.4.66...v6.4.67) (2026-12-17)
 
 

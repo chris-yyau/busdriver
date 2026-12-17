@@ -92,7 +92,7 @@ BLOCKED = [
     'echo "git push"; git commit -am x -n', 'echo "git push"; git commit -anm x', 'echo "git push"; git --git-dir /d commit NV',
     'echo "git push"; git -ccore.hooksPath=/x push', 'echo "git push"; git --config-env=core.HooksPath=X merge a',
     'echo "git push"; env -u X git commit NV', 'echo "git push"; git commit -- a; git rebase NV',
-    'echo "git push"; git merge -m -- NV topic',
+    'echo "git push"; git merge -m -- NV topic', 'echo "git push"; git push --push-o -- NV', 'git rebase --exec -- NV main', 'git rebase --trailer -- NV main',
     'echo "git push"; git commit --trailer -- NV -m x', 'echo "git push"; git commit -m x --no-veri',
     'echo "git push"; git commit --trailer -C -nq',
     'echo "git push"; git commit -m `printf -- x` NV',
@@ -105,7 +105,7 @@ ALLOWED = [
     'git push # (NV)', 'git push \\\n# NV)', 'echo "git push" && echo \'git commit NV is banned\'', '(echo "git push NV")',
     '(echo $(git push) NV)', 'git push origin $(true; echo NV >/dev/null; echo main)', 'git merge -m "NV>docs" topic', "git merge -m 'NV)' topic",
     'git merge -m NV\\) topic', 'git merge -m NV`printf docs` topic', 'git merge -m NV<(printf docs) topic',
-    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
+    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git push --dry-run -- origin NV', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
     'git -C core.hooksPath=/x commit', 'git push origin a\\>| echo NV',
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
@@ -140,7 +140,7 @@ def js_list(name):
 
 
 check(js_list('GIT_COMMANDS_WITH_NO_VERIFY') == no_verify.SUBCOMMANDS, 'subcommands')
-check({o for o in js_list('COMMIT_OPTIONS_WITH_VALUE') if o.startswith('--')} == no_verify.COMMIT_VALUE_OPTIONS - {'--trailer'}, 'long options')
+check({o for o in js_list('COMMIT_OPTIONS_WITH_VALUE') if o.startswith('--')} <= no_verify.COMMIT_VALUE_OPTIONS, 'long options')
 check(js_list('COMMIT_SHORT_OPTIONS_WITH_VALUE') == set(no_verify.COMMIT_SHORT_VALUE_OPTIONS), 'short options')
 
 print('-- D. real git agrees which options skip its hooks')
@@ -171,7 +171,7 @@ for hook in ('pre-commit', 'pre-merge-commit'):
     os.chmod(REPO + '/.git/hooks/' + hook, 0o755)
 for line in ('-m x NV', '-m x', '-nm x', '-mn', '-m -n', '-m -- NV', '-m x -- NV', '-q -m x -- -notes.txt', '-m x --no-veri', '-m x --no-verbose',
              '--mess NV', '--mess x NV', '--trailer -- NV -m x', '--trailer -C -nq -m x', '-uno -m x', '-am x -n', '-anm x', '-F msg -n', '-C HEAD NV',
-             '--fixup HEAD -n', '--author NV<a@b> -m x', 'merge --no-ff -m -- NV topic', 'merge --no-ff -m x topic', 'merge --no-ff -n topic'):
+             '--fixup HEAD -n', '--author NV<a@b> -m x', 'merge --no-ff -m -- NV topic', 'merge --no-ff -m x topic', 'merge --no-ff --into-name -- NV topic', 'merge --no-ff -n topic'):
     words = line.replace('NV', NV).split()
     words = words if words[0] == 'merge' else ['commit', '--allow-empty', *words]
     git('reset', '-q', '--hard', BASE)

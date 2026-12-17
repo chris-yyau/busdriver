@@ -23,12 +23,19 @@ import gitcmd_detect as g  # noqa: E402
 DEADLINE_SECONDS = 8
 
 SUBCOMMANDS = {'commit', 'push', 'merge', 'cherry-pick', 'rebase', 'am'}
-# The commit options of block-no-verify.js, which tests/test-no-verify-gate-1439.sh compares, and --trailer.
+# The options whose value is the next word, from `git <command> -h` (2.56).
+# Those of commit include the ones of block-no-verify.js, which tests/test-no-verify-gate-1439.sh compares.
 COMMIT_VALUE_OPTIONS = {
     '--message', '--file', '--reuse-message', '--reedit-message', '--author', '--date', '--template',
-    '--fixup', '--squash', '--pathspec-from-file', '--trailer'}
+    '--fixup', '--squash', '--pathspec-from-file', '--trailer', '--cleanup', '--unified', '--inter-hunk-context'}
 COMMIT_SHORT_VALUE_OPTIONS = 'mFCct'
 COMMIT_SHORT_INLINE_OPTIONS = 'uS'      # the rest of the cluster is their value
+# Those of the other commands together: here they only say that a `--` can be a value.
+OTHER_VALUE_OPTIONS = {
+    '--message', '--file', '--into-name', '--cleanup', '--strategy', '--strategy-option', '--mainline', '--onto',
+    '--trailer', '--exec', '--whitespace', '--empty', '--repo', '--push-option', '--receive-pack', '--directory',
+    '--include', '--exclude', '--patch-format', '--quoted-cr', '--resolvemsg'}
+OTHER_SHORT_VALUE_OPTION = re.compile(r'-[^-]*[mFsXxoCp]')
 
 _SINGLE = r'''\$'(?:[^'\\]|\\.)*'|'[^']*'|\\.'''
 _QUOTED = _SINGLE + r'''|"(?:[^"\\]|\\.)*"'''
@@ -165,13 +172,22 @@ def _skips_hooks(words):
     return None
 
 
+def _takes_value(option):
+    return OTHER_SHORT_VALUE_OPTION.fullmatch(option) or _names(option, OTHER_VALUE_OPTIONS)
+
+
+def _names(word, options):
+    """Whether `word` is one of the long `options`, or the start of one, which git takes too."""
+    return bool(word[2:]) and any(option.startswith(word) for option in options)
+
+
 def _has_no_verify(command, words):
     words, before = iter(words), ''
     for word in words:
-        # After an option of another command `--` may be its value: `git merge -m -- --no-verify`.
-        if word == '--' and (command == 'commit' or before[:1] != '-'):
+        # Not the end of the options in `git merge -m -- --no-verify`.
+        if word == '--' and not (command != 'commit' and _takes_value(before)):
             return False
-        if word[:6] == '--no-v' and '--no-verify'.startswith(word):      # git takes a prefix too
+        if word[:6] == '--no-v' and _names(word, {'--no-verify'}):
             return True
         before = word
         if command != 'commit':
@@ -181,7 +197,7 @@ def _has_no_verify(command, words):
                            short.group(1), re.S) if short else None
         if cluster and cluster.group(1) == 'n':
             return True
-        if word[2:] and any(option.startswith(word) for option in COMMIT_VALUE_OPTIONS) or cluster and not cluster.group(2) \
+        if _names(word, COMMIT_VALUE_OPTIONS) or cluster and not cluster.group(2) \
                 and cluster.group(1) and cluster.group(1) in COMMIT_SHORT_VALUE_OPTIONS:
             next(words, None)
     return False

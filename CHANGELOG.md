@@ -1,3 +1,10 @@
+## [6.4.67](https://github.com/chris-yyau/busdriver/compare/v6.4.66...v6.4.67) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** claim the guard lock with an exclusive create, not mkdir ([#1470](https://github.com/chris-yyau/busdriver/issues/1470)) ([#1482](https://github.com/chris-yyau/busdriver/issues/1482)) ([2c6d327](https://github.com/chris-yyau/busdriver/commit/2c6d327bffcfa23b206cba4d5a8f2cd39976092b))
+
 ## [6.4.66](https://github.com/chris-yyau/busdriver/compare/v6.4.65...v6.4.66) (2026-12-17)
 
 

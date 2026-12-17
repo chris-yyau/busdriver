@@ -474,8 +474,9 @@ jobs:
         # guard cannot see (it only classifies the LAST line) — so the #813
         # BASH_REMATCH regression they exist to catch shipped with CI green. `zsh --version` makes a failed
         # install fail the job instead of silently re-skipping the rows.
+        # #1471: the refresh may fail, as a third-party source in the image can be down.
         run: |
-          sudo apt-get update -qq
+          sudo apt-get update -qq || echo "::warning::apt-get update failed; installing zsh from the lists already present"
           sudo apt-get install -y --no-install-recommends zsh
           zsh --version
       - name: Shell gate-test shard

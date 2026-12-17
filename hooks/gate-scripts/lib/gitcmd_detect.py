@@ -304,6 +304,8 @@ def _ansi_c_text(body, v3=False):
             tail = tail[:-1]                             # 3.2 drops the c of a final, unpaired \c
         out += tail.encode('utf-8', 'surrogateescape')
     text = bytes(out).decode('utf-8', 'surrogateescape')
+    if _drop_comments[0]:
+        return _hold(text)
     if '\\\n' in text:
         # Re-quoted, a backslash-newline would be joined away by the readers downstream
         # (strip_continuations), naming a different path than the one bash passes on.
@@ -463,6 +465,325 @@ def _merge_decoded(exact, decoded, third):
     if (exact[1], exact[3]) == (decoded[1], decoded[3]):
         return (decoded[0], decoded[1], third, decoded[3])
     return (True, exact[1], third, _TORN_SCOPE)
+
+
+_NL = r'(?:\\\n)*'              # line continuations, which join what is around them
+# The word `case` and the start of another one.
+_CASE_RE = re.compile(_NL.join('case') + _NL + r'[ \t](?:[ \t]|\\\n)*(?![\s#;&|()]|\\\n)')
+_IN_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*' + _NL.join('in') + _NL + r'(?=[\s(])')
+_ESAC_RE = re.compile(r'(?<=[\s;&)])' + _NL.join('esac') + _NL + r'(?=[\s;&|()<>`\\]|$)')
+# An array index or `$[...]`, where `<<` shifts. Short: each word start looks for one.
+_INDEX_RE = re.compile(r'''(?:\$\[|(?:[A-Za-z_]\w*)?\[(?=[^]]{0,99}\]\+?=))(?:[^]\n"'`#]|\$\{#){0,99}\]''')
+# `"${x%'"'}"`: after a pattern operator single quotes quote; `"${x:-it's}"` has none.
+_PATTERN_RE = re.compile(r'\{!?(?:\w+|[*@])(?:\[[^]\n]{0,99}\])?[#%/^,]')
+_FLAGS_RE = re.compile(r'''\(#[^\s()'"`]*\)''')
+_BACKSLASHES_RE = re.compile(r'\\+')
+# To the end of a comment; inside backticks, whose lines a shell joins first; in other text where
+# one has; and there outside a substitution, where a `$(` or a backtick in it runs all the same.
+_COMMENT_RE = [re.compile(p) for p in (r'[^\n]*', r'(?:[^`\\\n]|\\[\s\S]?)*', r'(?:[^\\\n]|\\[\s\S]?)*',
+                                       r'(?:[^`$\\\n]|\\[\s\S]?|\$(?!(?:\\\n)*\())*')]
+_JOINED_RE = re.compile(_NL)
+
+
+class _CaseInside(Exception):
+    """A `case WORD in` in a substitution or a subshell, with an `esac` after it. The `)` of its
+    pattern would be taken for the end of those, and telling the statement from three arguments
+    takes the whole grammar (#1133)."""
+
+
+def _comment_texts(cmd, i, texts, kind, depth):
+    """What _comments finds in the here-documents that start at `i`, and where they end."""
+    import shell_lex
+    found, quoted = [], []
+    for delim, own in texts:        # its last line may look like a comment: `<<'#E'`
+        at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
+        found += [(at + a, at + b, left) for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
+        if of == 'quoted':
+            quoted += [(at + a, at + b, *how) for a, b, *how in held]
+    return found, quoted, i
+
+
+def _delim_at(cmd, i):
+    # As bash reads it: `<\<nl><E` too. With whether its text is `quoted` or `bare`.
+    import shell_lex
+    was, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True
+    try:
+        got = shell_lex._heredoc_delim(cmd, i)
+    finally:
+        shell_lex._cmdword_on[0] = was
+    raw = got and cmd[i:got[1]].replace('\\\n', '')
+    return got and ((got[0], 'quoted' if re.search(r'[\'"\\]', raw) else 'bare'), got[1])
+
+
+# A single-quoted string but its last quote, without and with the `$`; then inside backticks,
+# where the next one ends it too.
+_SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
+                                        r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
+
+
+def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
+    """The (start, end, what to leave for it) of each comment, and of each _HELD. One pass with a
+    stack of what is open: `"`, a backtick, `}` for `${` (`}"` in a string), `)` for `$(`, `<(`
+    and `>(`, `(` for a plain one. A closing backtick ends a comment. A here-document's text is
+    read by itself, as commands, since a shell it is fed to does, three deep. `text_of` is that
+    text's delimiter: if `bare`, not `quoted`, a shell has joined the lines first, as it has in
+    backticks (`joined`). `quoted` collects the (start, end, `$'` or not, in backticks or not)
+    of what is in single quotes.
+    In a program `handed` on, a \\` or \\$ is read as live, since `bash -c "…"` drops the
+    backslash; one it keeps is _HELD."""
+    found, stack, texts = [], [], []
+    tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
+    cases = []                          # how deep in `stack` a `case` is, and the words ended since
+    i, word, n = 0, False, len(cmd)
+    if '#' not in cmd and (quoted is None or '\\' not in cmd and _HELD not in cmd):
+        return []
+    esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
+    dollar = -2                 # where a `$` is whose backslash a shell drops
+    joined = text_of in ('bare', 'joined')
+    while i < n:
+        c, top = cmd[i], stack[-1] if stack else ''
+        if c == '\\':                       # a line continuation neither starts nor ends a word
+            end = _BACKSLASHES_RE.match(cmd, i).end()
+            k, live = end - i, cmd[end:end + 1] in ('`', '$')
+            if tick is not None and cmd[end:end + 1] != '`':       # in pairs: what is left is read again
+                k = k // 2 + (k % 2 and not live)
+            elif joined:                    # in pairs, and what an even run leaves live runs first
+                k = 0 if live and k % 2 == 0 else k // 2 + (k % 2 and not live)
+            elif handed:
+                k -= live
+            word = word or k > 1 or k == 1 and cmd[end:end + 1] != '\n'
+            i = end + k % 2
+            dollar = end if live and i == end else dollar
+            continue
+        if cmd.startswith(_HELD, i):        # a shell that joined this text's lines drops it
+            end = i + len(_HELD) + 1
+            found.append((i, end, '\\' + ('$' if cmd[end - 1] == 'd' else '`')))
+            i, word = end, True
+            continue
+        if top == '#' or c == '#' and not word and top not in ('"', '}', '}"'):
+            if top == '#':                  # the rest of one, after a substitution in it
+                stack.pop()
+            runs = text_of == 'bare' and tick is None and subst is None
+            end = _COMMENT_RE[3 if runs else 1 if tick is not None else 2 * joined].match(cmd, i).end()
+            found.append((i, end, _NOTE if text_of else ''))
+            if runs and cmd[end:end + 1] in ('`', '$'):
+                stack.append('#')
+            i = end
+            if i == n or cmd[i] == '\n' or not runs:
+                continue
+            c, top = cmd[i], '#'
+        after, before = i + 1, i
+        if c in '$<':
+            after = _JOINED_RE.match(cmd, after).end()
+        while c in '\'(' and cmd[before - 2:before] == '\\\n':
+            before -= 2
+        if c == '`':
+            word = tick is not None
+            if word:
+                del stack[tick:]
+                tick = None
+                while cases and cases[-1][0] > len(stack):
+                    cases.pop()
+                shift = shift if shift is not None and shift < len(stack) else None
+                subst = subst if subst is not None and subst < len(stack) else None
+            else:
+                tick = len(stack)
+                stack.append(c)
+        elif c == '$' and cmd[after:after + 1] in ('(', '{'):
+            i = after
+            word = cmd[i] == '{'
+            subst = len(stack) if subst is None and not word else subst
+            stack.append(')' if not word else '}"' if top in ('"', '}"') and not _PATTERN_RE.match(cmd, i) else '}')
+        elif c == '"':
+            word = True
+            if top == c:
+                stack.pop()
+            else:
+                stack.append(c)
+        elif top == '"':
+            pass
+        elif c == "'" and top != '}"':      # literal in "${x:-it's}"
+            word = True
+            ansi = _is_ansi_c_dollar(cmd, before) or cmd[before - 1] == '$' and dollar == before - 1
+            at, i = i + 1, _SQ_RE[ansi + 2 * (tick is not None)].match(cmd, i).end()
+            if quoted is not None:
+                quoted.append((at, i, ansi, tick is not None))
+            i -= cmd[i:i + 1] == '`' and tick is not None
+        elif top[:1] == '}':
+            if c == '}':
+                stack.pop()
+        elif c == ')':
+            word = top == c
+            if top in ('(', ')'):
+                stack.pop()
+                while cases and cases[-1][0] > len(stack):
+                    cases.pop()
+                shift = None if shift == len(stack) else shift
+                subst = None if subst == len(stack) else subst
+        else:
+            at_case = cases and cases[-1][0] == len(stack)
+            if at_case and word and c in ' \t\n':
+                cases[-1][1] += 1
+                if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
+                    raise _CaseInside
+                if cases[-1][1] == 2:
+                    cases.pop()
+            if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
+                if cmd[before - 1:before] == c and shift is None:
+                    shift = len(stack)
+                word = word and cmd[before - 1:before] != '=' and bool(_FLAGS_RE.match(cmd, i))
+                stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word
+            elif c == '<' and cmd[after:after + 1] == c:
+                text = _delim_at(cmd, i) if shift is None and depth < 3 else None
+                if text:
+                    texts.append(text[0])
+                    i, word = text[1], True
+                    continue
+                i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
+                i -= cmd[i:i + 1] != c
+            elif c == '\n' and texts:
+                i, word = i + 1, False
+                inner, held, i = _comment_texts(
+                    cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth)
+                found += inner
+                if quoted is not None:
+                    quoted += held
+                texts = []
+                continue
+            elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
+                if not at_case:
+                    cases.append([len(stack), 0])
+            elif c in ';&|' and at_case:
+                cases.pop()
+            elif c in '$[' or not word:
+                index = _INDEX_RE.match(cmd, i)
+                if index:
+                    i, word = index.end(), True
+                    continue
+            word = c not in ' \t\n;&|<>' and (word or c != '(')
+        i += 1
+    return found
+
+
+# In a command read without its comments, random so that no input holds either:
+# - the backslash and newline that single quotes hold: strip_continuations would join the lines
+#   there too, and a program in the quotes may have a comment that ends with one;
+# - the backslash they hold before a `$` (with `d`) or a backtick (`t`), which double quotes drop;
+# - what a comment in a here-document leaves, or its line could become the delimiter.
+_KEPT, _HELD, _NOTE = os.urandom(8).hex(), os.urandom(8).hex(), '#' + os.urandom(8).hex()
+
+
+def _hold(text):
+    return text.replace('\\\n', _KEPT).replace('\\$', _HELD + 'd').replace('\\`', _HELD + 't')
+
+
+def _released(text):
+    return text.replace(_KEPT, '\\\n').replace(_HELD + 'd', '\\$').replace(_HELD + 't', '\\`')
+
+
+def _held(result):
+    return _KEPT in str(result) or _HELD in str(result)
+
+
+def _uncommented(cmd, handed=False):
+    """`cmd` without its comments, and with _KEPT and _HELD. Backticks that held nothing else are left as
+    two in a row, which _shell_payloads takes for a command word that runs nothing."""
+    cmd = cmd.replace(_KEPT, '\\\n')
+    out, at, quoted = [], 0, []
+    try:
+        cuts = _comments(cmd, quoted=quoted, handed=handed)
+    except _CaseInside:         # read as written, as before: `# it's` still hides the next line there
+        return _released(cmd)
+    for a, b, ansi, tick in quoted:     # in `$'…'` as the escape for it: _ansi_c_text holds what it decodes
+        for m in _BACKSLASHES_RE.finditer(cmd, a, b):
+            end = m.end()
+            odd, c = (end - m.start()) % 2, cmd[end:end + 1] if end < b else ''
+            if c == '\n' and (not tick if odd else not ansi) or c and c in '`$' and not ansi:
+                cuts.append((end - 1, end + 1, r'\\\x0a' if ansi else _hold('\\' + c)))
+    for a, b, new in sorted(cuts):
+        out.append(cmd[at:a])
+        at = b
+        if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':
+            out[-1] = out[-1].rstrip(' \t\n')
+        out.append(new)
+    return ''.join(out) + cmd[at:]
+
+
+# Set while _past_comments reads a command again: _all_chunks then drops the comments of each
+# program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own.
+_drop_comments = [False]
+
+
+def _past_comments(pick):
+    """Decorator: read a command with a comment again without it. The readers take a quote in
+    one for the start of a string, so `# it's` hid the next line's command and a respelled
+    `g""it commit # it's`, a backslash that ends it for a line continuation (#1428, #1252), and
+    a `)` for the end of a `$(`. `pick` gets the result as written and a function for the other
+    one. It only adds: what the first reading finds stays, since a `#` can be misread too.
+    The target is the ordinary comment, not evasion (see THREAT MODEL below); a shape misread here
+    is left as the first reading has it, such as a quote in here-document text that opens a
+    string for the readers but not for the shell.
+    ACCEPTED MISS, as before this: with a `case … in … esac` inside `$(…)`, backticks or `(…)`, or
+    arguments there that look like one, it is read as written only (_CaseInside, #1133), so
+    `# it's` still hides the next command.
+    ACCEPTED OVER-BLOCK, as without the quote: `git commit` on a line of an unquoted
+    here-document for `cat` counts below `# it's` as well."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def reader(cmd, *rest, **kw):
+            got = fn(cmd, *rest, **kw)
+            if '#' not in cmd and not _dollar_quoted(cmd):      # `$'\x23'` is a `#` too
+                return got
+
+            def other():
+                was, _drop_comments[0] = _drop_comments[0], True
+                try:
+                    return fn(_uncommented(cmd), *rest, **kw)
+                finally:
+                    _drop_comments[0] = was
+            return pick(got, other)
+        return reader
+    return wrap
+
+
+def _agreed(got, other):
+    """The reading that found something; where both did and differ, the unresolvable scope every
+    gate blocks on: `git commit # it's` before `git -C /b commit`, `gh pr merge 1""2 # it's 3`.
+    So too a name with a backslash _hold took out. Not a directory that only one of them has, or
+    trusts: as an untrusted `cd`, the gates let it be the session's repository only."""
+    new = other()
+    if _held(new):
+        if not new[3:]:         # for the hooks that run after the command
+            return got if got[0] else tuple(_released(x) if isinstance(x, str) else x for x in new)
+    else:
+        if not got[0] or not new[0] or got == new:
+            return got if got[0] else new
+        if isinstance(got[2], bool):    # an `--amend` in a comment is no other repository
+            got, new = [(*x[:2], got[2] or new[2], *x[3:]) for x in (got, new)]
+        places = {x for r in (got, new) for x in r[1::2] if x}
+        if got == new or new[3:] and got[2] == new[2] and len(places) == 1:
+            return new if got == new else (True, '', new[2], *places)
+    return new[:3] + (_TORN_SCOPE,) if new[3:] else new
+
+
+def _agreed_ref_op(got, other):
+    """_agreed for git_ref_op. Two readings that name different repositories or operands are
+    _ref_torn: refused for a merge, and for an alias once the gate knows the word is no builtin."""
+    new = other()
+    if _held(new):
+        return _ref_torn(got, new, len(got) > 3)
+    found = lambda r: r[0] or r[2] or any(r[6:])
+    if got == new or not found(new):
+        return got
+    if not found(got):
+        return new
+    if got[1::2][:2] != new[1::2][:2] or (
+            (got[0], got[2]) != (new[0], new[2]) and (got[0] and new[0] or got[2] and new[2])):
+        return _ref_torn(got, new, len(got) > 3)
+    both = (got[0] or new[0], got[1], got[2] or new[2])
+    return both if len(got) == 3 else (*both, got[3], max(got[4], new[4]), got[5] or new[5],
+                                       sorted(set(got[6]) | set(new[6])))
 
 
 _V3 = '3.2'
@@ -656,13 +977,13 @@ def _memo_list(fn):
     the same few strings many times, which on a long command used up the hook's 10 s
     timeout (#1408). Each caller gets its own copy. A call with more arguments than the
     text is not cached."""
-    cached = functools.lru_cache(maxsize=64)(fn)
+    cached = functools.lru_cache(maxsize=64)(lambda text, _mode: fn(text))
 
     @functools.wraps(fn)
     def reader(text, *rest, **kw):
         if rest or kw:
             return fn(text, *rest, **kw)
-        got = cached(text)
+        got = cached(text, _drop_comments[0])
         return None if got is None else list(got)
     return reader
 
@@ -4697,7 +5018,8 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     inside this traversal on purpose: a parallel re-implementation of the walk
     silently drifts from the real depth accounting, which is exactly how the
     first two attempts at this signal went wrong."""
-    cmd = strip_continuations(cmd)
+    # _handed is None for a substitution's text, which lost its comments with the text around it.
+    cmd = strip_continuations(_uncommented(cmd, _handed) if _drop_comments[0] and _handed is not None else cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []
     bodies_of = [bodies]          # the unquoted here-document bodies each reading found
@@ -4736,7 +5058,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
             # backslash its text keeps; a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = ([] if _leaf else [(x, False, False) for x in subst]) + [(x, True, False) for x in payloads]
+            extras = ([] if _leaf else [(x, None, False) for x in subst]) + [(x, True, False) for x in payloads]
             if text is texts[0]:
                 extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
@@ -5132,6 +5454,7 @@ def _merge_readings(exact, folded, third):
     return (True, exact[1], third, _TORN_SCOPE)
 
 
+@_past_comments(_agreed)
 def git_commit(cmd, with_untrusted_cd=False):
     """Detect a real `git commit` invocation via command-word analysis.
 
@@ -6749,6 +7072,7 @@ def _has_companion_command(chunks):
     return False
 
 
+@_past_comments(_agreed_ref_op)
 def git_ref_op(cmd, with_untrusted_cd=False):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
@@ -7383,6 +7707,7 @@ def _gh_pr_argv(seg, subcommand):
     return None
 
 
+@_past_comments(lambda got, other: got or other())
 def gh_pr_repo_override(cmd, subcommand, _decode=None):
     """True iff a command containing a real `gh pr <subcommand>` invocation steers it
     at another repo/host, in either reading of a `$'…'` spelling (#1400). The two
@@ -7415,7 +7740,7 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
     there would have failed OPEN.
     """
     if _decode is None:
-        return any(gh_pr_repo_override(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return any(gh_pr_repo_override.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     found = False
     env_selector = False
     for seg in _iter_segments(cmd, _decode):
@@ -7461,6 +7786,7 @@ def _is_auto_flag(tok):
             and tok[len('--auto='):] not in _PFLAG_FALSE)
 
 
+@_past_comments(lambda got, other: got or other())
 def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     """True iff a real `gh pr <subcommand>` invocation carries `--auto`, in either
     reading of a `$'…'` spelling (#1400).
@@ -7491,7 +7817,7 @@ def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     never worse than the pre-existing behavior). See ADR 0030 Residual risk.
     """
     if _decode is None:
-        return any(gh_pr_auto_merge(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return any(gh_pr_auto_merge.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     for seg in _iter_segments(cmd, _decode):
         rest = _gh_pr_argv(seg, subcommand)
         if rest is None:
@@ -7510,6 +7836,7 @@ def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     return False
 
 
+@_past_comments(lambda got, other: max(got, other()))
 def gh_pr_count(cmd, subcommand, _decode=None):
     """Count every `gh pr <subcommand>` COMMAND WORD the shell would run,
     across the command plus every substitution / interpreter payload.
@@ -7522,7 +7849,7 @@ def gh_pr_count(cmd, subcommand, _decode=None):
     catching `bash -c "gh pr merge 1 && gh pr merge 2"` (the payload is a
     scanned chunk, and its merges are real command words)."""
     if _decode is None:
-        return max(gh_pr_count(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return max(gh_pr_count.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     truncated = []
     chunks = _all_chunks(cmd, 0, truncated, _decode)
     count = sum(len(list(_iter_gh(c, subcommand, False))) for c in chunks)
@@ -7596,6 +7923,7 @@ def _gh_reading(chunks, subcommand, fold):
     return _one_scope(_gh_matches(chunks, subcommand, fold))
 
 
+@_past_comments(_agreed)
 def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th
@@ -7615,6 +7943,8 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
         r = _merge_decoded(r, f, f[2] if f else '')
     if not r:
         r = (False, '', '', '')
+    if subcommand == 'create':      # no number yet: the one found is another argument's or a comment's
+        r = (*r[:2], '', r[3])
     return r if with_untrusted_cd else r[:3]
 
 

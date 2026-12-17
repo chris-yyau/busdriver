@@ -156,20 +156,15 @@ DEADLINE = time.monotonic() + 120
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
-    ("#1251", "commit", ["ansic"], "2118:b0f970c7f277"), ("#1251", "commit", ["bt"], "5112:71ddb8c567a8"),
-    ("#1251", "commit", ["param"], "5298:a953fcb07f8f"), ("#1251", "commit", ["posparam"], "5298:6d2b17e890af"),
-    ("#1251", "commit", ["subst"], "5298:c5caa044a901"),
-    ("#1251", "create", ["ansic"], "1290:9877f003a500"), ("#1251", "create", ["bt"], "3108:bc8d1cb0685b"),
-    ("#1251", "create", ["param"], "3222:f0957a61a860"), ("#1251", "create", ["posparam"], "3222:8a2128c56bba"),
-    ("#1251", "create", ["subst"], "3222:06aa475576f5"),
-    ("#1251", "merge", ["ansic"], "1290:13d1f698a122"), ("#1251", "merge", ["bt"], "3108:8330076079ae"),
-    ("#1251", "merge", ["param"], "3222:cee17dfc3a0c"), ("#1251", "merge", ["posparam"], "3222:7d781e1cbb4e"),
-    ("#1251", "merge", ["subst"], "3222:a8b7cc87ee11"),
-    # #1252: an apostrophe in a trailing comment hides a respelled git/gh word.
-    ("#1252", "commit", ["comment_apos"], "1364:003e518300a5"), ("#1252", "create", ["comment_apos"], "826:295ea8326c09"),
-    ("#1252", "merge", ["comment_apos"], "826:333954b77b32"),
-    ("#1252", "commit", ["ansic_comment_1043"], "1364:ee3ca456afd5"), ("#1252", "create", ["ansic_comment_1043"], "826:1eefcf473e9d"),
-    ("#1252", "merge", ["ansic_comment_1043"], "826:f94b3294a725"),
+    ("#1251", "commit", ["ansic"], "1786:71f2fa3fa9dd"), ("#1251", "commit", ["bt"], "5040:87ca7b81033f"),
+    ("#1251", "commit", ["param"], "5226:b69610e3e86f"), ("#1251", "commit", ["posparam"], "5226:a89a77fa2323"),
+    ("#1251", "commit", ["subst"], "5226:e22630835525"),
+    ("#1251", "create", ["ansic"], "1090:8c8b7065ec6c"), ("#1251", "create", ["bt"], "3072:58a3a476cd24"),
+    ("#1251", "create", ["param"], "3186:131bf2a65899"), ("#1251", "create", ["posparam"], "3186:fd718036e27c"),
+    ("#1251", "create", ["subst"], "3186:1ac4eacf8fcf"),
+    ("#1251", "merge", ["ansic"], "1090:caf6510048a9"), ("#1251", "merge", ["bt"], "3072:3b8ea57752e1"),
+    ("#1251", "merge", ["param"], "3186:ad589c660527"), ("#1251", "merge", ["posparam"], "3186:38c683e16b55"),
+    ("#1251", "merge", ["subst"], "3186:66934165f09e"),
     # #1253: cmdword, an ANSI-C + continuation command word after an escaped quote in $'...'.
     ("#1253", "file_mod", ["ansic", "contin", "ansic_quote_1043"], "6:bb1a04054c04"),
     ("#1253", "file_mod", ["ansic", "contin", "ansic_comment_1043"], "6:793ac6ab0315"),

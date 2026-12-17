@@ -82,8 +82,9 @@ so a partial clone cannot fetch behind the proof's back. A failure, a timeout or
 means the full review.
 
 The reviewer's diff gets enough context lines to span the longest conflict, so a side that was kept
-whole is shown whole. A conflict over 400 lines, or a
-diff over 1 MiB, gets the full review instead.
+whole is shown whole. It is taken without rename detection, which would show a conflicted file that
+was moved only where it changed since. A conflict over 400 lines, or a diff over 1 MiB, gets the full
+review instead.
 
 **What changes base:** the reviewer's diff, the file lists made from it, the size gate, the hunk
 ranges that filter static-analysis findings, and the recorded diff size. The prompt says so in place

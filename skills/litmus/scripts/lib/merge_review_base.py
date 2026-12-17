@@ -263,12 +263,14 @@ def automatic_merge(head, merged):
 def prove_landed(merged):
     """Ask origin itself; a local refs/remotes/origin/* can be overwritten by any fetch."""
     ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand")
+    # Nothing may ask: an empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS.
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
-               SSH_ASKPASS_REQUIRE="never")
+               GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never", GCM_INTERACTIVE="never")
+    quiet = ("-c", "credential.interactive=false")
     if ssh or "GIT_SSH" not in os.environ:  # both take precedence over GIT_SSH
         env["GIT_SSH_COMMAND"] = (ssh or "ssh") + " -o BatchMode=yes"
     rows = [line.split("\t") for line in
-            text("ls-remote", "--symref", "origin", "HEAD", env=env).split("\n")]
+            text("ls-remote", "--symref", "origin", "HEAD", env=env, opts=quiet).split("\n")]
     heads = [r[0] for r in rows if r[1:] == ["HEAD"]]
     refs = [h[len("ref: "):] for h in heads if h.startswith("ref: refs/heads/")]
     tips = [h for h in heads if OID.match(h)]
@@ -277,7 +279,8 @@ def prove_landed(merged):
     tip = tips[0]
     if git("cat-file", "-e", tip + "^{commit}", ok=(0, 1, 128))[0]:
         git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=",
-            "--no-recurse-submodules", "--no-auto-maintenance", "origin", tip, env=env)
+            "--no-recurse-submodules", "--no-auto-maintenance", "origin", tip, env=env,
+            opts=quiet)
     if git("merge-base", "--is-ancestor", merged, tip, ok=(0, 1))[0]:
         raise Full("the merged commit is not on origin's default branch")
     return refs[0][len("refs/heads/"):], tip
@@ -311,7 +314,7 @@ def main(head, state_dir, *excludes):
     tree, longest = automatic_merge(head, merged)
     # Enough context to join the edits at both ends of any conflict, so a side kept whole is shown.
     context = 3 + longest // 2
-    shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text",
+    shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", "--no-renames",
                     "--ignore-submodules=none", "--unified=%d" % context, tree, "--", ":/",
                     *excludes)[1])
     if not shown:

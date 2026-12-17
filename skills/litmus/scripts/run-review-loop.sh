@@ -2847,10 +2847,12 @@ else
     _MERGING=1
     _merge_answer=$(/usr/bin/env python3 -I -B "$SCRIPT_DIR/lib/merge_review_base.py" "$_HEAD_SHA" "$STATE_DIR" \
       ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}) || _merge_answer="FULL the merge check did not run"
-    read -r _merge_kind _merge_tree _merge_commit _merge_context _merge_default <<<"$_merge_answer"
-    if [ "$_merge_kind" = NARROWED ]; then
+    _merge_form='^NARROWED ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([0-9]{1,3}) ([^[:space:]]+)$'
+    if [[ "$_merge_answer" =~ $_merge_form ]]; then
+      _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
       _REVIEW_BASE=("$_merge_tree")
-      _MERGE_CONTEXT=("--unified=$_merge_context")
+      # No renames: a conflicted file that was moved would show only the lines changed since.
+      _MERGE_CONTEXT=(--no-renames "--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
     else

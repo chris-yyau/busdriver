@@ -134,8 +134,12 @@ if [ -s "$TMP/sshpid" ] && ! kill -0 "$(cat "$TMP/sshpid")" 2>/dev/null; then ok
 printf '#!/bin/sh\necho "$@" > "%s/sshargs"\n' "$TMP" > "$TMP/ssh"
 GIT_SSH="$TMP/ssh" GIT_SSH_COMMAND="$TMP/ssh" full "a remote over ssh that does not answer" "ls-remote failed"
 if grep -q 'BatchMode=yes' "$TMP/sshargs"; then ok "ssh cannot prompt, with GIT_SSH set too"; else bad "ssh cannot prompt, with GIT_SSH set too"; fi
+mkdir "$TMP/env"
+printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) { echo "$*"; env; } > "%s/netenv" ;; esac\nexec "%s" "$@"\n' "$TMP" "$(command -v git)" > "$TMP/env/git"; chmod +x "$TMP/env/git"
+GIT_ASKPASS=ask PATH="$TMP/env:$PATH" python3 -I -B "$TMP/short.py" "$(git rev-parse HEAD)" .claude >/dev/null
+if grep -q 'credential.interactive=false' "$TMP/netenv" && grep -qx 'GIT_ASKPASS=' "$TMP/netenv"; then ok "no credential prompt"; else bad "no credential prompt"; fi
 mkdir "$TMP/hold"; head=$(git rev-parse HEAD)
-printf '#!/bin/sh\n[ "$1" = ls-remote ] || exec "%s" "$@"\nexec perl -MPOSIX -e "fork and exit; setsid; sleep 25"\n' "$(command -v git)" > "$TMP/hold/git"; chmod +x "$TMP/hold/git"
+printf '#!/bin/sh\ncase " $* " in *" ls-remote "*) ;; *) exec "%s" "$@" ;; esac\nexec perl -MPOSIX -e "fork and exit; setsid; sleep 25"\n' "$(command -v git)" > "$TMP/hold/git"; chmod +x "$TMP/hold/git"
 t0=$SECONDS; a=$(PATH="$TMP/hold:$PATH" python3 -I -B "$TMP/short.py" "$head" .claude 2>&1 </dev/null)
 if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a detached helper that keeps the pipe"; else bad "a detached helper that keeps the pipe" "$((SECONDS - t0))s $a"; fi
 
@@ -290,6 +294,16 @@ want=$(git diff --cached --numstat "$(git merge-tree --write-tree "$(git rev-par
 
 mk "{ echo a; seq 1001 1041; echo c; } > shared"; merge_main; git checkout -q main -- shared; review GIT_DIFF_OPTS=-u0
 has "one side of a long conflict kept whole is shown whole" " 1021"
+
+mk "seq 1 60 > two; sed -i.b s/^30$/M/ two; rm two.b" "seq 1 60 > two; sed -i.b s/^30$/F/ two; rm two.b" "seq 1 60 > two"
+merge_main; resolve; sed -e '/^[<>=]/d' two > moved; git rm -qf two; git add -A; review A=1
+has "a conflicted file that was moved is shown whole" "+60"
+
+mk; merge_main; resolve; mkdir -p "$TMP/cut/skills"; cp -R "$ROOT/skills/litmus" "$TMP/cut/skills/"
+cp -R "$ROOT/hooks" "$ROOT/scripts" "$TMP/cut/"
+echo 'print("NARROWED 4b825dc642cb6eb9a060e54bf8d69288fbee4904")' > "$TMP/cut/skills/litmus/scripts/lib/merge_review_base.py"
+LOOP="$TMP/cut/skills/litmus/scripts" review A=1
+has "a cut-off answer from the helper means the whole merge" LANDED_ONLY
 
 mk; merge_main; resolve; git remote set-url origin "$TMP/gone.git"; review A=1
 has "offline, the reviewer is shown the whole merge" LANDED_ONLY

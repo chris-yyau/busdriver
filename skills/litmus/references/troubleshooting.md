@@ -19,7 +19,7 @@ If not installed, install it according to your system's package manager.
 ### Issue: Codex is taking a very long time (10+ minutes)
 
 **Solution:** Large diffs (700+ lines) can outrun the default budget. In order:
-- **Raise the budget** — `LITMUS_TIMEOUT=1800` with a matching Bash `timeout=1900000`. This is the first answer, not the last (#864): the old advice assumed a fixed 600000 ms harness cap that does not exist, so it sent people to split a PR for a reason that was never about the PR. The real ceiling is the `timeout` you pass (3600000 ms max in this Claude Code build — tool schema, read 2026-09-18; host- and version-dependent, so check yours).
+- **Raise the budget** — `LITMUS_TIMEOUT=1800` with a matching Bash `timeout=1900000`. This is the first answer, not the last: there is no fixed 10-minute limit (#864). The real ceiling is the `timeout` you pass (3600000 ms max in this Claude Code build — tool schema, read 2026-09-18; host- and version-dependent, so check yours).
 - Reading the reasoning output to start fixing issues early (look for "thinking" sections)
 - Reviewing in smaller chunks (per-file or per-feature), or **splitting the change** — the fallback for when no reasonable budget suffices, not the reflex. Lowering `LITMUS_TIMEOUT` does NOT make a slow review finish; it only makes the reviewer give up sooner, so reach for it to fail fast.
 
@@ -95,7 +95,7 @@ git add -A  # Stage all changes
    # CORRECT - blocking gate
    Bash(
      command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
-     timeout=600000  # 10 min — harness cap; larger values are clamped, not honored
+     timeout=600000  # covers the 540s default plus setup; raise it with LITMUS_TIMEOUT
    )
    ```
 
@@ -119,7 +119,7 @@ LITMUS_SCRIPTS="${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts"
 # Each call does ONE pass — caller re-runs on FAIL
 Bash(
     command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
-    timeout=600000  # blocking; harness caps at 600000 (see SKILL.md CRITICAL RULES)
+    timeout=600000  # blocking; raise it with LITMUS_TIMEOUT (see SKILL.md CRITICAL RULES)
 )
 ```
 
@@ -129,7 +129,7 @@ def run_litmus():
     return Bash(
         command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
         description="Run Codex review (blocking gate)",
-        timeout=600000  # 10 min — harness cap; larger values are clamped, not honored
+        timeout=600000  # covers the 540s default plus setup; raise it with LITMUS_TIMEOUT
     )
 ```
 

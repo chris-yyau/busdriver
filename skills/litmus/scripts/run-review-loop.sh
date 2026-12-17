@@ -2853,8 +2853,9 @@ else
     if [[ "$_merge_answer" =~ $_merge_form ]]; then
       _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
       # Size and reviewer must see the same lines: a moved file whole, a "binary" one as text,
-      # a submodule as one changed line, whatever diff.ignoreSubmodules and diff.submodule say.
-      _REVIEW_BASE=(--text --no-renames --ignore-submodules=none --submodule=short "$_merge_tree")
+      # a submodule as one changed line, whatever the diff.* settings say. The helper measures the
+      # diff with the same options (a test compares them).
+      _REVIEW_BASE=(--text --no-renames --ignore-submodules=none --submodule=short --inter-hunk-context=0 "$_merge_tree")
       _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
@@ -3245,7 +3246,7 @@ commit_numstat() {
     git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null
     return
   fi
-  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --no-color --unified=0 --inter-hunk-context=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
+  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --no-color --unified=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
     | LC_ALL=C awk '
       function lines(range,  part) { return split(range, part, ",") > 1 ? part[2] : 1 }
       /^diff --git / { if (files++) print added "\t" removed "\t-"; added = removed = 0 }
@@ -4361,9 +4362,12 @@ elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "❌ Error: $RESOLVED_CLI review timed out after ${REVIEW_TIMEOUT}s" >&2
   echo "" >&2
   echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
-  echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
-  echo "   only if that still times out." >&2
-  if [ -n "$_MERGING" ]; then echo "   A merge cannot be split: give it more time." >&2; fi
+  if [ -n "$_MERGING" ]; then
+    echo "   timeout=1900000) and re-run it blocking, never in the background. A merge cannot be split." >&2
+  else
+    echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
+    echo "   only if that still times out." >&2
+  fi
   # Before the advisory helper, as in the TOO_LARGE path: its failure must not cost the status.
   write_terminal_status infra_failure
   # The plan reads the staged index, which is not the reviewed diff in PR mode.

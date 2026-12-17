@@ -75,9 +75,12 @@ echo 'echo SPLIT-PLAN; exit 1' > "$TMP/suggest-split.sh"
 { echo 'write_terminal_status() { echo "STATUS=$1"; }; if false; then :'
   awk '/^elif \[ "\$REVIEW_EXIT" -eq 124 \]/ { on=1; print; next } on && /^elif / { exit } on' "$RL"
   echo 'fi'; } > "$TMP/branch.sh"
-run124() { REVIEW_MODE="$1" REVIEW_EXIT=124 RESOLVED_CLI=codex REVIEW_TIMEOUT=540 SCRIPT_DIR="$TMP" /bin/bash -eu "$TMP/branch.sh" > "$TMP/$1.out" 2>&1; }
+run124() { _MERGING="${2:-}" REVIEW_MODE="$1" REVIEW_EXIT=124 RESOLVED_CLI=codex REVIEW_TIMEOUT=540 SCRIPT_DIR="$TMP" /bin/bash -eu "$TMP/branch.sh" > "$TMP/$1.out" 2>&1; }
 run124 commit; check "exit-124 branch exits 124 in commit mode" [ "$?" -eq 124 ]
 check "commit mode prints the split plan" has "$TMP/commit.out" 'SPLIT-PLAN'
+cp "$TMP/commit.out" "$TMP/plain.out"; run124 commit 1; check "a merge is told it cannot be split" has "$TMP/commit.out" 'A merge cannot be split.'
+check "a merge gets no split advice" lacks "$TMP/commit.out" 'SPLIT-PLAN|Split the change'
+cp "$TMP/plain.out" "$TMP/commit.out"
 check "a failing split plan keeps the terminal status" has "$TMP/commit.out" 'STATUS=infra_failure'
 run124 pr; check "exit-124 branch exits 124 in PR mode" [ "$?" -eq 124 ]
 check "PR mode still advises the larger budget" has "$TMP/pr.out" 'Raise LITMUS_TIMEOUT'

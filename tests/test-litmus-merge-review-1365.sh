@@ -260,6 +260,10 @@ want=$(sed -n 's/^for _b in \$_CANDIDATES "\$_INIT_DEFAULT" \(.*\); do$/\1/p' "$
 have=$(sed -n 's/^CONVENTIONAL = (\(.*\))$/\1/p' "$HELPER" | tr -d '",')
 if [ -n "$want" ] && [ "$want" = "$have" ]; then ok "the default names match ref-ff-gate.sh"; else bad "the default names match ref-ff-gate.sh" "$want / $have"; fi
 
+want=$(sed -n 's/^ *_REVIEW_BASE=(\(--.*\) "\$_merge_tree")$/\1/p' "$LOOP/run-review-loop.sh")
+have=$(tr -d '\n' < "$HELPER" | sed 's/.*REVIEW_DIFF = (\([^)]*\)).*/\1/' | tr -d '",' | tr -s ' ')
+if [ -n "$want" ] && [ "$want" = "$have" ]; then ok "the helper measures the diff the reviewer gets"; else bad "the helper measures the diff the reviewer gets" "$want / $have"; fi
+
 echo "== through run-review-loop.sh"
 mkdir "$TMP/bin"
 cat > "$TMP/bin/agy" <<MOCK
@@ -319,7 +323,7 @@ cp -R "$ROOT/hooks" "$ROOT/scripts" "$TMP/cut/"
 echo 'print("NARROWED 4b825dc642cb6eb9a060e54bf8d69288fbee4904")' > "$TMP/cut/skills/litmus/scripts/lib/merge_review_base.py"
 LOOP="$TMP/cut/skills/litmus/scripts" review A=1
 has "a cut-off answer from the helper means the whole merge" LANDED_ONLY
-for opt in --numstat --inter-hunk-context=0; do # the whole merge, then the narrowed one
+for opt in --numstat "--no-color --unified=0"; do # the whole merge, then the narrowed one
     sed "s/\(git .*diff --cached .*\)$opt/\1--no-such-option/" "$LOOP/run-review-loop.sh" > "$TMP/cut/skills/litmus/scripts/run-review-loop.sh"
     mk; merge_main; resolve; LOOP="$TMP/cut/skills/litmus/scripts" review A=1
     if [ "$RC" != 0 ] && grep -q 'Could not count the lines' <<<"$OUT"; then ok "a failed count stops the review ($opt)"; else bad "a failed count stops the review ($opt)" "rc=$RC $(tail -3 <<<"$OUT")"; fi

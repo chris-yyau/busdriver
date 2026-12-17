@@ -43,6 +43,9 @@ _END = time.monotonic() + DEADLINE_S
 # command: GIT_ALLOW_PROTOCOL overrides every protocol.* setting, and no protocol is "none".
 _LOCAL = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull,
               GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none", GIT_DIFF_OPTS="")
+# How run-review-loop.sh takes the diff; the #1365 test fails when the two differ.
+REVIEW_DIFF = ("--text", "--no-renames", "--ignore-submodules=none", "--submodule=short",
+               "--inter-hunk-context=0")
 
 
 class Full(Exception):
@@ -315,9 +318,8 @@ def main(head, state_dir, *excludes):
     tree, longest = automatic_merge(head, merged)
     # Enough context to join the edits at both ends of any conflict, so a side kept whole is shown.
     context = 3 + longest // 2
-    shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text", "--no-renames",
-                    "--ignore-submodules=none", "--unified=%d" % context, tree, "--", ":/",
-                    *excludes)[1])
+    shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=%d" % context,
+                    *REVIEW_DIFF, tree, "--", ":/", *excludes)[1])
     if not shown:
         raise Full("only excluded files differ from git's automatic merge" if longest else
                    "nothing differs from git's automatic merge; without conflicts, "

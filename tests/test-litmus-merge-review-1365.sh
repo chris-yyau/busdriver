@@ -82,7 +82,7 @@ s = open("two").read(); i = s.index("<<<<<<<"); j = s.index("\n", s.index(">>>>>
 open("two", "w").write(s[:i] + "BOTH1\n" + s[j:])
 PY
 git add -A
-narrowed "one of two conflicts left in a file shows as added markers" '^\+<<<<<<< HEAD'
+full "one of two conflicts left in a file" "a line of only '='"
 mk; git worktree add -q ../lw -b feat2 feat; cd ../lw; merge_main; resolve
 narrowed "a linked worktree" '^ FEAT_CHECK'
 mk; merge_main; resolve; mkdir .claude; echo release > .claude/ref-ff-protected.local
@@ -131,10 +131,19 @@ a=$(GIT_SSH_COMMAND="$TMP/ssh" python3 -I -B "$TMP/short.py" "$(git rev-parse HE
 if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a stalled remote"; else bad "a stalled remote" "$a"; fi
 sleep 1
 if [ -s "$TMP/sshpid" ] && ! kill -0 "$(cat "$TMP/sshpid")" 2>/dev/null; then ok "the stalled transport is stopped"; else bad "the stalled transport is stopped"; fi
+printf '#!/bin/sh\necho "$@" > "%s/sshargs"\n' "$TMP" > "$TMP/ssh"
+GIT_SSH="$TMP/ssh" GIT_SSH_COMMAND="$TMP/ssh" full "a remote over ssh that does not answer" "ls-remote failed"
+if grep -q 'BatchMode=yes' "$TMP/sshargs"; then ok "ssh cannot prompt, with GIT_SSH set too"; else bad "ssh cannot prompt, with GIT_SSH set too"; fi
 mkdir "$TMP/hold"; head=$(git rev-parse HEAD)
 printf '#!/bin/sh\n[ "$1" = ls-remote ] || exec "%s" "$@"\nexec perl -MPOSIX -e "fork and exit; setsid; sleep 25"\n' "$(command -v git)" > "$TMP/hold/git"; chmod +x "$TMP/hold/git"
 t0=$SECONDS; a=$(PATH="$TMP/hold:$PATH" python3 -I -B "$TMP/short.py" "$head" .claude 2>&1 </dev/null)
 if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL git ls-remote ran past' <<<"$a"; then ok "a detached helper that keeps the pipe"; else bad "a detached helper that keeps the pipe" "$((SECONDS - t0))s $a"; fi
+
+mk; merge_main; resolve; mkdir -p "$TMP/t/skills/litmus/scripts/lib" "$TMP/t/hooks/gate-scripts/lib"
+cp "$TMP/short.py" "$TMP/t/skills/litmus/scripts/lib/helper.py"
+printf 'import time\ndef append(*_): time.sleep(25); return True\n' > "$TMP/t/hooks/gate-scripts/lib/audit_append.py"
+t0=$SECONDS; a=$(python3 -I -B "$TMP/t/skills/litmus/scripts/lib/helper.py" "$(git rev-parse HEAD)" .claude)
+if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL the audit line was not written within' <<<"$a"; then ok "a stalled audit write"; else bad "a stalled audit write" "$((SECONDS - t0))s $a"; fi
 
 mk; git branch -m main tmp; git branch -m feat main; merge_main tmp; resolve
 full "the default branch itself" "protected or default branch"
@@ -172,7 +181,14 @@ for size in 7 3; do
     t=$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)") || true
     git cat-file blob "${t%%$'\n'*}:shared" > shared; echo tail >> shared; git add -A
     full "git's own marker block copied into the index, size $size" "conflict markers"
+    grep -v '^==*$' shared > x; mv x shared; git add shared
+    full "only its two labelled markers left, size $size" "conflict markers"
 done
+mk; merge_main; printf 'a\nFEAT_CHECK\n=======\nMAIN_FIX\nc\n' > shared; git add shared
+full "only the middle marker left" "a line of only '='"
+mk; git config merge.conflictStyle diff3; merge_main
+printf 'a\nFEAT_CHECK\n%s\nMAIN_FIX\nc\n' "$(grep '^|||' shared)" > shared; git add shared
+narrowed "a diff3 base marker left in the file shows" '^\+\|\|\|'
 # Each beside a resolved text conflict, with git's own pick kept.
 mk "echo changed > md" "git rm -qf md" "echo base > md"; merge_main; resolve
 full "modify/delete kept as git left it" "leaves no markers"

@@ -33,7 +33,7 @@ CONVENTIONAL = ("main", "master", "trunk", "develop", "development", "default")
 VISIBLE_STEPS = (b"Auto-merging", b"CONFLICT (contents)")
 # git's defaults. Set otherwise since the merge stopped, each can settle a conflict silently.
 DEFAULT_MERGE = ("-c", "merge.renames=true", "-c", "merge.renameLimit=7000",
-                 "-c", "merge.directoryRenames=conflict")
+                 "-c", "merge.directoryRenames=conflict", "-c", "merge.conflictStyle=merge")
 
 _END = time.monotonic() + DEADLINE_S
 # No replacement refs or grafts (either can forge ancestry), and no fetch started by a local
@@ -229,18 +229,20 @@ def automatic_merge(head, merged):
         if sum(map(int, sizes)) > MAX_BLOB_BYTES:
             raise Full("the resolved files are too large to check for conflict markers")
         body = git("cat-file", "--batch", feed=ask)[1]
-        if b"< " + head.encode() in body or b"> " + merged.encode() in body:
-            raise Full("a staged file still holds git's own conflict markers")
+        # The middle marker has no label, so left alone it would be an unchanged line of the diff.
+        if (b"< " + head.encode() in body or b"> " + merged.encode() in body
+                or re.search(rb"^=+\r?$", body, re.M)):
+            raise Full("a staged file still holds git's own conflict markers, or a line of only '='")
     return tree, bool(rc)
 
 
 def prove_landed(merged):
     """Ask origin itself; a local refs/remotes/origin/* can be overwritten by any fetch."""
-    ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand") or "ssh"
+    ssh = os.environ.get("GIT_SSH_COMMAND") or config("core.sshCommand")
     env = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
                SSH_ASKPASS_REQUIRE="never")
-    if "GIT_SSH" not in os.environ:
-        env["GIT_SSH_COMMAND"] = ssh + " -o BatchMode=yes"
+    if ssh or "GIT_SSH" not in os.environ:  # both take precedence over GIT_SSH
+        env["GIT_SSH_COMMAND"] = (ssh or "ssh") + " -o BatchMode=yes"
     rows = [line.split("\t") for line in
             text("ls-remote", "--symref", "origin", "HEAD", env=env).split("\n")]
     heads = [r[0] for r in rows if r[1:] == ["HEAD"]]
@@ -257,6 +259,10 @@ def prove_landed(merged):
     return refs[0][len("refs/heads/"):], tip
 
 
+def too_late(*_):
+    raise Full("the audit line was not written within the %d s limit" % DEADLINE_S)
+
+
 def record(state_dir, **fields):
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "../../../../hooks/gate-scripts/lib")
@@ -264,7 +270,14 @@ def record(state_dir, **fields):
     from audit_append import append
     line = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 event="merge-review-narrowed", gate="pre-commit", **fields)
-    if not append(state_dir, json.dumps(line, separators=(",", ":"))):
+    rest = left()
+    if not rest:
+        too_late()
+    signal.signal(signal.SIGALRM, too_late)
+    signal.setitimer(signal.ITIMER_REAL, rest)
+    written = append(state_dir, json.dumps(line, separators=(",", ":")))
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    if not written:
         raise Full("the audit line could not be written")
 
 

@@ -53,17 +53,19 @@ one line with the reason.
    `merge.default` is configured, and `merge.renormalize` is not on. This is read before
    `merge-tree` runs, so no configured command is started. `merge-tree` reads settings and attributes
    as they are now, not as they were when the merge stopped, and some would settle a conflict without
-   a trace. So `merge.renames`, `merge.renameLimit` and `merge.directoryRenames` are set to git's
-   defaults for this one command, and a `merge=union` attribute on any file of the result fails.
-   `merge-tree` then exits 0 or 1 with a tree id as its first record. Git older than 2.38 fails this,
-   and so does any git command that prints more than 32 MiB.
+   a trace. So `merge.renames`, `merge.renameLimit`, `merge.directoryRenames` and
+   `merge.conflictStyle` are set to git's defaults for this one command, and a `merge=union`
+   attribute on any file of the result fails. `merge-tree` then exits 0 or 1 with a tree id as its
+   first record. Git older than 2.38 fails this, and so does any git command that prints more than
+   32 MiB.
 5. **Every conflict is visible.** The index has no unmerged path. `merge-tree -z --messages` reports
    each step it took and lists each conflicted path with its stage blobs. Every step must be
    `Auto-merging` or `CONFLICT (contents)`; any other kind fails. The stages of a conflicted path must
    share one file mode, the path must have a blob in the automatic merge that equals none of its
    stages, and the staged file (10 MiB at most) must hold none of the automatic merge's conflict
    markers. Those name the two sides by commit id, so markers left by a real merge differ from them
-   and show up as added lines. Exit 1 with no listed path fails.
+   and show up as added lines. The middle marker has no name, so a staged file with a line of only
+   `=` fails too, even where that line is a heading underline. Exit 1 with no listed path fails.
 6. **There is something to review.** The diff against the automatic merge, after the usual
    exclusions, is not empty. A merge without conflicts or hand edits fails this and gets the full
    review. If `merge-tree` found no conflict, the printed line names `gh pr update-branch`.

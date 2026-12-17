@@ -105,7 +105,7 @@ ALLOWED = [
     'git push # (NV)', 'git push \\\n# NV)', 'echo "git push" && echo \'git commit NV is banned\'', '(echo "git push NV")',
     '(echo $(git push) NV)', 'git push origin $(true; echo NV >/dev/null; echo main)', 'git merge -m "NV>docs" topic', "git merge -m 'NV)' topic",
     'git merge -m NV\\) topic', 'git merge -m NV`printf docs` topic', 'git merge -m NV<(printf docs) topic',
-    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git push --dry-run -- origin NV', 'git push -s -- origin NV', 'git merge -m NV topic', 'git am -p 1 -- -n', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
+    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git push --dry-run -- origin NV', 'git push -s -- origin NV', 'git merge -m NV topic', 'git am -p 1 -- -n', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git commit -m $(printf "%s" "(" -n )', 'git commit -m "$(printf "(" -n )"', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
     'git -C core.hooksPath=/x commit', 'git push origin a\\>| echo NV',
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
@@ -121,7 +121,7 @@ verdicts('C. accepted misses', MISSED, True, False)
 
 print('-- C. random commands: what skips hooks in bash is blocked')
 PARTS = ['-m', 'msg', '-n', '-q', '--', NV, NV, NV, '"it\'s"', "$'it\\'s'", '\'a "b\'', '"a \\" b"', '\\"', '>f', '> f', '2>f', '&>f', '2>&1', '>|f',
-         '</dev/null', '$(echo a)', '$(echo a; echo b)>f', '"$(echo "a # b")"', '"$(echo "x ) y")"', '`echo a; echo b`', '"`echo "a #b"`"',
+         '</dev/null', '$(echo a)', '$(echo a; echo b)>f', '"$(echo "a # b")"', '"$(echo "x ) y")"', '"$(echo "(" -n)"', '"$(echo ")" -n)"', '"("', '`echo a; echo b`', '"`echo "a #b"`"',
          '"${x:-"a # b"}"', '${x:-a b}', '$((1+2))', '<(true)', '> $(echo f)', '$(echo a)' + NV, '#c']
 SHAPES = ['%s', '%s && echo ok', '(%s\n)', 'echo "git push"; %s', 'git status & >f %s', 'A=$(echo x y) %s', "bash -c '' ; %s"]
 random.seed(1439)

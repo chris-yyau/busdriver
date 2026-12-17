@@ -50,45 +50,66 @@ _STEP = re.compile(r'''%s|%s|\$\{|[$<>]\(|[^'"\\`$<>(){}]+|.''' % (_SINGLE, _BAC
 _STEP_IN_QUOTES = re.compile(r'''\\.|%s|\$[({]|[^"\\`$}]+|.''' % _BACKTICKS, re.S)
 
 
+_CLOSERS = {'$(': ')', '<(': ')', '>(': ')', '${': '}', '(': ')'}
+
+
+def _spans(text):
+    """(start, end) of each substitution, `${...}` and group that is closed, an inner one before the outer."""
+    spans, at = [], 0
+    levels = [[0, None, False, False]]       # start, closer, in double quotes: when opened, now
+    while at < len(text):
+        start, closer, opened_in, quoted = levels[-1]
+        step = (_STEP_IN_QUOTES if quoted else _STEP).match(text, at).group()
+        if step in _CLOSERS and (step != '(' or closer != '}' and not quoted):
+            inside = quoted and step == '${'
+            levels.append([at, _CLOSERS[step], inside, inside])
+        elif step == closer and quoted == opened_in:
+            levels.pop()
+            spans.append((start, at + 1))
+        elif step == '"':
+            levels[-1][3] = not quoted
+        elif step[0] == '`' and len(step) > 1:
+            spans.append((at, at + len(step)))
+        at += len(step)
+    return spans
+
+
+def _outermost(spans):
+    out = []
+    for begin, end in reversed(spans):
+        if not out or end <= out[-1][0]:
+            out.append((begin, end))
+    return out[::-1]
+
+
 def _collapsed(text):
     """(`text` with each substitution and `${...}` as the plain word `$_`, the text in each substitution).
     Their quotes, separators and comments are not this command's."""
-    out, bodies, at, start, body = [], [], 0, 0, None
-    levels = [[False, None, False, 0]]       # in double quotes, closer, in them when opened, open parentheses
-    while at < len(text):
-        quoted, closer, opened_in, parens = levels[-1]
-        step = (_STEP_IN_QUOTES if quoted else _STEP).match(text, at).group()
-        if step in ('$(', '${', '<(', '>('):
-            if len(levels) == 1:
-                out.append(text[start:at])
-                start = at
-            if step != '${' and body is None:
-                body = at + 2, len(levels)
-            inside = quoted and step == '${'
-            levels.append([inside, '}' if step == '${' else ')', inside, 0])
-        elif step == '"':
-            levels[-1][0] = not quoted
-        elif step == closer and quoted == opened_in and not parens:
-            levels.pop()
-            if body and body[1] == len(levels):
-                bodies.append(text[body[0]:at])
-                body = None
-            if len(levels) == 1:
-                out.append('$_')
-                start = at + 1
-        elif step in ('(', ')') and closer == ')' and not quoted:
-            levels[-1][3] = max(0, parens + (1 if step == '(' else -1))
-        elif step[0] == '`' and len(step) > 1 and body is None:
-            bodies.append(step[1:-1])
-            if len(levels) == 1:
-                out += text[start:at], '$_'
-                start = at + len(step)
-        at += len(step)
+    spans = [span for span in _spans(text) if text[span[0]] != '(']
+    out, start = [], 0
+    for begin, end in _outermost(spans):
+        out += text[start:begin], '$_'
+        start = end
+    commands = _outermost([span for span in spans if not text.startswith('${', span[0])])
+    bodies = [text[begin + (1 if text[begin] == '`' else 2):end - 1] for begin, end in commands]
     return ''.join(out) + text[start:], bodies
 
 
 def _unquoted(text):
     return (g._tokenize(text) or [''])[0]
+
+
+def _pieces(raw):
+    """(text, the redirection or closing parenthesis after it) for each piece of a raw word. The text is
+    without the `2`, `{fd}` or `&` of the redirection."""
+    at = 0
+    while at < len(raw):
+        head = _HEAD.match(raw, at)
+        text, at = head.group(), head.end()
+        redirection = _REDIRECTION.match(raw, at)
+        operator = redirection.group() if redirection else raw[at:at + 1]
+        yield re.sub(r'^(?:\d+|\{[A-Za-z_]\w*\})\Z|&\Z', '', text) if redirection else text, operator
+        at += len(operator)
 
 
 def _words(raws):
@@ -98,25 +119,12 @@ def _words(raws):
     for raw in raws:
         if raw[0] == '#':
             break
-        at = 0
-        while at < len(raw):
-            head = _HEAD.match(raw, at)
-            text, at = head.group(), head.end()
-            stop = raw[at:at + 1]
-            if stop in ('<', '>'):
-                if text.endswith('&'):                          # `&>file`
-                    text = text[:-1]
-                elif re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', text):        # `2>file`, `{fd}>file`
-                    text = ''
-            if text:
-                if not target:
-                    words.append(_unquoted(text))
-                target = False
-            if stop == ')':
+        for text, operator in _pieces(raw):
+            if text and not target:
+                words.append(_unquoted(text))
+            if operator == ')':
                 return words
-            if stop:
-                at = _REDIRECTION.match(raw, at).end()
-                target = True
+            target = bool(operator) or target and not text
     return words
 
 
@@ -125,11 +133,16 @@ def _ends_in_redirection(text):
     return text[-1:] in ('<', '>') and (len(body) - len(body.rstrip('\\'))) % 2 == 0
 
 
+def _cut_in_redirection(before, op, seg):
+    """Whether split_segments cut a redirection at its `&` or `|`: `2>&1`, `>|f`, `&>f`."""
+    return op in ('&', '|') and _ends_in_redirection(before) or op == '&' and seg[:1] == '>'
+
+
 def _segments(text):
-    """split_segments, with a redirection it cut at its `&` or `|` (`2>&1`, `&>f`, `>|f`) joined again."""
+    """split_segments, with each redirection it cut joined again."""
     out = []
     for op, seg in g.split_segments(_BACKGROUND.sub(lambda m: m.group(1) or ';', text)):
-        if out and (op in ('&', '|') and _ends_in_redirection(out[-1][-1]) or op == '&' and seg[:1] == '>'):
+        if out and _cut_in_redirection(out[-1][-1], op, seg):
             out[-1] += op, seg
         else:
             out.append([seg])
@@ -176,26 +189,38 @@ def _names(word, options):
     return bool(word[2:]) and any(option.startswith(word) for option in options)
 
 
+def _letters(word, with_value):
+    """The options in a cluster such as `-am`, up to the one that takes the rest or the next word."""
+    if not re.match('-[^-]', word):
+        return ''
+    return re.match('[^%s]*.?' % with_value, word[1:], re.S).group()
+
+
 def _has_no_verify(command, words):
     short, inline, long = VALUE_OPTIONS[command]
-    flag = 'n' if command in ('commit', 'am') else None
     words = iter(words)
     for word in words:
         if word == '--':
             return False
-        if word[:6] == '--no-v' and _names(word, {'--no-verify'}):
+        letters = _letters(word, short + inline)
+        if 'n' in letters and command in ('commit', 'am') or word[:6] == '--no-v' and _names(word, {'--no-verify'}):
             return True
-        takes_next = _names(word, long)
-        if re.match('-[^-]', word):
-            for at, letter in enumerate(word[1:], 2):
-                if letter == flag:
-                    return True
-                if letter in short + inline:
-                    takes_next = letter in short and at == len(word)
-                    break
-        if takes_next:
+        if _names(word, long) or letters == word[1:] and letters[-1:] in tuple(short):
             next(words, None)
     return False
+
+
+def _texts(reading, truncated):
+    """Each text of a reading, collapsed. _all_chunks has read every substitution, unless it ends one
+    elsewhere: that one is read here, so no text goes unread."""
+    todo = list(reading or ())
+    known = set(todo)
+    for chunk in todo:
+        text, bodies = _collapsed(chunk)
+        for body in set(bodies) - known:
+            known.add(body)
+            todo += g._all_chunks(body, 0, truncated)
+        yield text
 
 
 @g._past_comments(lambda got, other: got or other())
@@ -203,22 +228,15 @@ def skipped_hooks(cmd):
     """Why `cmd` is refused, or None: in each text that runs, as written and as bash decodes it."""
     truncated = []
     chunks = g._all_chunks(cmd, 0, truncated)
-    for reading in (chunks, *g._decoded_chunks(cmd, chunks)):
-        todo = list(reading or ())
-        known = set(todo)
-        for chunk in todo:
-            text, bodies = _collapsed(chunk)
-            # _all_chunks has read these, unless it ends one elsewhere: no text goes unread.
-            for body in bodies:
-                if body not in known:
-                    known.add(body)
-                    todo += g._all_chunks(body, 0, truncated)
-            for seg in _segments(text):
-                for words in _git_words(seg):
-                    reason = _skips_hooks(words)
-                    if reason:
-                        return reason
-    return 'It is nested too deeply to check for skipped git hooks; simplify it.' if truncated else None
+    found = (_skips_hooks(words)
+             for reading in (chunks, *g._decoded_chunks(cmd, chunks))
+             for text in _texts(reading, truncated)
+             for seg in _segments(text)
+             for words in _git_words(seg))
+    reason = next(filter(None, found), None)
+    if reason is None and truncated:
+        reason = 'It is nested too deeply to check for skipped git hooks; simplify it.'
+    return reason
 
 
 def _timed_out(*_):

@@ -169,22 +169,15 @@ COMMIT_YES = [
 CONTINUATION_ACCEPTED_FP = [
     # Process substitutions are scanned unconditionally, so a <()/>() body inside
     # double quotes — which bash/zsh keep literal — over-fires. Fail-CLOSED and
-    # deliberate: a double-quote state machine to suppress it instead fails OPEN
-    # on an unbalanced quote in a comment (verified). Pinned so the tradeoff shows.
+    # deliberate: a double-quote state machine alone would fail OPEN on an
+    # unbalanced quote in a comment (verified). Pinned so the tradeoff shows.
     'echo "<(git commit)"',
     'echo ">(git commit)"',
 ]
 
-# ── KNOWN PRE-EXISTING MISS (fail-OPEN, NOT introduced here). `_command_substitutions`
-# tracks single quotes only, so an apostrophe in an inner double-quoted value (or an
-# unbalanced quote in a comment/heredoc) can suppress a later $()/process sub. This
-# exists on main today for $() and is a substitution-parser limitation distinct from
-# process-sub coverage; left for its own change rather than a double-quote state
-# machine (which trades this fail-OPEN for a worse one). Pinned asserting the current
-# False so a real fix flips it loudly.
-COMMIT_KNOWN_MISS = [
-    'echo "$(echo "it\'s" ; $(git commit -m e))"',
-]
+# An apostrophe in a double-quoted value no longer hides a later $(): a second reading tracks
+# double quotes, and the first one stays (#1457; tests/test-gate-dquote-substitution-1457.sh).
+COMMIT_YES.append('echo "$(echo "it\'s" ; $(git commit -m e))"')
 
 # ── git commit: negatives (must NOT be recognized → gate allows) ──────
 COMMIT_NO = [
@@ -249,8 +242,6 @@ for c in COMMIT_ACCEPTED_FP:
     check(f"commit~ (accepted FP) {c!r}", g.git_commit(c)[0], True)
 for c in CONTINUATION_ACCEPTED_FP:
     check(f"commit~ (continuation FP) {c!r}", g.git_commit(c)[0], True)
-for c in COMMIT_KNOWN_MISS:
-    check(f"commit~ (known pre-existing miss) {c!r}", g.git_commit(c)[0], False)
 
 # ── OPERAND-TAKING WRAPPERS (#641) ───────────────────────────────────
 # `timeout`, `flock` and `ionice` were absent from _WRAPPERS, so a

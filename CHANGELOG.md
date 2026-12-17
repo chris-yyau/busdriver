@@ -1,3 +1,10 @@
+## [6.5.7](https://github.com/chris-yyau/busdriver/compare/v6.5.6...v6.5.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** see a substitution after an apostrophe in double quotes ([#1457](https://github.com/chris-yyau/busdriver/issues/1457)) ([#1500](https://github.com/chris-yyau/busdriver/issues/1500)) ([e85d24b](https://github.com/chris-yyau/busdriver/commit/e85d24bf9a4bf256f9be85476cec7b626f453414))
+
 ## [6.5.6](https://github.com/chris-yyau/busdriver/compare/v6.5.5...v6.5.6) (2026-12-17)
 
 

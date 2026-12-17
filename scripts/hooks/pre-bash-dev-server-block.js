@@ -105,6 +105,7 @@ function normalizeCommandWord(token) {
   return base.replace(/\.(cmd|exe|bat)$/i, '');
 }
 
+// { word, end }: the command word as normalizeCommandWord spells it, and where it ends; or null.
 function getLeadingCommandWord(segment) {
   let index = 0;
   let activeWrapper = null;
@@ -146,7 +147,7 @@ function getLeadingCommandWord(segment) {
       continue;
     }
 
-    return normalizedToken;
+    return { word: normalizedToken, end: index };
   }
 
   return null;
@@ -194,9 +195,11 @@ function collectCheckSegments(cmd) {
 }
 
 function isBlockedDevSegment(segment) {
-  const commandWord = getLeadingCommandWord(segment);
-  if (!commandWord || !DEV_COMMAND_WORDS.has(commandWord)) return false;
-  return DEV_PATTERN.test(segment) && !TMUX_LAUNCHER.test(segment);
+  const lead = getLeadingCommandWord(segment);
+  if (!lead || !DEV_COMMAND_WORDS.has(lead.word) || TMUX_LAUNCHER.test(segment)) return false;
+  // The second test is for a command word that only runs a runner, such as NPM on a case-insensitive
+  // file system or n""pm (#1436). The arguments stay as written.
+  return DEV_PATTERN.test(segment) || DEV_PATTERN.test(lead.word + segment.slice(lead.end));
 }
 
 const BLOCK_MESSAGE = [

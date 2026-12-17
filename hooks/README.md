@@ -55,6 +55,12 @@ Resolution runs only after the command matched, so a Bash call that is not `git 
 
 The two Codex nudge hooks call the same resolver and exit 0 unless it returns `proceed`. A missing cwd skips the nudge. It does not block the tool call.
 
+## Program and helper names (#1196)
+
+`hooks/gate-scripts/lib/marker_check.py` classifies Bash for the pre-implementation gate. A program, interpreter, or helper basename is folded with Unicode casefold before it is recognised, on every volume: `Python3` is `python3`, and `LEASE_SLOT.PY` is `lease_slot.py`. The gate does not ask the filesystem whether this volume is case-insensitive. On a case-sensitive disk the fold only refuses extra names.
+
+A basename that contains `*`, `?`, or `[` is left as written, because bash matches that glob case-sensitively. A bash keyword or builtin with no program of that name is left as written (`_CASE_ONLY_WORDS` in that file), so `EXEC` is an unknown command, not `exec`. `command` and `time` are folded: `/usr/bin/command` and `/usr/bin/time` are real programs. An argument of a command that is not wrapped or piped is matched as written, so `grep -F RM <marker>` stays a read.
+
 ## Launch form (#713 / ADR 0049)
 
 Registrations that launch through `hooks/gate-scripts/lib/contained-launch.sh` use exec

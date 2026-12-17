@@ -1,3 +1,10 @@
+## [6.5.6](https://github.com/chris-yyau/busdriver/compare/v6.5.5...v6.5.6) (2026-12-17)
+
+
+### Bug Fixes
+
+* **litmus:** give current timeout advice in review messages ([#1486](https://github.com/chris-yyau/busdriver/issues/1486)) ([#1497](https://github.com/chris-yyau/busdriver/issues/1497)) ([1bbb2e6](https://github.com/chris-yyau/busdriver/commit/1bbb2e6f5c2f1d13616b605af1174729a8c00409)), closes [#864](https://github.com/chris-yyau/busdriver/issues/864)
+
 ## [6.5.5](https://github.com/chris-yyau/busdriver/compare/v6.5.4...v6.5.5) (2026-12-17)
 
 

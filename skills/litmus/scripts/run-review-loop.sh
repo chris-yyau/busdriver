@@ -4294,8 +4294,8 @@ elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "❌ Error: $RESOLVED_CLI review timed out after ${REVIEW_TIMEOUT}s" >&2
   echo "" >&2
   echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
-  echo "   timeout=1900000) and re-run it blocking, never in the background. Split into smaller" >&2
-  echo "   commits only if that still times out." >&2
+  echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
+  echo "   only if that still times out." >&2
   echo "" >&2
   /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2
   write_terminal_status infra_failure

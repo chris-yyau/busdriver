@@ -440,12 +440,13 @@ check("wrap641= shaped-operand scope matches untorn",
 OPERAND_THEN_ANYTHING_MISS = [
     'flock /tmp/git nice -n 5 git commit -m x',    # wrapper between
     'flock /tmp/git env git commit -m x',          # another wrapper
-    'flock /tmp/git >/tmp/o git commit -m x',      # redirection between
-    'flock /tmp/git 2>/dev/null git commit -m x',  # fd redirection
     'timeout 5 /tmp/git nice -n 5 git commit -m x',
 ]
 for c in OPERAND_THEN_ANYTHING_MISS:
     check(f"wrap641~ (miss) operand-then-any {c!r}", g.git_commit(c)[0], False)
+# A redirection between them is read past since #1362.
+for c in ('flock /tmp/git >/tmp/o git commit -m x', 'flock /tmp/git 2>/dev/null git commit -m x'):
+    check(f"wrap641+ operand, redirection, command {c!r}", g.git_commit(c)[0], True)
 check("wrap641~ (miss) operand-then-any gh",
       g.gh_pr('flock /tmp/gh nice -n 5 gh pr merge 1', 'merge')[0], False)
 

@@ -304,7 +304,7 @@ def _ansi_c_text(body, v3=False):
             tail = tail[:-1]                             # 3.2 drops the c of a final, unpaired \c
         out += tail.encode('utf-8', 'surrogateescape')
     text = bytes(out).decode('utf-8', 'surrogateescape')
-    if _drop_comments[0]:
+    if _drop[0]:
         return _hold(text)
     if '\\\n' in text:
         # Re-quoted, a backslash-newline would be joined away by the readers downstream
@@ -483,6 +483,14 @@ _BACKSLASHES_RE = re.compile(r'\\+')
 _COMMENT_RE = [re.compile(p) for p in (r'[^\n]*', r'(?:[^`\\\n]|\\[\s\S]?)*', r'(?:[^\\\n]|\\[\s\S]?)*',
                                        r'(?:[^`$\\\n]|\\[\s\S]?|\$(?!(?:\\\n)*\())*')]
 _JOINED_RE = re.compile(_NL)
+# A redirection's operator but a here-document's, at the start of a word (with a descriptor) and in
+# one; and what runs a command in a target.
+_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!~<))|(?<![&|])(?<![&|]\\\n)&~>(?:~>)?)'
+                            r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
+                for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
+_PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
+_CLOSE_RE = re.compile(r'\s*\)')
+_OPERATOR_RE = re.compile(r'[<>]|\\(?:x3[ce]|0?7[46]|u0*3[ce])', re.I)     # or as `$'…'` spells one
 
 
 class _CaseInside(Exception):
@@ -523,7 +531,8 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
 
 
 def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
-    """The (start, end, what to leave for it) of each comment, and of each _HELD. One pass with a
+    """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
+    too while _drop is 2. One pass with a
     stack of what is open: `"`, a backtick, `}` for `${` (`}"` in a string), `)` for `$(`, `<(`
     and `>(`, `(` for a plain one. A closing backtick ends a comment. A here-document's text is
     read by itself, as commands, since a shell it is fed to does, three deep. `text_of` is that
@@ -535,14 +544,18 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
     found, stack, texts = [], [], []
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
+    targets = []                        # where an open redirection and its target start, and how deep in `stack`
     i, word, n = 0, False, len(cmd)
-    if '#' not in cmd and (quoted is None or '\\' not in cmd and _HELD not in cmd):
+    if '#' not in cmd and _drop[0] != 2 and (quoted is None or '\\' not in cmd and _HELD not in cmd):
         return []
     esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
     dollar = -2                 # where a `$` is whose backslash a shell drops
     joined = text_of in ('bare', 'joined')
     while i < n:
         c, top = cmd[i], stack[-1] if stack else ''
+        if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
+            found += _redirection(cmd, targets.pop(), i, text_of, top)
+            word = False
         if c == '\\':                       # a line continuation neither starts nor ends a word
             end = _BACKSLASHES_RE.match(cmd, i).end()
             k, live = end - i, cmd[end:end + 1] in ('`', '$')
@@ -626,9 +639,16 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
             if at_case and word and c in ' \t\n':
                 cases[-1][1] += 1
                 if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
+                    if _drop[0] == 2:       # what comes before it is read without its redirections
+                        return found + [(i, n, _released(cmd[i:]))]
                     raise _CaseInside
                 if cases[-1][1] == 2:
                     cases.pop()
+            redirect = _drop[0] == 2 and shift is None and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
+            if redirect:
+                targets.append((i, redirect.end(), len(stack)))
+                i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
+                continue
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
                 if cmd[before - 1:before] == c and shift is None:
                     shift = len(stack)
@@ -663,7 +683,32 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
                     continue
             word = c not in ' \t\n;&|<>' and (word or c != '(')
         i += 1
+    if targets and targets[-1][2] == len(stack):
+        found += _redirection(cmd, targets[-1], n, text_of, '')
     return found
+
+
+def _target_ends(cmd, i, targets, depth, tick):
+    """Whether the operator or blank at `i` ends the target of the last open redirection. One whose
+    substitution a backtick closed early is no longer open."""
+    while targets and targets[-1][2] > depth:
+        targets.pop()
+    if not targets or targets[-1][2] < depth or cmd[i] == '`' and tick is None:
+        return False
+    if cmd[i] == '(':                       # `> >(tee f)`, `>f>(x)` and `>@(f)` have one target
+        return i == targets[-1][1]
+    return not _PSUB_RE.match(cmd, i)
+
+
+def _redirection(cmd, target, end, text_of, top):
+    """What _comments finds for a redirection: where its target starts, when that runs a command.
+    ACCEPTED MISS, as before: `git >$(x) commit` in the text of a here-document for a shell."""
+    start, to, _depth = target
+    runs = _RUNS_RE.search(cmd, to, end)
+    if end == to or text_of and (runs or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
+        return []
+    # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; a line of text still ends nothing.
+    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ' * bool(text_of))]
 
 
 # In a command read without its comments, random so that no input holds either:
@@ -687,10 +732,12 @@ def _held(result):
 
 
 def _uncommented(cmd, handed=False):
-    """`cmd` without its comments, and with _KEPT and _HELD. Backticks that held nothing else are left as
-    two in a row, which _shell_payloads takes for a command word that runs nothing."""
+    """`cmd` without its comments (and redirections, while _drop is 2), and with _KEPT and _HELD.
+    Backticks that held nothing else are left as
+    two in a row, which _shell_payloads takes for a command word that runs nothing. A target that
+    runs a command, as in `>$(git commit)`, goes to the end."""
     cmd = cmd.replace(_KEPT, '\\\n')
-    out, at, quoted = [], 0, []
+    out, at, quoted, moved, runs = [], 0, [], [], []
     try:
         cuts = _comments(cmd, quoted=quoted, handed=handed)
     except _CaseInside:         # read as written, as before: `# it's` still hides the next line there
@@ -701,22 +748,35 @@ def _uncommented(cmd, handed=False):
             odd, c = (end - m.start()) % 2, cmd[end:end + 1] if end < b else ''
             if c == '\n' and (not tick if odd else not ansi) or c and c in '`$' and not ansi:
                 cuts.append((end - 1, end + 1, r'\\\x0a' if ansi else _hold('\\' + c)))
-    for a, b, new in sorted(cuts):
+    for a, b, new in sorted(cuts, key=lambda cut: (cut[0], -cut[1])) + [(len(cmd), len(cmd), '')]:
+        while runs and runs[-1][0] <= a:        # the end of a target that runs a command
+            end, before = runs.pop()
+            moved.append('\n: ' + ''.join(out) + cmd[at:end])
+            out, at = before, end
+        if a < at:
+            continue
         out.append(cmd[at:a])
+        if isinstance(new, int):
+            runs.append((b, out))
+            out, at = [], new
+            continue
         at = b
         if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':
             out[-1] = out[-1].rstrip(' \t\n')
         out.append(new)
-    return ''.join(out) + cmd[at:]
+    return ''.join(out + moved)
 
 
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
-# program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own.
-_drop_comments = [False]
+# program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
+# redirections as well.
+_drop = [0]
 
 
 def _past_comments(pick):
-    """Decorator: read a command with a comment again without it. The readers take a quote in
+    """Decorator: read a command with a redirection again without it: the readers cut
+    `env 2>&1 git commit` at its `&`, and take the `2>f` in `git 2>f commit` for the subcommand (#1362).
+    And read a command with a comment again without it. The readers take a quote in
     one for the start of a string, so `# it's` hid the next line's command and a respelled
     `g""it commit # it's`, a backslash that ends it for a line continuation (#1428, #1252), and
     a `)` for the end of a `$(`. `pick` gets the result as written and a function for the other
@@ -726,23 +786,26 @@ def _past_comments(pick):
     string for the readers but not for the shell.
     ACCEPTED MISS, as before this: with a `case … in … esac` inside `$(…)`, backticks or `(…)`, or
     arguments there that look like one, it is read as written only (_CaseInside, #1133), so
-    `# it's` still hides the next command.
+    `# it's` still hides the next command, and a redirection after the `case` the one it is in.
     ACCEPTED OVER-BLOCK, as without the quote: `git commit` on a line of an unquoted
     here-document for `cat` counts below `# it's` as well."""
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
             got = fn(cmd, *rest, **kw)
-            if '#' not in cmd and not _dollar_quoted(cmd):      # `$'\x23'` is a `#` too
-                return got
 
             def other():
-                was, _drop_comments[0] = _drop_comments[0], True
+                was, _drop[0] = _drop[0], drop
                 try:
                     return fn(_uncommented(cmd), *rest, **kw)
                 finally:
-                    _drop_comments[0] = was
-            return pick(got, other)
+                    _drop[0] = was
+            # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
+            for drop, has in ((1, '#' in cmd or _dollar_quoted(cmd)),       # `$'\x23'` is a `#` too
+                              (2, _OPERATOR_RE.search(cmd))):
+                if has:
+                    got = pick(got, other)
+            return got
         return reader
     return wrap
 
@@ -983,7 +1046,7 @@ def _memo_list(fn):
     def reader(text, *rest, **kw):
         if rest or kw:
             return fn(text, *rest, **kw)
-        got = cached(text, _drop_comments[0])
+        got = cached(text, _drop[0])
         return None if got is None else list(got)
     return reader
 
@@ -5019,7 +5082,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     silently drifts from the real depth accounting, which is exactly how the
     first two attempts at this signal went wrong."""
     # _handed is None for a substitution's text, which lost its comments with the text around it.
-    cmd = strip_continuations(_uncommented(cmd, _handed) if _drop_comments[0] and _handed is not None else cmd)
+    cmd = strip_continuations(_uncommented(cmd, _handed) if _drop[0] and _handed is not None else cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []
     bodies_of = [bodies]          # the unquoted here-document bodies each reading found

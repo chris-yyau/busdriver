@@ -1,3 +1,10 @@
+## [6.4.66](https://github.com/chris-yyau/busdriver/compare/v6.4.65...v6.4.66) (2026-12-17)
+
+
+### Performance Improvements
+
+* **litmus:** load the cycle ledger text only when needed ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1472](https://github.com/chris-yyau/busdriver/issues/1472)) ([dc62132](https://github.com/chris-yyau/busdriver/commit/dc62132e70162b67892e3d809070a52686e9d7f2))
+
 ## [6.4.65](https://github.com/chris-yyau/busdriver/compare/v6.4.64...v6.4.65) (2026-12-17)
 
 

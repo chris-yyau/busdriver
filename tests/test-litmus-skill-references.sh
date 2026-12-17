@@ -7,9 +7,11 @@
 # answer on the Bash timeout: raise it, never background the review (#1473).
 # CEILING: a golden-grep over document text, not proof of what an agent does.
 set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$ROOT/skills/litmus/SKILL.md"
+RL="$ROOT/skills/litmus/scripts/run-review-loop.sh"
 REFS="$ROOT/skills/litmus/references"
 
 pass=0; fail=0
@@ -53,7 +55,33 @@ check "skill keeps: never proceed during a review" has "$SKILL" 'NEVER PROCEED W
 check "skill keeps: never background at any budget" has "$SKILL" 'Backgrounding remains forbidden regardless of budget'
 check "skill keeps: nothing holds the gate past the call" has "$SKILL" 'no verified way to hold the gate across a pass that outlives its call'
 check "a timeout raises the budget before splitting" has "$SKILL" 'split into smaller commits only if that still times out'
+# #1486: the messages the script prints must give the same answer.
+check "script never advises a detached pass or a split first" \
+  lacks "$RL" 'run the pass detached|Try splitting into smaller|Consider splitting into smaller'
+check "script claims no 600s cap over its default budget" \
+  lacks "$RL" '(is|now) (under|UNDER) the (600s )?harness'
+check "script's exit-124 message raises the budget first" \
+  has "$RL" 'echo "   Raise LITMUS_TIMEOUT and the call'
+check "script's split plan is offered only as the fallback" \
+  has "$RL" 'A suggested split for that case:'
 }
+
+# Run the real exit-124 branch: the split plan reads the staged index, which in PR mode is
+# not the reviewed diff, so only commit mode may print it.
+TMP=$(mktemp -d) || exit 1
+trap 'rm -rf "$TMP"' EXIT
+# The stub fails: under `set -e` that must not cost the terminal status or the exit code.
+echo 'echo SPLIT-PLAN; exit 1' > "$TMP/suggest-split.sh"
+{ echo 'write_terminal_status() { echo "STATUS=$1"; }; if false; then :'
+  awk '/^elif \[ "\$REVIEW_EXIT" -eq 124 \]/ { on=1; print; next } on && /^elif / { exit } on' "$RL"
+  echo 'fi'; } > "$TMP/branch.sh"
+run124() { REVIEW_MODE="$1" REVIEW_EXIT=124 RESOLVED_CLI=codex REVIEW_TIMEOUT=540 SCRIPT_DIR="$TMP" /bin/bash -eu "$TMP/branch.sh" > "$TMP/$1.out" 2>&1; }
+run124 commit; check "exit-124 branch exits 124 in commit mode" [ "$?" -eq 124 ]
+check "commit mode prints the split plan" has "$TMP/commit.out" 'SPLIT-PLAN'
+check "a failing split plan keeps the terminal status" has "$TMP/commit.out" 'STATUS=infra_failure'
+run124 pr; check "exit-124 branch exits 124 in PR mode" [ "$?" -eq 124 ]
+check "PR mode still advises the larger budget" has "$TMP/pr.out" 'Raise LITMUS_TIMEOUT'
+check "PR mode prints no staged-index split plan" lacks "$TMP/pr.out" 'SPLIT-PLAN|suggested split'
 
 # Match the whole path, so another skill's references/ file is not looked up under litmus.
 named=$(grep -oE '[[:alnum:]_./{}$-]*references/[a-z-]+\.md' "$SKILL" | sed 's#^.*skills/litmus/##; s#^\./##' | grep '^references/' | sort -u)

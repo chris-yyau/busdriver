@@ -1900,7 +1900,8 @@ print(json.dumps(out))
     # A real TIMEOUT (124) is NOT transient: re-running the same review on the
     # same diff cannot succeed with LESS budget than the attempt that just ran
     # out, and retrying it is what multiplied the sequence past the harness cap
-    # (#823). Fail closed on the first one and let the operator split the diff.
+    # (#823). Fail closed on the first one; a larger budget is the first answer,
+    # splitting the diff the fallback (#864).
     # Mirrors the "timeout -> don't retry" posture in _run_review_with_retries.
     # 137 (128+SIGKILL) is the same event seen through the -k grace: the child
     # ignored or outlived TERM and the wrapper force-killed it. Terminal for the
@@ -1910,7 +1911,7 @@ print(json.dumps(out))
     if [[ "$RC" -eq 124 || "$RC" -eq 137 ]]; then
       _bs_how="timed out"
       if [[ "$RC" -eq 137 ]]; then _bs_how="timed out and had to be force-killed (SIGTERM ignored)"; fi
-      echo "❌ backstop: dispatch ${_bs_how} after ${TIMEOUT_S}s — not retried (split the PR, or raise LITMUS_PR_BACKSTOP_TIMEOUT and run the pass detached)" >&2
+      echo "❌ backstop: dispatch ${_bs_how} after ${TIMEOUT_S}s — not retried. Raise LITMUS_PR_BACKSTOP_TIMEOUT and the call's \`timeout\` together and re-run it blocking, never in the background; split the PR only if that still times out" >&2
       exit 1
     fi
 
@@ -3218,11 +3219,8 @@ echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELET
 # PR mode skips the size check — PR diffs are inherently larger (aggregate of
 # all commits) and blocking review on the largest diffs defeats the purpose of
 # the safety net. The REVIEW_TIMEOUT (default 540s — see LITMUS_TIMEOUT below)
-# handles runaway reviews. It is now UNDER the harness Bash cap of 600s (#368),
-# so a blocking caller normally outlives the review instead of being killed
-# mid-run — but the reviewer timer starts only after setup, so expensive
-# setup/cleanup can still eat the ~60s headroom and let the 600s harness cap
-# fire first.
+# handles runaway reviews. It bounds only the reviewer: the caller's Bash
+# `timeout` must also cover setup and cleanup, or the call ends first (#864).
 # Council decision 2026-03-21: per-commit and PR size checks serve different
 # purposes — fix independently. PR size check was structurally broken.
 #
@@ -3236,10 +3234,7 @@ echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELET
 if [ "$REVIEW_MODE" = "pr" ]; then
   # PR mode: soft warning only — large PR diffs may be slow or hit context limits,
   # but blocking them defeats the safety net. The REVIEW_TIMEOUT (default 540s below)
-  # handles truly runaway reviews. Warn so the user knows to expect a longer wait —
-  # 540s is under the 600s harness Bash cap (#368), so a blocking caller normally
-  # won't be killed mid-review — but the reviewer timer starts only after setup,
-  # so expensive setup/cleanup can still eat the ~60s headroom on a very large diff.
+  # handles truly runaway reviews. Warn so the user knows to expect a longer wait.
   if [ "$WEIGHTED_LINES" -gt 2000 ]; then
     echo ""
     echo "⚠️  Large PR diff ($WEIGHTED_LINES weighted lines) — review may be slow or hit context limits"
@@ -3247,7 +3242,7 @@ if [ "$REVIEW_MODE" = "pr" ]; then
     # ~270 lines BEFORE that assignment, so REVIEW_TIMEOUT is still unset here — keep
     # this `:-540` fallback in lockstep with the REVIEW_TIMEOUT assignment below, or the
     # gate tells the operator the wrong number about its own timeout.
-    echo "   Consider splitting into smaller PRs if review times out (${LITMUS_TIMEOUT:-540}s limit)"
+    echo "   If it times out (${LITMUS_TIMEOUT:-540}s limit), raise LITMUS_TIMEOUT and the call's \`timeout\` together; split into smaller PRs only if that still times out"
   fi
 else
   # Commit mode: hard size gate with env var override
@@ -4298,11 +4293,17 @@ if [ "$REVIEW_EXIT" -eq 3 ] && [ "$REVIEW_OUTPUT" = "BUILTIN_FALLBACK" ]; then
 elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "❌ Error: $RESOLVED_CLI review timed out after ${REVIEW_TIMEOUT}s" >&2
   echo "" >&2
-  echo "   The review took too long. This usually means the diff is too complex." >&2
-  echo "   Try splitting into smaller commits." >&2
-  echo "" >&2
-  /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2
+  echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
+  echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
+  echo "   only if that still times out." >&2
+  # Before the advisory helper, as in the TOO_LARGE path: its failure must not cost the status.
   write_terminal_status infra_failure
+  # The plan reads the staged index, which is not the reviewed diff in PR mode.
+  if [ "$REVIEW_MODE" != "pr" ]; then
+    echo "   A suggested split for that case:" >&2
+    echo "" >&2
+    /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2 || true
+  fi
   exit 124
 elif [[ "$REVIEW_EXIT" -ne 0 ]]; then
   echo "❌ Error: $RESOLVED_CLI review failed (exit code $REVIEW_EXIT)" >&2

@@ -24,7 +24,7 @@ _deny_json() {
 # Every PreToolUse path that has not printed an explicit allow — a crash included — ends as a deny.
 _on_exit() {
   local rc=$?
-  if [ "$_held" = 1 ]; then rmdir -- "$RD/guard.lock" 2>/dev/null; fi
+  if [ "$_held" = 1 ]; then rm -f -- "$RD/guard.lock" 2>/dev/null; fi
   if [ "$MODE" = pre ] && [ "$_allowed" != 1 ]; then _deny_json "$_reason"; exit 2; fi
   exit "$rc"
 }
@@ -195,11 +195,17 @@ _state_write() {
   printf '%s\n' "$1" > "$RD/guard-state.json.tmp" && mv -f -- "$RD/guard-state.json.tmp" "$RD/guard-state.json"
 }
 
+# _lock: bash's exclusive create (noclobber opens with O_EXCL), not mkdir(1): uutils mkdir
+# (ubuntu-26.04) also reports success when a racing process created the dir first, so two calls
+# could both hold the lock and both allow a once-only step (#1470, #1047). No python3 here: on a
+# Mac without the command line tools /usr/bin/python3 is only an installer stub.
+_lock() { ( set -C; : > "$RD/guard.lock" ) 2>/dev/null; }
+
 pre_main() {
   local payload res d r ph ns log upd line
   payload="$(cat)" || exit 2
   # PreToolUse tries the lock ONCE: nothing has run yet, so the child can reissue the call (§4).
-  if ! mkdir -- "$RD/guard.lock" 2>/dev/null; then
+  if ! _lock; then
     _reason=busy
     line="$(printf '%s' "$payload" | $JQ -c '{id: .tool_use_id, half: "pre", tool: .tool_name, input: (.tool_input // {}), d: "deny", r: "busy", rec: null}' 2>/dev/null)" \
       && _oob "$line"
@@ -220,7 +226,7 @@ EOF
   if [ "$ph" = submitting ]; then _phase_write submitting || { _reason=forbidden; exit 2; }; fi
   printf '%s\n' "$log" >> "$RD/decisions.jsonl" || { _reason=forbidden; exit 2; }
   _state_write "$ns" || { _reason=forbidden; exit 2; }
-  rmdir -- "$RD/guard.lock" && _held=0
+  rm -f -- "$RD/guard.lock" && _held=0
   [ "$d" = allow ] || exit 2
   if [ "$upd" = null ]; then
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"uora-guard: allow"}}\n' || exit 2
@@ -237,7 +243,7 @@ post_main() {
   # PostToolUse waits for the lock (10 ms steps, at most 5 s): its tool already ran, so its
   # record must not be dropped. Giving up writes a post-lost line, which the audit fails on.
   s0=$SECONDS
-  until mkdir -- "$RD/guard.lock" 2>/dev/null; do
+  until _lock; do
     if [ $(( SECONDS - s0 )) -ge 5 ]; then
       line="$(printf '%s' "$payload" | $JQ -c '{id: .tool_use_id, half: "post", tool: .tool_name, input: (.tool_input // {}), d: "post-lost", r: null, rec: null}' 2>/dev/null)" \
         && _oob "$line"
@@ -255,7 +261,7 @@ EOF
   [ -n "$ns" ] && [ -n "$log" ] || exit 1
   printf '%s\n' "$log" >> "$RD/decisions.jsonl" || exit 1
   _state_write "$ns" || exit 1
-  rmdir -- "$RD/guard.lock" && _held=0
+  rm -f -- "$RD/guard.lock" && _held=0
   exit 0
 }
 

@@ -24,7 +24,7 @@ hook() { # <pre|post> <tool> <input-json> [result-text]  -> OUT, RC
   OUT="$($JQ -cn --arg ev "$1" --arg t "$2" --argjson i "$3" --arg id "toolu_$N" --arg x "${4-}" \
       '{hook_event_name: (if $ev == "pre" then "PreToolUse" else "PostToolUse" end), tool_name: $t, tool_input: $i, tool_use_id: $id}
        + (if $ev == "post" then {tool_response: [{type: "text", text: $x}]} else {} end)' \
-    | env -i PATH=/usr/bin:/bin UORA_RUN_DIR="$RD" /bin/bash "$G" "$1" 2>/dev/null)"; RC=$?
+    | env -i PATH="${HOOK_PATH:-/usr/bin:/bin}" UORA_RUN_DIR="$RD" /bin/bash "$G" "$1" 2>/dev/null)"; RC=$?
 }
 allow() { hook pre "$@"; if [ "$RC" = 0 ] && grep -q '"permissionDecision":"allow"' <<<"$OUT"; then pass "allow $1"; else fail "want allow: $* (rc=$RC $OUT)"; fi; }
 deny() { local r="$1"; shift; hook pre "$@"
@@ -93,6 +93,16 @@ s=$(date +%s); deny busy "${C}find" "$FIND"; e=$(date +%s)
 [ "$(cat "$RD"/oob/l.* | $JQ -r .r)" = busy ] && pass "busy line in oob/" || fail "no oob busy line"
 grep -q busy "$RD/decisions.jsonl" && fail "busy line written to decisions.jsonl" || pass "busy never touches decisions.jsonl"
 [ "$(state .n.find)" = 0 ] && pass "busy spends no counter" || fail "busy spent a counter"
+
+# --- #1470: uutils mkdir (ubuntu-26.04) exits 0 for the loser of a race to create the dir. With that
+# mkdir first on PATH, a held lock (a file, as guard.sh makes it, or a dir) still denies busy.
+mkdir "$T/uu"; printf '#!/bin/sh\nfor d; do :; done\n[ -d "$d" ] || /bin/mkdir "$@"\n' > "$T/uu/mkdir"; chmod 700 "$T/uu/mkdir"
+for kind in dir file; do
+  to_ready; if [ "$kind" = dir ]; then mkdir "$RD/guard.lock"; else : > "$RD/guard.lock"; fi
+  HOOK_PATH="$T/uu:/usr/bin:/bin" deny busy "${C}find" "$FIND"
+  [ -e "$RD/guard.lock" ] && [ "$(state .n.find)" = 0 ] && pass "a held lock ($kind) survives a mkdir that lies" || fail "held lock ($kind) taken over"
+done
+to_ready; mkdir "$RD/guard.lock"
 
 # --- a stranded lock: PostToolUse gives up after 5 s and writes post-lost
 hook post "${C}javascript_tool" "$(js j-home)" READY

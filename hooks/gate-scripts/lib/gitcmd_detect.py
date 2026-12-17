@@ -4778,6 +4778,7 @@ def _fallback_interpreter_name(tok, raw=None):
     return None
 
 
+@_memo_list
 def _shell_payloads(cmd):
     """Strings an interpreter/eval will itself execute — `bash -c '<s>'`,
     `sh -c '<s>'`, `eval '<s>' '<t>'`, etc. — for recursive scanning."""

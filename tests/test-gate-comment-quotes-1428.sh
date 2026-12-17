@@ -256,6 +256,12 @@ for read in (g.gh_pr_count, g.gh_pr_auto_merge, g.gh_pr_repo_override):
         read(c, "merge")
         check(len(calls) <= most, "%s reads %r at most %d times" % (read.__name__, c, most), len(calls))
 g._all_chunks = chunks
+# A long command repeats the same few texts: each is searched for payloads once (#1485).
+argv, calls = g._command_argv, []
+g._command_argv = lambda seg, target, **kw: calls.append((seg, "eval" in target)) or argv(seg, target, **kw)
+g.gh_pr_count("$(a)\n" * 500, "merge")       # only _shell_payloads looks for `eval`
+check(0 < calls.count(("a", True)) < 10, "a repeated text is searched for payloads once", calls.count(("a", True)))
+g._command_argv = argv
 
 print("=== D. the gates block; on main they let the call through ===")
 for gate, c in (("pre-commit-gate.sh", "git commit -m x"), ("pre-pr-gate.sh", "gh pr create --fill"),

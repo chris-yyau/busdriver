@@ -54,6 +54,8 @@ The user has asked for an isolated workspace (Step 0 consent). Do you already ha
 
 Native tools handle directory placement, branch creation, and cleanup automatically. Using `git worktree add` when you have a native tool creates phantom state your harness can't see or manage.
 
+Run `git fetch origin` first, and check that the tool starts from the remote's default branch, not from your local HEAD (in Claude Code, `worktree.baseRef` is `fresh`, the default).
+
 Only proceed to Step 1b if you have no native worktree tool available.
 
 ### 1b. Git Worktree Fallback
@@ -91,11 +93,19 @@ git check-ignore -q .worktrees 2>/dev/null || git check-ignore -q worktrees 2>/d
 
 ```bash
 # Determine path based on chosen location
-path="$LOCATION/$BRANCH_NAME"
+# (not "path": in zsh that is the command search path)
+worktree_path="$LOCATION/$BRANCH_NAME"
 
-git worktree add "$path" -b "$BRANCH_NAME"
-cd "$path"
+# Start from the remote's default branch: the local copy may be behind, and nothing here updates it.
+base=HEAD
+if git remote get-url origin >/dev/null 2>&1; then
+  base=$(git ls-remote origin HEAD | awk '$2 == "HEAD" {print $1}')
+  [ -n "$base" ] && git fetch origin "$base" || exit 1
+fi
+git worktree add --no-track -b "$BRANCH_NAME" "$worktree_path" "$base" && cd "$worktree_path"
 ```
+
+To build on other work, set `base` to that branch instead. If the fetch fails, report it; do not fall back to the local copy.
 
 **Sandbox fallback:** If `git worktree add` fails with a permission error (sandbox denial), tell the user the sandbox blocked worktree creation and you're working in the current directory instead. Then run setup and baseline tests in place.
 
@@ -152,6 +162,7 @@ Ready to implement <feature-name>
 | Both exist | Use `.worktrees/` |
 | Neither exists | Check instruction file, then default `.worktrees/` |
 | Directory not ignored | Add to .gitignore + commit |
+| Local main is behind | Leave it; the worktree starts from the remote |
 | Permission error on create | Sandbox fallback, work in place |
 | Tests fail during baseline | Report failures + ask |
 | No package.json/Cargo.toml | Skip dependency install |

@@ -995,10 +995,10 @@ def _memo_list(fn):
     cached = functools.lru_cache(maxsize=64)(lambda text, _mode: fn(text))
 
     @functools.wraps(fn)
-    def reader(text, *rest, **kw):
-        if rest or kw:
-            return fn(text, *rest, **kw)
-        got = cached(text, _drop[0])
+    def reader(*args, **kw):
+        if len(args) != 1 or kw:
+            return fn(*args, **kw)
+        got = cached(args[0], _drop[0])
         return None if got is None else list(got)
     return reader
 

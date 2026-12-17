@@ -205,6 +205,7 @@ for _ in range(40):
 sys.setprofile(count)
 g.gh_pr(deep, "merge", with_untrusted_cd=True), g.gh_pr_count(deep, "merge")
 sys.setprofile(None)
+check(g.split_segments(cmd="a; b") == g.split_segments("a; b"), "a kept reader still takes its text by name")
 for name, most in SLOW.items():
     check(0 < passes[name] <= most, "%s reads each text once" % name, "%d calls" % passes[name])
 

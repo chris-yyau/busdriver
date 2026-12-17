@@ -5,7 +5,8 @@
 #   - a command reads as it does without the apostrophe (A), and still counts each merge once (B);
 #   - what the older reading finds stays, so a stray `"` in a comment cannot hide a command (C);
 #   - text the shell does not run is not newly blocked (D);
-#   - the gates block what they let through (E), and long input is no slower by a level (F).
+#   - the gates block what they let through (E), and long input is no slower by a level (F);
+#   - a command is found as deep as either reading alone finds it (G, #1502).
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
@@ -153,8 +154,9 @@ for script, c, want in (
     check(got == want, "%s %s: %r" % (want, script, c), got)
 
 print("=== F. the two readings do not double the work at each level ===")
-# Counted, not timed: 448 and 127 with every nested find kept, 127 and 7 as before the fix.
-for unit, most in (('"\'" <(', 150), ('"\'"=(', 20)):
+# Counted, not timed: 448 and 127 with every nested find kept, 127 and 7 as before the fix. 190
+# and 13 are the texts of both: what each reading alone reaches at the depth bound (#1502).
+for unit, most in (('"\'" <(', 200), ('"\'"=(', 20)):
     got = len(g._all_chunks(unit * 1500))
     check(got <= most, "at most %d texts for %r" % (most, unit), got)
 import shell_lex
@@ -163,6 +165,49 @@ shell_lex._heredoc_terminator = lambda *a: calls.append(1) or real(*a)
 g._all_chunks('echo "it\'s"\n' + "".join("cat <<'a%d'\nx\na%d\n" % (n, n) for n in range(50)))
 shell_lex._heredoc_terminator = real
 check(not calls, "no search for the end of a here-document whose text was taken out", "%d" % len(calls))
+
+print("=== G. a command is found as deep as either reading alone finds it (#1502) ===")
+BOTH = 'echo "it\'s" $(echo "don\'t" $(%s))'
+
+
+def nest(c, n):
+    return "echo $(" * n + c + ")" * n
+
+
+for run in ("git commit -m x", "gh pr create --fill", "gh pr merge 3", "git merge x"):
+    for n in range(6):
+        for c in (nest(BOTH % run, n), BOTH % nest(run, n)):
+            got = readings(c)
+            check(got == readings("echo $(%s)" % run), "%d levels: %r" % (n, c), got)
+for c in (BOTH % "gh pr merge 1" + " $(gh pr merge 1)", BOTH % "gh pr merge 1) $(gh pr merge 1"):
+    for n in (0, 3):
+        check(g.gh_pr_count(nest(c, n), "merge") == 2, "two merges of one text: %r" % nest(c, n),
+              g.gh_pr_count(nest(c, n), "merge"))
+for script, run in ((COMMIT, "git commit -m x"), (PR, "gh pr create --fill"), (MERGE, "gh pr merge 3 --squash"),
+                    ("ref-ff-gate.sh", "git merge main")):
+    for want, c in (("block", nest(BOTH % run, 5)), ("block", BOTH % nest(run, 5)), ("allow", nest(BOTH % "date", 5))):
+        got = hook(script, c)
+        check(got == want, "%s %s: %r" % (want, script, c), got)
+
+# Reading to that depth took 15 s of the hook's 10 s on 60 KB until each pass read a text once.
+SLOW = {"strip_continuations": 30, "split_segments": 50, "_split_inert_heredocs": 35, "_subst_body_end": 20}
+passes = dict.fromkeys(SLOW, 0)
+
+
+def count(frame, event, _):
+    if event == "call" and frame.f_code.co_name in passes:
+        passes[frame.f_code.co_name] += 1
+
+
+deep = "git commit"
+for _ in range(40):
+    deep = "echo $'\\x41' " + BOTH % deep
+sys.setprofile(count)
+g.gh_pr(deep, "merge", with_untrusted_cd=True), g.gh_pr_count(deep, "merge")
+sys.setprofile(None)
+check(g.split_segments(cmd="a; b") == g.split_segments("a; b"), "a kept reader still takes its text by name")
+for name, most in SLOW.items():
+    check(0 < passes[name] <= most, "%s reads each text once" % name, "%d calls" % passes[name])
 
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)

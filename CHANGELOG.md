@@ -1,3 +1,10 @@
+## [6.5.3](https://github.com/chris-yyau/busdriver/compare/v6.5.2...v6.5.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a command past its redirections ([#1362](https://github.com/chris-yyau/busdriver/issues/1362)) ([#1480](https://github.com/chris-yyau/busdriver/issues/1480)) ([3bfcfe8](https://github.com/chris-yyau/busdriver/commit/3bfcfe8738e1bf3f05fd74697a1bcf6154d0ca38)), closes [#1485](https://github.com/chris-yyau/busdriver/issues/1485) [#1485](https://github.com/chris-yyau/busdriver/issues/1485)
+
 ## [6.5.2](https://github.com/chris-yyau/busdriver/compare/v6.5.1...v6.5.2) (2026-12-17)
 
 

@@ -150,6 +150,7 @@ for read, c, want in (
         (commit, "git -C /r\\&\\\n\\\n&>log commit", (True, "/r&", False, "")),
         (commit, "cd /r&2>g&2>&1 git commit", (True, "", False, "/r")), (commit, "cd /r &2>g& env 2>&1 git commit", (True, "", False, "/r")),
         (commit, "cd /r&2>$(echo g)& env 2>&1 git commit", (True, "", False, "/r")), (commit, "cd /r&2>`echo g`&2>&1 git commit", (True, "", False, "/r")),
+        (commit, "cd /r &&&>log 2>&1 git commit", (True, "/r", False, "")), (commit, "cd /r &\\\n&\\\n&>log 2>&1 git commit", (True, "/r", False, "")),
         (commit, "cd /r &\\\n&>log git commit", (True, "/r", False, "")),
         (ref, "git merge --ff-only origin/main 2>&1 | tail",
          ("merge", "", ["origin/main", "-ff-mode=--ff-only"], "", 1, True, [])),
@@ -190,7 +191,8 @@ for _ in range(600):
     read, words = rand.choice((
         (commit, "git commit -m x"), (commit, "git -C /r commit --amend"), (commit, "env -u X git commit"),
         (commit, "true && git commit -m x"), (commit, "if git commit -m x ; then :; fi"), (commit, "timeout 5 git commit -m x"),
-        (merge, "gh pr merge 3 --squash"), (merge, "gh -R o/r pr merge 3"), (create, "gh pr create --fill")))
+        (merge, "gh pr merge 3 --squash"), (merge, "gh -R o/r pr merge 3"), (create, "gh pr create --fill"),
+        (lambda c: (True, g.gh_pr_repo_override(c, "merge"), "", merge(c)[3]), "gh pr merge 3 --repo=o/r")))
     words, plain = words.split(), read(words)
     for _ in range(rand.choice((1, 1, 2, 3))):
         words.insert(rand.randint(0, len(words)), rand.choice(REDIRS))

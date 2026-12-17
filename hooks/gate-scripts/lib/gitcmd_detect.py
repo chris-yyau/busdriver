@@ -549,7 +549,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
     if '#' not in cmd and _drop[0] != 2 and (quoted is None or '\\' not in cmd and _HELD not in cmd):
         return []
     esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
-    dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that is an operator
+    dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
     joined = text_of in ('bare', 'joined')
     while i < n:
         c, top = cmd[i], stack[-1] if stack else ''
@@ -589,7 +589,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
         after, before = i + 1, i
         if c in '$<':
             after = _JOINED_RE.match(cmd, after).end()
-        while c in '\'(&' and cmd[before - 2:before] == '\\\n':
+        while c in '\'(&|' and cmd[before - 2:before] == '\\\n':
             before -= 2
         if c == '`':
             word = tick is not None
@@ -649,7 +649,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
                 continue
-            oper = i if c in '&|' else oper
+            if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
+                oper = -2 if oper == before - 1 else i
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
                 if cmd[before - 1:before] == c and shift is None:
                     shift = len(stack)

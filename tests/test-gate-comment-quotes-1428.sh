@@ -293,6 +293,14 @@ for pre, unit in [("", u) for u in ("# it's\n", " # '", "` # '", "$(# '\n", "\"$
             read(c)
         t = max(t, time.process_time() - start)
     check(t < 5, "%r and %r x %d" % (pre, unit, 20000 // len(unit)), "%.1fs" % t)
+# A long word of `[` that never close, and the globs around it, read as before (#1493).
+start = time.process_time()
+got = commit("a[" * 40000 + "\ngit commit")
+t = time.process_time() - start
+check(got == YES and t < 5, "'a[' x 40000", "%r %.1fs" % (got, t))
+for word, want in (("ba[s]h", "bash"), ("ba[!x]h", "bash"), ("[]z]sh", "zsh"), ("[[z]sh", "zsh"),
+                   ("ba[s]h[", "sh"), ("bash[", "sh"), ("[", "sh"), ("ls", None)):
+    check(g._interpreter_name(word) == want, "_interpreter_name(%r)" % word, g._interpreter_name(word))
 
 print()
 print("════ gate-comment-quotes-1428: %d passed, %d failed ════" % (PASS, FAIL))

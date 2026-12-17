@@ -499,12 +499,18 @@ class _CaseInside(Exception):
     takes the whole grammar (#1133)."""
 
 
-def _comment_texts(cmd, i, texts, kind, depth):
+def _comment_texts(cmd, i, texts, kind, depth, data=False):
     """What _comments finds in the here-documents that start at `i`, and where they end."""
     import shell_lex
     found, quoted = [], []
     for delim, own in texts:        # its last line may look like a comment: `<<'#E'`
         at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        if data:
+            if cmd.startswith(_GONE, at):       # its text was taken out
+                i = min(at + len(_GONE) + 1, len(cmd))
+            elif own == 'quoted':
+                quoted.append((at + 1, i - 1))
+            continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
         found += [(at + a, at + b, left) for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
@@ -530,7 +536,7 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
                                         r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
 
 
-def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
+def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None):
     """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
     too while _drop is 2. One pass with a
     stack of what is open: `"`, a backtick, `}` for `${` (`}"` in a string), `)` for `$(`, `<(`
@@ -538,7 +544,9 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
     read by itself, as commands, since a shell it is fed to does, three deep. `text_of` is that
     text's delimiter: if `bare`, not `quoted`, a shell has joined the lines first, as it has in
     backticks (`joined`). `quoted` collects the (start, end, `$'` or not, in backticks or not)
-    of what is in single quotes.
+    of what is in single quotes. With `psubs`, for _both_readings, so is a quoted delimiter, and
+    what _split_inert_heredocs left of the text of a quoted here-document: it is data; and
+    `psubs` collects where a `<(`, `>(` or `=(` is live.
     In a program `handed` on, a \\` or \\$ is read as live, since `bash -c "…"` drops the
     backslash; one it keeps is _HELD."""
     found, stack, texts = [], [], []
@@ -546,7 +554,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
     targets = []                        # where an open redirection and its target start, and how deep in `stack`
     i, word, n = 0, False, len(cmd)
-    if '#' not in cmd and _drop[0] != 2 and (quoted is None or '\\' not in cmd and _HELD not in cmd):
+    if '#' not in cmd and _drop[0] != 2 and psubs is None and (quoted is None or '\\' not in cmd and _HELD not in cmd):
         return []
     esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
     dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
@@ -639,7 +647,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
             if at_case and word and c in ' \t\n':
                 cases[-1][1] += 1
                 if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
-                    if _drop[0] == 2:       # what comes before it is read without its redirections
+                    if _drop[0] == 2 and psubs is None:       # what comes before it is read without its redirections
                         return found + [(i, n, _released(cmd[i:]))]
                     raise _CaseInside
                 if cases[-1][1] == 2:
@@ -654,10 +662,14 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
                 if cmd[before - 1:before] == c and shift is None:
                     shift = len(stack)
+                if psubs is not None and before:
+                    psubs.append(before - 1)
                 word = word and cmd[before - 1:before] != '=' and bool(_FLAGS_RE.match(cmd, i))
                 stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word
             elif c == '<' and cmd[after:after + 1] == c:
                 text = _delim_at(cmd, i) if shift is None and depth < 3 else None
+                if text and psubs is not None and text[0][1] == 'quoted':
+                    quoted.append((i + 1, text[1] - 1))
                 if text:
                     texts.append(text[0])
                     i, word = text[1], True
@@ -667,7 +679,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
             elif c == '\n' and texts:
                 i, word = i + 1, False
                 inner, held, i = _comment_texts(
-                    cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth)
+                    cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
+                    psubs is not None)
                 found += inner
                 if quoted is not None:
                     quoted += held
@@ -719,6 +732,8 @@ def _redirection(cmd, target, end, text_of, top):
 # - the backslash they hold before a `$` (with `d`) or a backtick (`t`), which double quotes drop;
 # - what a comment in a here-document leaves, or its line could become the delimiter.
 _KEPT, _HELD, _NOTE = os.urandom(8).hex(), os.urandom(8).hex(), '#' + os.urandom(8).hex()
+# The line _consume_heredoc leaves for a text it takes out: random too, but blanks, which no reader minds.
+_GONE = format(int(os.urandom(8).hex(), 16), '064b').replace('0', ' ').replace('1', '\t')
 
 
 def _hold(text):
@@ -2555,22 +2570,11 @@ def _scan_balanced_sub(cmd, i, n):
     return inner, j
 
 
-def _command_substitutions(cmd):
-    """Return the inner command strings of every EXECUTING substitution —
-    $(...), backticks, and process substitutions <(...) / >(...) / =(...) —
-    including nested ones. Process substitutions run their body just like $(...)
-    (verified: `cat <(git commit)` commits, `cat <(rm -rf x)` deletes, and zsh
-    `cat =(git commit)` commits), so a body-scanning gate must see them or they
-    read as inert.
-
-    Single quotes suppress every substitution (their contents are skipped).
-    Process substitutions are detected UNCONDITIONALLY inside double quotes: the
-    shells suppress them there, so over-scanning inert double-quoted text only
-    ever fails CLOSED, whereas a double-quote state machine gets poisoned by an
-    unbalanced quote in a comment and fails OPEN (verified). `name=(...)` is an
-    array assignment, not a process substitution, so =( counts only at a word
-    boundary."""
-    subs = []
+def _substitution_spans(cmd, skip=None, psubs=()):
+    """One reading for _command_substitutions: {where a substitution starts: its inner text}.
+    With `skip`, {start: end} of each single-quoted string and the like, any other `'` is plain text,
+    and only the process substitutions at `psubs` count."""
+    subs = {}
     i = 0
     n = len(cmd)
     sq = False   # inside single quotes: all substitution suppressed
@@ -2592,7 +2596,10 @@ def _command_substitutions(cmd):
                 sq_ansi = False
             i += 1
             continue
-        if c == "'":
+        if skip and i in skip:
+            i = skip[i]
+            continue
+        if c == "'" and skip is None:
             sq = True
             sq_ansi = _is_ansi_c_dollar(cmd, i)
             i += 1
@@ -2600,9 +2607,8 @@ def _command_substitutions(cmd):
         if c == '\\' and i + 1 < n:
             i += 2
             continue
-        if _is_sub_opener(cmd, i, n):
-            inner, i = _scan_balanced_sub(cmd, i, n)
-            subs.append(inner)
+        start = i
+        if (c == '$' or skip is None or i in psubs) and _is_sub_opener(cmd, i, n):
             # NOTE: deliberately NOT recursing here. `_all_chunks` — the sole
             # caller — already re-extracts each returned chunk, so recursing too
             # yielded every nested substitution TWICE. That made
@@ -2611,20 +2617,76 @@ def _command_substitutions(cmd):
             # plain de-dupe would be WRONG in the other direction: two sibling
             # `$(gh pr merge 1)` substitutions are two REAL merges with
             # identical text and must still count 2.
+            subs[start], i = _scan_balanced_sub(cmd, i, n)
             continue
         if c == '`':
             j = i + 1
-            start = j
             while j < n and cmd[j] != '`':
                 if cmd[j] == '\\' and j + 1 < n:
                     j += 2
                     continue
                 j += 1
-            subs.append(cmd[start:j])
+            subs[start] = cmd[start + 1:j]
             i = j + 1
             continue
         i += 1
     return subs
+
+
+def _command_substitutions(cmd):
+    """Return the inner command strings of every EXECUTING substitution —
+    $(...), backticks, and process substitutions <(...) / >(...) / =(...) —
+    including nested ones. Process substitutions run their body just like $(...)
+    (verified: `cat <(git commit)` commits, `cat <(rm -rf x)` deletes, and zsh
+    `cat =(git commit)` commits), so a body-scanning gate must see them or they
+    read as inert.
+
+    Single quotes suppress every substitution (their contents are skipped).
+    The text is read twice and nothing either reading finds is dropped. One reading
+    ignores double quotes, so a stray one cannot poison it; but there the apostrophe
+    in `echo "it's"; x=$(gh pr create)` opens a string and hides the substitution
+    after it (fail-OPEN, #1457). The other takes from _comments what is in single quotes.
+    ACCEPTED OVER-BLOCK: below a shape that either reading misreads, a literal
+    `'$(git commit)'` counts though the shell runs none; for the first, `echo "it's"`
+    is enough. A misread can only add a find here, never drop one.
+    Process substitutions are detected UNCONDITIONALLY inside double quotes (by the
+    first reading): the shells suppress them there, so over-scanning inert text only
+    ever fails CLOSED. `name=(...)` is an array assignment, not a process
+    substitution, so =( counts only at a word boundary."""
+    subs = dict(_both_readings(cmd))
+    # Where one reading finds a substitution and the other only one inside it, the inner one
+    # counts once if `_all_chunks` will find it there again: two of them were twice the work
+    # at each level, and one merge read as two.
+    found, end = [], 0
+    for at in subs:
+        if at >= end:
+            outer, again = subs[at], None
+            start = at + (1 if cmd[at] == '`' else 2)
+            end = start + len(outer)
+        else:
+            again = dict(_both_readings(outer)) if again is None else again
+            if again.get(at - start) == subs[at]:
+                continue
+        found.append(subs[at])
+    return found
+
+
+@_memo_list
+def _both_readings(cmd):
+    """The (start, inner text) of each substitution that a reading finds, in order."""
+    subs = _substitution_spans(cmd)
+    # Without a `'` in a string or a here-document the two cannot differ. With a `#`, _past_comments
+    # reads the command again without its comments, so that no quote in one counts. Read once, as
+    # before, where a `<<` below an index may be a shift in it: `x[1<<true + y[0]]=1`.
+    if "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
+            re.search(r'[\w$]\[', line[:line.rfind('<<') + 1]) for line in cmd.split('\n')):
+        quoted, psubs = [], []
+        try:
+            _comments(cmd, quoted=quoted, psubs=psubs)
+        except _CaseInside:         # read once, as before
+            return sorted(subs.items())
+        subs.update(_substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs)))
+    return sorted(subs.items())
 
 
 _INTERPRETERS = frozenset(('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'))
@@ -2789,6 +2851,7 @@ def _consume_heredoc(cmd, i, m, line_start):
     # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
     # real invocation, a false-positive block. Quoted delimiters may legally
     # contain spaces.
+    chunks.append(_GONE)
     return chunks, payload, term_end
 
 

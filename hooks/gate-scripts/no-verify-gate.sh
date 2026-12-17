@@ -18,7 +18,8 @@ block_unchecked() {
 }
 
 # The shortcut below does not parse the payload, so one that is cut short stops here.
-HOOK_DATA=$(cat) && [[ "$HOOK_DATA" == "{"*"}" ]] || block_unchecked "empty or incomplete hook payload"
+COMPLETE='^[[:space:]]*[{].*[}][[:space:]]*$'
+HOOK_DATA=$(cat) && [[ "$HOOK_DATA" =~ $COMPLETE ]] || block_unchecked "empty or incomplete hook payload"
 
 # Only a payload that can hold a git word reaches python3, which costs about 60 ms. As in
 # sanitized-node.sh for the hook: git in any letter case, or a backslash-u escape or dollar quote that can

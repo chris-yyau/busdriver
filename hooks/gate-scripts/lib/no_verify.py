@@ -45,9 +45,9 @@ _STEP_IN_QUOTES = re.compile(r'''\\.|%s|\$[({]|[^"\\`$}]+|.''' % _BACKTICKS, re.
 
 
 def _collapsed(text):
-    """`text` with each substitution and `${...}` as the plain word `$_`. Its own quotes, separators
-    and comments are not this command's, and _all_chunks reads the commands in it on their own."""
-    out, at, start = [], 0, 0
+    """(`text` with each substitution and `${...}` as the plain word `$_`, the text in each substitution).
+    Their quotes, separators and comments are not this command's."""
+    out, bodies, at, start, body = [], [], 0, 0, None
     levels = [[False, None, False, 0]]       # in double quotes, closer, in them when opened, open parentheses
     while at < len(text):
         quoted, closer, opened_in, parens = levels[-1]
@@ -56,22 +56,29 @@ def _collapsed(text):
             if len(levels) == 1:
                 out.append(text[start:at])
                 start = at
+            if step != '${' and body is None:
+                body = at + 2, len(levels)
             inside = quoted and step == '${'
             levels.append([inside, '}' if step == '${' else ')', inside, 0])
         elif step == '"':
             levels[-1][0] = not quoted
         elif step == closer and quoted == opened_in and not parens:
             levels.pop()
+            if body and body[1] == len(levels):
+                bodies.append(text[body[0]:at])
+                body = None
             if len(levels) == 1:
                 out.append('$_')
                 start = at + 1
-        elif step in ('(', ')') and not quoted:
+        elif step in ('(', ')') and closer == ')' and not quoted:
             levels[-1][3] = max(0, parens + (1 if step == '(' else -1))
-        elif step[0] == '`' and len(step) > 1 and len(levels) == 1:
-            out += text[start:at], '$_'
-            start = at + len(step)
+        elif step[0] == '`' and len(step) > 1 and body is None:
+            bodies.append(step[1:-1])
+            if len(levels) == 1:
+                out += text[start:at], '$_'
+                start = at + len(step)
         at += len(step)
-    return ''.join(out) + text[start:]
+    return ''.join(out) + text[start:], bodies
 
 
 def _unquoted(text):
@@ -112,10 +119,10 @@ def _ends_in_redirection(text):
     return text[-1:] in ('<', '>') and (len(body) - len(body.rstrip('\\'))) % 2 == 0
 
 
-def _segments(chunk):
+def _segments(text):
     """split_segments, with a redirection it cut at its `&` or `|` (`2>&1`, `&>f`, `>|f`) joined again."""
     out = []
-    for op, seg in g.split_segments(_BACKGROUND.sub(lambda m: m.group(1) or ';', _collapsed(chunk))):
+    for op, seg in g.split_segments(_BACKGROUND.sub(lambda m: m.group(1) or ';', text)):
         if out and (op in ('&', '|') and _ends_in_redirection(out[-1][-1]) or op == '&' and seg[:1] == '>'):
             out[-1] += op, seg
         else:
@@ -186,8 +193,16 @@ def skipped_hooks(cmd):
     truncated = []
     chunks = g._all_chunks(cmd, 0, truncated)
     for reading in (chunks, *g._decoded_chunks(cmd, chunks)):
-        for chunk in reading or ():
-            for seg in _segments(chunk):
+        todo = list(reading or ())
+        known = set(todo)
+        for chunk in todo:
+            text, bodies = _collapsed(chunk)
+            # _all_chunks has read these, unless it ends one elsewhere: no text goes unread.
+            for body in bodies:
+                if body not in known:
+                    known.add(body)
+                    todo += g._all_chunks(body, 0, truncated)
+            for seg in _segments(text):
                 for words in _git_words(seg):
                     reason = _skips_hooks(words)
                     if reason:

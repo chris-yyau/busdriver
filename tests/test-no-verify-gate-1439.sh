@@ -5,7 +5,7 @@
 #   - A: commands that skip hooks are blocked, most of them missed by the hook alone;
 #   - B: commands that do not skip them are allowed;
 #   - C: the accepted over-blocks and misses are pinned, so a change to either shows up;
-#   - D: the option lists match the hook's;
+#   - D: the option lists match the hook's, and real git agrees which options skip its hooks;
 #   - E: the registered gate blocks, allows, and fails closed, inside its timeout.
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
@@ -16,7 +16,7 @@ TMP="$(mktemp -d)" || TMP=""
 [[ -n "$TMP" && -d "$TMP" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
 
 python3 -I -B - "$ROOT" "$TMP" <<'PY'
-import json, os, re, shutil, subprocess, sys, time
+import json, os, random, re, shutil, subprocess, sys, time
 ROOT, TMP = sys.argv[1:3]
 sys.path.insert(0, ROOT + '/hooks/gate-scripts/lib')
 import no_verify
@@ -85,6 +85,9 @@ BLOCKED = [
     'echo "git push"; git commit -m $(echo a; echo b) NV', 'echo "git push"; git commit -m `echo a; echo b` NV',
     'echo "git push"; A=$(echo x y) git commit NV', 'echo "git push"; git commit -m "$(echo $(echo "a # b"))" NV',
     'echo "git push"; git status & >f git commit NV', 'git status & >f git commit a >|f NV', 'echo "git push"; git commit -m x\\\\>&1 NV',
+    'echo "git push"; echo $(echo "$(echo ")")"; git commit NV)', 'echo "git push"; echo ${a%%(*}; git commit NV; echo ${a%%)*}',
+    'echo "git push"; echo "${x:-$(git commit NV)}"',
+    'echo "git push"; echo ${x:-$(echo "$(echo ")")"; git commit NV)}', 'echo $(git commit -m "$(echo "x ) y")" NV)',
     # Options.
     'echo "git push"; git commit -am x -n', 'echo "git push"; git commit -anm x', 'echo "git push"; git --git-dir /d commit NV',
     'echo "git push"; git -ccore.hooksPath=/x push', 'echo "git push"; git --config-env=core.HooksPath=X merge a',
@@ -102,20 +105,30 @@ ALLOWED = [
     'git push # (NV)', 'git push \\\n# NV)', 'echo "git push" && echo \'git commit NV is banned\'', '(echo "git push NV")',
     '(echo $(git push) NV)', 'git push origin $(true; echo NV >/dev/null; echo main)', 'git merge -m "NV>docs" topic', "git merge -m 'NV)' topic",
     'git merge -m NV\\) topic', 'git merge -m NV`printf docs` topic', 'git merge -m NV<(printf docs) topic',
-    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
+    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
     'git -C core.hooksPath=/x commit', 'git push origin a\\>| echo NV',
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
 OVER_BLOCKED = ['cat <<EOF\ngit push NV\nEOF', "git commit -m \"$(cat <<$'EOF'\ngit push NV\nEOF\n)\"", "git commit $'-m' NV>/dev/null"]
-# A command it does not find: a case in a substitution (#1133), here-documents it ends late (#1410), and
-# a substitution it ends early, at a parenthesis in quotes inside quotes.
-MISSED = ['echo $(git commit -m "$(echo "x ) y")" NV)', 'echo "git push"; x="$(case x in x) git push NV;; esac)"', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
+# A command it does not find: a case in a substitution (#1133), and after here-documents it ends late (#1410, #1456).
+MISSED = ['echo "git push"; cat <<E\nit\'s\nE\ngit commit NV', 'echo "git push"; x="$(case x in x) git push NV;; esac)"', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
 
 verdicts('A. blocked', BLOCKED, True, True)
 check(no_verify.skipped_hooks('echo "git push"; GIT commit ' + NV), 'a re-cased git word, which macOS runs as git')
 verdicts('B. allowed', ALLOWED, False, False)
 verdicts('C. accepted over-blocks', OVER_BLOCKED, False, True)
 verdicts('C. accepted misses', MISSED, True, False)
+
+print('-- C. random commands: what skips hooks in bash is blocked')
+PARTS = ['-m', 'msg', '-n', '-q', '--', NV, NV, NV, '"it\'s"', "$'it\\'s'", '\'a "b\'', '"a \\" b"', '\\"', '>f', '> f', '2>f', '&>f', '2>&1', '>|f',
+         '</dev/null', '$(echo a)', '$(echo a; echo b)>f', '"$(echo "a # b")"', '"$(echo "x ) y")"', '`echo a; echo b`', '"`echo "a #b"`"',
+         '"${x:-"a # b"}"', '${x:-a b}', '$((1+2))', '<(true)', '> $(echo f)', '$(echo a)' + NV, '#c']
+SHAPES = ['%s', '%s && echo ok', '(%s\n)', 'echo "git push"; %s', 'git status & >f %s', 'A=$(echo x y) %s', "bash -c '' ; %s"]
+random.seed(1439)
+for _ in range(400):
+    words = random.choices(PARTS, k=random.randint(1, 6))
+    c = random.choice(SHAPES) % ' '.join(['git', random.choice(['commit', 'push', 'merge']), *words])
+    check(no_verify.skipped_hooks(c) or not bash_skips(c), 'blocked: %r' % c)
 
 print("-- D. the options are the hook's")
 with open(ROOT + '/scripts/hooks/block-no-verify.js') as f:
@@ -129,6 +142,43 @@ def js_list(name):
 check(js_list('GIT_COMMANDS_WITH_NO_VERIFY') == no_verify.SUBCOMMANDS, 'subcommands')
 check({o for o in js_list('COMMIT_OPTIONS_WITH_VALUE') if o.startswith('--')} == no_verify.COMMIT_VALUE_OPTIONS - {'--trailer'}, 'long options')
 check(js_list('COMMIT_SHORT_OPTIONS_WITH_VALUE') == set(no_verify.COMMIT_SHORT_VALUE_OPTIONS), 'short options')
+
+print('-- D. real git agrees which options skip its hooks')
+REPO, RAN = TMP + '/repo', TMP + '/ran'
+GIT_ENV = {'PATH': os.environ['PATH'], 'HOME': TMP, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_EDITOR': 'true',
+           **{'GIT_%s_%s' % (who, what): 't' for who in ('AUTHOR', 'COMMITTER') for what in ('NAME', 'EMAIL')}}
+
+
+def git(*args, must=True):
+    return subprocess.run(['git', '-C', REPO, *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=GIT_ENV, timeout=60, check=must).stdout
+
+
+os.mkdir(REPO)
+git('init', '-q')
+for name in (NV, '-notes.txt', 'msg'):
+    with open(REPO + '/' + name, 'w') as f:
+        f.write('text')
+git('add', '-A')
+git('commit', '-qm', 'base')
+BASE = git('rev-parse', 'HEAD').strip()
+git('branch', 'topic')
+git('checkout', '-q', 'topic')
+git('commit', '-q', '--allow-empty', '-m', 'topic')
+git('checkout', '-q', '-')
+for hook in ('pre-commit', 'pre-merge-commit'):
+    with open(REPO + '/.git/hooks/' + hook, 'w') as f:
+        f.write('#!/bin/sh\necho ran >> "%s"\n' % RAN)
+    os.chmod(REPO + '/.git/hooks/' + hook, 0o755)
+for line in ('-m x NV', '-m x', '-nm x', '-mn', '-m -n', '-m -- NV', '-m x -- NV', '-q -m x -- -notes.txt', '-m x --no-veri', '-m x --no-verbose',
+             '--mess NV', '--mess x NV', '--trailer -- NV -m x', '--trailer -C -nq -m x', '-uno -m x', '-am x -n', '-anm x', '-F msg -n', '-C HEAD NV',
+             '--fixup HEAD -n', '--author NV<a@b> -m x', 'merge --no-ff -m -- NV topic', 'merge --no-ff -m x topic', 'merge --no-ff -n topic'):
+    words = line.replace('NV', NV).split()
+    words = words if words[0] == 'merge' else ['commit', '--allow-empty', *words]
+    git('reset', '-q', '--hard', BASE)
+    open(RAN, 'w').close()
+    git(*words, must=False)
+    check(git('rev-parse', 'HEAD').strip() != BASE, 'git ran: %r' % line)
+    check((os.path.getsize(RAN) == 0) == bool(no_verify._skips_hooks(words)), 'git agrees: %r' % line)
 
 print('-- E. the registered gate')
 with open(ROOT + '/hooks/hooks.json') as f:
@@ -151,6 +201,7 @@ def launch(argv, data, **env):
 
 
 REGISTERED = [a.replace('${CLAUDE_PLUGIN_ROOT}', ROOT) for a in [ENTRIES[0]['command'], *ENTRIES[0]['args']]] if ENTRIES else ['false']
+check(launch(REGISTERED, payload('ls') + ' \r\n') == 'allow', 'white space after the payload')
 for cmd, want in ((BLOCKED[0], 'deny'), (BLOCKED[12], 'deny'), (ALLOWED[2], 'allow'), ('ls', 'allow'), ("$'g\\x69t' commit NV", 'deny')):
     got = launch(REGISTERED, payload(cmd.replace('NV', NV)))
     check(got == want, 'as registered: %s %r' % (want, cmd), got)
@@ -159,7 +210,7 @@ BASH = ['/bin/bash', GATE]
 escaped = payload(BLOCKED[0].replace('NV', NV)).replace('git', '\\' + 'u0067it')
 check('git' not in escaped and launch(BASH, escaped) == 'deny', 'an escaped letter still blocks')
 check(launch(BASH, payload(BLOCKED[0].replace('NV', NV)).replace('"Bash"', '"Write"')) == 'allow', 'another tool is not checked')
-for label, data in (('empty payload', ''), ('broken JSON', '{"git}'), ('a payload cut short', '{"tool_name":"Bash",'), ('a command that is not text', payload(['git']))):
+for label, data in (('empty payload', ''), ('broken JSON', '{"git}'), ('a payload cut short', '{"tool_name":"Bash",'), ('a payload without its start', '"tool_name":"Bash"}'), ('a command that is not text', payload(['git']))):
     check(launch(BASH, data) == 'deny', label + ' blocks')
 os.mkdir(TMP + '/tools')
 for tool in ('cat', 'dirname'):

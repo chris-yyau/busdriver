@@ -325,6 +325,13 @@ def _utf8_long(cp):
     return bytes([(0xff << (8 - n)) & 0xff | cp] + tail)
 
 
+@functools.lru_cache(maxsize=64)
+def _body_end(s, at):
+    """shell_lex._subst_body_end(s, at), kept: every walk of a command asks for the same few."""
+    import shell_lex
+    return shell_lex._subst_body_end(s, at)
+
+
 def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False, bodies=None):
     """s with every live `$'…'` rewritten as the single-quoted literal bash makes of it,
     and every live `$"…"` as `"…"` (no message catalog), so `$'git' commit` and
@@ -378,7 +385,7 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False, bodies=No
             i += 1
             continue
         elif c == '$' and s.startswith('(', i + 1):
-            e = shell_lex._subst_body_end(s, i + 1) + 1 or None
+            e = _body_end(s, i + 1) + 1 or None
         elif c == '$' and s.startswith('{', i + 1):
             e = shell_lex._param_span(s, i, dq)
         elif c == '`':
@@ -937,6 +944,7 @@ def _versions(f, g):
 
 
 
+@functools.lru_cache(maxsize=64)
 def strip_continuations(cmd):
     r"""Remove backslash-newline line continuations, as bash does when lexing.
 
@@ -979,6 +987,23 @@ def strip_continuations(cmd):
     return ''.join(out)
 
 
+def _memo_list(fn):
+    """Cache a pure text -> list (or None) reader: the passes over one command re-read
+    the same few strings many times, which on a long command used up the hook's 10 s
+    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
+    text is not cached."""
+    cached = functools.lru_cache(maxsize=64)(lambda text, _mode: fn(text))
+
+    @functools.wraps(fn)
+    def reader(text, *rest, **kw):
+        if rest or kw:
+            return fn(text, *rest, **kw)
+        got = cached(text, _drop[0])
+        return None if got is None else list(got)
+    return reader
+
+
+@_memo_list
 def split_segments(cmd):
     """Split a command line into (operator_before, segment) pairs. Splits on
     top-level &&, ||, ;, |, &, and newline, honoring quotes/escapes so an
@@ -1052,22 +1077,6 @@ def split_segments(cmd):
         i += 1
     out.append((op, ''.join(buf).strip(' \t\n')))
     return out
-
-
-def _memo_list(fn):
-    """Cache a pure text -> list (or None) reader: the passes over one command re-read
-    the same few strings many times, which on a long command used up the hook's 10 s
-    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
-    text is not cached."""
-    cached = functools.lru_cache(maxsize=64)(lambda text, _mode: fn(text))
-
-    @functools.wraps(fn)
-    def reader(text, *rest, **kw):
-        if rest or kw:
-            return fn(text, *rest, **kw)
-        got = cached(text, _drop[0])
-        return None if got is None else list(got)
-    return reader
 
 
 @_memo_list
@@ -2633,7 +2642,7 @@ def _substitution_spans(cmd, skip=None, psubs=()):
     return subs
 
 
-def _command_substitutions(cmd):
+def _command_substitutions(cmd, skip=()):
     """Return the inner command strings of every EXECUTING substitution —
     $(...), backticks, and process substitutions <(...) / >(...) / =(...) —
     including nested ones. Process substitutions run their body just like $(...)
@@ -2652,22 +2661,31 @@ def _command_substitutions(cmd):
     The first reading detects process substitutions inside double quotes too: the shells
     suppress them there, so over-scanning inert text only ever fails CLOSED. The other
     does not, so `echo "don't use <(git commit)"` stays allowed. `name=(...)` is an
-    array assignment, not a process substitution, so =( counts only at a word boundary."""
-    subs = dict(_both_readings(cmd))
-    # Where one reading finds a substitution and the other only one inside it, the inner one
-    # counts once if `_all_chunks` will find it there again: two of them were twice the work
-    # at each level, and one merge read as two.
+    array assignment, not a process substitution, so =( counts only at a word boundary.
+    Each comes with the `skip` for its own text: what is returned here and found there again."""
+    subs, skip = dict(_both_readings(cmd)), collections.Counter(skip)
+    # Where one reading finds a substitution and the other only one inside it, both are returned,
+    # and the inner one is skipped in the outer one's text: read in both it was twice the work at
+    # each level, and one merge read as two. Read there only, it was a level deeper than the one
+    # reading had it, and past the depth bound of `_all_chunks` (fail-OPEN, #1502).
     found, end = [], 0
     for at in subs:
+        inside = []
         if at >= end:
-            outer, again = subs[at], None
+            outer, again, held = subs[at], None, inside
             start = at + (1 if cmd[at] == '`' else 2)
             end = start + len(outer)
+            gone = skip[outer]
         else:
             again = dict(_both_readings(outer)) if again is None else again
             if again.get(at - start) == subs[at]:
-                continue
-        found.append(subs[at])
+                if gone:        # the caller reads `outer`, and this in it
+                    continue
+                held.append(subs[at])
+        if skip[subs[at]]:
+            skip[subs[at]] -= 1
+            continue
+        found.append((subs[at], inside))
     return found
 
 
@@ -2855,6 +2873,7 @@ def _consume_heredoc(cmd, i, m, line_start):
     return chunks, payload, term_end
 
 
+@_memo_list
 def _split_inert_heredocs(cmd):
     r"""Separate QUOTED-delimiter heredoc bodies from the command text.
 
@@ -5138,7 +5157,7 @@ def _shell_payloads(cmd):
 
 
 @_memo_list
-def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False):
+def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False, _skip=()):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
 
@@ -5186,25 +5205,26 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
         for text, found in zip(texts, bodies_of):
-            subst, payloads = _command_substitutions(text), _shell_payloads(text)
+            subst, payloads = _command_substitutions(text, _skip), _shell_payloads(text)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a
             # backslash its text keeps; a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = ([] if _leaf else [(x, None, False) for x in subst]) + [(x, True, False) for x in payloads]
+            extras = [] if _leaf else [(x, None, False, skip) for x, skip in subst]
+            extras += [(x, True, False, ()) for x in payloads]
             if text is texts[0]:
-                extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
+                extras += [(x, False, _leaf, ()) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
             # ACCEPTED OVER-COUNT, as above: a body with a dollar quote stays in this text too
             # (its substitutions are read here, as written), so a plain merge beside an
             # unrelated `$'x'` in it counts twice, as does a body both arithmetic readings find.
-            extras += [(x, True, _depth > 0) for x in found if _dollar_quoted(x)]
+            extras += [(x, True, _depth > 0, ()) for x in found if _dollar_quoted(x)]
             # Below the top level a body is read as a leaf: decoded, its own bodies read the
             # same way and its payloads in full (decoding can reveal them), but its
             # substitutions not extracted again, since they stay in the parent text and are
             # read there; reading them in full at every level doubled the work per level (a
             # slow hook is a killed one).
-            for extra, handed, leaf in extras:
+            for extra, handed, leaf, skip in extras:
                 if extra:
                     # The shell this program runs in may be another bash version than this
                     # one's (macOS /bin/bash 3.2 starting a newer bash): read it both ways.
@@ -5215,12 +5235,12 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         modes = [True, _V3]
                     subs = []
                     for mode in modes:
-                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed, leaf)
+                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed, leaf, skip)
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
     elif _truncated is not None and (heredoc_payloads or any(bodies_of) or any(
-            _command_substitutions(t) or _shell_payloads(t) for t in texts)):
+            _command_substitutions(t, _skip) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
         _truncated.append(True)

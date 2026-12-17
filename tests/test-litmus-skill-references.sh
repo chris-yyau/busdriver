@@ -3,7 +3,8 @@
 #
 # skills/litmus/SKILL.md loads before every commit, so the rules only a refused cycle or a
 # PR review needs live in references/ (#1316). Pins that the skill still routes to them,
-# that they hold the rules, and that the text has not drifted back inline.
+# that they hold the rules, and that the text has not drifted back inline. Also pins one
+# answer on the Bash timeout: raise it, never background the review (#1473).
 # CEILING: a golden-grep over document text, not proof of what an agent does.
 set -uo pipefail
 
@@ -17,6 +18,7 @@ check() { # check <name> <command...>
   if "$@"; then echo "PASS: $name"; pass=$((pass + 1)); else echo "FAIL: $name"; fail=$((fail + 1)); fi
 }
 has()   { grep -qF -- "$2" "$1" 2>/dev/null; }
+lacks() { grep -nE -- "$2" "$1"; [ $? -eq 1 ]; }  # exactly 1 = no match; 2 = grep error
 moved() { has "$2" "$1" && ! has "$SKILL" "$1"; }  # moved <phrase> <reference>
 
 # shellcheck disable=SC2016  # literal strings searched for, not expansions
@@ -39,6 +41,18 @@ done
 check "skill points at the PR history section" has "$SKILL" 'See `references/pr-review-mode.md` → "Cross-Run PR History".'
 check "pr-review-mode.md has the PR history section" has "$REFS/pr-review-mode.md" '## Cross-Run PR History'
 check "pr-review-mode.md holds the PR history limits" moved 'LITMUS_PR_HISTORY_MAX_AGE' "$REFS/pr-review-mode.md"
+
+# #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
+for doc in "$SKILL" "$REFS/troubleshooting.md"; do
+  check "$(basename "$doc") claims no 10-minute cap" \
+    lacks "$doc" 'harness caps?([^a-z]|$)|CAPS .?timeout|(Bash|10-minute) cap|(^|[^a-z])(past|exceeds|fit|inside|under|at) the cap|clamped (to|,)|clamped, not|silently clamped|killed at 10 min|cannot fit in 10 min|has no effect\.'
+done
+check "skill states the real limit once" [ "$(grep -oF '3600000 ms' "$SKILL" | wc -l)" -eq 1 ]
+check "skill says there is no 10-minute wall" has "$SKILL" 'There is no fixed 10-minute wall (#864)'
+check "skill keeps: never proceed during a review" has "$SKILL" 'NEVER PROCEED WHILE THE REVIEW IS RUNNING'
+check "skill keeps: never background at any budget" has "$SKILL" 'Backgrounding remains forbidden regardless of budget'
+check "skill keeps: nothing holds the gate past the call" has "$SKILL" 'no verified way to hold the gate across a pass that outlives its call'
+check "a timeout raises the budget before splitting" has "$SKILL" 'split into smaller commits only if that still times out'
 }
 
 # Match the whole path, so another skill's references/ file is not looked up under litmus.

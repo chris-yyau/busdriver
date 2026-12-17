@@ -292,17 +292,17 @@ def too_late(*_):
 
 
 def record(state_dir, **fields):
+    rest = left()
+    if not rest:
+        too_late()
+    signal.signal(signal.SIGALRM, too_late)
+    signal.setitimer(signal.ITIMER_REAL, rest)
     lib = os.path.join(os.path.dirname(os.path.realpath(__file__)),
                        "../../../../hooks/gate-scripts/lib")
     sys.path.append(os.path.normpath(lib))
     from audit_append import append
     line = dict(ts=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 event="merge-review-narrowed", gate="pre-commit", **fields)
-    rest = left()
-    if not rest:
-        too_late()
-    signal.signal(signal.SIGALRM, too_late)
-    signal.setitimer(signal.ITIMER_REAL, rest)
     written = append(state_dir, json.dumps(line, separators=(",", ":")))
     signal.setitimer(signal.ITIMER_REAL, 0)
     if not written:

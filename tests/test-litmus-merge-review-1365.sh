@@ -147,9 +147,11 @@ if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL git ls-remote ran past' <<<"$a
 
 mk; merge_main; resolve; mkdir -p "$TMP/t/skills/litmus/scripts/lib" "$TMP/t/hooks/gate-scripts/lib"
 cp "$TMP/short.py" "$TMP/t/skills/litmus/scripts/lib/helper.py"
-printf 'import time\ndef append(*_): time.sleep(25); return True\n' > "$TMP/t/hooks/gate-scripts/lib/audit_append.py"
-t0=$SECONDS; a=$(python3 -I -B "$TMP/t/skills/litmus/scripts/lib/helper.py" "$(git rev-parse HEAD)" .claude)
-if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL the audit line was not written within' <<<"$a"; then ok "a stalled audit write"; else bad "a stalled audit write" "$((SECONDS - t0))s $a"; fi
+for stall in 'def append(*_): time.sleep(25); return True' 'time.sleep(25)'; do
+    printf 'import time\n%s\n' "$stall" > "$TMP/t/hooks/gate-scripts/lib/audit_append.py"
+    t0=$SECONDS; a=$(python3 -I -B "$TMP/t/skills/litmus/scripts/lib/helper.py" "$(git rev-parse HEAD)" .claude)
+    if [ $((SECONDS - t0)) -lt 15 ] && grep -q '^FULL the audit line was not written within' <<<"$a"; then ok "a stalled audit write: $stall"; else bad "a stalled audit write: $stall" "$((SECONDS - t0))s $a"; fi
+done
 
 mk; git branch -m main tmp; git branch -m feat main; merge_main tmp; resolve
 full "the default branch itself" "protected or default branch"
@@ -306,9 +308,10 @@ has "a conflicted file that was moved is shown whole" "+60"
 grep -q 'added: 61, removed: 67' <<<"$OUT" && ok "and counted whole" || bad "and counted whole" "$OUT"
 [ "$(recorded)" = 128 ] && ok "and recorded whole" || bad "and recorded whole"
 
-mk; merge_main; resolve; seq 1 50 > big; echo 'big -diff' > .gitattributes; mkdir sub; seq 1 90 > sub/yarn.lock; git add -A; git config diff.interHunkContext 9; review A=1
-want=$(git diff --cached --no-renames --text --unified=0 "$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)" | head -1)" -- . ':!sub' | grep -c '^[-+][^-+]') || true
-grep -q 'added: 51, removed: 3,' <<<"$OUT" && ok "a file marked -diff counts as it is shown" || bad "a file marked -diff counts as it is shown" "$(grep -E 'Diff lines|❌' <<<"$OUT")"
+mk; merge_main; resolve; seq 1 50 > big; echo 'big -diff' > .gitattributes; mkdir sub; seq 1 90 > sub/yarn.lock; git add -A; git config diff.interHunkContext 9
+git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),mod"; git config diff.ignoreSubmodules all; review A=1
+want=$(git diff --cached --no-renames --text --ignore-submodules=none --unified=0 "$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)" | head -1)" -- . ':!sub' | grep -c '^[-+][^-+]') || true
+grep -q 'added: 52, removed: 3,' <<<"$OUT" && ok "a file marked -diff and a submodule count as shown" || bad "a file marked -diff and a submodule count as shown" "$(grep -E 'Diff lines|❌' <<<"$OUT")"
 [ "$(recorded)" = "$want" ] && ok "an excluded file is not recorded" || bad "an excluded file is not recorded" "$(recorded) / $want"
 
 mk; merge_main; resolve; mkdir -p "$TMP/cut/skills"; cp -R "$ROOT/skills/litmus" "$TMP/cut/skills/"

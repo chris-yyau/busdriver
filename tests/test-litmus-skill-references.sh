@@ -7,6 +7,7 @@
 # answer on the Bash timeout: raise it, never background the review (#1473).
 # CEILING: a golden-grep over document text, not proof of what an agent does.
 set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$ROOT/skills/litmus/SKILL.md"

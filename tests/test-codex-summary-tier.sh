@@ -36,9 +36,11 @@ FOOTER=$'\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\
 summary_body() {
   printf '%s' $'<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 '"$1"$' -->\n\n## Codex Review Summary\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** | `11cec10` | New commits |'"$FOOTER"
 }
+# In a variable: inside "${4:-…}" bash 3.2 keeps the backslash of an escaped }.
+NO_SECURITY_REVIEW='{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}'
 state() { # state <commit_sha> <status> <has_unresolved> [<security_review json>]
   printf '{"code_review":{"commit_sha":"%s","has_any_findings":true,"has_unresolved_findings":%s,"status":"%s"},"security_review":%s}' \
-    "$1" "$3" "$2" "${4:-{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null\}}"
+    "$1" "$3" "$2" "${4:-$NO_SECURITY_REVIEW}"
 }
 SUMMARY_984=$(summary_body "$(state "$FULL_HEAD" completed false)")
 

@@ -485,7 +485,7 @@ _COMMENT_RE = [re.compile(p) for p in (r'[^\n]*', r'(?:[^`\\\n]|\\[\s\S]?)*', r'
 _JOINED_RE = re.compile(_NL)
 # A redirection's operator but a here-document's, at the start of a word (with a descriptor) and in
 # one; and what runs a command in a target.
-_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!~<))|(?<![&|])(?<![&|]\\\n)&~>(?:~>)?)'
+_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!~<))|&~>(?:~>)?)'
                             r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
                 for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
 _PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
@@ -549,7 +549,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
     if '#' not in cmd and _drop[0] != 2 and (quoted is None or '\\' not in cmd and _HELD not in cmd):
         return []
     esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
-    dollar = -2                 # where a `$` is whose backslash a shell drops
+    dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that is an operator
     joined = text_of in ('bare', 'joined')
     while i < n:
         c, top = cmd[i], stack[-1] if stack else ''
@@ -589,7 +589,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
         after, before = i + 1, i
         if c in '$<':
             after = _JOINED_RE.match(cmd, after).end()
-        while c in '\'(' and cmd[before - 2:before] == '\\\n':
+        while c in '\'(&' and cmd[before - 2:before] == '\\\n':
             before -= 2
         if c == '`':
             word = tick is not None
@@ -645,10 +645,11 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0):
                 if cases[-1][1] == 2:
                     cases.pop()
             redirect = _drop[0] == 2 and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
-            if redirect:
+            if redirect and not (c == '&' and oper == before - 1):     # `&&>f` is `&&` and `>f`
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
                 continue
+            oper = i if c in '&|' else oper
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
                 if cmd[before - 1:before] == c and shift is None:
                     shift = len(stack)

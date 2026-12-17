@@ -27,7 +27,7 @@ if ! { git init -q -b main "$REPO" && "${g[@]}" commit -q --allow-empty -m init 
 fi
 
 python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
-import json, subprocess, sys, time
+import importlib, json, subprocess, sys, time
 ROOT, LIB, REPO = sys.argv[1:4]
 sys.path.insert(0, LIB)
 import gitcmd_detect as g
@@ -287,6 +287,7 @@ for pre, unit in [("", u) for u in ("# it's\n", " # '", "` # '", "$(# '\n", "\"$
     t = 0                       # the slowest gate's readers; CPU time, as the machine may be busy
     for readers in ((commit,), (ref,), (merge, merges, lambda c: g.gh_pr_repo_override(c, "merge"),
                                         lambda c: g.gh_pr_auto_merge(c, "merge"))):
+        importlib.reload(g)     # each gate is its own process: nothing is cached yet
         start = time.process_time()
         for read in readers:
             read(c)

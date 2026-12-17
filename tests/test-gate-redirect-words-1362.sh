@@ -26,7 +26,7 @@ if ! { git init -q -b main "$REPO" && "${g[@]}" commit -q --allow-empty -m init 
 fi
 
 python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
-import json, os, random, subprocess, sys, time
+import importlib, json, os, random, subprocess, sys, time
 ROOT, LIB, REPO = sys.argv[1:4]
 sys.path.insert(0, LIB)
 import gitcmd_detect as g
@@ -144,6 +144,10 @@ for read, c, want in (
         (commit, "cd /r 2>&1 && git commit", (True, "", False, "/r")),
         (commit, "cd /r && git commit 2>&1", (True, "/r", False, "")),
         (commit, "cd /r &&>log git commit", (True, "/r", False, "")), (commit, "true |&>f git commit", YES),
+        (commit, "cd /r &\\\n\\\n&>log git commit", (True, "/r", False, "")),
+        (commit, "cd /r &\\\n\\\n\\\n&>log git commit", (True, "/r", False, "")),
+        (commit, "git -C /r\\&&>log commit", (True, "/r&", False, "")), (commit, "git -C /r'|'&>log commit", (True, "/r|", False, "")),
+        (commit, "git -C /r\\&\\\n\\\n&>log commit", (True, "/r&", False, "")),
         (commit, "cd /r &\\\n&>log git commit", (True, "/r", False, "")),
         (ref, "git merge --ff-only origin/main 2>&1 | tail",
          ("merge", "", ["origin/main", "-ff-mode=--ff-only"], "", 1, True, [])),
@@ -202,6 +206,7 @@ for pre, unit, post in (("git ", "2>&1 ", " commit"), ("git ", ">& ", " commit")
     c, t = pre + unit * (20000 // len(unit)) + post, 0      # the slowest gate's readers; CPU time, as the machine may be busy
     for readers in ((commit,), (ref,), (merge, merges, lambda c: g.gh_pr_repo_override(c, "merge"),
                                         lambda c: g.gh_pr_auto_merge(c, "merge"))):
+        importlib.reload(g)     # each gate is its own process: nothing is cached yet
         start = time.process_time()
         for read in readers:
             read(c)

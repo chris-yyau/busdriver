@@ -1,3 +1,10 @@
+## [6.4.65](https://github.com/chris-yyau/busdriver/compare/v6.4.64...v6.4.65) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** keep the reviewed-commit record on a rebase or amend ([#1399](https://github.com/chris-yyau/busdriver/issues/1399)) ([#1474](https://github.com/chris-yyau/busdriver/issues/1474)) ([99109c0](https://github.com/chris-yyau/busdriver/commit/99109c083d707580fca563386e0e97e9a90b9345))
+
 ## [6.4.64](https://github.com/chris-yyau/busdriver/compare/v6.4.63...v6.4.64) (2026-12-17)
 
 

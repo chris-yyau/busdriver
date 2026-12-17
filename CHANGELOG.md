@@ -1,3 +1,10 @@
+## [6.5.5](https://github.com/chris-yyau/busdriver/compare/v6.5.4...v6.5.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **skills:** start new worktrees from the remote's default branch (CHR-59) ([#1495](https://github.com/chris-yyau/busdriver/issues/1495)) ([8cc36f1](https://github.com/chris-yyau/busdriver/commit/8cc36f18a118028532a25bba756cbd52ca32a7f4)), closes [#1492](https://github.com/chris-yyau/busdriver/issues/1492)
+
 ## [6.5.4](https://github.com/chris-yyau/busdriver/compare/v6.5.3...v6.5.4) (2026-12-17)
 
 

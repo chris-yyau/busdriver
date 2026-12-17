@@ -191,9 +191,8 @@ final whole-branch review. When you fill a reviewer template:
   dispatch a fix that contradicts the plan without asking.
 - The final whole-branch review gets a package too: run
   `scripts/review-package MERGE_BASE HEAD` (MERGE_BASE = the commit the
-  branch started from: after a fetch, its merge base with the branch it
-  builds on, usually the remote's default branch; a local `main` may be
-  behind) and include the printed path in the final review dispatch, so the final reviewer reads
+  branch started from, e.g. `git merge-base main HEAD`) and include the
+  printed path in the final review dispatch, so the final reviewer reads
   one file instead of re-deriving the branch diff with git commands.
 - Every fix dispatch carries the implementer contract: the fix subagent
   re-runs the tests covering its change and reports the results. Name the

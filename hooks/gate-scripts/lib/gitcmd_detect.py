@@ -2670,22 +2670,23 @@ def _command_substitutions(cmd, skip=()):
     # reading had it, and past the depth bound of `_all_chunks` (fail-OPEN, #1502).
     found, end = [], 0
     for at in subs:
-        inside = []
+        text, inside, twice = subs[at], [], False
         if at >= end:
-            outer, again, held = subs[at], None, inside
+            outer, again, held = text, None, inside
             start = at + (1 if cmd[at] == '`' else 2)
             end = start + len(outer)
             gone = skip[outer]
         else:
             again = dict(_both_readings(outer)) if again is None else again
-            if again.get(at - start) == subs[at]:
-                if gone:        # the caller reads `outer`, and this in it
-                    continue
-                held.append(subs[at])
-        if skip[subs[at]]:
-            skip[subs[at]] -= 1
+            twice = again.get(at - start) == text
+        if twice and gone:          # the caller reads `outer`, and this in it
             continue
-        found.append((subs[at], inside))
+        if twice:
+            held.append(text)
+        if skip[text]:
+            skip[text] -= 1
+            continue
+        found.append((text, inside))
     return found
 
 

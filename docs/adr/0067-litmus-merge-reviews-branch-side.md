@@ -81,6 +81,10 @@ Every git command in it ignores replacement refs and grafts, and the local ones 
 so a partial clone cannot fetch behind the proof's back. A failure, a timeout or an unexpected answer
 means the full review.
 
+The reviewer's diff gets enough context lines to span the longest conflict, so a side that was kept
+whole is shown whole. A conflict over 400 lines, or a
+diff over 1 MiB, gets the full review instead.
+
 **What changes base:** the reviewer's diff, the file lists made from it, the size gate, the hunk
 ranges that filter static-analysis findings, and the recorded diff size. The prompt says so in place
 of `git diff --cached`: the diff is against git's automatic merge of the branch and the named main
@@ -151,8 +155,9 @@ remote), and that the control being replaced in practice is a skip file, which r
 `tests/test-litmus-merge-review-1365.sh`, under bash 3.2, with a stub reviewer that records its
 prompt. Narrowed: a resolved conflict, a change dropped from each side, a smuggled file, a linked
 worktree, an ancestor of the tip, a tip that has to be fetched, a prose-only resolution (which must
-still reach the reviewer), a file with one of two conflicts left unresolved. Full: an octopus merge, a commit not
-on the remote, a forged local `origin/main`, an unreachable or stalled remote, the default branch, a
+still reach the reviewer), one side of a long conflict kept whole. Full: a file with one of two
+conflicts left unresolved, a setting or attribute changed since the merge stopped, an octopus merge, a
+commit not on the remote, a forged local `origin/main`, an unreachable or stalled remote, the default branch, a
 declared branch, a tracked declaration file, a detached `HEAD`, an `upstream` remote, a merge driver,
 a grafted history, a merge without conflicts, a failed audit append, and, each beside a resolved text
 conflict, a modify/delete, a binary and a directory-rename conflict kept as git left them.

@@ -5,7 +5,7 @@ Usage: merge_review_base.py <pinned HEAD commit> <state dir> [exclusion pathspec
 Run from the repository root, with GIT_INDEX_FILE naming the review's index snapshot.
 
 Prints one line:
-  NARROWED <automatic merge tree> <merged commit> <default branch>
+  NARROWED <automatic merge tree> <merged commit> <diff context lines> <default branch>
   FULL <reason>
 NARROWED means every condition of the ADR held and the audit line was written. Any failure,
 timeout or unexpected answer is FULL, which is the review against HEAD.
@@ -26,6 +26,8 @@ DEADLINE_S = 30
 MAX_BYTES = 1 << 16
 MAX_BLOB_BYTES = 10 << 20
 MAX_OUTPUT = 32 << 20
+MAX_CONFLICT = 400
+MAX_SHOWN = 1 << 20
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 # The conventional default names hooks/gate-scripts/ref-ff-gate.sh protects; the #1365 test
 # fails when the two lists differ.
@@ -39,7 +41,7 @@ _END = time.monotonic() + DEADLINE_S
 # No replacement refs or grafts (either can forge ancestry), and no fetch started by a local
 # command: GIT_ALLOW_PROTOCOL overrides every protocol.* setting, and no protocol is "none".
 _LOCAL = dict(os.environ, LC_ALL="C", GIT_NO_REPLACE_OBJECTS="1", GIT_GRAFT_FILE=os.devnull,
-              GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
+              GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none", GIT_DIFF_OPTS="")
 
 
 class Full(Exception):
@@ -100,7 +102,8 @@ def read_regular(fd):
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise Full("not a regular file")
-        data = os.read(fd, MAX_BYTES + 1)
+        with open(fd, "rb", closefd=False) as whole:
+            data = whole.read(MAX_BYTES + 1)
     finally:
         os.close(fd)
     if len(data) > MAX_BYTES or b"\0" in data:
@@ -175,8 +178,26 @@ def listing(out, oid_field):
     return {path: info.split(b" ")[oid_field] for info, path in rows}
 
 
+def contents(oids):
+    ask = b"\n".join(oids) + b"\n"
+    sizes = git("cat-file", "--batch-check=%(objectsize)", feed=ask)[1].split()
+    if sum(map(int, sizes)) > MAX_BLOB_BYTES:
+        raise Full("the conflicted files are too large to check for conflict markers")
+    return git("cat-file", "--batch", feed=ask)[1]
+
+
+def longest_conflict(body, head, merged):
+    longest, start = 0, None
+    for mark in re.finditer(("^(?:<+ %s|>+ %s)" % (head, merged)).encode(), body, re.M):
+        if mark[0][:1] == b"<":
+            start = mark.start()
+        elif start is not None:
+            longest, start = max(longest, body.count(b"\n", start, mark.start())), None
+    return longest
+
+
 def automatic_merge(head, merged):
-    """(tree, whether git found conflicts), only when the tree shows every conflict."""
+    """(tree, lines in its longest conflict), only when the tree shows every conflict."""
     # Before merge-tree, which would run a configured driver.
     if config("merge.default") or text("config", "--name-only", "--get-regexp",
                                        r"^merge\..*\.driver$", ok=(0, 1)):
@@ -224,16 +245,19 @@ def automatic_merge(head, merged):
     # a conflict copied from this tree could sit in the index without showing in the diff.
     # One bracket, because an attribute can set any marker size.
     if staged:
-        ask = b"\n".join(staged) + b"\n"
-        sizes = git("cat-file", "--batch-check=%(objectsize)", feed=ask)[1].split()
-        if sum(map(int, sizes)) > MAX_BLOB_BYTES:
-            raise Full("the resolved files are too large to check for conflict markers")
-        body = git("cat-file", "--batch", feed=ask)[1]
+        body = contents(staged)
         # The middle marker has no label, so left alone it would be an unchanged line of the diff.
         if (b"< " + head.encode() in body or b"> " + merged.encode() in body
                 or re.search(rb"^=+\r?$", body, re.M)):
             raise Full("a staged file still holds git's own conflict markers, or a line of only '='")
-    return tree, bool(rc)
+    if not stages:
+        return tree, 0
+    longest = longest_conflict(contents([merge[path] for path in stages]), head, merged)
+    if not longest:
+        raise Full("git reports a conflict but its markers were not found")
+    if longest > MAX_CONFLICT:  # it sets the context of the whole diff
+        raise Full("a conflict of %d lines is too long to show whole" % longest)
+    return tree, longest
 
 
 def prove_landed(merged):
@@ -284,18 +308,24 @@ def record(state_dir, **fields):
 def main(head, state_dir, *excludes):
     merged = merged_commit()
     branch = receiving_branch(head, state_dir)
-    tree, conflicted = automatic_merge(head, merged)
-    if git("diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv",
-           "--ignore-submodules=none", tree, "--", ":/", *excludes, ok=(0, 1))[0] == 0:
-        raise Full("only excluded files differ from git's automatic merge" if conflicted else
+    tree, longest = automatic_merge(head, merged)
+    # Enough context to join the edits at both ends of any conflict, so a side kept whole is shown.
+    context = 3 + longest // 2
+    shown = len(git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--text",
+                    "--ignore-submodules=none", "--unified=%d" % context, tree, "--", ":/",
+                    *excludes)[1])
+    if not shown:
+        raise Full("only excluded files differ from git's automatic merge" if longest else
                    "nothing differs from git's automatic merge; without conflicts, "
                    "'gh pr update-branch' updates the branch without a local commit")
+    if shown > MAX_SHOWN:
+        raise Full("the diff that shows every conflict whole is over %d bytes" % MAX_SHOWN)
     default, tip = prove_landed(merged)
     if branch.casefold() == default.casefold():
         raise Full("'%s' is origin's default branch" % branch)
     record(state_dir, head=head, merged_commit=merged, automatic_merge=tree, remote_tip=tip,
            default_branch=default, branch=branch)
-    return "NARROWED %s %s %s" % (tree, merged, default)
+    return "NARROWED %s %s %d %s" % (tree, merged, context, default)
 
 
 if __name__ == "__main__":

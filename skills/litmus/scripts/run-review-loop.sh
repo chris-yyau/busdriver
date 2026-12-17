@@ -2410,6 +2410,8 @@ fi
 _REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})
 _MERGING=""
 _MERGE_VIEW=""
+_MERGE_CONTEXT=()
+unset GIT_DIFF_OPTS  # it overrides --unified
 
 # Source auto-generated file exclusion (hardcoded defaults + .claude/review-exclude)
 #
@@ -2845,9 +2847,10 @@ else
     _MERGING=1
     _merge_answer=$(/usr/bin/env python3 -I -B "$SCRIPT_DIR/lib/merge_review_base.py" "$_HEAD_SHA" "$STATE_DIR" \
       ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}) || _merge_answer="FULL the merge check did not run"
-    read -r _merge_kind _merge_tree _merge_commit _merge_default <<<"$_merge_answer"
+    read -r _merge_kind _merge_tree _merge_commit _merge_context _merge_default <<<"$_merge_answer"
     if [ "$_merge_kind" = NARROWED ]; then
       _REVIEW_BASE=("$_merge_tree")
+      _MERGE_CONTEXT=("--unified=$_merge_context")
       _MERGE_VIEW=1
       echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
     else
@@ -2939,7 +2942,7 @@ else
   # Every step guarded: under `set -euo pipefail` an unwritable temp, a failed `head`,
   # or a failed read would abort the script without write_terminal_status. The temps are
   # also on the EXIT trap, so no exit path here can leak them.
-  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
+  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_MERGE_CONTEXT[@]+"${_MERGE_CONTEXT[@]}"} ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
     echo "❌ Could not capture the diff — refusing to review" >&2
     write_terminal_status setup_error
     exit 1

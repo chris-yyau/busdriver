@@ -226,6 +226,9 @@ full "merge.renameLimit" "leaves no markers"
 mk; merge_main; resolve; sed 's/^MAX_OUTPUT = .*/MAX_OUTPUT = 100/' "$HELPER" > "$TMP/small.py"
 a=$(python3 -I -B "$TMP/small.py" "$(git rev-parse HEAD)" .claude)
 case "$a" in "FULL git "*" printed more than 100 bytes") ok "output over the limit" ;; *) bad "output over the limit" "$a" ;; esac
+sed 's/^MAX_SHOWN = .*/MAX_SHOWN = 100/' "$HELPER" > "$TMP/small.py"
+a=$(python3 -I -B "$TMP/small.py" "$(git rev-parse HEAD)" .claude)
+case "$a" in "FULL the diff that shows every conflict whole is over 100 bytes") ok "a narrowed diff over the limit" ;; *) bad "a narrowed diff over the limit" "$a" ;; esac
 mkdir "$TMP/yes"; printf '#!/bin/sh\ncase " $* " in *" ls-tree "*) exec yes ;; *) exec "%s" "$@" ;; esac\n' "$real" > "$TMP/yes/git"; chmod +x "$TMP/yes/git"; head=$(git rev-parse HEAD); t0=$SECONDS
 a=$(PATH="$TMP/yes:$PATH" python3 -I -B "$HELPER" "$head" .claude)
 if [ $((SECONDS - t0)) -lt 20 ] && grep -q '^FULL git ls-tree printed more' <<<"$a"; then ok "endless output is stopped"; else bad "endless output is stopped" "$a"; fi
@@ -238,6 +241,8 @@ git cat-file blob "$(git ls-tree -r "${t%%$'\n'*}" | sed -n 's/.* blob \([0-9a-f
 full "and git's own markers in it are found" "conflict markers"
 mk "cp shared s; echo M >> s" "cp shared s; echo F >> s" "cp shared s; echo B >> s"; merge_main; git show HEAD:s > s; resolve
 narrowed "a second text conflict resolved to one side" '^-M$'
+mk "seq 1 400 > shared"; merge_main; resolve
+full "a conflict too long to show whole" "too long to show whole"
 mk; merge_main; resolve; head -c 10485761 /dev/zero | tr '\\0' 'a' >> shared; git add -A
 full "a resolution too large to check" "too large"
 mk; merge_main; resolve; mkdir .claude; ln -s /dev/null .claude/bypass-log.jsonl; printf '.claude/\n' >> .git/info/exclude
@@ -282,6 +287,9 @@ if grep -q '"block"' <<<"$a"; then ok "and blocks without it"; else bad "and blo
 want=$(git diff --cached --numstat "$(git merge-tree --write-tree "$(git rev-parse HEAD)" "$(git rev-parse main)" | head -1)" | awk '{n+=$1+$2} END {print n}') || true
 [ "$(python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])')" = "$want" ] \
     && ok "the recorded size is the reviewed diff's" || bad "the recorded size is the reviewed diff's"
+
+mk "{ echo a; seq 1001 1041; echo c; } > shared"; merge_main; git checkout -q main -- shared; review GIT_DIFF_OPTS=-u0
+has "one side of a long conflict kept whole is shown whole" " 1021"
 
 mk; merge_main; resolve; git remote set-url origin "$TMP/gone.git"; review A=1
 has "offline, the reviewer is shown the whole merge" LANDED_ONLY

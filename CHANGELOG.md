@@ -1,3 +1,17 @@
+## [6.5.9](https://github.com/chris-yyau/busdriver/compare/v6.5.8...v6.5.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **pr-grind:** stop telling the worker it commits and pushes ([#1465](https://github.com/chris-yyau/busdriver/issues/1465)) ([#1499](https://github.com/chris-yyau/busdriver/issues/1499)) ([fd5a5af](https://github.com/chris-yyau/busdriver/commit/fd5a5af72b93a34db2153e7fc9b0b6418b213c96)), closes [#558](https://github.com/chris-yyau/busdriver/issues/558)
+
+## [6.5.8](https://github.com/chris-yyau/busdriver/compare/v6.5.7...v6.5.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a word of unclosed brackets in linear time ([#1493](https://github.com/chris-yyau/busdriver/issues/1493)) ([#1503](https://github.com/chris-yyau/busdriver/issues/1503)) ([aed3421](https://github.com/chris-yyau/busdriver/commit/aed342132834dbad498a27034ddd37ee1fc9836b))
+
 ## [6.5.7](https://github.com/chris-yyau/busdriver/compare/v6.5.6...v6.5.7) (2026-12-17)
 
 

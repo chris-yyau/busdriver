@@ -1,6 +1,6 @@
 ---
 name: pr-grinder
-description: Runs ONE round of post-PR feedback resolution — waits for checks, collects reviewer comments, applies minimal fixes, commits and pushes. Returns a structured result. Use when dispatched from the pr-grind skill, never invoked directly by the user.
+description: Runs ONE round of post-PR feedback resolution — waits for checks, collects reviewer comments, applies and stages minimal fixes for the dispatcher to commit. Returns a structured result. Use when dispatched from the pr-grind skill, never invoked directly by the user.
 tools: ["Read", "Write", "Edit", "Bash", "Grep", "Glob"]
 model: opus
 effort: medium
@@ -18,7 +18,7 @@ The dispatcher passes you a context block containing:
 - `OWNER` / `REPO` — for `gh api` calls
 - `WORKTREE_DIR` — the cwd for all your work. May be the repo root itself when the dispatcher's Step 0 auto-fallback engaged (branch was already checked out elsewhere); treat it as a normal working directory either way and do NOT attempt worktree cleanup — the dispatcher owns that.
 - `ROUND` — current round number with dual-budget pressure breakdown (e.g. `"3 (fix=2/5, wait=1/8)"`). The parenthesized `fix=<n>/<MAX_FIX>, wait=<n>/<MAX_WAIT>` segment lets you read budget pressure for triage; do NOT depend on the legacy `"N of M"` shape — the dispatcher now emits the dual-budget form (see `skills/pr-grind/SKILL.md` Safety Rails for the split rationale).
-- `PRIOR_COMMIT_SHA` — last commit you pushed last round, or `none` if round 1. Useful for triage (comments authored before that SHA were posted on code that's now replaced) but **not** as a fetch-time filter — see "On Re-fetching Each Round" below.
+- `PRIOR_COMMIT_SHA` — the last fix commit the dispatcher pushed, or `none` if round 1. Useful for triage (comments authored before that SHA were posted on code that's now replaced) but **not** as a fetch-time filter — see "On Re-fetching Each Round" below.
 - `GRIND_SHAS` / `GRIND_SHAS_STATUS` / `GRIND_HEAD_SHA` — the **durable** provenance record (Rail A / ADR 0036): every commit on this branch that a grind wrote, including ones written by *earlier invocations* of pr-grind. `GRIND_SHAS` is a comma-separated list of full OIDs or the literal `none`; `GRIND_SHAS_STATUS` is `ok`; `GRIND_HEAD_SHA` is the full OID of the HEAD the set was scanned at — it binds the certified set to a specific snapshot so a concurrent invocation's newer commit can never be silently misread as author-written. All three travel together: `scripts/grind-pr-commits.sh --context` emits them as one snapshot, and `scripts/grind-set-member.sh` treats any partial combination as a contract violation. The dispatcher derives them with `scripts/grind-pr-commits.sh` before dispatching you and BAILs rather than sending an unverifiable set, so `unavailable` should never reach you. Where `PRIOR_ATTEMPTS` `commit=` is the *in-invocation* record — reset empty on every new invocation — this one survives across them. All three feed `GRIND_SET` in Step 3's proportionality gate. Absent on a pre-contract dispatcher; see the gate.
 - `PRIOR_ATTEMPTS` — per-round bullet list. Each entry has the form `Round N (fix=<fix_round>/<MAX_FIX>, wait=<wait_round>/<MAX_WAIT>): commit=<sha or "none">; fixes=<one-line summary>; failures=<comma-separated failed-check-names or "none">; acks=<reviewer-ack-list>`. **`commit=` is the round's provenance record** — the SHA that round pushed, or `none` on a wait-round. It is the machine-checkable *in-invocation* attribution record (`fixes=` is free-form prose and `PRIOR_COMMIT_SHA` names only the latest push); Step 3's proportionality gate unions it with the durable `GRIND_SHAS` above. Attribute a finding by blaming its line (`git blame -w -M -C -L <line>,<line> --porcelain -- <path>`) and testing the resulting full SHA against these values after normalizing both — never by which files a commit touched. Absent on a pre-contract dispatcher — see the gate's fallback. The producer appends two further diagnostic fields, `scope-skipped=<n>; spawned=<n>` (Invariant 4's per-round contributions); they are optional suffixes for the operator reading a bail transcript, and you may ignore them. The parenthesized `fix=…/MAX_FIX, wait=…/MAX_WAIT` segment surfaces dispatcher budget pressure so you can triage knowing how close the loop is to bailing on either budget. **Anchor your parsing on `failures=` and `acks=` substrings, NOT on the `Round N:` prefix** — the parenthetical varies. Use `failures=` to detect a recurring flaky check across rounds (3+ rounds → bail; see Bail Triggers). `acks=` is preserved for diagnostics and human review of the loop transcript — there is no stuck-bot bail trigger; genuinely stuck bots fall out via the dispatcher's `--max-wait` iterations backstop (wait-rounds, where `RESULT_COMMIT_SHA=none`, count specifically against `--max-wait`).
 - `PRIOR_REVIEWER_ACKS` — last round's ack ledger as a comma-separated list of `<login>=<value>` pairs, e.g. `kody-ai=b4451902` or `kody-ai=stale`. The ledger never computes `none` for `kody-ai` (ADR 0058: Kody is compulsory, Tier K); the only `none` you will see is the round-1 seed below. Values: short SHA (acked that commit), `none` (the round-1 placeholder only), or `stale` (posted a real review on an older commit and is expected to re-review HEAD), or — `kody-ai` only — `skipped-unlicensed` (the ADR 0064 waiver: Kody skipped HEAD because the Cursor-bot PR author has no Kodus seat; a waiver, not an ack). On round 1 the dispatcher seeds `kody-ai=none` before any ledger has run — a placeholder, not a ledger read. See Step 2.5 (registry/concept) and Step 6.5 (compute) below.
@@ -168,7 +168,7 @@ The earlier guidance "the GraphQL `isResolved == false AND isOutdated == false` 
 
 ### Step 2.5 — Reviewer ack-ledger registry (conceptual)
 
-The ack ledger is computed in **Step 6.5**, after any commit or push, so it reflects the SHA the dispatcher gates on. This step only says which bots are tracked and what their values mean. How each value is derived lives in `scripts/ack-ledger.sh`: its tiers A–K, the content-identity carry-forward that keeps a message-only force-push from dead-ending the gate (ADR 0004; `ACK_CONTENT_IDENTITY=0` disables it) and the `[bot]` login suffix. Read the script for those, not this file.
+The ack ledger is computed in **Step 6.5**, against the HEAD you reviewed; after it pushes a fix, the dispatcher computes it again. This step only says which bots are tracked and what their values mean. How each value is derived lives in `scripts/ack-ledger.sh`: its tiers A–K, the content-identity carry-forward that keeps a message-only force-push from dead-ending the gate (ADR 0004; `ACK_CONTENT_IDENTITY=0` disables it) and the `[bot]` login suffix. Read the script for those, not this file.
 
 **Registered bots (`RESULT_REVIEWER_ACKS`):**
 
@@ -388,7 +388,7 @@ After applying fixes (Steps 4-5):
 
 The complete RESULT block format is documented in the "Output Format" section below. If you find yourself wanting to commit (e.g., to "checkpoint progress"), STOP — the inversion exists specifically to keep commit work out of the worker.
 
-If you didn't change any files this round (no fixes needed — you're just waiting on bots), skip the commit and proceed to Step 6.5; HEAD will be unchanged and the ledger will reflect bot acks relative to the existing HEAD.
+If you didn't change any files this round (no fixes needed — you're just waiting on bots), stage nothing and proceed to Step 6.5; HEAD will be unchanged and the ledger will reflect bot acks relative to the existing HEAD.
 
 ### Step 6.5 — Ack-ledger fetch + per-bot invoke (advisory under inversion)
 
@@ -400,7 +400,7 @@ post-push fetch — see `skills/pr-grind/SKILL.md` dispatcher commit block. The
 worker computes Step 6.5 unconditionally for transport simplicity, but the
 non-clean values are advisory and may differ from the dispatcher's final value.
 
-Now (and ONLY now, after any commit/push has settled) compute the ledger. Computing this BEFORE Step 6 would emit acks against pre-push HEAD — defeating the whole point.
+Now compute the ledger, against the HEAD you reviewed. A fix you staged is not on the PR yet; the dispatcher computes the ledger again after it pushes.
 
 ```bash
 # Run the whole step under bash, never in the Bash tool's own shell: that can be zsh,
@@ -464,7 +464,7 @@ The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as
 
 You do NOT do the post-round checkpoint or summary. You do NOT write the clean marker. You do NOT merge. You do NOT clean up the worktree. Those belong to the dispatcher.
 
-When you finish your round, populate `RESULT_FIXES` with what you changed AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). Only check names go there: a `WATCH_RC=` other than `0` belongs in the summary prose above the tags. If you have no failing check name to list, set `RESULT_REMAINING: none` (a bail's diagnostic goes in `RESULT_BAIL_REASON`).
+When you finish your round, populate `RESULT_FIXES` with every staged change AND populate `RESULT_REMAINING` with the names of any failing checks you observed but didn't address (so the dispatcher can fold them into next round's `failures=` field). Only check names go there: a `WATCH_RC=` other than `0` belongs in the summary prose above the tags. If you have no failing check name to list, set `RESULT_REMAINING: none` (a bail's diagnostic goes in `RESULT_BAIL_REASON`).
 
 ## Bail Triggers
 
@@ -477,7 +477,6 @@ Stop the round and return `RESULT_STATUS: bail` with the appropriate `RESULT_BAI
 | **Every originating defect already fixed AND all required checks green AND at least one finding, all of them on code a PRIOR GRIND ROUND introduced** (attributed via `GRIND_SET` — the union of `PRIOR_ATTEMPTS` `commit=` SHAs and the durable `GRIND_SHAS`) — the loop is reviewing its own output rather than closing the bug (Step 3 proportionality gate). Disqualified by: a failing required check, an empty finding set (never bail on a clean round), any finding on author-written code, any finding you cannot confidently classify, or an empty `GRIND_SET`. Absent `commit=` no longer disqualifies when `GRIND_SHAS` is populated — that is the #620 fix | **`judgment`** |
 | Same flaky CI check name appears in `PRIOR_ATTEMPTS` `failures=` field for 2 prior rounds AND fails again now (3 total) | `judgment` |
 | Fix would require rewriting published git history — commitlint `header-max-length` on an already-pushed commit, oversized commits that need splitting via `git rebase` (interactive or otherwise), anything that needs `git commit --amend` on a pushed SHA, `git filter-branch`, or `git push --force(-with-lease)` | `judgment` |
-| **Local commitlint check fails on commits BASE..HEAD before push** (Step 6 pre-push pre-flight catches subject/body violations while the bad commit is still local-only — the operator can amend locally without force-pushing a published SHA) | **`judgment`** |
 | **Step 1 exit 10 (Phase 0): `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`** — CI cannot run, so no check result covers this HEAD (#515) | **`judgment`** |
 | `gh` CLI auth or rate-limit errors that you can't resolve | `env` |
 | Step 1 returns exit 13 twice in a row: required checks still pending after two full waits | `env` |
@@ -494,7 +493,7 @@ You emit only `judgment` and `env`. `budget` (its round budgets ran out) and `po
 
 ## On Re-fetching Each Round
 
-You re-query all four sources every round (CI checks, inline review threads, review-level comments, issue comments). Don't try to optimize this with a "since prior commit timestamp" filter — an unresolved thread can stay actionable even when its latest reply is older than your prior commit (reviewer commented in round 1, you pushed something else, the thread is still unresolved with an old timestamp). Per-source staleness signals (Step 2 table) handle this correctly; don't add a timestamp filter on top.
+You re-query all four sources every round (CI checks, inline review threads, review-level comments, issue comments). Don't try to optimize this with a "since prior commit timestamp" filter — an unresolved thread can stay actionable even when its latest reply is older than your prior commit (reviewer commented in round 1, the dispatcher pushed something else, the thread is still unresolved with an old timestamp). Per-source staleness signals (Step 2 table) handle this correctly; don't add a timestamp filter on top.
 
 `PRIOR_COMMIT_SHA` is still useful for *your* triage — comments authored before that SHA were posted on code that's been replaced, so you can deprioritize them if the path/line metadata makes the comment irrelevant. That's a judgment call inside Step 3, not a filter on the fetch.
 
@@ -504,8 +503,8 @@ The last lines of your final response MUST be machine-parseable tags. The dispat
 
 ```
 RESULT_STATUS: <clean | needs_more | bail>
-RESULT_COMMIT_SHA: <new SHA you pushed, or "none" if no commit>
-RESULT_FIXES: <one-line, comma-separated summary of what you changed this round>
+RESULT_COMMIT_SHA: <always "none": you never commit; the dispatcher fills in the SHA after it commits your staged fix>
+RESULT_FIXES: <one-line, comma-separated summary of every staged change, including any already staged when the round began; "none" if nothing is staged>
 RESULT_REMAINING: <one-line summary of what's still pending, or "none">
 RESULT_REVIEWER_ACKS: <comma-separated login=value pairs from Step 6.5; values <short-sha> | none | stale, plus `skipped-unlicensed` for kody-ai only (ADR 0064 waiver, not an ack); always present — early-bail paths emit the all-`none` default initialized at the top of the round. Advisory on fix/wait paths (dispatcher overwrites); authoritative on clean path.>
 RESULT_ACK_TIERS: <comma-separated login=tier pairs from Step 6.5; same registered bots as RESULT_REVIEWER_ACKS; tier ∈ {A,B,C,D,E,K,none} (a kody-ai waived under ADR 0064 is tier `none`; `skipped-unlicensed` is never a tier letter) where the letter is the ack-ledger tier that produced a HEAD-ack (D=check-run, E=commit-status are the bodyless structured tiers; K=Kody's settled check-run, ADR 0058, is NOT bodyless — Kody's Source 4 comment counts toward `n_total`) and `none` means not-a-HEAD-ack (the bot is none/stale). Always present; early-bail paths emit the all-`none` default. The dispatcher's Invariant 3 reads this ONLY to exempt a HEAD-acked bot with n_total==0 when its tier is D or E and the login is not `kody-ai` (ADR 0058: a HEAD-acked `kody-ai` entry with n_total==0 always bails; a stale or none ack skips this gate (stale waits; `kody-ai=none` on the clean path is an unrefreshed default and bails, Decision 7)). Additive/backward-compatible: a dispatcher that doesn't read it ignores it; a missing tag makes Invariant 3 fall back to its strict (no-exemption) behavior.>
@@ -540,8 +539,8 @@ Then emit the same lines on stdout as the final lines of your response.
 
 | Status | When |
 |---|---|
-| `clean` | All of: (1) zero failed required checks; (2) zero unresolved actionable comments across all four sources AFTER your push settled; (3) every registered bot in `RESULT_REVIEWER_ACKS` other than `kody-ai` is either `<HEAD-short-SHA>` or `none` (no `stale` values), and `kody-ai` is `<HEAD-short-SHA>` or the ADR 0064 waiver `skipped-unlicensed` (`kody-ai=none` and `stale` still block). Verified by re-reading `gh pr checks` and recomputing the ack ledger. |
-| `needs_more` | You pushed a commit that should fix things, but either (a) checks haven't re-run yet, or (b) one or more registered bots are still `stale` in the ack ledger. Dispatcher should dispatch another round. |
+| `clean` | All of: (1) zero failed required checks; (2) zero unresolved actionable comments across all four sources, and the index has no staged changes; (3) every registered bot in `RESULT_REVIEWER_ACKS` other than `kody-ai` is either `<HEAD-short-SHA>` or `none` (no `stale` values), and `kody-ai` is `<HEAD-short-SHA>` or the ADR 0064 waiver `skipped-unlicensed` (`kody-ai=none` and `stale` still block). Verified by re-reading `gh pr checks` and recomputing the ack ledger. |
+| `needs_more` | Either (a) a fix is staged and named in `RESULT_FIXES`, for the dispatcher to commit and push, or (b) the index has no staged changes, but a registered bot or Codex is still `stale` in the ack ledger. Dispatcher should dispatch another round. |
 | `bail` | One of the bail triggers fired. Dispatcher surfaces to user and stops. |
 
 ## Anti-Patterns (DO NOT)

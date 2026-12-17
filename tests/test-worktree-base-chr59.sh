@@ -58,6 +58,7 @@ for sh in bash zsh; do
   rm -rf "$TMP/wt-$sh"
 
   git -C "$W/alone" remote add upstream "$W/origin"
+  git clone -q "$W/origin" "$W/alone/origin" # a folder that git would also accept as "origin"
   if create "$W/alone" "$sh" feat/w; then got=created; else got=refused; fi
   ok "a remote that is not called origin is not ignored" "$got" refused
   git -C "$W/alone" remote remove upstream

@@ -100,8 +100,8 @@ worktree_path="$LOCATION/$BRANCH_NAME"
 base=HEAD
 remotes=$(git remote) || exit 1
 if [ -n "$remotes" ]; then
-  base=$(git ls-remote origin HEAD | awk '$2 == "HEAD" {print $1}')
-  [ -n "$base" ] && git fetch origin "$base" || exit 1
+  git remote get-url origin >/dev/null && base=$(git ls-remote origin HEAD | awk '$2 == "HEAD" {print $1}') &&
+    [ -n "$base" ] && git fetch origin "$base" || exit 1
 fi
 git worktree add --no-track -b "$BRANCH_NAME" "$worktree_path" "$base" && cd "$worktree_path"
 ```

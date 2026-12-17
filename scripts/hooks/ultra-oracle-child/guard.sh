@@ -199,7 +199,9 @@ _state_write() {
 # (ubuntu-26.04) also reports success when a racing process created the dir first, so two calls
 # could both hold the lock and both allow a once-only step (#1470, #1047). No python3 here: on a
 # Mac without the command line tools /usr/bin/python3 is only an installer stub. The -e test keeps
-# an existing fifo or device a held lock: noclobber would open one without O_EXCL.
+# an existing fifo or device a held lock: noclobber would open one without O_EXCL. Nothing can put one
+# there between the test and the open: the run dir is mode 700 and only this guard writes into it (§4
+# trust boundary, revision 18). A writer inside it could delete the lock or rewrite the state anyway.
 _lock() { [ ! -e "$RD/guard.lock" ] && ( set -C; : > "$RD/guard.lock" ) 2>/dev/null; }
 
 pre_main() {

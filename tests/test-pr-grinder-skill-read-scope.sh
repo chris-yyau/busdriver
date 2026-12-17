@@ -20,6 +20,9 @@
 # what the contract SAYS, not what a dispatched worker DOES. A worker that
 # reads SKILL.md unprompted is not caught here.
 
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKER="$SCRIPT_DIR/agents/pr-grinder.md"
 SKILL="$SCRIPT_DIR/skills/pr-grind/SKILL.md"
@@ -159,6 +162,29 @@ if [[ "$spawned" == "42/42" ]]; then
   ok "the spawn block records the issue number from the URL gh prints"
 else
   fail "the spawn block did not record the issue number (got '$spawned')"
+fi
+
+# (7) Step 6 forbids the worker to commit or push, so no other line may say it did (#1465).
+PUSH_CLAIMS=$(grep -niE 'you (have )?(just )?(pushed|committed)|your push|fixes, commits and pushes|local commitlint check|skip the commit|any commit( or |/)push|pre-push HEAD' "$WORKER" | cut -c1-160)
+# shellcheck disable=SC2016  # literal strings searched for, not expansions
+if [[ -z "$PUSH_CLAIMS" ]] \
+   && grep -qF 'Do NOT call `git commit`' "$WORKER" && grep -qF 'Do NOT call `git push`' "$WORKER" \
+   && grep -qF 'The dispatcher owns commit, push, litmus' "$WORKER"; then
+  ok "no line says the worker commits or pushes, and Step 6 still forbids it"
+else
+  fail "worker contract says the worker commits or pushes, or Step 6 lost the rule:"
+  printf '        %s\n' "$PUSH_CLAIMS"
+fi
+
+# (8) The dispatcher bails on staged changes with an empty RESULT_FIXES, so the worker must also
+# report edits a stalled attempt left staged (#558).
+# shellcheck disable=SC2016  # literal strings searched for, not expansions
+if grep -q '^RESULT_FIXES: <.*including any already staged when the round began' "$WORKER" \
+   && grep -qF 'populate `RESULT_FIXES` with every staged change' "$WORKER" \
+   && grep -qF 'a fix is staged and named in `RESULT_FIXES`' "$WORKER"; then
+  ok "RESULT_FIXES covers changes that were staged before the round began"
+else
+  fail "RESULT_FIXES does not cover changes that were staged before the round began"
 fi
 
 echo "Results: $passed passed, $failed failed"

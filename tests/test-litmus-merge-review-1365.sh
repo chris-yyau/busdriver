@@ -12,7 +12,7 @@ HELPER="$ROOT/skills/litmus/scripts/lib/merge_review_base.py"
 LOOP="$ROOT/skills/litmus/scripts"
 unset BUSDRIVER_STATE_DIR GIT_SSH_COMMAND GIT_SSH
 
-if ! git merge-tree --write-tree HEAD HEAD >/dev/null 2>&1; then
+if [[ "$(git merge-tree -h 2>&1 || true)" != *--write-tree* ]]; then
     echo "SKIP: this git has no merge-tree --write-tree (needs 2.38)"
     exit 0
 fi
@@ -174,6 +174,17 @@ mk "echo changed > md" "git rm -qf md" "echo base > md"; merge_main; resolve
 full "modify/delete kept as git left it" "leaves no markers"
 mk "printf 'M\\000' > bin" "printf 'F\\000' > bin" "printf 'B\\000' > bin"; merge_main; git checkout -q --ours bin; resolve
 full "a binary conflict kept as git left it" "leaves no markers"
+# A git that reports it as a contents conflict: the kept blob itself gives it away.
+mkdir "$TMP/oldgit"; real=$(command -v git)
+cat > "$TMP/oldgit/git" <<EOF
+#!/bin/sh
+[ "\$1" = merge-tree ] || exec "$real" "\$@"
+"$real" "\$@" > "$TMP/oldgit/out"; rc=\$?
+perl -pe 's/CONFLICT \(binary\)/CONFLICT (contents)/g' "$TMP/oldgit/out"; exit \$rc
+EOF
+chmod +x "$TMP/oldgit/git"; PATH="$TMP/oldgit:$PATH"
+full "the same, reported as a contents conflict" "the conflict in bin leaves no markers"
+PATH=${PATH#"$TMP/oldgit:"}
 mk "mkdir -p d; echo new > d/new" "mkdir e f; git mv d/a e/a; git mv d/b f/b" "mkdir d; seq 1 20 > d/a; seq 30 60 > d/b"
 merge_main; resolve
 full "a directory-rename conflict kept as git left it" "leaves no markers"

@@ -10,6 +10,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILL="$ROOT/skills/litmus/SKILL.md"
+RL="$ROOT/skills/litmus/scripts/run-review-loop.sh"
 REFS="$ROOT/skills/litmus/references"
 
 pass=0; fail=0
@@ -53,6 +54,13 @@ check "skill keeps: never proceed during a review" has "$SKILL" 'NEVER PROCEED W
 check "skill keeps: never background at any budget" has "$SKILL" 'Backgrounding remains forbidden regardless of budget'
 check "skill keeps: nothing holds the gate past the call" has "$SKILL" 'no verified way to hold the gate across a pass that outlives its call'
 check "a timeout raises the budget before splitting" has "$SKILL" 'split into smaller commits only if that still times out'
+# #1486: the messages the script prints must give the same answer.
+check "script never advises a detached pass or a split first" \
+  lacks "$RL" 'run the pass detached|Try splitting into smaller|Consider splitting into smaller'
+check "script claims no 600s cap over its default budget" \
+  lacks "$RL" '(is|now) (under|UNDER) the (600s )?harness'
+check "script's exit-124 message raises the budget first" \
+  has "$RL" 'echo "   Raise LITMUS_TIMEOUT and the call'
 }
 
 # Match the whole path, so another skill's references/ file is not looked up under litmus.

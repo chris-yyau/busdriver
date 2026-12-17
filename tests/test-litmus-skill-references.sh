@@ -70,13 +70,15 @@ check "script's split plan is offered only as the fallback" \
 # not the reviewed diff, so only commit mode may print it.
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
-echo 'echo SPLIT-PLAN' > "$TMP/suggest-split.sh"
-{ echo 'write_terminal_status() { :; }; if false; then :'
+# The stub fails: under `set -e` that must not cost the terminal status or the exit code.
+echo 'echo SPLIT-PLAN; exit 1' > "$TMP/suggest-split.sh"
+{ echo 'write_terminal_status() { echo "STATUS=$1"; }; if false; then :'
   awk '/^elif \[ "\$REVIEW_EXIT" -eq 124 \]/ { on=1; print; next } on && /^elif / { exit } on' "$RL"
   echo 'fi'; } > "$TMP/branch.sh"
 run124() { REVIEW_MODE="$1" REVIEW_EXIT=124 RESOLVED_CLI=codex REVIEW_TIMEOUT=540 SCRIPT_DIR="$TMP" /bin/bash -eu "$TMP/branch.sh" > "$TMP/$1.out" 2>&1; }
 run124 commit; check "exit-124 branch exits 124 in commit mode" [ "$?" -eq 124 ]
 check "commit mode prints the split plan" has "$TMP/commit.out" 'SPLIT-PLAN'
+check "a failing split plan keeps the terminal status" has "$TMP/commit.out" 'STATUS=infra_failure'
 run124 pr; check "exit-124 branch exits 124 in PR mode" [ "$?" -eq 124 ]
 check "PR mode still advises the larger budget" has "$TMP/pr.out" 'Raise LITMUS_TIMEOUT'
 check "PR mode prints no staged-index split plan" lacks "$TMP/pr.out" 'SPLIT-PLAN|suggested split'

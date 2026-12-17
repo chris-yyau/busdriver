@@ -6,8 +6,7 @@ where a command, a substitution or a here-document ends is decided there, once f
 that reader misreads is misread here too; fix it there. It only adds blocks: the hook's verdict stands.
 
 Accepted over-block: gitcmd_detect reads some text as commands on purpose, such as a line of an
-unquoted here-document (see _past_comments and _all_chunks there). The flag as another option's value
-blocks too, such as `git merge -m --no-verify topic`; only commit's options are read that closely.
+unquoted here-document (see _past_comments and _all_chunks there).
 Accepted miss: a flag that only an expansion or another program produces, such as `git push $flag`.
 """
 import json
@@ -22,20 +21,20 @@ import gitcmd_detect as g  # noqa: E402
 # Below the 10 s timeout of the hook: a hook killed at its timeout lets the command through.
 DEADLINE_SECONDS = 8
 
-SUBCOMMANDS = {'commit', 'push', 'merge', 'cherry-pick', 'rebase', 'am'}
-# The options whose value is the next word, from `git <command> -h` (2.56).
-# Those of commit include the ones of block-no-verify.js, which tests/test-no-verify-gate-1439.sh compares.
-COMMIT_VALUE_OPTIONS = {
-    '--message', '--file', '--reuse-message', '--reedit-message', '--author', '--date', '--template',
-    '--fixup', '--squash', '--pathspec-from-file', '--trailer', '--cleanup', '--unified', '--inter-hunk-context'}
-COMMIT_SHORT_VALUE_OPTIONS = 'mFCct'
-COMMIT_SHORT_INLINE_OPTIONS = 'uS'      # the rest of the cluster is their value
-# Those of the other commands together: here they only say that a `--` can be a value.
-OTHER_VALUE_OPTIONS = {
-    '--message', '--file', '--into-name', '--cleanup', '--strategy', '--strategy-option', '--mainline', '--onto',
-    '--trailer', '--exec', '--whitespace', '--empty', '--repo', '--push-option', '--receive-pack', '--directory',
-    '--include', '--exclude', '--patch-format', '--quoted-cr', '--resolvemsg'}
-OTHER_SHORT_VALUE_OPTION = re.compile(r'-[^-]*[mFsXxoCp]')
+# The options whose value is the next word and free text: short ones, short ones whose value is the rest of
+# the word, and long ones. A number or a mode is never the flag, and which options take one differs between
+# versions of git: `--un` is --unified or --untracked-files. Those of commit include the ones of
+# block-no-verify.js, which tests/test-no-verify-gate-1439.sh compares.
+VALUE_OPTIONS = {
+    'commit': ('mFCct', 'uS', {
+        '--message', '--file', '--reuse-message', '--reedit-message', '--author', '--date', '--template',
+        '--fixup', '--squash', '--pathspec-from-file', '--trailer'}),
+    'push': ('o', '', {'--repo', '--receive-pack', '--exec', '--push-option'}),
+    'merge': ('mFsX', 'S', {'--message', '--file', '--into-name', '--strategy', '--strategy-option'}),
+    'cherry-pick': ('X', 'S', {'--strategy', '--strategy-option'}),
+    'rebase': ('xsX', 'Sr', {'--onto', '--trailer', '--exec', '--strategy', '--strategy-option'}),
+    'am': ('', 'S', {'--directory', '--exclude', '--include', '--resolvemsg'}),
+}
 
 _SINGLE = r'''\$'(?:[^'\\]|\\.)*'|'[^']*'|\\.'''
 _QUOTED = _SINGLE + r'''|"(?:[^"\\]|\\.)*"'''
@@ -163,7 +162,7 @@ def _skips_hooks(words):
         override = override or _overrides_hooks_path(words[at], ''.join(words[at + 1:at + 2]))
         at += 1 + takes_value
     command = ''.join(words[at:at + 1])
-    if command not in SUBCOMMANDS:
+    if command not in VALUE_OPTIONS:
         return None
     if override:
         return 'Overriding core.hooksPath is not allowed with git %s.' % command
@@ -172,33 +171,29 @@ def _skips_hooks(words):
     return None
 
 
-def _takes_value(option):
-    return OTHER_SHORT_VALUE_OPTION.fullmatch(option) or _names(option, OTHER_VALUE_OPTIONS)
-
-
 def _names(word, options):
     """Whether `word` is one of the long `options`, or the start of one, which git takes too."""
     return bool(word[2:]) and any(option.startswith(word) for option in options)
 
 
 def _has_no_verify(command, words):
-    words, before = iter(words), ''
+    short, inline, long = VALUE_OPTIONS[command]
+    flag = 'n' if command in ('commit', 'am') else None
+    words = iter(words)
     for word in words:
-        # Not the end of the options in `git merge -m -- --no-verify`.
-        if word == '--' and not (command != 'commit' and _takes_value(before)):
+        if word == '--':
             return False
         if word[:6] == '--no-v' and _names(word, {'--no-verify'}):
             return True
-        before = word
-        if command != 'commit':
-            continue
-        short = re.match(r'-([^-].*)', word, re.S)
-        cluster = re.match(r'[^n%s%s]*(.?)(.*)' % (COMMIT_SHORT_VALUE_OPTIONS, COMMIT_SHORT_INLINE_OPTIONS),
-                           short.group(1), re.S) if short else None
-        if cluster and cluster.group(1) == 'n':
-            return True
-        if _names(word, COMMIT_VALUE_OPTIONS) or cluster and not cluster.group(2) \
-                and cluster.group(1) and cluster.group(1) in COMMIT_SHORT_VALUE_OPTIONS:
+        takes_next = _names(word, long)
+        if re.match('-[^-]', word):
+            for at, letter in enumerate(word[1:], 2):
+                if letter == flag:
+                    return True
+                if letter in short + inline:
+                    takes_next = letter in short and at == len(word)
+                    break
+        if takes_next:
             next(words, None)
     return False
 

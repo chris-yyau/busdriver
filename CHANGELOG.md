@@ -1,3 +1,10 @@
+## [6.5.4](https://github.com/chris-yyau/busdriver/compare/v6.5.3...v6.5.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ack-ledger:** accept one more Codex clean receipt phrase ([#1483](https://github.com/chris-yyau/busdriver/issues/1483)) ([#1488](https://github.com/chris-yyau/busdriver/issues/1488)) ([c37cffb](https://github.com/chris-yyau/busdriver/commit/c37cffb0c888a1bac9cbacb92854f9f089a0ea72)), closes [#1102](https://github.com/chris-yyau/busdriver/issues/1102)
+
 ## [6.5.3](https://github.com/chris-yyau/busdriver/compare/v6.5.2...v6.5.3) (2026-12-17)
 
 

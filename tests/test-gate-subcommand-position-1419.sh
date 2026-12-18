@@ -99,6 +99,10 @@ for c, kind in (("(git pull)", "pull"), ("(git merge t)", "merge")):
 for c, want in (("(git co)", ["co"]), ("(git status)", []), ("git 'status)'", []), ("(cd x && git co t)", ["co"])):
     got = g.git_ref_op(c, True)[6]     # git refuses `)` in an alias name, so it never names one
     check(got == want, "alias candidates %r  %r" % (want, c), got)
+# A raw spelling is trusted only when it lexes to the word itself; otherwise the `)` goes.
+for word, raw, want in (("commit)", "'other)'", "commit"), ("commit)", None, "commit"), ("commit)", "'commit)'", "commit)"),
+                        ("commit)", "commit\\)", "commit)"), ("commit)", "commit)", "commit"), ("merge))", '"merge)")', "merge)")):
+    check(g._unparen(word, raw) == want, "_unparen(%r, %r) == %r" % (word, raw, want), g._unparen(word, raw))
 for c in ("git 'merge)' t", "git 'pull)'", "git 'merge)' >log"):     # a quoted `)` names another program, git-merge)
     check((g.git_ref_op(c, True) or ("",))[0] == "", "no ref op  %r" % c, g.git_ref_op(c, True))
 

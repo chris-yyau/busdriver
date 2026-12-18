@@ -5301,6 +5301,16 @@ def _git_subcommand(argv):
     return None, len(argv)
 
 
+def _lexed(text):
+    """`text` split as bash words (quotes removed), or None when it does not lex."""
+    try:
+        lex = shlex.shlex(text, posix=True)
+        lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\n', True, ''
+        return list(lex)
+    except ValueError:
+        return None
+
+
 def _unparen(word, raw=None):
     """`word` without the `)` that close a subshell around it: `(git commit) >log` keeps
     them in the token (#1419). Only an unquoted, unescaped `)` goes, judged on the raw
@@ -5309,13 +5319,11 @@ def _unparen(word, raw=None):
     if not word or not word.endswith(')'):
         return word
     n = len(word) - len(word.rstrip(')'))
+    if raw is not None and _lexed(raw) != [word]:
+        raw = None                  # paired by count only: not provably this word's spelling
     if raw is not None:
         t = raw.rstrip(')')
-        try:
-            lex = shlex.shlex(t, posix=True)
-            lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\n', True, ''
-            list(lex)
-        except ValueError:          # the last `)` before the run is quoted or escaped
+        if _lexed(t) is None:       # the last `)` before the run is quoted or escaped
             return word
         n = min(n, len(raw) - len(t))
     return word[:-n] if n else word

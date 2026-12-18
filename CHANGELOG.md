@@ -1,3 +1,10 @@
+## [6.5.11](https://github.com/chris-yyau/busdriver/compare/v6.5.10...v6.5.11) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gates:** read gh pr -R o/r merge and (git commit) as what they run ([#1419](https://github.com/chris-yyau/busdriver/issues/1419)) ([#1510](https://github.com/chris-yyau/busdriver/issues/1510)) ([ae9dfec](https://github.com/chris-yyau/busdriver/commit/ae9dfec393574a602b8937a5abf70781602c7554))
+
 ## [6.5.10](https://github.com/chris-yyau/busdriver/compare/v6.5.9...v6.5.10) (2026-12-17)
 
 

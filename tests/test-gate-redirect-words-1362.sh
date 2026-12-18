@@ -85,7 +85,9 @@ print("=== A. every redirection, in front of the command word and of the subcomm
 for read, form, want in (
         (commit, "%s git commit -m x", YES), (commit, "git %s commit -m x", YES),
         (commit, "git -C /r %s commit", (True, "/r", False, "")), (commit, "env %s git commit", YES),
-        (commit, "env -u FOO %s git commit", YES), (commit, "x=$(env %s git commit)", YES),
+        (commit, "env -u FOO %s git commit", YES),
+        # Torn like `x=$(env %s git commit -m x)`: before #1419 the last word read `commit)`.
+        (commit, "x=$(env %s git commit)", (True, "", False, g._TORN_SCOPE)),
         (commit, "if git %s commit; then :; fi", YES), (commit, "bash <<E\nenv %s git commit\nE", YES),
         (merge, "%s gh pr merge 3", (True, "", "3", "")), (merge, "gh %s pr merge 3", (True, "", "3", "")),
         (merge, "gh pr %s merge 3", (True, "", "3", "")), (create, "gh pr %s create --fill", (True, "", "", "")),

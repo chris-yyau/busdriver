@@ -87,7 +87,7 @@ for _ in range(600):
     c = parts[0]
     for part in parts[1:]:
         c += ("" if c.endswith("\n") else rnd.choice(("; ", "\n", " && ", " | "))) + part
-    c = rnd.choice((c, c, "x=$(%s\n)" % c))      # not in "…": nested quotes hide a command by themselves (#1498)
+    c = rnd.choice((c, c, "x=$(%s\n)" % c))      # not in "…": see test-gate-heredoc-quotes-1456.sh
     if readings(c) != readings(plain(c)):
         wrong.append(c)
 check(not wrong, "600 random commands", "%d, such as %r" % (len(wrong), wrong[:3]))
@@ -190,7 +190,8 @@ for script, run in ((COMMIT, "git commit -m x"), (PR, "gh pr create --fill"), (M
         check(got == want, "%s %s: %r" % (want, script, c), got)
 
 # Reading to that depth took 15 s of the hook's 10 s on 60 KB until each pass read a text once.
-SLOW = {"strip_continuations": 30, "split_segments": 50, "_split_inert_heredocs": 35, "_subst_body_end": 20}
+# split_segments: 20 texts in each of three readings (_past_comments), however deep.
+SLOW = {"strip_continuations": 30, "split_segments": 60, "_split_inert_heredocs": 35, "_subst_body_end": 20}
 passes = dict.fromkeys(SLOW, 0)
 
 

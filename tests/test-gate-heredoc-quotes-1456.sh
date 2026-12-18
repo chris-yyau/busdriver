@@ -135,11 +135,15 @@ for c in ("bash -t <<A <<'B'\nit's\nA\ngit commit\nB", "cat <<A <<'B' | bash -et
           "/bin/cat -u <<A <<'B' |/bin/cat|sh\nit's\nA\ngit commit\nB",
           "/\"bin\"/cat <<A <<'B' | bash\nit's\nA\ngit commit\nB", "'/usr/bin'/'cat' <<A <<'B' | bash\nit's\nA\ngit commit\nB", "\\cat <<A <<'B' | bash\nit's\nA\ngit commit\nB",
           "bash \"-s\" name <<A <<'B'\nit's\nA\ngit commit\nB", "(bash -s) <<A <<'B'\nit's\nA\ngit commit\nB", "\"/bin/cat\" <<A <<'B' | bash\nit's\nA\ngit commit\nB",
-          "X=1|X=1|cat <<A <<'B' |X=1|sh\nit's\nA\ngit commit\nB", "cat -<<A <<'B' | bash\nit's\nA\ngit commit\nB",
+          "X=1|X=1|cat <<A <<'B' |X=1|sh\nit's\nA\ngit commit\nB", "cat -<<A <<'B' | bash\nit's\nA\ngit commit\nB", "bash -so pipefail name <<A <<'B'\nit's\nA\ngit commit\nB",
+          "cat <<A <<'B' $(true; true) | bash\nit's\nA\ngit commit\nB", "cat <<A <<'B' \"$(true | true)\" | bash\nit's\nA\ngit commit\nB",
+          "x=$(cat <<A <<'B' | bash\nit's\nA\ngit commit\nB\n)", "cat <<A <<'B' \"it's\" '$(' | bash\nit's\nA\ngit commit\nB", "cat <<A <<'B' '`' | bash\nit's\nA\ngit commit\nB",
+          "grep x <<E | sh\nit's $(git commit)\nE", "sed s/a/b/ <<E | sh\nit's $(git commit)\nE", "bash <<E\nit's `git commit`\nE",
           # these run nothing of it: accepted over-blocks, as any command piped to a shell counts as passing it on
           "cat /dev/null <<A <<'B' | sh\nit's\nA\ngit commit\nB", "true <<A <<'B' | sh\nit's\nA\ngit commit\nB",
           "head -n 0 <<A <<'B' | sh\nit's\nA\ngit commit\nB", "grep -q x <<A <<'B' | sh\nit's\nA\ngit commit\nB",
-          "cat <<A <<'B' | grep -q x | sh\nit's\nA\ngit commit\nB", "bash -n <<A <<'B' | sh\nit's\nA\ngit commit\nB"):
+          "cat <<A <<'B' | grep -q x | sh\nit's\nA\ngit commit\nB", "bash -n <<A <<'B' | sh\nit's\nA\ngit commit\nB",
+          "cat <<A <<'B' $(true; echo true | sh)\nit's\nA\ngit commit\nB"):
     check(g.git_commit(c)[0], "passed on to a shell: %r" % c, "missed")
 for c in IDIOMS:
     got = g.git_commit(c, with_untrusted_cd=True)
@@ -156,7 +160,9 @@ for c in ("cat > f <<E\nit's\ngit commit\nE\n", "cat <<'E'\nit's\ngit commit\nE\
               "bash -e -c true", "bash -eo pipefail -c true", "bash -n", "bash --version", "bash -e -- x.sh", "bash - x.sh", "bash +x x.sh",
               "bash -c -- true", "bash --rcfile y x.sh", "bash 2> x.log x.sh", "bash -c 'printf %s ok'", "bash -c true bash",
               "bash -c 'ls *.txt | sort; echo $x'", "bash -s -c true", "$SHELL -c true", "bash -no pipefail", "bash -nO extglob", "bash -o noexec", "bash -eo noexec", "bash --dump-strings", "bash --pretty-print", "bash -D", "bash --posix x.sh", "bash --restricted x.sh", "bash -- -x", "bash - -x", "bash -e -- -c", "bash /proc/123/fd/0", "bash '>build.sh'", "bash \"<x.sh\"", "bash \"(-s)\"", "bash /dev/fd/3 3<x.sh")),
-          "bash -c true; cat <<A <<'B'\nit's\nA\ngit commit\nB\n", "bash -c true | cat <<A <<'B'\nit's\nA\ngit commit\nB\n",
+          "bash -c true; cat <<A <<'B'\nit's\nA\ngit commit\nB\n",
+          "cat <<A <<'B' " + "$(true | echo " * 6 + "ok" + ")" * 6 + "\nit's\nA\ngit commit\nB",
+          "cat <<A <<'B' `echo | sh` x\nit's\nA\ngit commit\nB", "bash -c true | cat <<A <<'B'\nit's\nA\ngit commit\nB\n",
           "cat <<A <<'B' | grep 'foo(bash bar)'\nit's\nA\ngit commit\nB\n", "cat <<A <<'B' && bash -c true\nit's\nA\ngit commit\nB\n",
           "cat <<E\nsay \" $(echo \"don't; git commit; foo\")\nE\n", "bash 3<<A 4<<'B' </dev/null\nit's\nA\ngit commit\nB", "bash -o \"noexec\" <<A <<'B'\nit's\nA\ngit commit\nB", "echo m²<<E\nit's\nE\n", "echo " + "1" * 5000 + "<<E\nit's\nE\n",
           "echo \"${a[0]}\" | cat <<E\nit's\nE\ncat <<E | grep sh\nit's ${x#'$(git commit)'}\nE",

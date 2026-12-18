@@ -685,7 +685,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
                 continue
             if ends is not None and c in ';&|\n' and cmd[before - 1:before] not in ('|', '<', '>'):    # not `2>&1`
-                ends.append((i, c == '|' and cmd[i + 1:i + 2] != c))
+                ends.append((i, c == '|' and cmd[i + 1:i + 2] != c, len(stack)))
                 starts[len(stack)] = i + 1
             if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
                 oper = -2 if oper == before - 1 else i
@@ -706,7 +706,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     while fd and cmd[fd - 1] in '0123456789':
                         fd -= 1
                     fd = cmd[fd:i].strip('0') and cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')')
-                    by.append(None if fd else (starts[len(stack)], len(ends or ())))     # `3<<E` is not its input
+                    by.append(None if fd else (starts[len(stack)], len(ends or ()), len(stack)))     # `3<<E` is not its input
                     i, word = text[1], True
                     continue
                 i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
@@ -825,7 +825,21 @@ def _masked(cmd, inner=False):
             _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
         except _CaseInside:
             return cmd
-    ends.append((len(cmd), False))
+    ends.append((len(cmd), False, 0))
+    after, below, le, lt = [len(ends) - 1] * len(ends), [len(ends) - 1] * len(ends), [], []
+    for j in range(len(ends) - 1, -1, -1):      # the next end as deep or less, and the next one less deep
+        while le and ends[le[-1]][2] > ends[j][2]:
+            le.pop()
+        while lt and ends[lt[-1]][2] >= ends[j][2]:
+            lt.pop()
+        after[j], below[j] = le[-1] if le else after[j], lt[-1] if lt else below[j]
+        le.append(j)
+        lt.append(j)
+
+    def end_of(k, d):                   # the first end from `k` on of a command `d` deep: not one in a later `$(…)`
+        while k < len(ends) - 1 and ends[k][2] > d:
+            k = below[k]
+        return k
     strings = [x[:2] for x in nested if not x[2]]
 
     budget = [3 * len(cmd)]
@@ -840,17 +854,23 @@ def _masked(cmd, inner=False):
         while at < len(strings) and strings[at][0] < end:
             parts.append(cmd[start:strings[at][0]])
             start, at = strings[at][1], at + 1
-        return _runs_text(''.join(parts) + cmd[start:end], False)
+        return _runs_text(''.join(parts) + cmd[start:end], False)     # with a `$(… | sh)` in it: an accepted over-block
 
     piped = {}                          # whether one that gets it from the one at `ends`[k] does
-    for k in range(len(ends) - 1, 0, -1) if any(x[2] for x in nested) else ():
-        nxt = ends[k - 1][0] + 1
-        piped[k - 1] = ends[k - 1][1] and (runs(nxt, k) or piped.get(k, False))
+
+    def piped_at(j):                    # only along a here-document's own pipeline, not every pipe in it
+        chain = []
+        while j < len(ends) - 1 and ends[j][1] and j not in piped:
+            chain.append(j)
+            j = after[j]
+        for c in reversed(chain):
+            piped[c] = piped.get(after[c], False) or runs(ends[c][0] + 1, after[c])
+        return piped.get(j, False) if not chain else piped[chain[0]]
 
     hide, misled = [], False
     for a, b, own, by in nested:
         if own:
-            hide.append((a, b - 1, 'r' if by and (runs(*by) or piped.get(by[1])) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            hide.append((a, b - 1, 'r' if by and (runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
             misled = misled or _quote_at_end(cmd[a:b])
         elif "'" in cmd[a:b] or '"' in cmd[a:b]:
             hide.append((a, b, 'x'))
@@ -2992,7 +3012,8 @@ def _reads_program(seg, word):
         if arg in ('-', '--'):
             done = True
         elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
-            if next(given, (None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
+            reads = reads or arg[0] == '-' and 's' in arg[1:-1]     # `-so pipefail`
+            if next(given, (None, None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
                 return False
         elif re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
             reads = reads or arg[:2] != '--' and arg[0] == '-' and 's' in arg

@@ -33,6 +33,10 @@ git_ref_op = _slow(git_ref_op)
 PY
 git init -q "$TMP/repo" || exit 1
 payload() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$TMP/repo"; }
+# OUT is exactly one JSON decision object that blocks; with "1513", its reason names #1513.
+blocks() { printf '%s' "$OUT" | python3 -c 'import json,sys
+d = json.load(sys.stdin)
+sys.exit(0 if d.get("decision") == "block" and (sys.argv[1] == "any" or "#1513" in d.get("reason", "")) else 1)' "$1" 2>/dev/null; }
 run_gate() {  # dir gate command -> output, and the seconds it took in ELAPSED
     local start=$SECONDS
     OUT=$(cd "$TMP/repo" && payload "$3" | timeout 25 bash "$1/$2" 2>/dev/null)
@@ -43,7 +47,7 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/gates" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513' && [ "$ELAPSED" -ge 3 ] && [ "$ELAPSED" -le 6 ]; then
+    if [ "$RC" -eq 0 ] && blocks 1513 && [ "$ELAPSED" -ge 3 ] && [ "$ELAPSED" -le 6 ]; then
         ok "$gate blocks a parse that outlives 4 s, at about 4 s (${ELAPSED}s)"
     else
         bad "$gate on a slow parse: ${ELAPSED}s, output: ${OUT:0:160}"
@@ -78,7 +82,7 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/late" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513'; then
+    if [ "$RC" -eq 0 ] && blocks 1513; then
         ok "$gate blocks when the deadline lands inside its error handler"
     else
         bad "$gate with the deadline inside its error handler: rc=$RC, output: ${OUT:0:160}"
@@ -91,7 +95,7 @@ crafted=$(python3 -c 'print("gh pr merge 1 " + (chr(34) + chr(39) + chr(34) + " 
 # A faster parser may finish it in time; either way the gate must decide well inside
 # its 20 s hook timeout, and this shape is refused.
 run_gate "$ROOT/hooks/gate-scripts" pre-merge-gate.sh "$crafted"
-if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && [ "$ELAPSED" -lt 10 ]; then
+if [ "$RC" -eq 0 ] && blocks any && [ "$ELAPSED" -lt 10 ]; then
     ok "pre-merge-gate.sh refuses the crafted 36 KB shape within its deadline (${ELAPSED}s)"
 else
     bad "pre-merge-gate.sh on the crafted shape: ${ELAPSED}s, output: ${OUT:0:160}"

@@ -5262,7 +5262,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
-    elif _truncated is not None and not _truncated and (heredoc_payloads or any(bodies_of) or any(
+    elif _truncated == [] and (heredoc_payloads or any(bodies_of) or any(
             _command_substitutions(t, _skip) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".

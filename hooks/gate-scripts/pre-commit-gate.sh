@@ -223,6 +223,10 @@ class _Deadline(BaseException):
     pass
 def _expired(*_):
     raise _Deadline
+def _uncaught(kind, *_):
+    # An exception that escapes every handler (the deadline inside one) still blocks.
+    print('slow' if kind is _Deadline else 'error')
+sys.excepthook = _uncaught
 try:
     # A parse still running when the hook times out lets the command through, so stop
     # it well inside the timeout and block instead (#1513). Real commands take under

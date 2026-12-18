@@ -43,10 +43,45 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/gates" "$gate" "$cmd"
-    if printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513' && [ "$ELAPSED" -lt 10 ]; then
+    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513' && [ "$ELAPSED" -lt 10 ]; then
         ok "$gate blocks a parse that outlives 4 s (${ELAPSED}s)"
     else
         bad "$gate on a slow parse: ${ELAPSED}s, output: ${OUT:0:160}"
+    fi
+done
+
+# The deadline can also land while a parser error is being handled, after every
+# handler has been entered: it then escapes them all, and must still block.
+cp -R "$ROOT/hooks/gate-scripts" "$TMP/late" || exit 1
+cat >> "$TMP/late/lib/gitcmd_detect.py" <<'PY' || exit 1
+
+
+def _fails_then_expires(fn):
+    import builtins
+    import __main__
+    def wrapped(*a, **k):
+        real = builtins.print
+        def expiring_print(*pa, **pk):
+            builtins.print = real
+            raise __main__._Deadline
+        builtins.print = expiring_print
+        raise ValueError('a parser error')
+    return wrapped
+
+
+git_commit = _fails_then_expires(git_commit)
+gh_pr = _fails_then_expires(gh_pr)
+gh_pr_count = _fails_then_expires(gh_pr_count)
+git_ref_op = _fails_then_expires(git_ref_op)
+PY
+for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --title x --body y" \
+            "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
+    gate=${case%%|*}; cmd=${case#*|}
+    run_gate "$TMP/late" "$gate" "$cmd"
+    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"'; then
+        ok "$gate blocks when the deadline lands inside its error handler"
+    else
+        bad "$gate with the deadline inside its error handler: rc=$RC, output: ${OUT:0:160}"
     fi
 done
 

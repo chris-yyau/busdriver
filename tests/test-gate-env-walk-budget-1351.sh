@@ -130,7 +130,9 @@ print("=== C. ref-ff-gate.sh answers inside the hook timeout ===")
 
 # The gate also blocks when its parser raises, so a block counts only with one of these.
 REFUSALS = ("names a git word the gate must resolve as a possible merge/pull alias",
-            "resolves to neither a git command nor a git alias")
+            "resolves to neither a git command nor a git alias",
+            # Nested past what the walk reads, as `env -S` in `env -S` is (#1508).
+            "more than six levels deep")
 
 
 def gate(cmd):

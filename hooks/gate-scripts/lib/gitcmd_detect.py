@@ -920,13 +920,17 @@ def _ansi_c_unreadable(cmd):
     return False
 
 
-def _decoded_chunks(cmd, chunks):
+def _decoded_chunks(cmd, chunks, truncated=None):
     """(chunks, chunks_3_2): cmd read as bash decodes its `$'…'` words (#1400), and as bash 3.2
-    does when that differs (else None); (None, None) when both are the exact reading."""
-    d = [_all_chunks(cmd, _decode=x) for x in _decodings(cmd)] + [None, None]
+    does when that differs (else None); (None, None) when both are the exact reading.
+    `truncated`, when a list, gets a marker if any of these readings, the exact one included,
+    stopped at the depth bound with more left to read: a command may be below it (#1508)."""
+    if truncated is not None and _all_chunks.walk(cmd)[1]:
+        truncated.append(True)
+    d = [_all_chunks(cmd, 0, truncated, x) for x in _decodings(cmd)] + [None, None]
     kept = d[0] is not None and _ansi_c_continuation(cmd)
     if kept:
-        d[1] = _all_chunks(kept, _decode=_V3)
+        d[1] = _all_chunks(kept, 0, truncated, _V3)
     if d[1] == d[0]:
         d[1] = None
     if d[0] is not None and '\\' in cmd and _ansi_c_unreadable(kept or cmd):   # a kept pair is read above
@@ -1000,6 +1004,24 @@ def _memo_list(fn):
             return fn(*args, **kw)
         got = cached(args[0], _drop[0])
         return None if got is None else list(got)
+    return reader
+
+
+def _memo_walk(fn):
+    """_memo_list for _all_chunks that keeps, as well, whether the walk stopped at its depth
+    bound with more left to read. A gate learns that from the walk its detector already made,
+    not from a second one: a slow hook is a killed one (#1508). reader.walk(text) gives both."""
+    @functools.lru_cache(maxsize=64)
+    def walk(text, _mode):
+        flag = []
+        return tuple(fn(text, 0, flag)), bool(flag)
+
+    @functools.wraps(fn)
+    def reader(*args, **kw):
+        if len(args) != 1 or kw:
+            return fn(*args, **kw)
+        return list(walk(args[0], _drop[0])[0])
+    reader.walk = lambda text: walk(text, _drop[0])
     return reader
 
 
@@ -5157,7 +5179,7 @@ def _shell_payloads(cmd):
     return out
 
 
-@_memo_list
+@_memo_walk
 def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False, _skip=()):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
@@ -5240,7 +5262,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
-    elif _truncated is not None and (heredoc_payloads or any(bodies_of) or any(
+    elif _truncated is not None and not _truncated and (heredoc_payloads or any(bodies_of) or any(
             _command_substitutions(t, _skip) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
@@ -5256,16 +5278,17 @@ def chunks_and_truncation(cmd):
 
     One walk, not two — but not free: passing the collector makes `_all_chunks`
     run its extractors at each depth-boundary node (to see whether anything was
-    left unexpanded), which the untracked path (`_truncated=None`) skips. The
+    left unexpanded), until the first one finds something. The
     common case is fast — `unsafe()` short-circuits the moment truncation is seen
     (measured 0.07s even at 30 levels). Only a payload crafted to sit JUST under
     the boundary pushes the probe into `_all_chunks`' exponential over-count
-    (#426's, not new here) — ~3s at 24 levels. That cost lands ONLY on this
-    advisory path, and careful-guard WALL-TIME-BOUNDS it with a 3s SIGALRM that
-    turns a slow scan into a warn (the safe direction) rather than a hung
-    PreToolUse hook. The fail-CLOSED gates pass no collector and pay nothing."""
-    flag = []
-    return _all_chunks(cmd, 0, flag), bool(flag)
+    (#426's, not new here) — ~3s at 24 levels, measured before the probe stopped at
+    the first find. Since #1508 every cached walk of a command is this one, so the
+    detectors pay the probe too, and a gate that asks after its detector ran pays
+    nothing more; careful-guard still WALL-TIME-BOUNDS its scan with a 3s SIGALRM that
+    turns a slow scan into a warn (the safe direction) rather than a hung PreToolUse hook."""
+    chunks, truncated = _all_chunks.walk(cmd)
+    return list(chunks), truncated
 
 
 def extraction_truncated(cmd):
@@ -5609,7 +5632,7 @@ def _merge_readings(exact, folded, third):
 
 
 @_past_comments(_agreed)
-def git_commit(cmd, with_untrusted_cd=False):
+def git_commit(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a real `git commit` invocation via command-word analysis.
 
     Returns (is_commit: bool, target_dir: str, is_amend: bool), plus a 4th element
@@ -5621,10 +5644,11 @@ def git_commit(cmd, with_untrusted_cd=False):
     gates the commit — see _trusted_cd); is_amend is True only when --amend
     appears in the option portion (before any `--` pathspec separator). Command
     substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
-    command — but their subshell cwd makes target_dir untrusted (returned '')."""
+    command — but their subshell cwd makes target_dir untrusted (returned '').
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_commit_chunks(chunks)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         # `$'git' commit` read again as bash decodes it (#1400).
         f = _git_commit_chunks(d)
@@ -7227,7 +7251,7 @@ def _has_companion_command(chunks):
 
 
 @_past_comments(_agreed_ref_op)
-def git_ref_op(cmd, with_untrusted_cd=False):
+def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
     Returns (kind, target_dir, operands), plus (untrusted_cd, n_ops, ref_writer)
@@ -7253,10 +7277,11 @@ def git_ref_op(cmd, with_untrusted_cd=False):
     case.
 
     A fast-forward creates no commit object, so no commit-oriented gate observes
-    it; this is what lets ref-ff-gate.sh see the ref move before it happens."""
+    it; this is what lets ref-ff-gate.sh see the ref move before it happens.
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_ref_op_chunks(chunks, with_untrusted_cd)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if not d:
         return r
     # `$'git' merge t` read again as bash decodes it (#1400). A reading that finds nothing
@@ -8078,7 +8103,7 @@ def _gh_reading(chunks, subcommand, fold):
 
 
 @_past_comments(_agreed)
-def gh_pr(cmd, subcommand, with_untrusted_cd=False):
+def gh_pr(cmd, subcommand, with_untrusted_cd=False, truncated=None):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th
     element (untrusted_cd: str) when with_untrusted_cd=True — see _untrusted_cd and
@@ -8086,10 +8111,10 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     flags before the subcommand (gh --repo owner/repo pr create, gh --hostname h
     pr merge 5) are skipped, including a single value token after each flag. cd
     trust is operator-aware; command substitutions ($(...), backticks) are
-    scanned (subshell cwd → target_dir '')."""
+    scanned (subshell cwd → target_dir ''). `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _gh_chunks(chunks, subcommand)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         f = _gh_chunks(d, subcommand)      # as git_commit (#1400)
         if d3 is not None:

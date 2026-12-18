@@ -549,13 +549,6 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
                                         r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
 
 
-# A command that may pass on what it reads, so a shell after it may run a here-document's text: a
-# `cat` or `tee` with any words (`cat -`, `tee out.log`; `cat f` too, which only finds more) and no
-# redirection of its output. After any other the answer is the others'. Each word reads one way.
-_PASSES_ON_RE = re.compile(r'[\s(]*(?:\w+=\S*\s+)*(?:(?:[^\s;&|()<>\'"]|\'[^\'\n]*\'|"[^"\n]*")*/)?\\?(?:cat|tee|\'(?:cat|tee)\'|"(?:cat|tee)")(?![^\s;&|()<>])(?:'
-                           r'[ \t]*(?:\d*<+|[2-9]>+)[&|]?[ \t]*(?=[^\s;&|()<>])[^\s;&|()<>\'"]*(?:(?:\'[^\'\n]*\'|"[^"\n]*")[^\s;&|()<>\'"]*)*(?![^\s;&|()<>])'
-                           r'|[ \t]+(?=[^\s;&|()<>])[^\s;&|()<>\'"]*(?:(?:\'[^\'\n]*\'|"[^"\n]*")[^\s;&|()<>\'"]*)*(?![^\s;&|()]))*[ \t]*(?:[;&|\n)]|$)')
-
 def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, nested=None, ends=None):
     """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
     too while _drop is 2 or 3. One pass with a
@@ -848,19 +841,16 @@ def _masked(cmd, inner=False):
             parts.append(cmd[start:strings[at][0]])
             start, at = strings[at][1], at + 1
         return _runs_text(''.join(parts) + cmd[start:end], False)
-    @functools.lru_cache(maxsize=None)
-    def passes(start):                  # whether the command there passes on all it reads: `cat`, not `true` or `cat f`
-        return bool(_PASSES_ON_RE.match(cmd, start))
 
     piped = {}                          # whether one that gets it from the one at `ends`[k] does
     for k in range(len(ends) - 1, 0, -1) if any(x[2] for x in nested) else ():
         nxt = ends[k - 1][0] + 1
-        piped[k - 1] = ends[k - 1][1] and (runs(nxt, k) or passes(nxt) and piped.get(k, False))
+        piped[k - 1] = ends[k - 1][1] and (runs(nxt, k) or piped.get(k, False))
 
     hide, misled = [], False
     for a, b, own, by in nested:
         if own:
-            hide.append((a, b - 1, 'r' if by and (runs(*by) or passes(by[0]) and piped.get(by[1])) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            hide.append((a, b - 1, 'r' if by and (runs(*by) or piped.get(by[1])) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
             misled = misled or _quote_at_end(cmd[a:b])
         elif "'" in cmd[a:b] or '"' in cmd[a:b]:
             hide.append((a, b, 'x'))
@@ -2982,21 +2972,24 @@ def _reads_program(seg, word):
     options that change how it runs: not `bash x.sh`, `bash -c …` or `bash --pretty-print`.
     `| sh </dev/null` does: zsh reads the pipe and the file (MULTIOS), and as many here-documents
     as there are."""
-    words, raw = [w.strip('(){}') for w in _tokenize(seg)], _raw_tokens(seg)
+    spelled, raw = _tokenize(seg), _raw_tokens(seg)
+    words = [w.strip('(){}') for w in spelled]
     if raw is None:                     # as spelled: `'>x.sh'` is a script
         return False
     raw = [w.strip('(){}') for w in raw]
-    given, reads, done = iter(zip(raw, words) if word in words else ()), False, False
+    given, reads, done = iter(zip(raw, words, spelled) if word in words else ()), False, False
     for _ in range(words.index(word) + 1 if word in words else 0):
         next(given)
-    for arg, _plain in given:
+    for arg, plain, whole in given:
         if re.fullmatch(r'\d*[<>]+[&|]?|&>>?', arg):
             next(given, None)           # takes the next word
-        elif re.match(r'\d*[<>]|&>', arg):
             continue
-        elif done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
+        if re.match(r'\d*[<>]|&>', arg):
+            continue
+        arg = whole if re.search(r'[\'"\\]', arg) else plain    # as bash reads it: `"-s"` is `-s`, `"(-s)"` and `'>x.sh'` scripts
+        if done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
             return reads or bool(re.fullmatch(r'/dev/(stdin|fd/0)|/proc/self/fd/0', arg))
-        elif arg in ('-', '--'):
+        if arg in ('-', '--'):
             done = True
         elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
             if next(given, (None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`

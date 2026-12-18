@@ -221,6 +221,15 @@ for n in (200, 400):
     g._runs_text = real
     sizes.append(sum(calls))
     check(got[0], "still found after %d texts" % n)
+import os, subprocess
+try:  # a child with a deadline: exponential backtracking would otherwise hang the suite
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import gitcmd_detect as g; "
+                          "print(g.git_commit(sys.argv[2])[0])", os.path.dirname(g.__file__),
+                          "cat <<A <<'B' |" + ' cat' + ' <<-E' * 40 + " x\nit's\nB\nA\ngit commit -m x"],
+                         capture_output=True, text=True, timeout=10).stdout.strip()
+except subprocess.TimeoutExpired:
+    out = "timed out"
+check(out == "True", "a run of <<-E openers is read in linear time", out)
 check(sizes[1] < 2.5 * sizes[0], "a command for each text, each read once", sizes)
 
 import shell_lex

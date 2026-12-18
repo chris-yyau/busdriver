@@ -553,7 +553,7 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
 # `cat` or `tee`, with nothing but redirections that leave its output to the pipe. After any other the
 # answer is the others'.
 _PASSES_ON_RE = re.compile(r'[\s(]*(?:\w+=\S*\s+)*(?:/\S*/)?(?:cat|tee)'
-                           r'(?:[ \t]+(?:\d*<+|[2-9]>+)[&|]?-?[ \t]*(?:\'[^\'\n]*\'|"[^"\n]*"|[^\s;&|()<>\'"]+))*[ \t]*(?:[;&|\n)]|$)')
+                           r'(?:[ \t]+(?:\d*<+|[2-9]>+)[&|]?(?:-(?![^\s;&|()<>\'"]))?[ \t]*(?:\'[^\'\n]*\'|"[^"\n]*"|[^\s;&|()<>\'"]+))*[ \t]*(?:[;&|\n)]|$)')
 
 def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, nested=None, ends=None):
     """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection

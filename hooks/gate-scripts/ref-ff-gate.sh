@@ -436,8 +436,13 @@ try:
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get('command', '')
+    deep = []
     kind, target_dir, ops, untrusted_cd, n_ops, ref_writer, aliases = git_ref_op(
-        cmd, with_untrusted_cd=True)
+        cmd, with_untrusted_cd=True, truncated=deep)
+    if deep:
+        # #1508: a reading stopped at the depth bound with more left to read.
+        print('deep')
+        sys.exit(0)
     # The pull's fast-forward mode rides along as a sentinel operand; split out
     # here so the operand count stays a count of REAL operands.
     ff_mode = ''
@@ -493,6 +498,10 @@ esac
 
 if [ "$KIND" = "error" ]; then
     block_emit "Ref fast-forward gate: failed to parse tool input for a command matching the git merge/pull pattern. Blocking as precaution (fail-closed). If stuck, create $STATE_DIR/skip-litmus.local in your terminal."
+    exit 0
+fi
+if [ "$KIND" = "deep" ]; then
+    block_emit "Ref fast-forward gate: this command nests command substitutions or shell programs (\$(...), bash -c, eval, here-documents) more than six levels deep. The gate reads six levels, so a git merge or pull could be hidden below what it checked (#1508). Run it with fewer levels. Blocking as precaution (fail-closed)."
     exit 0
 fi
 # BEFORE the no-op exit below, not after it. The operand count frames every branch

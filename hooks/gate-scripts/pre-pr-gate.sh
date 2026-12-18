@@ -174,8 +174,12 @@ try:
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get('command', '')
-    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True)
-    if is_create:
+    deep = []
+    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True, truncated=deep)
+    if deep:
+        # #1508: a reading stopped at the depth bound with more left to read.
+        print('deep')
+    elif is_create:
         # This hook frames its fields as LINES, so a NEWLINE in ANY emitted value
         # shifts every field after it. Directory names may legally contain one on
         # POSIX, so guarding only the cd operand was not enough: 'git -C' on a
@@ -206,6 +210,11 @@ UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
 # Fail-closed: parser error after fast pre-filter matched → block as precaution
 if [ "$IS_GH_PR_CREATE" = "error" ]; then
     block_emit "Pre-PR gate: failed to parse tool input for command matching gh pr create pattern. Blocking as precaution (fail-closed). If stuck, create $STATE_DIR/skip-litmus.local in your terminal."
+    exit 0
+fi
+
+if [ "$IS_GH_PR_CREATE" = "deep" ]; then
+    block_emit "Pre-PR gate: this command nests command substitutions or shell programs (\$(...), bash -c, eval, here-documents) more than six levels deep. The gate reads six levels, so a gh pr create could be hidden below what it checked (#1508). Run it with fewer levels. Blocking as precaution (fail-closed)."
     exit 0
 fi
 

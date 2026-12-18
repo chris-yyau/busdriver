@@ -60,16 +60,29 @@ def commit(c):
 
 print("=== A. the gh merge reader finds the subcommand past flags after pr ===")
 for c, n in (("gh pr -R o/r merge 3", "3"), ("gh pr --repo o/r merge 4", "4"), ("gh pr --repo=o/r merge 5", "5"),
-             ("gh -R o/r pr -R o/r merge 6", "6"), ("(gh pr merge 7)", ""), ("(gh pr merge)", ""),
+             ("gh -R o/r pr -R o/r merge 6", "6"), ("(gh pr merge 7)", ""), ("gh pr merge '7)'", ""), ("(gh pr merge)", ""),
              ("gh pr merge 8", "8"), ("gh -R o/r pr merge 9", "9"), ("gh pr -Ro/r merge 10", "10"),
              ("gh --repo=o/r pr --repo=o/r merge 11", "11"), ("gh pr -R o/r merge --subject 12 13", "13")):
     got = g.gh_pr(c, "merge")
     check(got[0] is True and got[2] == n, "merge  %r" % c, got)
+for a in ("", "-R o/r ", "--repo o/r ", "--repo=o/r ", "-Ro/r "):     # every placement, bare and in a subshell
+    for b in ("", "-R o/r ", "--repo=o/r "):
+        for c in ("gh %spr %smerge 5" % (a, b), "(gh %spr %smerge 5)" % (a, b), "(cd x && gh %spr %smerge 5)" % (a, b)):
+            got = g.gh_pr(c, "merge")
+            # `5)` stays no number: quoted, it is a branch name; the gate then asks for one
+            want = "" if ")" in c else "5"
+            check(got[0] is True and got[2] == want, "merge %r  %r" % (want, c), got)
+            check(g.gh_pr_repo_override(c, "merge") is bool(a or b), "override %s  %r" % (bool(a or b), c))
 for c in ("gh pr -R o/r merge 3", "gh pr --repo o/r merge 4", "gh pr -Ro/r merge 5", "gh pr --repo=o/r merge 6"):
     check(g.gh_pr_repo_override(c, "merge") is True, "repo override  %r" % c)
     check(g.gh_pr_count(c, "merge") == 1, "one merge  %r" % c)
 for c in ("gh pr view 3", "gh pr -R o/r view merge", "gh pr -R o/r view 3", "echo pr merge", "gh pr list merge",
           "gh pr --repo=o/r view merge", "gh pr -Ro/r view merge", "gh --repo=o/r pr view merge"):
+    check(g.gh_pr(c, "merge")[0] is False, "no merge  %r" % c, g.gh_pr(c, "merge"))
+for c in ("gh -R pr pr merge 3 -R o/r", "gh --repo pr pr merge 3 --repo o/r", "gh -R pr pr -R o/r merge 3",
+          "gh -R pr --repo o/r pr merge 3"):    # a repository named `pr` (main caught the first two)
+    check(g.gh_pr(c, "merge")[:3:2] == (True, "3"), "merge 3  %r" % c, g.gh_pr(c, "merge"))
+for c in ("gh -R pr pr view merge",):
     check(g.gh_pr(c, "merge")[0] is False, "no merge  %r" % c, g.gh_pr(c, "merge"))
 
 print("=== B. the git reader drops the ) that ends a subshell ===")
@@ -77,13 +90,23 @@ for c in ("(git commit)", "(cd x && git commit)", "(git -C /r commit)", "(git co
     check(commit(c)[0] is True, "commit  %r" % c, commit(c))
 for c in ("git status)", "(git status)", "echo commit)", "(git log commit)"):
     check(commit(c)[0] is False, "no commit  %r" % c, commit(c))
+for c, kind in (("(git pull)", "pull"), ("(git merge t)", "merge")):
+    check((g.git_ref_op(c, True) or ("",))[0] == kind, "ref op %s  %r" % (kind, c), g.git_ref_op(c, True))
+for c, want in (("(git co)", ["co"]), ("(git status)", []), ("git 'status)'", []), ("(cd x && git co t)", ["co"])):
+    got = g.git_ref_op(c, True)[6]     # alias candidates: git refuses `)` in an alias name
+    check(got == want, "alias candidates %r  %r" % (want, c), got)
+# Only a gated name loses the paren: a quoted `git 'status)'` runs git-status), not the safe status.
+check(g._git_subcommand(["git", "status)"])[0] == "status)", "the subcommand word is kept as typed")
 
 print("=== C. the gates block what main let through ===")
 for gate, c in (("pre-commit-gate.sh", "(git commit)"), ("pre-commit-gate.sh", "(cd . && git commit)"),
                 ("pre-merge-gate.sh", "gh pr -R o/r merge 3"), ("pre-merge-gate.sh", "(gh pr merge)")):
     got = hook(gate, c)
     check(got == "block", "%s blocks  %r" % (gate, c), got)
-for gate in ("pre-commit-gate.sh", "pre-merge-gate.sh"):
+subprocess.run(["git", "-C", REPO, "config", "alias.co", "merge"], check=True)
+got = hook("ref-ff-gate.sh", "(git co feature)")
+check(got == "block", "ref-ff-gate.sh blocks an aliased merge  '(git co feature)'", got)
+for gate in ("pre-commit-gate.sh", "pre-merge-gate.sh", "ref-ff-gate.sh"):
     got = hook(gate, "(git status)")
     check(got == "allow", "%s allows  (git status)" % gate, got)
 

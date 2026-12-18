@@ -5297,9 +5297,15 @@ def _git_subcommand(argv):
             continue
         if a.startswith('-'):
             continue
-        # A word ending a subshell keeps its `)` in the token: `(git commit)` (#1419).
-        return a.rstrip(')'), i
+        return a, i
     return None, len(argv)
+
+
+def _unparen(sub):
+    """`sub` without the `)` a subshell's last word keeps in its token: `(git commit)` (#1419).
+    Only for matching a gated name: a safe-list check keeps the word as typed, so a quoted
+    `git 'status)'` (an external `git-status)`) never reads as the safe `status`."""
+    return sub.rstrip(')') if sub else sub
 
 
 def _resolve_c_operand(raw, base, authoritative, tilde_c):
@@ -5454,7 +5460,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _commit_starts = []
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        if _git_subcommand(_all[_k:_end])[0] == 'commit':
+        if _unparen(_git_subcommand(_all[_k:_end])[0]) == 'commit':
             _commit_starts.append(_k)
     if _commit_starts:
         # Amend-ness reads the OPTION portion only, matching the normal
@@ -5491,7 +5497,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
-    if sub != 'commit':
+    if _unparen(sub) != 'commit':
         return None
     base = _trusted_cd(pending_cd, op) if allow_cd else ''
     base, authoritative, tilde_c, nested_c = _apply_global_c(
@@ -5928,7 +5934,8 @@ def _alias_candidates(chunks):
     stable emission, and capped — see REF_OP_MAX_ALIAS_CANDIDATES."""
     out = set()
     for argv in _git_argvs(chunks):
-        sub = _git_subcommand(argv)[0]
+        # An alias name cannot hold `)`, so `(git co)` names the alias co (#1419)
+        sub = _unparen(_git_subcommand(argv)[0])
         if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
             continue
         if re.search(r'\s', sub):
@@ -7123,7 +7130,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _starts = [_k for _t, _k in _hits]
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        _sub = _git_subcommand(_all[_k:_end])[0]
+        _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
     # Folded only where no reading walks past the name (su, runuser, setpriv): a
@@ -7140,6 +7147,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub)
     if sub not in _REF_OP_SUBS:
         # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
         # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
@@ -7361,11 +7369,13 @@ def _gh_find_pr_sub(rest, subcommand):
     invocation, reached past flags and their values on either side of `pr`, or None.
     gh takes `-R o/r` after `pr` too, so `gh pr -R o/r merge` is a merge (#1419).
     A word ending a subshell keeps its `)` in the token: `(gh pr merge)` is one."""
-    prev_flag = seen_pr = False
+    prev_flag = seen_pr = pr_open = False
     for j, a in enumerate(rest):
         if seen_pr and a.rstrip(')') == subcommand:
             return j
-        if not seen_pr and a == 'pr':
+        if a == 'pr' and (not seen_pr or pr_open):
+            # a `pr` after a bare flag may be its value (`gh -R pr pr merge`): a later `pr` may be the command
+            pr_open = prev_flag and not seen_pr
             seen_pr, prev_flag = True, False
         elif a.startswith('-'):
             # `--repo=o/r` and `-Ro/r` carry their value; only a bare flag may take the next word

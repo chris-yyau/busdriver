@@ -5301,6 +5301,34 @@ def _git_subcommand(argv):
     return None, len(argv)
 
 
+def _lexed(text):
+    """`text` split as bash words (quotes removed), or None when it does not lex."""
+    try:
+        lex = shlex.shlex(text, posix=True)
+        lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\n', True, ''
+        return list(lex)
+    except ValueError:
+        return None
+
+
+def _unparen(word, raw=None):
+    """`word` without the `)` that close a subshell around it: `(git commit) >log` keeps
+    them in the token (#1419). Only an unquoted, unescaped `)` goes, judged on the raw
+    spelling: `git 'commit)'` stays as typed. With no raw spelling (a torn or unaligned
+    segment, an alias name, which cannot hold `)`) every one goes, toward the gated name."""
+    if not word or not word.endswith(')'):
+        return word
+    n = len(word) - len(word.rstrip(')'))
+    if raw is not None and _lexed(raw) != [word]:
+        raw = None                  # paired by count only: not provably this word's spelling
+    if raw is not None:
+        t = raw.rstrip(')')
+        if _lexed(t) is None:       # the last `)` before the run is quoted or escaped
+            return word
+        n = min(n, len(raw) - len(t))
+    return word[:-n] if n else word
+
+
 def _resolve_c_operand(raw, base, authoritative, tilde_c):
     """Fold ONE global `git -C <raw>` into (base, authoritative, tilde_c).
 
@@ -5453,7 +5481,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _commit_starts = []
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        if _git_subcommand(_all[_k:_end])[0] == 'commit':
+        if _unparen(_git_subcommand(_all[_k:_end])[0]) == 'commit':
             _commit_starts.append(_k)
     if _commit_starts:
         # Amend-ness reads the OPTION portion only, matching the normal
@@ -5490,6 +5518,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub != 'commit':
         return None
     base = _trusted_cd(pending_cd, op) if allow_cd else ''
@@ -5927,7 +5956,7 @@ def _alias_candidates(chunks):
     stable emission, and capped — see REF_OP_MAX_ALIAS_CANDIDATES."""
     out = set()
     for argv in _git_argvs(chunks):
-        sub = _git_subcommand(argv)[0]
+        sub = _unparen(_git_subcommand(argv)[0])     # an alias name cannot hold `)`
         if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
             continue
         if re.search(r'\s', sub):
@@ -7122,7 +7151,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _starts = [_k for _t, _k in _hits]
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        _sub = _git_subcommand(_all[_k:_end])[0]
+        _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
     # Folded only where no reading walks past the name (su, runuser, setpriv): a
@@ -7139,6 +7168,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub not in _REF_OP_SUBS:
         # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
         # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
@@ -7355,24 +7385,43 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
     return r + (_count_ref_ops(chunks), _has_companion_command(chunks), aliases)
 
 
-def _gh_find_pr_sub(rest, subcommand):
-    """Index in `rest` (argv after `gh`) of the `pr` token immediately followed by
-    `subcommand`, reached past gh global flags and their values, or None. Split out
-    of _iter_gh purely to reduce its complexity; behavior unchanged."""
-    j = 0
-    prev_flag = False
-    while j < len(rest):
-        a = rest[j]
-        if a == 'pr' and rest[j + 1:j + 2] == [subcommand]:
-            return j
-        if a.startswith('-'):
-            prev_flag = True
-            j += 1
-        elif prev_flag:
-            prev_flag = False
-            j += 1
-        else:
-            break
+def _gh_flag_pending(a):
+    """What a gh flag word leaves for the next word: None when it carries its own value
+    (`--repo=o/r`, `-Ro/r`), 'value' for -R/--repo, which always take one, and 'maybe'
+    for a flag this reader does not know."""
+    if '=' in a:
+        return None
+    if a.startswith('-R') and len(a) > 2:
+        return None
+    return 'value' if a in ('-R', '--repo') else 'maybe'
+
+
+def _gh_find_pr_sub(rest, subcommand, raws=None):
+    """Index in `rest` (argv after `gh`) of `subcommand` in a `gh pr <subcommand>`
+    invocation, or None. gh takes flags on both sides of `pr` (`gh pr -R o/r merge`, #1419),
+    and an unknown flag may or may not take the next word, so every reading is followed --
+    at most six states, so the walk stays linear -- and any reading that reaches the
+    subcommand is a hit: `gh -R pr pr merge` is a merge in a repository named pr. `raws`,
+    the raw spellings beside `rest`, keep a quoted `'merge)'` from reading as merge."""
+    states = {(False, None)}            # (seen `pr`, what the last flag leaves pending)
+    for j, a in enumerate(rest):
+        raw = raws[j] if j < len(raws or ()) else None
+        nxt = set()
+        for seen, pending in states:
+            if pending == 'value':
+                nxt.add((seen, None))
+                continue
+            if pending == 'maybe':
+                nxt.add((seen, None))   # the word was that flag's value
+            if seen and _unparen(a, raw) == subcommand:
+                return j
+            if a.startswith('-'):
+                nxt.add((seen, _gh_flag_pending(a)))
+            elif a == 'pr' and not seen:
+                nxt.add((True, None))
+        if not nxt:
+            return None
+        states = nxt
     return None
 
 
@@ -7455,14 +7504,14 @@ def _gh_torn_recovery(seg, argv, subcommand, fold=False):
         _rest = _gh_all[_k + 1:_end]
         _j = _gh_find_pr_sub(_rest, subcommand)
         if _j is not None:
-            return _gh_pr_number(_rest[_j + 2:])
+            return _gh_pr_number(_rest[_j + 1:])
     return None
 
 
 def _gh_seg(seg, subcommand, fold):
     """One reading of `seg` for _iter_gh: ('torn', number), ('pr', rest, j) or None.
     `fold` matches the gh command word in any case, as APFS runs it (#1284)."""
-    argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+    argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
     # Recovery first, same as _scan_commit -- see _gh_torn_recovery for the
     # tear-detection and single-result rationale. Falling through to the
     # ordinary walk after recovering would yield the SAME invocation twice.
@@ -7472,7 +7521,7 @@ def _gh_seg(seg, subcommand, fold):
     if not argv or not _is_exe(argv[0], 'gh', fold):
         return None
     rest = argv[1:]
-    j = _gh_find_pr_sub(rest, subcommand)
+    j = _gh_find_pr_sub(rest, subcommand, raw[1:] if raw else None)
     return None if j is None else ('pr', rest, j)
 
 
@@ -7502,7 +7551,7 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
-        yield True, target_dir, _gh_pr_number(rest[j + 2:]), untrusted
+        yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
 
@@ -7853,10 +7902,10 @@ def _gh_pr_argv(seg, subcommand):
     Split out of gh_pr_repo_override / gh_pr_auto_merge purely to reduce their branch
     count and nesting depth (#513); behavior unchanged."""
     for fold in _case_readings(seg, 'gh'):   # APFS runs GH as gh (#1284)
-        argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+        argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
         if not argv or not _is_exe(argv[0], 'gh', fold):
             continue
-        if _gh_find_pr_sub(argv[1:], subcommand) is not None:
+        if _gh_find_pr_sub(argv[1:], subcommand, raw[1:] if raw else None) is not None:
             return argv[1:]
     return None
 

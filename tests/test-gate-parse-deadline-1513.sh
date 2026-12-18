@@ -145,13 +145,26 @@ def _stuck_setitimer(which, seconds, *rest):
 
 
 _signal.setitimer = _stuck_setitimer
+
+# ...and the still-running deadline lands on the first write of the error frame.
+import os as _os
+import __main__ as _main
+_real_write = _os.write
+
+
+def _expiring_write(fd, data):
+    _os.write = _real_write
+    raise _main._Deadline
+
+
+_os.write = _expiring_write
 PY
 for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --title x --body y" \
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/stuck" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && blocks 'failed to parse'; then
-        ok "$gate blocks when its timer cannot be turned off"
+    if [ "$RC" -eq 0 ] && blocks '#1513'; then
+        ok "$gate blocks when its timer cannot be turned off and then expires"
     else
         bad "$gate with a timer that cannot be turned off: rc=$RC, output: ${OUT:0:160}"
     fi

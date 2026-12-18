@@ -162,6 +162,7 @@ import sys
 # Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a repo-
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+import os
 class _Deadline(BaseException):
     # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
     pass
@@ -174,16 +175,13 @@ def _disarm():
         signal.setitimer(signal.ITIMER_REAL, 0)
     except Exception:
         # A timer that cannot be turned off could still cut the frame: block instead.
-        print('error')
-        sys.stdout.flush()
-        import os
+        # One os.write: a signal handler runs between calls, never inside one.
+        os.write(1, b'error' + bytes([10]))
         os._exit(0)
 def _uncaught(kind, *_):
     # An exception that escapes every handler (the deadline inside one) still blocks,
     # and exits 0 so a caller that drops a failed parse still reads the frame.
-    print('slow' if kind is _Deadline else 'error')
-    sys.stdout.flush()
-    import os
+    os.write(1, (b'slow' if kind is _Deadline else b'error') + bytes([10]))
     os._exit(0)
 sys.excepthook = _uncaught
 try:

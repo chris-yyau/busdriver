@@ -130,6 +130,15 @@ IDIOMS = ('x="$(cd "$(dirname "$0")/.." && pwd)"; git commit -m "$x"', '{ x="$(c
 for c in ("git <&- commit -m x", "git 0<&- commit", "cat <<E\nit's\nE\ngit <&- commit", "cat <<E\nit's\nE\ngit >f commit -m x",
           "cat <<E\nit's\nE\ngit -C /r &>log commit", 'echo "$(echo "it\'s")"; git >f commit'):
     check(g.git_commit(c)[0], "stdin shut: %r" % c, "missed")
+for c in ("bash -t <<A <<'B'\nit's\nA\ngit commit\nB", "cat <<A <<'B' | bash -et\nit's\nA\ngit commit\nB",
+          "cat - <<A <<'B' | bash\nit's\nA\ngit commit\nB", "tee out.log <<A <<'B' | bash\nit's\nA\ngit commit\nB",
+          "/bin/cat -u <<A <<'B' |/bin/cat|sh\nit's\nA\ngit commit\nB",
+          "/\"bin\"/cat <<A <<'B' | bash\nit's\nA\ngit commit\nB", "'/usr/bin'/'cat' <<A <<'B' | bash\nit's\nA\ngit commit\nB", "\\cat <<A <<'B' | bash\nit's\nA\ngit commit\nB",
+          "cat /dev/null <<A <<'B' | sh\nit's\nA\ngit commit\nB"):     # the last runs nothing: an accepted over-block
+    check(g.git_commit(c)[0], "passed on to a shell: %r" % c, "missed")
+for c in ("/bin/cat|/bin/cat|/bin/cat", "cat<<E|cat|cat"):
+    m = g._PASSES_ON_RE.match(c)
+    check(m and m.end() <= c.index('|') + 1, "one command at a time: %r" % c, m and m.end())
 for c in IDIOMS:
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] != g._TORN_SCOPE, "not torn: %r" % c, got)
@@ -144,10 +153,10 @@ for c in ("cat > f <<E\nit's\ngit commit\nE\n", "cat <<'E'\nit's\ngit commit\nE\
               "bash -c true", "sudo bash -lc 'make test'", "(bash -c true)", "bash x.sh a", "/bin/bash ./x.sh 2>/dev/null", ". ./x.sh",
               "bash -e -c true", "bash -eo pipefail -c true", "bash -n", "bash --version", "bash -e -- x.sh", "bash - x.sh", "bash +x x.sh",
               "bash -c -- true", "bash --rcfile y x.sh", "bash 2> x.log x.sh", "bash -c 'printf %s ok'", "bash -c true bash",
-              "bash -c 'ls *.txt | sort; echo $x'", "bash -s -c true", "$SHELL -c true", "bash -no pipefail", "bash -nO extglob", "bash -o noexec", "bash -eo noexec", "bash --dump-strings", "bash --pretty-print", "bash -D", "bash --posix x.sh", "bash --restricted x.sh", "bash -t", "bash -et", "bash -- -x", "bash - -x", "bash -e -- -c", "bash /proc/123/fd/0", "bash '>build.sh'", "bash \"<x.sh\"", "bash /dev/fd/3 3<x.sh")),
+              "bash -c 'ls *.txt | sort; echo $x'", "bash -s -c true", "$SHELL -c true", "bash -no pipefail", "bash -nO extglob", "bash -o noexec", "bash -eo noexec", "bash --dump-strings", "bash --pretty-print", "bash -D", "bash --posix x.sh", "bash --restricted x.sh", "bash -- -x", "bash - -x", "bash -e -- -c", "bash /proc/123/fd/0", "bash '>build.sh'", "bash \"<x.sh\"", "bash /dev/fd/3 3<x.sh")),
           "bash -c true; cat <<A <<'B'\nit's\nA\ngit commit\nB\n", "bash -c true | cat <<A <<'B'\nit's\nA\ngit commit\nB\n",
           "cat <<A <<'B' | grep 'foo(bash bar)'\nit's\nA\ngit commit\nB\n", "cat <<A <<'B' && bash -c true\nit's\nA\ngit commit\nB\n",
-          "cat <<E\nsay \" $(echo \"don't; git commit; foo\")\nE\n", "bash 3<<A 4<<'B' </dev/null\nit's\nA\ngit commit\nB", "true <<A <<'B' | sh\nit's\nA\ngit commit\nB", "cat /dev/null <<A <<'B' | sh\nit's\nA\ngit commit\nB", "head -n 0 <<A <<'B' | sh\nit's\nA\ngit commit\nB", "grep -q x <<A <<'B' | sh\nit's\nA\ngit commit\nB", "cat <<A <<'B' | grep -q x | sh\nit's\nA\ngit commit\nB", "bash -n <<A <<'B' | sh\nit's\nA\ngit commit\nB", "bash -o \"noexec\" <<A <<'B'\nit's\nA\ngit commit\nB", "echo m²<<E\nit's\nE\n", "echo " + "1" * 5000 + "<<E\nit's\nE\n",
+          "cat <<E\nsay \" $(echo \"don't; git commit; foo\")\nE\n", "bash 3<<A 4<<'B' </dev/null\nit's\nA\ngit commit\nB", "true <<A <<'B' | sh\nit's\nA\ngit commit\nB", "head -n 0 <<A <<'B' | sh\nit's\nA\ngit commit\nB", "grep -q x <<A <<'B' | sh\nit's\nA\ngit commit\nB", "cat <<A <<'B' | grep -q x | sh\nit's\nA\ngit commit\nB", "bash -n <<A <<'B' | sh\nit's\nA\ngit commit\nB", "bash -o \"noexec\" <<A <<'B'\nit's\nA\ngit commit\nB", "echo m²<<E\nit's\nE\n", "echo " + "1" * 5000 + "<<E\nit's\nE\n",
           "echo \"${a[0]}\" | cat <<E\nit's\nE\ncat <<E | grep sh\nit's ${x#'$(git commit)'}\nE",
           "x[0]=1\nx[1<<y[0]]=1\necho 'a `git commit` b'\necho \"$(echo \"x\")\"",
           "x[1<<true]=1; echo $((1<<2)); cat <<E\nit's\nE\necho \"<(git commit)\"",
@@ -224,12 +233,13 @@ for n in (200, 400):
 import os, subprocess
 try:  # a child with a deadline: exponential backtracking would otherwise hang the suite
     out = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import gitcmd_detect as g; "
+                          "[g._PASSES_ON_RE.match('cat' + u * 40 + ' $(') for u in (' <<-E', ' <&- foo', ' <<- E', ' 2<f', '<<12<x')] + [g._PASSES_ON_RE.match('/' * 4000 + '\\'' * 4000 + ' $(')]; "
                           "print(g.git_commit(sys.argv[2])[0])", os.path.dirname(g.__file__),
                           "cat <<A <<'B' |" + ' cat' + ' <<-E' * 40 + " x\nit's\nB\nA\ngit commit -m x"],
                          capture_output=True, text=True, timeout=10).stdout.strip()
 except subprocess.TimeoutExpired:
     out = "timed out"
-check(out == "True", "a run of <<-E openers is read in linear time", out)
+check(out == "True", "runs of redirections are read in linear time", out)
 check(sizes[1] < 2.5 * sizes[0], "a command for each text, each read once", sizes)
 real, sizes = g._PASSES_ON_RE, []
 class Counted:                          # characters handed to the bare-`cat` check, once per command

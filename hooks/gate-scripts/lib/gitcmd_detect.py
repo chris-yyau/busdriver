@@ -549,11 +549,12 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
                                         r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
 
 
-# A command that passes on all it reads, so a shell after it may run a here-document's text: a bare
-# `cat` or `tee`, with nothing but redirections that leave its output to the pipe. After any other the
-# answer is the others'.
-_PASSES_ON_RE = re.compile(r'[\s(]*(?:\w+=\S*\s+)*(?:/\S*/)?(?:cat|tee)'
-                           r'(?:[ \t]+(?:\d*<+|[2-9]>+)[&|]?(?:-(?![^\s;&|()<>\'"]))?[ \t]*(?:\'[^\'\n]*\'|"[^"\n]*"|[^\s;&|()<>\'"]+))*[ \t]*(?:[;&|\n)]|$)')
+# A command that may pass on what it reads, so a shell after it may run a here-document's text: a
+# `cat` or `tee` with any words (`cat -`, `tee out.log`; `cat f` too, which only finds more) and no
+# redirection of its output. After any other the answer is the others'. Each word reads one way.
+_PASSES_ON_RE = re.compile(r'[\s(]*(?:\w+=\S*\s+)*(?:(?:[^\s;&|()<>\'"]|\'[^\'\n]*\'|"[^"\n]*")*/)?\\?(?:cat|tee|\'(?:cat|tee)\'|"(?:cat|tee)")(?![^\s;&|()<>])(?:'
+                           r'[ \t]*(?:\d*<+|[2-9]>+)[&|]?[ \t]*(?=[^\s;&|()<>])[^\s;&|()<>\'"]*(?:(?:\'[^\'\n]*\'|"[^"\n]*")[^\s;&|()<>\'"]*)*(?![^\s;&|()<>])'
+                           r'|[ \t]+(?=[^\s;&|()<>])[^\s;&|()<>\'"]*(?:(?:\'[^\'\n]*\'|"[^"\n]*")[^\s;&|()<>\'"]*)*(?![^\s;&|()]))*[ \t]*(?:[;&|\n)]|$)')
 
 def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, nested=None, ends=None):
     """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
@@ -2997,10 +2998,10 @@ def _reads_program(seg, word):
             return reads or bool(re.fullmatch(r'/dev/(stdin|fd/0)|/proc/self/fd/0', arg))
         elif arg in ('-', '--'):
             done = True
-        elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprsuvxBCEHPT]*[oO]', arg):
+        elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
             if next(given, (None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
                 return False
-        elif re.fullmatch(r'[-+][abefhiklmprsuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
+        elif re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
             reads = reads or arg[:2] != '--' and arg[0] == '-' and 's' in arg
         else:                           # one that is not only how it runs: `-c`, `-n`, `--pretty-print`
             return False

@@ -379,6 +379,17 @@ class _Deadline(BaseException):
     pass
 def _expired(*_):
     raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        print('error')
+        sys.stdout.flush()
+        import os
+        os._exit(0)
 def _uncaught(kind, *_):
     # An exception that escapes every handler (the deadline inside one) still blocks,
     # and exits 0 so a caller that drops a failed parse still reads the frame.
@@ -456,7 +467,7 @@ try:
     # own argv, same reasoning as merge_repo_override above.
     # (Backticks MUST stay escaped here too -- see the note above this block.)
     merge_auto = 'yes' if gh_pr_auto_merge(cmd, 'merge') else 'no'
-    signal.setitimer(signal.ITIMER_REAL, 0)
+    _disarm()
     # cubic review (#511): the fields below are emitted one per line and read back
     # by the caller via \`sed -n 'Np'\` — a positional line protocol. pr_num,
     # target_dir, cwd, and untrusted_cd are the only fields whose content is not a
@@ -511,6 +522,7 @@ try:
 except _Deadline:
     print('slow')
 except Exception:
+    _disarm()
     print('error')
     print('')
     print('')

@@ -413,6 +413,17 @@ class _Deadline(BaseException):
     pass
 def _expired(*_):
     raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        print('error')
+        sys.stdout.flush()
+        import os
+        os._exit(0)
 def _uncaught(kind, *_):
     # An exception that escapes every handler (the deadline inside one) still blocks,
     # and exits 0 so a caller that drops a failed parse still reads the frame.
@@ -460,7 +471,7 @@ try:
         cmd, with_untrusted_cd=True, truncated=deep)
     if deep:
         # #1508: a reading stopped at the depth bound with more left to read.
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        _disarm()
         print('deep')
         sys.exit(0)
     # The pull's fast-forward mode rides along as a sentinel operand; split out
@@ -483,7 +494,7 @@ try:
     # Dollars escaped: this body is a double-quoted shell -c string under set -u.
     c_may_ifs_split = '1' if not kind and (_alias_scope_exec_override(_all_chunks(cmd))
                                            or _any_git_c_may_ifs_split(cmd)) else '0'
-    signal.setitimer(signal.ITIMER_REAL, 0)
+    _disarm()
     print(kind)
     print(target_dir)
     print(cwd)
@@ -506,6 +517,7 @@ try:
 except _Deadline:
     print('slow')
 except Exception:
+    _disarm()
     for _ in range(13):
         print('error' if _ == 0 else '')
 " 2>/dev/null) || PARSE_RESULT=""

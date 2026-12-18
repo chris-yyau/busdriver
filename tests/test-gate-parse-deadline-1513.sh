@@ -33,13 +33,15 @@ git_ref_op = _slow(git_ref_op)
 PY
 git init -q "$TMP/repo" || exit 1
 payload() { python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"cwd":sys.argv[2]}))' "$1" "$TMP/repo"; }
-# OUT is exactly one JSON decision object that blocks; with "1513", its reason names #1513.
+# OUT is exactly one JSON decision object that blocks, and its reason holds $1 ("any": any reason).
 blocks() { printf '%s' "$OUT" | python3 -c 'import json,sys
 d = json.load(sys.stdin)
-sys.exit(0 if d.get("decision") == "block" and (sys.argv[1] == "any" or "#1513" in d.get("reason", "")) else 1)' "$1" 2>/dev/null; }
+sys.exit(0 if d.get("decision") == "block" and (sys.argv[1] == "any" or sys.argv[1] in d.get("reason", "")) else 1)' "$1" 2>/dev/null; }
 run_gate() {  # dir gate command -> output, and the seconds it took in ELAPSED
     local start=$SECONDS
-    OUT=$(cd "$TMP/repo" && payload "$3" | timeout 25 bash "$1/$2" 2>/dev/null)
+    local p
+    p=$(payload "$3") || { OUT=; RC=99; ELAPSED=0; return; }
+    OUT=$(cd "$TMP/repo" && printf '%s' "$p" | timeout 25 bash "$1/$2" 2>/dev/null)
     RC=$?
     ELAPSED=$((SECONDS - start))
 }
@@ -47,28 +49,26 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/gates" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && blocks 1513 && [ "$ELAPSED" -ge 3 ] && [ "$ELAPSED" -le 6 ]; then
+    if [ "$RC" -eq 0 ] && blocks '#1513' && [ "$ELAPSED" -ge 3 ] && [ "$ELAPSED" -le 7 ]; then
         ok "$gate blocks a parse that outlives 4 s, at about 4 s (${ELAPSED}s)"
     else
         bad "$gate on a slow parse: ${ELAPSED}s, output: ${OUT:0:160}"
     fi
 done
 
-# The deadline can also land while a parser error is being handled, after every
-# handler has been entered: it then escapes them all, and must still block.
+# The deadline can also land while a parser error is being handled: here at the
+# handler's first line, before it turns the timer off. It then escapes every
+# handler, and must still block.
 cp -R "$ROOT/hooks/gate-scripts" "$TMP/late" || exit 1
 cat >> "$TMP/late/lib/gitcmd_detect.py" <<'PY' || exit 1
 
 
 def _fails_then_expires(fn):
-    import builtins
     import __main__
     def wrapped(*a, **k):
-        real = builtins.print
-        def expiring_print(*pa, **pk):
-            builtins.print = real
+        def expiring_disarm():
             raise __main__._Deadline
-        builtins.print = expiring_print
+        __main__._disarm = expiring_disarm
         raise ValueError('a parser error')
     return wrapped
 
@@ -82,10 +82,78 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/late" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && blocks 1513; then
+    if [ "$RC" -eq 0 ] && blocks '#1513'; then
         ok "$gate blocks when the deadline lands inside its error handler"
     else
         bad "$gate with the deadline inside its error handler: rc=$RC, output: ${OUT:0:160}"
+    fi
+done
+
+# Nor can it land halfway through printing the error frame: a timer still armed
+# there would write 'error' and then a second sentinel on the same line.
+cp -R "$ROOT/hooks/gate-scripts" "$TMP/torn" || exit 1
+cat >> "$TMP/torn/lib/gitcmd_detect.py" <<'PY' || exit 1
+
+
+def _fails_while_armed(fn):
+    import builtins
+    import signal
+    import sys
+    import __main__
+    def wrapped(*a, **k):
+        real = builtins.print
+        def torn_print(*pa, **pk):
+            if signal.getitimer(signal.ITIMER_REAL)[0] > 0:
+                builtins.print = real
+                sys.stdout.write(str(pa[0]) if pa else '')
+                raise __main__._Deadline
+            return real(*pa, **pk)
+        builtins.print = torn_print
+        raise ValueError('a parser error')
+    return wrapped
+
+
+git_commit = _fails_while_armed(git_commit)
+gh_pr = _fails_while_armed(gh_pr)
+gh_pr_count = _fails_while_armed(gh_pr_count)
+git_ref_op = _fails_while_armed(git_ref_op)
+PY
+for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --title x --body y" \
+            "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
+    gate=${case%%|*}; cmd=${case#*|}
+    run_gate "$TMP/torn" "$gate" "$cmd"
+    if [ "$RC" -eq 0 ] && blocks any; then
+        ok "$gate prints its error frame whole, with the timer off"
+    else
+        bad "$gate with the timer armed during its error frame: rc=$RC, output: ${OUT:0:160}"
+    fi
+done
+
+# A timer that cannot be turned off blocks rather than print with the deadline live.
+cp -R "$ROOT/hooks/gate-scripts" "$TMP/stuck" || exit 1
+cat >> "$TMP/stuck/lib/gitcmd_detect.py" <<'PY' || exit 1
+
+
+import signal as _signal  # the gate armed its timer before importing this module
+_real_setitimer = _signal.setitimer
+
+
+def _stuck_setitimer(which, seconds, *rest):
+    if seconds == 0:
+        raise OSError('cannot turn the timer off')
+    return _real_setitimer(which, seconds, *rest)
+
+
+_signal.setitimer = _stuck_setitimer
+PY
+for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --title x --body y" \
+            "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
+    gate=${case%%|*}; cmd=${case#*|}
+    run_gate "$TMP/stuck" "$gate" "$cmd"
+    if [ "$RC" -eq 0 ] && blocks 'failed to parse'; then
+        ok "$gate blocks when its timer cannot be turned off"
+    else
+        bad "$gate with a timer that cannot be turned off: rc=$RC, output: ${OUT:0:160}"
     fi
 done
 

@@ -167,6 +167,17 @@ class _Deadline(BaseException):
     pass
 def _expired(*_):
     raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        print('error')
+        sys.stdout.flush()
+        import os
+        os._exit(0)
 def _uncaught(kind, *_):
     # An exception that escapes every handler (the deadline inside one) still blocks,
     # and exits 0 so a caller that drops a failed parse still reads the frame.
@@ -195,7 +206,7 @@ try:
     cmd = inp.get('command', '')
     deep = []
     is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True, truncated=deep)
-    signal.setitimer(signal.ITIMER_REAL, 0)
+    _disarm()
     if deep:
         # #1508: a reading stopped at the depth bound with more left to read.
         print('deep')
@@ -216,6 +227,7 @@ try:
 except _Deadline:
     print('slow')
 except Exception:
+    _disarm()
     # Fail-CLOSED: fast pre-filter matched gh pr create but parser failed.
     print('error')
     print('')

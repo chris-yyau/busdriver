@@ -223,7 +223,7 @@ for n in (200, 400):
     check(got[0], "still found after %d texts" % n)
 import os, subprocess
 try:  # a child with a deadline: exponential backtracking would otherwise hang the suite
-    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import gitcmd_detect as g; "
+    out = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import gitcmd_detect as g; "
                           "print(g.git_commit(sys.argv[2])[0])", os.path.dirname(g.__file__),
                           "cat <<A <<'B' |" + ' cat' + ' <<-E' * 40 + " x\nit's\nB\nA\ngit commit -m x"],
                          capture_output=True, text=True, timeout=10).stdout.strip()
@@ -231,6 +231,19 @@ except subprocess.TimeoutExpired:
     out = "timed out"
 check(out == "True", "a run of <<-E openers is read in linear time", out)
 check(sizes[1] < 2.5 * sizes[0], "a command for each text, each read once", sizes)
+real, sizes = g._PASSES_ON_RE, []
+class Counted:                          # characters handed to the bare-`cat` check, once per command
+    def match(self, s, at):
+        sizes[-1] += len(s) - at
+        return real.match(s, at)
+g._PASSES_ON_RE = Counted()
+for n in (200, 400):
+    sizes.append(0)
+    g._masked.cache_clear()
+    got = g.git_commit("cat" + "".join(" <<E%d" % i for i in range(n)) + " | sh\n" + "".join("it's\nE%d\n" % i for i in range(n)) + "git commit")
+    check(got[0], "found after %d texts for one cat" % n)
+g._PASSES_ON_RE = real
+check(sizes[1] < 2.5 * sizes[0], "one check of a cat for all its texts", sizes)
 
 import shell_lex
 real, calls = shell_lex._heredoc_terminator, []

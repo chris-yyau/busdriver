@@ -847,6 +847,7 @@ def _masked(cmd, inner=False):
             parts.append(cmd[start:strings[at][0]])
             start, at = strings[at][1], at + 1
         return _runs_text(''.join(parts) + cmd[start:end], False)
+    @functools.lru_cache(maxsize=None)
     def passes(start):                  # whether the command there passes on all it reads: `cat`, not `true` or `cat f`
         return bool(_PASSES_ON_RE.match(cmd, start))
 

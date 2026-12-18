@@ -1,3 +1,10 @@
+## [6.5.12](https://github.com/chris-yyau/busdriver/compare/v6.5.11...v6.5.12) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gates:** block a command nested past what the gates read ([#1508](https://github.com/chris-yyau/busdriver/issues/1508)) ([#1515](https://github.com/chris-yyau/busdriver/issues/1515)) ([c58f806](https://github.com/chris-yyau/busdriver/commit/c58f8065c579d8452b04f459b24381de1183b3fe))
+
 ## [6.5.11](https://github.com/chris-yyau/busdriver/compare/v6.5.10...v6.5.11) (2026-12-18)
 
 

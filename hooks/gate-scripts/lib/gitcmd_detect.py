@@ -7389,7 +7389,9 @@ def _gh_flag_pending(a):
     """What a gh flag word leaves for the next word: None when it carries its own value
     (`--repo=o/r`, `-Ro/r`), 'value' for -R/--repo, which always take one, and 'maybe'
     for a flag this reader does not know."""
-    if '=' in a or (a.startswith('-R') and len(a) > 2):
+    if '=' in a:
+        return None
+    if a.startswith('-R') and len(a) > 2:
         return None
     return 'value' if a in ('-R', '--repo') else 'maybe'
 
@@ -7403,6 +7405,7 @@ def _gh_find_pr_sub(rest, subcommand, raws=None):
     the raw spellings beside `rest`, keep a quoted `'merge)'` from reading as merge."""
     states = {(False, None)}            # (seen `pr`, what the last flag leaves pending)
     for j, a in enumerate(rest):
+        raw = raws[j] if j < len(raws or ()) else None
         nxt = set()
         for seen, pending in states:
             if pending == 'value':
@@ -7410,7 +7413,7 @@ def _gh_find_pr_sub(rest, subcommand, raws=None):
                 continue
             if pending == 'maybe':
                 nxt.add((seen, None))   # the word was that flag's value
-            if seen and _unparen(a, raws[j] if raws and j < len(raws) else None) == subcommand:
+            if seen and _unparen(a, raw) == subcommand:
                 return j
             if a.startswith('-'):
                 nxt.add((seen, _gh_flag_pending(a)))

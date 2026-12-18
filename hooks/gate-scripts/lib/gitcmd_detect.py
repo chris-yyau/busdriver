@@ -5297,7 +5297,8 @@ def _git_subcommand(argv):
             continue
         if a.startswith('-'):
             continue
-        return a, i
+        # A word ending a subshell keeps its `)` in the token: `(git commit)` (#1419).
+        return a.rstrip(')'), i
     return None, len(argv)
 
 
@@ -7356,23 +7357,23 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
 
 
 def _gh_find_pr_sub(rest, subcommand):
-    """Index in `rest` (argv after `gh`) of the `pr` token immediately followed by
-    `subcommand`, reached past gh global flags and their values, or None. Split out
-    of _iter_gh purely to reduce its complexity; behavior unchanged."""
-    j = 0
-    prev_flag = False
-    while j < len(rest):
-        a = rest[j]
-        if a == 'pr' and rest[j + 1:j + 2] == [subcommand]:
+    """Index in `rest` (argv after `gh`) of `subcommand` in a `gh pr <subcommand>`
+    invocation, reached past flags and their values on either side of `pr`, or None.
+    gh takes `-R o/r` after `pr` too, so `gh pr -R o/r merge` is a merge (#1419).
+    A word ending a subshell keeps its `)` in the token: `(gh pr merge)` is one."""
+    prev_flag = seen_pr = False
+    for j, a in enumerate(rest):
+        if seen_pr and a.rstrip(')') == subcommand:
             return j
-        if a.startswith('-'):
-            prev_flag = True
-            j += 1
+        if not seen_pr and a == 'pr':
+            seen_pr, prev_flag = True, False
+        elif a.startswith('-'):
+            # `--repo=o/r` and `-Ro/r` carry their value; only a bare flag may take the next word
+            prev_flag = '=' not in a and (a.startswith('--') or len(a) == 2)
         elif prev_flag:
             prev_flag = False
-            j += 1
         else:
-            break
+            return None
     return None
 
 
@@ -7455,7 +7456,7 @@ def _gh_torn_recovery(seg, argv, subcommand, fold=False):
         _rest = _gh_all[_k + 1:_end]
         _j = _gh_find_pr_sub(_rest, subcommand)
         if _j is not None:
-            return _gh_pr_number(_rest[_j + 2:])
+            return _gh_pr_number(_rest[_j + 1:])
     return None
 
 
@@ -7502,7 +7503,7 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
-        yield True, target_dir, _gh_pr_number(rest[j + 2:]), untrusted
+        yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
 

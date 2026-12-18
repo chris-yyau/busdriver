@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+# Regression tests for #1419 -- two command spellings slipped past the gates, one word
+# position each:
+#   - `gh pr -R o/r merge 3`: gh takes -R/--repo after `pr`, but the merge reader wanted the
+#     subcommand straight after `pr`;
+#   - `(git commit)`: the last word keeps the `)` that ends the subshell, so it read `commit)`.
+set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIB="$ROOT/hooks/gate-scripts/lib"
+. "$ROOT/tests/lib/gate-cwd-isolation.sh" || exit 1
+
+TMP=""
+trap 'rm -rf ${TMP:+"$TMP"}' EXIT
+TMP="$(mktemp -d)" || TMP=""
+[[ -n "$TMP" && -d "$TMP" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
+REPO="$TMP/repo"
+mkdir -p "$REPO/.claude" || { echo "  FAIL  mkdir"; exit 1; }
+g=(git -C "$REPO" -c user.email=t@t -c user.name=t)
+if ! { git init -q -b main "$REPO" && "${g[@]}" commit -q --allow-empty -m init \
+        && "${g[@]}" checkout -q -b feature && "${g[@]}" commit -q --allow-empty -m ahead \
+        && "${g[@]}" checkout -q main; }; then
+    echo "  FAIL  fixture repository"; exit 1
+fi
+
+python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
+import importlib, json, subprocess, sys, time
+ROOT, LIB, REPO = sys.argv[1:4]
+sys.path.insert(0, LIB)
+import gitcmd_detect as g
+PASS = FAIL = 0
+
+
+def check(cond, label, why=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print("  ok    " + label)
+    else:
+        FAIL += 1
+        print("  FAIL  %s :: %s" % (label, why))
+
+
+def hook(script, cmd):
+    p = json.dumps({"tool_name": "Bash", "cwd": REPO, "tool_input": {"command": cmd}})
+    r = subprocess.run(["bash", "%s/hooks/gate-scripts/%s" % (ROOT, script)], input=p, cwd=REPO,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return "error: exit %d" % r.returncode
+    try:      # an allow says nothing; anything but a block decision is no verdict
+        return json.loads(r.stdout)["decision"] if r.stdout.strip() else "allow"
+    except (ValueError, KeyError, TypeError):
+        return "error: " + r.stdout[:200]
+
+
+def commit(c):
+    return g.git_commit(c, with_untrusted_cd=True)
+
+print("=== A. the gh merge reader finds the subcommand past flags after pr ===")
+for c, n in (("gh pr -R o/r merge 3", "3"), ("gh pr --repo o/r merge 4", "4"), ("gh pr --repo=o/r merge 5", "5"),
+             ("gh -R o/r pr -R o/r merge 6", "6"), ("(gh pr merge 7)", ""), ("(gh pr merge)", ""),
+             ("gh pr merge 8", "8"), ("gh -R o/r pr merge 9", "9"), ("gh pr -Ro/r merge 10", "10"),
+             ("gh --repo=o/r pr --repo=o/r merge 11", "11"), ("gh pr -R o/r merge --subject 12 13", "13")):
+    got = g.gh_pr(c, "merge")
+    check(got[0] is True and got[2] == n, "merge  %r" % c, got)
+for c in ("gh pr -R o/r merge 3", "gh pr --repo o/r merge 4", "gh pr -Ro/r merge 5", "gh pr --repo=o/r merge 6"):
+    check(g.gh_pr_repo_override(c, "merge") is True, "repo override  %r" % c)
+    check(g.gh_pr_count(c, "merge") == 1, "one merge  %r" % c)
+for c in ("gh pr view 3", "gh pr -R o/r view merge", "gh pr -R o/r view 3", "echo pr merge", "gh pr list merge",
+          "gh pr --repo=o/r view merge", "gh pr -Ro/r view merge", "gh --repo=o/r pr view merge"):
+    check(g.gh_pr(c, "merge")[0] is False, "no merge  %r" % c, g.gh_pr(c, "merge"))
+
+print("=== B. the git reader drops the ) that ends a subshell ===")
+for c in ("(git commit)", "(cd x && git commit)", "(git -C /r commit)", "(git commit -m x)", "{ (git commit) }"):
+    check(commit(c)[0] is True, "commit  %r" % c, commit(c))
+for c in ("git status)", "(git status)", "echo commit)", "(git log commit)"):
+    check(commit(c)[0] is False, "no commit  %r" % c, commit(c))
+
+print("=== C. the gates block what main let through ===")
+for gate, c in (("pre-commit-gate.sh", "(git commit)"), ("pre-commit-gate.sh", "(cd . && git commit)"),
+                ("pre-merge-gate.sh", "gh pr -R o/r merge 3"), ("pre-merge-gate.sh", "(gh pr merge)")):
+    got = hook(gate, c)
+    check(got == "block", "%s blocks  %r" % (gate, c), got)
+for gate in ("pre-commit-gate.sh", "pre-merge-gate.sh"):
+    got = hook(gate, "(git status)")
+    check(got == "allow", "%s allows  (git status)" % gate, got)
+
+print("════ gate-subcommand-position-1419: %d passed, %d failed ════" % (PASS, FAIL))
+sys.exit(1 if FAIL else 0)
+EOF

@@ -43,8 +43,8 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/gates" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513' && [ "$ELAPSED" -lt 10 ]; then
-        ok "$gate blocks a parse that outlives 4 s (${ELAPSED}s)"
+    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513' && [ "$ELAPSED" -ge 3 ] && [ "$ELAPSED" -le 6 ]; then
+        ok "$gate blocks a parse that outlives 4 s, at about 4 s (${ELAPSED}s)"
     else
         bad "$gate on a slow parse: ${ELAPSED}s, output: ${OUT:0:160}"
     fi
@@ -78,7 +78,7 @@ for case in "pre-commit-gate.sh|git commit -m x" "pre-pr-gate.sh|gh pr create --
             "pre-merge-gate.sh|gh pr merge 1 --squash" "ref-ff-gate.sh|git merge feature"; do
     gate=${case%%|*}; cmd=${case#*|}
     run_gate "$TMP/late" "$gate" "$cmd"
-    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"'; then
+    if [ "$RC" -eq 0 ] && printf '%s' "$OUT" | grep -q '"decision": *"block"' && printf '%s' "$OUT" | grep -q '#1513'; then
         ok "$gate blocks when the deadline lands inside its error handler"
     else
         bad "$gate with the deadline inside its error handler: rc=$RC, output: ${OUT:0:160}"

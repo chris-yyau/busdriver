@@ -168,8 +168,12 @@ class _Deadline(BaseException):
 def _expired(*_):
     raise _Deadline
 def _uncaught(kind, *_):
-    # An exception that escapes every handler (the deadline inside one) still blocks.
+    # An exception that escapes every handler (the deadline inside one) still blocks,
+    # and exits 0 so a caller that drops a failed parse still reads the frame.
     print('slow' if kind is _Deadline else 'error')
+    sys.stdout.flush()
+    import os
+    os._exit(0)
 sys.excepthook = _uncaught
 try:
     # A parse still running when the hook times out lets the command through, so stop

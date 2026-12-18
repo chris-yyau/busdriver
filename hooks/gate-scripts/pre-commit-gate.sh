@@ -218,7 +218,18 @@ import sys
 # Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a repo-
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     import json, bisect
     from gitcmd_detect import git_commit, split_segments, _tokenize, _is_exe, _raw_tokens
     d = json.load(sys.stdin)
@@ -234,6 +245,7 @@ try:
     is_commit, target_dir, is_amend, untrusted_cd = git_commit(cmd, with_untrusted_cd=True, truncated=deep)
     if deep:
         # #1508: a reading stopped at the depth bound with more left to read.
+        signal.setitimer(signal.ITIMER_REAL, 0)
         print('deep')
     elif is_commit:
         # This hook frames its fields as LINES, so a NEWLINE in ANY emitted value
@@ -346,12 +358,15 @@ try:
         # Decided before anything is printed: a raise here must reach the 'error'
         # frame below, not land 'error' on line 6 after five good fields.
         runs_rrl = runs_review_loop(cmd)
+        signal.setitimer(signal.ITIMER_REAL, 0)
         print('yes')
         print(target_dir)
         print('1' if is_amend else '0')
         print(cwd)
         print(untrusted_cd)
         print('1' if runs_rrl else '0')
+except _Deadline:
+    print('slow')
 except Exception:
     # Fail-CLOSED: fast pre-filter matched git commit pattern but parser
     # failed. Print sentinel so bash can block rather than silently approve.
@@ -370,6 +385,11 @@ HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '4p')
 # The cd operand that did NOT '&&'-gate the commit (see gitcmd_detect._untrusted_cd).
 UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '5p')
 RUNS_REVIEW_LOOP=$(echo "$PARSE_RESULT" | sed -n '6p')
+
+if [ "$IS_GIT_COMMIT" = "slow" ]; then
+    block_emit "Pre-commit gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run git commit in a shorter command. Blocking as precaution (fail-closed)."
+    exit 0
+fi
 
 # Fail-closed: parser error after fast pre-filter matched → block as precaution
 if [ "$IS_GIT_COMMIT" = "error" ]; then

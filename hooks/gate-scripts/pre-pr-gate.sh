@@ -162,7 +162,18 @@ import sys
 # Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a repo-
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     import json
     from gitcmd_detect import gh_pr
     d = json.load(sys.stdin)
@@ -176,6 +187,7 @@ try:
     cmd = inp.get('command', '')
     deep = []
     is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True, truncated=deep)
+    signal.setitimer(signal.ITIMER_REAL, 0)
     if deep:
         # #1508: a reading stopped at the depth bound with more left to read.
         print('deep')
@@ -193,6 +205,8 @@ try:
         print(target_dir)
         print(cwd)
         print(untrusted_cd)
+except _Deadline:
+    print('slow')
 except Exception:
     # Fail-CLOSED: fast pre-filter matched gh pr create but parser failed.
     print('error')
@@ -206,6 +220,11 @@ TARGET_DIR=$(echo "$PARSE_RESULT" | sed -n '2p')
 HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '3p')
 # The cd operand that did NOT '&&'-gate the create (see gitcmd_detect._untrusted_cd).
 UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
+
+if [ "$IS_GH_PR_CREATE" = "slow" ]; then
+    block_emit "Pre-PR gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run gh pr create in a shorter command. Blocking as precaution (fail-closed)."
+    exit 0
+fi
 
 # Fail-closed: parser error after fast pre-filter matched → block as precaution
 if [ "$IS_GH_PR_CREATE" = "error" ]; then

@@ -374,7 +374,18 @@ import sys
 _gatelib = [p for p in sys.path if p.endswith('gate-scripts/lib')]
 sys.path[:] = [p for p in sys.path
                if p not in ('', '.') and p not in _gatelib] + _gatelib
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     # Imports inside the try: a missing/broken gitcmd_detect must land in the
     # 'error' branch (which BLOCKS) rather than crash to empty output, which the
     # caller's \`[ -z ... ] && exit 0\` would read as 'not a merge' — fail-OPEN.
@@ -437,6 +448,7 @@ try:
     # own argv, same reasoning as merge_repo_override above.
     # (Backticks MUST stay escaped here too -- see the note above this block.)
     merge_auto = 'yes' if gh_pr_auto_merge(cmd, 'merge') else 'no'
+    signal.setitimer(signal.ITIMER_REAL, 0)
     # cubic review (#511): the fields below are emitted one per line and read back
     # by the caller via \`sed -n 'Np'\` — a positional line protocol. pr_num,
     # target_dir, cwd, and untrusted_cd are the only fields whose content is not a
@@ -488,6 +500,8 @@ try:
         print(merge_repo_override)
         print(untrusted_cd)
         print(merge_auto)
+except _Deadline:
+    print('slow')
 except Exception:
     print('error')
     print('')
@@ -529,6 +543,11 @@ case "$MERGE_AUTO_FLAG" in yes|no) ;; *) MERGE_AUTO_FLAG=yes ;; esac
 # operator to run them one-at-a-time so each goes through its own gate.
 if [ "$IS_GH_PR_MERGE" = "multi" ]; then
     block_emit "Pre-merge gate: command chains ${MERGE_COUNT:-multiple} \`gh pr merge\` invocations in one Bash call. Only one merge per call is authorized — chained merges bypass per-PR gating and the deferred-consumption claim flow. Run each merge in its own Bash call so each goes through PreToolUse separately."
+    exit 0
+fi
+
+if [ "$IS_GH_PR_MERGE" = "slow" ]; then
+    block_emit "Pre-merge gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run gh pr merge in a shorter command. Blocking as precaution (fail-closed)."
     exit 0
 fi
 

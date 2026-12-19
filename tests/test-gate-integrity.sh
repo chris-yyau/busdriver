@@ -237,16 +237,32 @@ fi
 # since #797 the exemption covers only caches Python revalidates against their
 # source, so a stub would no longer be exempt and would prove nothing about the
 # tree that has merely run the gates.
+# The import system writes it, not py_compile: how many references the code object has changes the
+# bytes marshal writes, and on Python 3.15 py_compile's differ from import's (#1309). The gate only
+# has to accept what importing a gate module writes.
+write_pyc() {  # write_pyc <source> <TIMESTAMP|CHECKED_HASH|UNCHECKED_HASH> [python flag]
+    PYTHONOPTIMIZE='' _PYC_SRC="$1" _PYC_MODE="$2" python3 ${3:+"$3"} -c '
+import importlib.machinery, os, py_compile, sys
+src, mode = os.environ["_PYC_SRC"], os.environ["_PYC_MODE"]
+sys.dont_write_bytecode, sys.pycache_prefix = False, None  # always write beside the source
+cache = py_compile.compile(src, doraise=True, invalidation_mode=py_compile.PycInvalidationMode[mode])
+if mode != "UNCHECKED_HASH":  # import never revalidates, so never rewrites, an unchecked cache
+    with open(cache, "r+b") as fh:  # zero the mtime and size, or the hash: import then rewrites it
+        fh.seek(8)
+        fh.write(bytes(8))
+    name = os.path.basename(src)[:-3]
+    importlib.machinery.SourceFileLoader(name, src).get_code(name)
+with open(cache, "rb") as fh:
+    if fh.read(16)[8:] == bytes(8):  # not an assert: -O drops those
+        sys.exit("import did not rewrite the cache")'
+}
+
 compile_pyc() {  # compile_pyc <TIMESTAMP|CHECKED_HASH|UNCHECKED_HASH>
     # Status is load-bearing: without `set -e`, a failed compile leaves an empty
     # __pycache__ and the next --check passes for the wrong reason. Callers must
-    # assert $? (and we refuse to report success unless a .pyc actually exists).
+    # assert $? (and write_pyc reads the .pyc back before it reports success).
     rm -rf "$_fix/hooks/gate-scripts/lib/__pycache__"
-    _PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" _PYC_MODE="$1" python3 -c '
-import os, py_compile
-py_compile.compile(os.environ["_PYC_SRC"], doraise=True,
-                   invalidation_mode=py_compile.PycInvalidationMode[os.environ["_PYC_MODE"]])'         || return 1
-    find "$_fix/hooks/gate-scripts/lib/__pycache__" -name '*.pyc' ! -type d | grep -q .
+    write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" "$1"
 }
 
 fresh_fixture
@@ -443,10 +459,7 @@ mkdir -p "$_fix/hooks/gate-scripts/lib/__pycache__"
 printf 'X = 0.0\n' > "$_fix/hooks/gate-scripts/lib/signed_zero.py"
 _tag="$(python3 -c 'import sys; print("".join(str(x) for x in sys.version_info[:2]))')"
 _zero_pyc="$_fix/hooks/gate-scripts/lib/__pycache__/signed_zero.cpython-${_tag}.pyc"
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/signed_zero.py" _ZERO="$_zero_pyc" python3 -c '
-import os, py_compile
-py_compile.compile(os.environ["_PYC_SRC"], cfile=os.environ["_ZERO"], doraise=True,
-                   invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)'
+write_pyc "$_fix/hooks/gate-scripts/lib/signed_zero.py" TIMESTAMP && [[ -f "$_zero_pyc" ]]
 assert $? "↳ fixture: wrote a signed-zero module cache"
 _ZERO="$_zero_pyc" python3 -c '
 import marshal, os, math
@@ -663,10 +676,7 @@ rm -rf "$_fix/hooks/gate-scripts/lib/__pycache__"
 mkdir -p "$_fix/hooks/gate-scripts/lib/__pycache__"
 _tag="$(python3 -c 'import sys; print("".join(str(x) for x in sys.version_info[:2]))')"
 _opt1="$_fix/hooks/gate-scripts/lib/__pycache__/marker_ops.cpython-${_tag}.opt-1.pyc"
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" _OPT1="$_opt1" python3 -c '
-import os, py_compile
-py_compile.compile(os.environ["_PYC_SRC"], cfile=os.environ["_OPT1"], doraise=True,
-                   optimize=1, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)'
+write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" TIMESTAMP -O
 assert $? "↳ fixture: wrote an .opt-1 cache"
 if [[ -f "$_opt1" ]]; then
     assert 0 "↳ fixture: .opt-1 cache path exists"
@@ -929,8 +939,8 @@ fi
 # listing shim above is the hang regression for "do not run compute_lock under
 # an endless PATH find before the bounded classifier".
 fresh_fixture
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" \
-    python3 -c 'import os, py_compile; py_compile.compile(os.environ["_PYC_SRC"], doraise=True)'
+write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" TIMESTAMP
+assert $? "↳ fixture: import wrote a TIMESTAMP cache"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 if _out="$("$GATE_INTEGRITY" --root "$_fix" --check 2>&1)"; then
     assert 0 "production auth-digest path: validated __pycache__ tree still verifies"
@@ -1016,8 +1026,8 @@ fi
 # -c source mentions the underfoot diagnostic) mutates the accepted .pyc before
 # the re-read — again through gate-integrity.sh, not a reimplemented verifier.
 fresh_fixture
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" \
-    python3 -c 'import os, py_compile; py_compile.compile(os.environ["_PYC_SRC"], doraise=True)'
+write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" TIMESTAMP
+assert $? "↳ fixture: import wrote a TIMESTAMP cache"
 "$GATE_INTEGRITY" --root "$_fix" --update >/dev/null 2>&1
 _pyc_path="$(find "$_fix/hooks/gate-scripts/lib/__pycache__" -name 'marker_ops*.pyc' ! -type d | head -1)"
 _shim_py="${_fix:?}/.bd-797-underfoot-python-shim"
@@ -1236,8 +1246,8 @@ assert $? "↳ and the same fixture passes once the name is gone (the guard does
 # one inode. Bind memo must hashlib the body once (PATH python3 shim on
 # _MAX_BIND_IO); require cache-miss count exactly 1.
 fresh_fixture
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" \
-    python3 -c 'import os, py_compile; py_compile.compile(os.environ["_PYC_SRC"], doraise=True)'
+write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" TIMESTAMP
+assert $? "↳ fixture: import wrote a TIMESTAMP cache"
 _pyc_a="$(find "$_fix/hooks/gate-scripts/lib/__pycache__" -name 'marker_ops*.pyc' ! -type d ! -name '*.opt-*' | head -1)"
 _inode_ok=0
 _memo_ok=0
@@ -1330,8 +1340,8 @@ fi
 # holding a forged body is still refused while those aliases are present — the
 # memo must not hand its positive to a file that never earned one.
 fresh_fixture
-_PYC_SRC="$_fix/hooks/gate-scripts/lib/marker_ops.py" \
-    python3 -c 'import os, py_compile; py_compile.compile(os.environ["_PYC_SRC"], doraise=True)'
+write_pyc "$_fix/hooks/gate-scripts/lib/marker_ops.py" TIMESTAMP
+assert $? "↳ fixture: import wrote a TIMESTAMP cache"
 _cache_dir="$_fix/hooks/gate-scripts/lib/__pycache__"
 _base_pyc="$(find "$_cache_dir" -name 'marker_ops*.pyc' ! -type d ! -name '*.opt-*' | head -1)"
 _alias_ok=0

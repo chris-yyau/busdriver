@@ -4589,9 +4589,14 @@ def _interpreter_name(tok):
     if any(ch in name for ch in '*?['):
         # A `[` after the last `]` never closes, so it is literal and no interpreter
         # matches. fnmatch would look for its `]` again from every `[` (#1493).
-        for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
-            if fnmatch.fnmatchcase(i, name):
-                return i
+        try:
+            for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
+                if fnmatch.fnmatchcase(i, name):
+                    return i
+        except re.error:
+            # Python < 3.12 rejects a reversed range like `[i-5]`; it matches
+            # nothing, so fall through to the refusal below (#1512).
+            pass
         # fnmatch is not bash: it has no POSIX bracket CLASSES, so
         # `/bin/ba[[:alpha:]]h` expands to /bin/bash for the shell and to
         # nothing here. Teaching it the class grammar is the ladder one more

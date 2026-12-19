@@ -9,6 +9,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  ok    $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+# The 10 s cut-off needs timeout(1) (coreutils; on macOS, brew install coreutils). Without it
+# the test fails here rather than hang or misreport: a stand-in that also kills a hung child's
+# whole process tree is more machinery than this check needs.
+command -v timeout >/dev/null 2>&1 || { echo "  FAIL  timeout(1) not found; it is required"; exit 1; }
 TMP=$(mktemp -d) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 cp -R "$ROOT/hooks/gate-scripts" "$TMP/gates" || exit 1

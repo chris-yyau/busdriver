@@ -1,3 +1,10 @@
+## [6.5.18](https://github.com/chris-yyau/busdriver/compare/v6.5.17...v6.5.18) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** check for an unclear git word past comments and redirections ([#1475](https://github.com/chris-yyau/busdriver/issues/1475)) ([#1527](https://github.com/chris-yyau/busdriver/issues/1527)) ([1c2f194](https://github.com/chris-yyau/busdriver/commit/1c2f194c568449ea8e13c8904506237945cf5913))
+
 ## [6.5.17](https://github.com/chris-yyau/busdriver/compare/v6.5.16...v6.5.17) (2026-12-19)
 
 

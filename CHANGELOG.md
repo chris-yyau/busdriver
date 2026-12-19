@@ -1,3 +1,10 @@
+## [6.5.16](https://github.com/chris-yyau/busdriver/compare/v6.5.15...v6.5.16) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** read a command past a quote in a comment on its cd line ([#1461](https://github.com/chris-yyau/busdriver/issues/1461)) ([#1521](https://github.com/chris-yyau/busdriver/issues/1521)) ([919743b](https://github.com/chris-yyau/busdriver/commit/919743b5c84ae64d8ecde4191911d650fa1710ce))
+
 ## [6.5.15](https://github.com/chris-yyau/busdriver/compare/v6.5.14...v6.5.15) (2026-12-19)
 
 

@@ -799,7 +799,12 @@ def _uncommented(cmd, handed=False):
 _drop = [0]
 
 
-def _past_comments(pick):
+def _ref_found(r):
+    """Whether a git_ref_op reading names an operation, a directory change or an operand."""
+    return r[0] or r[2] or any(r[6:])
+
+
+def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
     """Decorator: read a command with a redirection again without it: the readers cut
     `env 2>&1 git commit` at its `&`, and take the `2>f` in `git 2>f commit` for the subcommand (#1362).
     And read a command with a comment again without it. The readers take a quote in
@@ -814,23 +819,37 @@ def _past_comments(pick):
     arguments there that look like one, it is read as written only (_CaseInside, #1133), so
     `# it's` still hides the next command, and a redirection after the `case` the one it is in.
     ACCEPTED OVER-BLOCK, as without the quote: `git commit` on a line of an unquoted
-    here-document for `cat` counts below `# it's` as well."""
+    here-document for `cat` counts below `# it's` as well.
+    A first reading that raises, as `cd /r # it's` does when the string runs on into the
+    `cd` target (#1461), is replaced by the one without comments only when that one reads, finds
+    the command (`found`) and holds nothing _hold took out; otherwise the error stands."""
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
-            got = fn(cmd, *rest, **kw)
-
-            def other():
+            def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
                     return fn(_uncommented(cmd), *rest, **kw)
                 finally:
                     _drop[0] = was
+            commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
+            again = commented
+            try:
+                got = fn(cmd, *rest, **kw)
+            except ValueError as err:
+                if not commented:
+                    raise
+                try:
+                    got = read(1)
+                except ValueError:
+                    raise err from None
+                if _held(got) or not found(got):
+                    raise err from None
+                again = False           # `got` is already the reading without comments
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
-            for drop, has in ((1, '#' in cmd or _dollar_quoted(cmd)),       # `$'\x23'` is a `#` too
-                              (2, _OPERATOR_RE.search(cmd))):
+            for drop, has in ((1, again), (2, _OPERATOR_RE.search(cmd))):
                 if has:
-                    got = pick(got, other)
+                    got = pick(got, functools.partial(read, drop))
             return got
         return reader
     return wrap
@@ -862,10 +881,9 @@ def _agreed_ref_op(got, other):
     new = other()
     if _held(new):
         return _ref_torn(got, new, len(got) > 3)
-    found = lambda r: r[0] or r[2] or any(r[6:])
-    if got == new or not found(new):
+    if got == new or not _ref_found(new):
         return got
-    if not found(got):
+    if not _ref_found(got):
         return new
     if got[1::2][:2] != new[1::2][:2] or (
             (got[0], got[2]) != (new[0], new[2]) and (got[0] and new[0] or got[2] and new[2])):
@@ -7285,7 +7303,7 @@ def _has_companion_command(chunks):
     return False
 
 
-@_past_comments(_agreed_ref_op)
+@_past_comments(_agreed_ref_op, _ref_found)
 def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
@@ -7818,6 +7836,15 @@ def _exports_selector(seg):
 # attached value containing an R.
 _GH_VALUE_SHORTHANDS = frozenset('bFtA')
 
+# gh pr create's value-taking flags. Its argv is read with these, not merge's, or a
+# value such as `-BRelease` (base "Release") reads as -R (#1405).
+_GH_CREATE_VALUE_FLAGS = frozenset({
+    '-t', '--title', '-b', '--body', '-F', '--body-file', '-B', '--base', '-H', '--head',
+    '-l', '--label', '-a', '--assignee', '-r', '--reviewer', '-m', '--milestone',
+    '-p', '--project', '-T', '--template', '--recover',
+})
+_GH_CREATE_VALUE_SHORTHANDS = frozenset('tbFBHlarmpT')
+
 # A PR argument given as a URL rather than a number — it carries its own owner/repo.
 _GH_PR_URL_RE = re.compile(r'^(?:https?://|git@|ssh://)', re.I)
 
@@ -7842,7 +7869,7 @@ def _is_shorthand_cluster(tok):
     return tok.startswith('-') and not tok.startswith('--') and len(tok) >= 2
 
 
-def _cluster_scan(tok):
+def _cluster_scan(tok, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Classify a single-dash pflag shorthand cluster.
 
     Returns 'repo' if it really carries `-R`, 'value' if it ENDS in a value-taking
@@ -7861,13 +7888,13 @@ def _cluster_scan(tok):
     for idx, ch in enumerate(body):
         if ch == 'R':
             return 'repo'
-        if ch in _GH_VALUE_SHORTHANDS:
+        if ch in value_shorthands:
             # Last char => the value is the next TOKEN; otherwise it is attached here.
             return 'value' if idx == len(body) - 1 else None
     return None
 
 
-def _gh_scan_tokens(rest):
+def _gh_scan_tokens(rest, value_flags=_GH_VALUE_FLAGS, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Yield each word of a `gh pr` argv that is NOT consumed as a preceding flag's
     VALUE.
 
@@ -7890,25 +7917,28 @@ def _gh_scan_tokens(rest):
             skip_value = False
             continue        # this token is the previous flag's VALUE
         yield tok
-        if tok in _GH_VALUE_FLAGS or _cluster_scan(tok) == 'value':
+        if tok in value_flags or _cluster_scan(tok, value_shorthands) == 'value':
             skip_value = True
 
 
-def _argv_selects_other_repo(rest):
+def _argv_selects_other_repo(rest, create=False):
     """True iff a `gh pr` argv (the words after `gh`) carries a repo/host selector.
 
     Split out of gh_pr_repo_override purely to reduce its complexity and nesting
-    depth (#513); behavior unchanged."""
-    for tok in _gh_scan_tokens(rest):
+    depth (#513); behavior unchanged. `create` reads the argv with gh pr create's
+    value flags and skips the URL test: create takes no positional (#1405)."""
+    shorts = _GH_CREATE_VALUE_SHORTHANDS if create else _GH_VALUE_SHORTHANDS
+    flags = _GH_CREATE_VALUE_FLAGS if create else _GH_VALUE_FLAGS
+    for tok in _gh_scan_tokens(rest, flags, shorts):
         if tok in ('-R', '--repo') or tok.startswith('--repo='):
             return True
-        if _GH_PR_URL_RE.match(tok):
+        if not create and _GH_PR_URL_RE.match(tok):
             # `gh pr merge https://github.com/other/repo/pull/31` selects the
             # repo positionally — same effect as -R, no flag involved. A URL
             # for THIS repo is over-blocked; that is fail-CLOSED and rare
             # (the normal form is a bare PR number).
             return True
-        if _cluster_scan(tok) == 'repo':
+        if _cluster_scan(tok, shorts) == 'repo':
             return True
     return False
 
@@ -7986,7 +8016,7 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
         if rest is None:
             continue
         found = True
-        if _argv_selects_other_repo(rest):
+        if _argv_selects_other_repo(rest, subcommand == 'create'):
             return True
     # Env form last, and only once we know there IS such an invocation to steer --
     # otherwise a bare `GH_REPO=o/r gh pr view 5` would report a merge override.

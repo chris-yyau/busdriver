@@ -439,8 +439,7 @@ try:
     signal.setitimer(signal.ITIMER_REAL, 4)
     import json
     from gitcmd_detect import (git_ref_op, REF_OP_UNRESOLVABLE,
-                               REF_OP_FF_PREFIX, _any_git_c_may_ifs_split,
-                               _all_chunks, _alias_scope_exec_override)
+                               REF_OP_FF_PREFIX, git_words_unclear)
     d = json.load(sys.stdin)
     def noop():
         # kind, target_dir, cwd, untrusted_cd, then a REAL operand count.
@@ -490,8 +489,7 @@ try:
     # clear it either. Only the empty-KIND arm reads this field, so it is not
     # computed for a literal merge/pull (#858 cubic P1: second traversal).
     # Dollars escaped: this body is a double-quoted shell -c string under set -u.
-    c_may_ifs_split = '1' if not kind and (_alias_scope_exec_override(_all_chunks(cmd))
-                                           or _any_git_c_may_ifs_split(cmd)) else '0'
+    c_may_ifs_split = '1' if not kind and git_words_unclear(cmd) else '0'
     _disarm()
     print(kind)
     print(target_dir)

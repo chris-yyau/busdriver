@@ -162,9 +162,37 @@ import sys
 # Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a repo-
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+import os
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        # One os.write: a signal handler runs between calls, never inside one.
+        os.write(1, b'error' + bytes([10]))
+        os._exit(0)
+def _uncaught(kind, *_):
+    # An exception that escapes every handler (the deadline inside one) still blocks,
+    # and exits 0 so a caller that drops a failed parse still reads the frame.
+    os.write(1, (b'slow' if kind is _Deadline else b'error') + bytes([10]))
+    os._exit(0)
+sys.excepthook = _uncaught
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     import json
-    from gitcmd_detect import gh_pr
+    from gitcmd_detect import gh_pr, gh_pr_repo_override
     d = json.load(sys.stdin)
     tool = d.get('tool_name', d.get('toolName', ''))
     if tool != 'Bash':
@@ -174,8 +202,16 @@ try:
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get('command', '')
-    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True)
-    if is_create:
+    deep = []
+    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True, truncated=deep)
+    # -R/--repo/GH_REPO=/GH_HOST= send the PR to a repository this checkout's marker
+    # never reviewed (#1405), as gh_pr_repo_override reads it for the merge gate.
+    override = 'yes' if is_create and gh_pr_repo_override(cmd, 'create') else 'no'
+    _disarm()
+    if deep:
+        # #1508: a reading stopped at the depth bound with more left to read.
+        print('deep')
+    elif is_create:
         # This hook frames its fields as LINES, so a NEWLINE in ANY emitted value
         # shifts every field after it. Directory names may legally contain one on
         # POSIX, so guarding only the cd operand was not enough: 'git -C' on a
@@ -189,7 +225,11 @@ try:
         print(target_dir)
         print(cwd)
         print(untrusted_cd)
+        print(override)
+except _Deadline:
+    print('slow')
 except Exception:
+    _disarm()
     # Fail-CLOSED: fast pre-filter matched gh pr create but parser failed.
     print('error')
     print('')
@@ -202,10 +242,24 @@ TARGET_DIR=$(echo "$PARSE_RESULT" | sed -n '2p')
 HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '3p')
 # The cd operand that did NOT '&&'-gate the create (see gitcmd_detect._untrusted_cd).
 UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
+# 'yes' when the create names another repository or host (#1405); anything else blocks.
+REPO_OVERRIDE=$(echo "$PARSE_RESULT" | sed -n '5p')
+case "$REPO_OVERRIDE" in yes|no) ;; *) REPO_OVERRIDE=yes ;; esac
+OVERRIDE_WHY="Pre-PR gate: gh pr create carries a repository or host selector (-R, --repo, GH_REPO= or GH_HOST=), or a wrapper such as timeout hides where one would sit, so the PR may be opened in a repository whose changes this checkout's review never covered (#1405). Drop the selector and run gh pr create from a checkout of the target repository. For a PR from a fork to its upstream, run gh repo set-default once in the fork's checkout; gh pr create then targets the upstream without a selector."
+
+if [ "$IS_GH_PR_CREATE" = "slow" ]; then
+    block_emit "Pre-PR gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run gh pr create in a shorter command. Blocking as precaution (fail-closed)."
+    exit 0
+fi
 
 # Fail-closed: parser error after fast pre-filter matched → block as precaution
 if [ "$IS_GH_PR_CREATE" = "error" ]; then
     block_emit "Pre-PR gate: failed to parse tool input for command matching gh pr create pattern. Blocking as precaution (fail-closed). If stuck, create $STATE_DIR/skip-litmus.local in your terminal."
+    exit 0
+fi
+
+if [ "$IS_GH_PR_CREATE" = "deep" ]; then
+    block_emit "Pre-PR gate: this command nests command substitutions or shell programs (\$(...), bash -c, eval, here-documents) more than six levels deep. The gate reads six levels, so a gh pr create could be hidden below what it checked (#1508). Run it with fewer levels. Blocking as precaution (fail-closed)."
     exit 0
 fi
 
@@ -219,8 +273,12 @@ if [ "$GATE_RESOLVE_STATUS" = "block-unresolvable" ]; then
     block_emit "Pre-PR gate: the command's cd target cannot be resolved statically. Either it uses a substitution or variable (cd \"\$(...)\", cd \$DIR, cd -, a glob), or it is a plain 'cd <dir>' that is NOT '&&'-joined to the gh pr create and resolves to a DIFFERENT repo than the session cwd -- so the gate cannot tell which repo receives it, and checking the wrong one would let an unreviewed change through. Run gh pr create from the repo root, join the cd with '&&' (cd /repo && gh pr create), or use cd \"\$(git rev-parse --show-toplevel)\" which the gate recognizes. Blocking as precaution (fail-closed)."
     exit 0
 fi
-# Genuinely not in a git repo → approve (gh pr create fails on its own).
-[ "$GATE_RESOLVE_STATUS" = "outside-repo" ] && exit 0
+# Genuinely not in a git repo → approve (gh pr create fails on its own), unless a
+# selector names the repository: then it need not fail (#1405).
+if [[ "$GATE_RESOLVE_STATUS" = "outside-repo" ]]; then
+    [[ "$REPO_OVERRIDE" = "yes" ]] && block_emit "$OVERRIDE_WHY"
+    exit 0
+fi
 REPO_DIR="$GATE_REPO_DIR"
 
 # ── Skip overrides (shared with commit gate) ──────────────────────────
@@ -243,6 +301,13 @@ if [ -f "$SKIP_FILE" ] \
     exit 0
 fi
 # (env-based SKIP_LITMUS removed — issue #325; use the .local skip file. ADR 0016.)
+
+# Below the operator skip, as in pre-merge-gate.sh: every allow path after this one
+# reads REPO_DIR's diff and marker, which say nothing about another repository (#1405).
+if [[ "$REPO_OVERRIDE" = "yes" ]]; then
+    block_emit "$OVERRIDE_WHY"
+    exit 0
+fi
 
 # ── ~/.claude repo: auto-generated file bypass ────────────────────────
 # If all changes on this branch vs main are auto-generated files, skip review.

@@ -1,3 +1,45 @@
+## [6.5.17](https://github.com/chris-yyau/busdriver/compare/v6.5.16...v6.5.17) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block gh pr create that names another repository ([#1405](https://github.com/chris-yyau/busdriver/issues/1405)) ([#1522](https://github.com/chris-yyau/busdriver/issues/1522)) ([3bf26b4](https://github.com/chris-yyau/busdriver/commit/3bf26b4749732f5c48bb4e0d31d40d3b7ee325b1)), closes [#641](https://github.com/chris-yyau/busdriver/issues/641)
+
+## [6.5.16](https://github.com/chris-yyau/busdriver/compare/v6.5.15...v6.5.16) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** read a command past a quote in a comment on its cd line ([#1461](https://github.com/chris-yyau/busdriver/issues/1461)) ([#1521](https://github.com/chris-yyau/busdriver/issues/1521)) ([919743b](https://github.com/chris-yyau/busdriver/commit/919743b5c84ae64d8ecde4191911d650fa1710ce))
+
+## [6.5.15](https://github.com/chris-yyau/busdriver/compare/v6.5.14...v6.5.15) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** refuse a reversed-range bracket word instead of crashing on Python 3.9 ([#1512](https://github.com/chris-yyau/busdriver/issues/1512)) ([#1519](https://github.com/chris-yyau/busdriver/issues/1519)) ([bd92438](https://github.com/chris-yyau/busdriver/commit/bd9243801c41008d8fe199cddf39a38db3291baf))
+
+## [6.5.14](https://github.com/chris-yyau/busdriver/compare/v6.5.13...v6.5.14) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** raise careful-guard and no-verify deadlines past parser fallbacks ([#1516](https://github.com/chris-yyau/busdriver/issues/1516)) ([#1518](https://github.com/chris-yyau/busdriver/issues/1518)) ([bfe6d2f](https://github.com/chris-yyau/busdriver/commit/bfe6d2f2aea285b40f82b96e1c8ec28b7bd517ad)), closes [#1513](https://github.com/chris-yyau/busdriver/issues/1513)
+
+## [6.5.13](https://github.com/chris-yyau/busdriver/compare/v6.5.12...v6.5.13) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block a command whose parse outlives the hook timeout ([#1513](https://github.com/chris-yyau/busdriver/issues/1513)) ([#1517](https://github.com/chris-yyau/busdriver/issues/1517)) ([ea566ee](https://github.com/chris-yyau/busdriver/commit/ea566eecb29135b1197514e36c7039eea20c69cb))
+
+## [6.5.12](https://github.com/chris-yyau/busdriver/compare/v6.5.11...v6.5.12) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gates:** block a command nested past what the gates read ([#1508](https://github.com/chris-yyau/busdriver/issues/1508)) ([#1515](https://github.com/chris-yyau/busdriver/issues/1515)) ([c58f806](https://github.com/chris-yyau/busdriver/commit/c58f8065c579d8452b04f459b24381de1183b3fe))
+
 ## [6.5.11](https://github.com/chris-yyau/busdriver/compare/v6.5.10...v6.5.11) (2026-12-18)
 
 

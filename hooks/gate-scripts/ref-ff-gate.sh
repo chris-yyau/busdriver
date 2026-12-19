@@ -408,7 +408,35 @@ _GATE_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
 PARSE_RESULT=$(printf '%s' "$HOOK_DATA" | PYTHONSAFEPATH=1 PYTHONPATH="$_GATE_LIB" python3 -S -c "
 import sys
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+import os
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        # One os.write: a signal handler runs between calls, never inside one.
+        os.write(1, b'error' + bytes([10]))
+        os._exit(0)
+def _uncaught(kind, *_):
+    # An exception that escapes every handler (the deadline inside one) still blocks,
+    # and exits 0 so a caller that drops a failed parse still reads the frame.
+    os.write(1, (b'slow' if kind is _Deadline else b'error') + bytes([10]))
+    os._exit(0)
+sys.excepthook = _uncaught
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     import json
     from gitcmd_detect import (git_ref_op, REF_OP_UNRESOLVABLE,
                                REF_OP_FF_PREFIX, _any_git_c_may_ifs_split,
@@ -436,8 +464,14 @@ try:
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get('command', '')
+    deep = []
     kind, target_dir, ops, untrusted_cd, n_ops, ref_writer, aliases = git_ref_op(
-        cmd, with_untrusted_cd=True)
+        cmd, with_untrusted_cd=True, truncated=deep)
+    if deep:
+        # #1508: a reading stopped at the depth bound with more left to read.
+        _disarm()
+        print('deep')
+        sys.exit(0)
     # The pull's fast-forward mode rides along as a sentinel operand; split out
     # here so the operand count stays a count of REAL operands.
     ff_mode = ''
@@ -448,6 +482,17 @@ try:
     fields = [target_dir, cwd, untrusted_cd] + list(ops[:2])
     if any(not isinstance(v, str) or chr(10) in v or chr(13) in v for v in fields):
         raise ValueError('non-string or newline in an emitted field')
+    # 13th field, computed before the first print so the deadline cannot cut the frame:
+    # unquoted git -C \$DIR can IFS-split into -C path + subcommand
+    # and hide a merge behind a later builtin candidate (#858 Codex P1); a
+    # scope-env or opaque wrapper prefix (PATH=/tmp git branch, timeout
+    # --signal=\$D …) changes WHICH git runs, so the builtin filter cannot
+    # clear it either. Only the empty-KIND arm reads this field, so it is not
+    # computed for a literal merge/pull (#858 cubic P1: second traversal).
+    # Dollars escaped: this body is a double-quoted shell -c string under set -u.
+    c_may_ifs_split = '1' if not kind and (_alias_scope_exec_override(_all_chunks(cmd))
+                                           or _any_git_c_may_ifs_split(cmd)) else '0'
+    _disarm()
     print(kind)
     print(target_dir)
     print(cwd)
@@ -466,16 +511,11 @@ try:
     print('1' if ref_writer else '0')
     print(' '.join(aliases))
     print(ff_mode)
-    # 13th: unquoted git -C \$DIR can IFS-split into -C path + subcommand
-    # and hide a merge behind a later builtin candidate (#858 Codex P1); a
-    # scope-env or opaque wrapper prefix (PATH=/tmp git branch, timeout
-    # --signal=\$D …) changes WHICH git runs, so the builtin filter cannot
-    # clear it either. Only the empty-KIND arm reads this field, so it is not
-    # computed for a literal merge/pull (#858 cubic P1: second traversal).
-    # Dollars escaped: this body is a double-quoted shell -c string under set -u.
-    print('1' if not kind and (_alias_scope_exec_override(_all_chunks(cmd))
-                               or _any_git_c_may_ifs_split(cmd)) else '0')
+    print(c_may_ifs_split)
+except _Deadline:
+    print('slow')
 except Exception:
+    _disarm()
     for _ in range(13):
         print('error' if _ == 0 else '')
 " 2>/dev/null) || PARSE_RESULT=""
@@ -491,8 +531,17 @@ case "$C_MAY_IFS_SPLIT" in
     *) C_MAY_IFS_SPLIT=1 ;;
 esac
 
+if [ "$KIND" = "slow" ]; then
+    block_emit "Ref fast-forward gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run git merge or pull in a shorter command. Blocking as precaution (fail-closed)."
+    exit 0
+fi
+
 if [ "$KIND" = "error" ]; then
     block_emit "Ref fast-forward gate: failed to parse tool input for a command matching the git merge/pull pattern. Blocking as precaution (fail-closed). If stuck, create $STATE_DIR/skip-litmus.local in your terminal."
+    exit 0
+fi
+if [ "$KIND" = "deep" ]; then
+    block_emit "Ref fast-forward gate: this command nests command substitutions or shell programs (\$(...), bash -c, eval, here-documents) more than six levels deep. The gate reads six levels, so a git merge or pull could be hidden below what it checked (#1508). Run it with fewer levels. Blocking as precaution (fail-closed)."
     exit 0
 fi
 # BEFORE the no-op exit below, not after it. The operand count frames every branch

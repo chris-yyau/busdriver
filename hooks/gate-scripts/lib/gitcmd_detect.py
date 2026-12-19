@@ -955,7 +955,12 @@ _drop = [0]
 _walked = [None, None]
 
 
-def _past_comments(pick):
+def _ref_found(r):
+    """Whether a git_ref_op reading names an operation, a directory change or an operand."""
+    return r[0] or r[2] or any(r[6:])
+
+
+def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
     """Decorator: read a command with a redirection again without it: the readers cut
     `env 2>&1 git commit` at its `&`, and take the `2>f` in `git 2>f commit` for the subcommand (#1362).
     And read a command with a comment again without it. The readers take a quote in
@@ -971,13 +976,14 @@ def _past_comments(pick):
     arguments there that look like one, it is read as written only (_CaseInside, #1133), so
     `# it's` still hides the next command, and a redirection after the `case` the one it is in.
     ACCEPTED OVER-BLOCK, as without the quote: `git commit` on a line of an unquoted
-    here-document for `cat` counts below `# it's` as well."""
+    here-document for `cat` counts below `# it's` as well.
+    A first reading that raises, as `cd /r # it's` does when the string runs on into the
+    `cd` target (#1461), is replaced by the one without comments only when that one reads, finds
+    the command (`found`) and holds nothing _hold took out; otherwise the error stands."""
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
-            got = fn(cmd, *rest, **kw)
-
-            def other():
+            def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
                     new = fn(_uncommented(cmd), *rest, **kw)
@@ -991,18 +997,30 @@ def _past_comments(pick):
                 was, _drop[0] = _drop[0], last
                 try:
                     text = _uncommented(cmd) if last else cmd
-                    found = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
+                    chunks = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
                     _drop[0] = 3
-                    return any(_HID in _masked(x) for x in found)
+                    return any(_HID in _masked(x) for x in chunks)
                 finally:
                     _drop[0] = was
-            last = 0
+            commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
+            again, last = commented, 0
+            try:
+                got = fn(cmd, *rest, **kw)
+            except ValueError as err:
+                if not commented:
+                    raise
+                try:
+                    got = read(1)
+                except ValueError:
+                    raise err from None
+                if _held(got) or not found(got):
+                    raise err from None
+                again, last = False, 1  # `got` is already the reading without comments
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
-            for drop, has in ((1, '#' in cmd or _dollar_quoted(cmd)),       # `$'\x23'` is a `#` too
-                              (2, _OPERATOR_RE.search(cmd)),
+            for drop, has in ((1, again), (2, _OPERATOR_RE.search(cmd)),
                               (3, '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd))):
                 if has and (drop < 3 or hides()):
-                    got, last = pick(got, other), drop
+                    got, last = pick(got, functools.partial(read, drop)), drop
             return got
         return reader
     return wrap
@@ -1034,10 +1052,9 @@ def _agreed_ref_op(got, other):
     new = other()
     if _held(new):
         return _ref_torn(got, new, len(got) > 3)
-    found = lambda r: r[0] or r[2] or any(r[6:])
-    if got == new or not found(new):
+    if got == new or not _ref_found(new):
         return got
-    if not found(got):
+    if not _ref_found(got):
         return new
     if got[1::2][:2] != new[1::2][:2] or (
             (got[0], got[2]) != (new[0], new[2]) and (got[0] and new[0] or got[2] and new[2])):
@@ -7525,7 +7542,7 @@ def _has_companion_command(chunks):
     return False
 
 
-@_past_comments(_agreed_ref_op)
+@_past_comments(_agreed_ref_op, _ref_found)
 def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 

@@ -1,3 +1,10 @@
+## [6.5.20](https://github.com/chris-yyau/busdriver/compare/v6.5.19...v6.5.20) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** drop the backslash bash drops in double quotes ([#1523](https://github.com/chris-yyau/busdriver/issues/1523), [#1526](https://github.com/chris-yyau/busdriver/issues/1526)) ([#1533](https://github.com/chris-yyau/busdriver/issues/1533)) ([73fe885](https://github.com/chris-yyau/busdriver/commit/73fe885effde913ecb63942f993c0f6fb2848bd9))
+
 ## [6.5.19](https://github.com/chris-yyau/busdriver/compare/v6.5.18...v6.5.19) (2026-12-19)
 
 

@@ -9,13 +9,13 @@
     "validate": "node scripts/ci/validate-all.js"
   },
   "devDependencies": {
-    "@babel/parser": "^7.29.9",
+    "@babel/parser": "^8.1.8",
     "@commitlint/cli": "^21.3.0",
     "@commitlint/config-conventional": "^21.2.0",
     "@vitest/coverage-v8": "^5.1.2",
     "ajv": "^8.20.0",
-    "js-yaml": "^5.5.0",
-    "markdown-it": "^15.0.3",
+    "js-yaml": "^5.6.0",
+    "markdown-it": "^15.1.0",
     "vitest": "^5.0.1"
   }
 }

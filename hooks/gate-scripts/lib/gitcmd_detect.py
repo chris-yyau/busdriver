@@ -7082,6 +7082,13 @@ def _alias_scope_exec_override(chunks):
     return False
 
 
+@_past_comments(lambda got, other: got or other())
+def git_words_unclear(cmd):
+    """Whether a prefix or an unquoted operand can change which git command runs, so that the
+    word the gate sees as a builtin proves nothing."""
+    return _alias_scope_exec_override(_all_chunks(cmd)) or _any_git_c_may_ifs_split(cmd)
+
+
 def _has_git_scope_env(chunks):
     """True when a scope/config assignment OUTLIVES its own segment.
 

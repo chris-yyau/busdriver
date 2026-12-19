@@ -1,3 +1,10 @@
+## [6.5.15](https://github.com/chris-yyau/busdriver/compare/v6.5.14...v6.5.15) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** refuse a reversed-range bracket word instead of crashing on Python 3.9 ([#1512](https://github.com/chris-yyau/busdriver/issues/1512)) ([#1519](https://github.com/chris-yyau/busdriver/issues/1519)) ([bd92438](https://github.com/chris-yyau/busdriver/commit/bd9243801c41008d8fe199cddf39a38db3291baf))
+
 ## [6.5.14](https://github.com/chris-yyau/busdriver/compare/v6.5.13...v6.5.14) (2026-12-19)
 
 

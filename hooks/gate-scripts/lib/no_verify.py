@@ -246,8 +246,12 @@ def skipped_hooks(cmd):
     return reason
 
 
+class _Deadline(BaseException):
+    """Not an Exception, so a parser fallback that catches Exception cannot swallow it (#1516)."""
+
+
 def _timed_out(*_):
-    raise TimeoutError('the check passed its %d s deadline' % DEADLINE_SECONDS)
+    raise _Deadline('the check passed its %d s deadline' % DEADLINE_SECONDS)
 
 
 def main():

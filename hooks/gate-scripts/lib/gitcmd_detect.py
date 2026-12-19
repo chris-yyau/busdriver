@@ -920,13 +920,17 @@ def _ansi_c_unreadable(cmd):
     return False
 
 
-def _decoded_chunks(cmd, chunks):
+def _decoded_chunks(cmd, chunks, truncated=None):
     """(chunks, chunks_3_2): cmd read as bash decodes its `$'…'` words (#1400), and as bash 3.2
-    does when that differs (else None); (None, None) when both are the exact reading."""
-    d = [_all_chunks(cmd, _decode=x) for x in _decodings(cmd)] + [None, None]
+    does when that differs (else None); (None, None) when both are the exact reading.
+    `truncated`, when a list, gets a marker if any of these readings, the exact one included,
+    stopped at the depth bound with more left to read: a command may be below it (#1508)."""
+    if truncated is not None and _all_chunks.walk(cmd)[1]:
+        truncated.append(True)
+    d = [_all_chunks(cmd, 0, truncated, x) for x in _decodings(cmd)] + [None, None]
     kept = d[0] is not None and _ansi_c_continuation(cmd)
     if kept:
-        d[1] = _all_chunks(kept, _decode=_V3)
+        d[1] = _all_chunks(kept, 0, truncated, _V3)
     if d[1] == d[0]:
         d[1] = None
     if d[0] is not None and '\\' in cmd and _ansi_c_unreadable(kept or cmd):   # a kept pair is read above
@@ -1000,6 +1004,24 @@ def _memo_list(fn):
             return fn(*args, **kw)
         got = cached(args[0], _drop[0])
         return None if got is None else list(got)
+    return reader
+
+
+def _memo_walk(fn):
+    """_memo_list for _all_chunks that keeps, as well, whether the walk stopped at its depth
+    bound with more left to read. A gate learns that from the walk its detector already made,
+    not from a second one: a slow hook is a killed one (#1508). reader.walk(text) gives both."""
+    @functools.lru_cache(maxsize=64)
+    def walk(text, _mode):
+        flag = []
+        return tuple(fn(text, 0, flag)), bool(flag)
+
+    @functools.wraps(fn)
+    def reader(*args, **kw):
+        if len(args) != 1 or kw:
+            return fn(*args, **kw)
+        return list(walk(args[0], _drop[0])[0])
+    reader.walk = lambda text: walk(text, _drop[0])
     return reader
 
 
@@ -4567,9 +4589,14 @@ def _interpreter_name(tok):
     if any(ch in name for ch in '*?['):
         # A `[` after the last `]` never closes, so it is literal and no interpreter
         # matches. fnmatch would look for its `]` again from every `[` (#1493).
-        for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
-            if fnmatch.fnmatchcase(i, name):
-                return i
+        try:
+            for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
+                if fnmatch.fnmatchcase(i, name):
+                    return i
+        except re.error:
+            # Python < 3.12 rejects a reversed range like `[i-5]`; it matches
+            # nothing, so fall through to the refusal below (#1512).
+            pass
         # fnmatch is not bash: it has no POSIX bracket CLASSES, so
         # `/bin/ba[[:alpha:]]h` expands to /bin/bash for the shell and to
         # nothing here. Teaching it the class grammar is the ladder one more
@@ -5157,7 +5184,7 @@ def _shell_payloads(cmd):
     return out
 
 
-@_memo_list
+@_memo_walk
 def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False, _skip=()):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
@@ -5240,7 +5267,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
-    elif _truncated is not None and (heredoc_payloads or any(bodies_of) or any(
+    elif _truncated == [] and (heredoc_payloads or any(bodies_of) or any(
             _command_substitutions(t, _skip) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
@@ -5256,16 +5283,17 @@ def chunks_and_truncation(cmd):
 
     One walk, not two — but not free: passing the collector makes `_all_chunks`
     run its extractors at each depth-boundary node (to see whether anything was
-    left unexpanded), which the untracked path (`_truncated=None`) skips. The
+    left unexpanded), until the first one finds something. The
     common case is fast — `unsafe()` short-circuits the moment truncation is seen
     (measured 0.07s even at 30 levels). Only a payload crafted to sit JUST under
     the boundary pushes the probe into `_all_chunks`' exponential over-count
-    (#426's, not new here) — ~3s at 24 levels. That cost lands ONLY on this
-    advisory path, and careful-guard WALL-TIME-BOUNDS it with a 3s SIGALRM that
-    turns a slow scan into a warn (the safe direction) rather than a hung
-    PreToolUse hook. The fail-CLOSED gates pass no collector and pay nothing."""
-    flag = []
-    return _all_chunks(cmd, 0, flag), bool(flag)
+    (#426's, not new here) — ~3s at 24 levels, measured before the probe stopped at
+    the first find. Since #1508 every cached walk of a command is this one, so the
+    detectors pay the probe too, and a gate that asks after its detector ran pays
+    nothing more; careful-guard still WALL-TIME-BOUNDS its scan with a 3s SIGALRM that
+    turns a slow scan into a warn (the safe direction) rather than a hung PreToolUse hook."""
+    chunks, truncated = _all_chunks.walk(cmd)
+    return list(chunks), truncated
 
 
 def extraction_truncated(cmd):
@@ -5299,6 +5327,34 @@ def _git_subcommand(argv):
             continue
         return a, i
     return None, len(argv)
+
+
+def _lexed(text):
+    """`text` split as bash words (quotes removed), or None when it does not lex."""
+    try:
+        lex = shlex.shlex(text, posix=True)
+        lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\n', True, ''
+        return list(lex)
+    except ValueError:
+        return None
+
+
+def _unparen(word, raw=None):
+    """`word` without the `)` that close a subshell around it: `(git commit) >log` keeps
+    them in the token (#1419). Only an unquoted, unescaped `)` goes, judged on the raw
+    spelling: `git 'commit)'` stays as typed. With no raw spelling (a torn or unaligned
+    segment, an alias name, which cannot hold `)`) every one goes, toward the gated name."""
+    if not word or not word.endswith(')'):
+        return word
+    n = len(word) - len(word.rstrip(')'))
+    if raw is not None and _lexed(raw) != [word]:
+        raw = None                  # paired by count only: not provably this word's spelling
+    if raw is not None:
+        t = raw.rstrip(')')
+        if _lexed(t) is None:       # the last `)` before the run is quoted or escaped
+            return word
+        n = min(n, len(raw) - len(t))
+    return word[:-n] if n else word
 
 
 def _resolve_c_operand(raw, base, authoritative, tilde_c):
@@ -5453,7 +5509,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _commit_starts = []
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        if _git_subcommand(_all[_k:_end])[0] == 'commit':
+        if _unparen(_git_subcommand(_all[_k:_end])[0]) == 'commit':
             _commit_starts.append(_k)
     if _commit_starts:
         # Amend-ness reads the OPTION portion only, matching the normal
@@ -5490,6 +5546,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub != 'commit':
         return None
     base = _trusted_cd(pending_cd, op) if allow_cd else ''
@@ -5609,7 +5666,7 @@ def _merge_readings(exact, folded, third):
 
 
 @_past_comments(_agreed)
-def git_commit(cmd, with_untrusted_cd=False):
+def git_commit(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a real `git commit` invocation via command-word analysis.
 
     Returns (is_commit: bool, target_dir: str, is_amend: bool), plus a 4th element
@@ -5621,10 +5678,11 @@ def git_commit(cmd, with_untrusted_cd=False):
     gates the commit — see _trusted_cd); is_amend is True only when --amend
     appears in the option portion (before any `--` pathspec separator). Command
     substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
-    command — but their subshell cwd makes target_dir untrusted (returned '')."""
+    command — but their subshell cwd makes target_dir untrusted (returned '').
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_commit_chunks(chunks)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         # `$'git' commit` read again as bash decodes it (#1400).
         f = _git_commit_chunks(d)
@@ -5927,7 +5985,7 @@ def _alias_candidates(chunks):
     stable emission, and capped — see REF_OP_MAX_ALIAS_CANDIDATES."""
     out = set()
     for argv in _git_argvs(chunks):
-        sub = _git_subcommand(argv)[0]
+        sub = _unparen(_git_subcommand(argv)[0])     # an alias name cannot hold `)`
         if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
             continue
         if re.search(r'\s', sub):
@@ -7122,7 +7180,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _starts = [_k for _t, _k in _hits]
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        _sub = _git_subcommand(_all[_k:_end])[0]
+        _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
     # Folded only where no reading walks past the name (su, runuser, setpriv): a
@@ -7139,6 +7197,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub not in _REF_OP_SUBS:
         # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
         # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
@@ -7227,7 +7286,7 @@ def _has_companion_command(chunks):
 
 
 @_past_comments(_agreed_ref_op)
-def git_ref_op(cmd, with_untrusted_cd=False):
+def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
     Returns (kind, target_dir, operands), plus (untrusted_cd, n_ops, ref_writer)
@@ -7253,10 +7312,11 @@ def git_ref_op(cmd, with_untrusted_cd=False):
     case.
 
     A fast-forward creates no commit object, so no commit-oriented gate observes
-    it; this is what lets ref-ff-gate.sh see the ref move before it happens."""
+    it; this is what lets ref-ff-gate.sh see the ref move before it happens.
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_ref_op_chunks(chunks, with_untrusted_cd)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if not d:
         return r
     # `$'git' merge t` read again as bash decodes it (#1400). A reading that finds nothing
@@ -7355,24 +7415,43 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
     return r + (_count_ref_ops(chunks), _has_companion_command(chunks), aliases)
 
 
-def _gh_find_pr_sub(rest, subcommand):
-    """Index in `rest` (argv after `gh`) of the `pr` token immediately followed by
-    `subcommand`, reached past gh global flags and their values, or None. Split out
-    of _iter_gh purely to reduce its complexity; behavior unchanged."""
-    j = 0
-    prev_flag = False
-    while j < len(rest):
-        a = rest[j]
-        if a == 'pr' and rest[j + 1:j + 2] == [subcommand]:
-            return j
-        if a.startswith('-'):
-            prev_flag = True
-            j += 1
-        elif prev_flag:
-            prev_flag = False
-            j += 1
-        else:
-            break
+def _gh_flag_pending(a):
+    """What a gh flag word leaves for the next word: None when it carries its own value
+    (`--repo=o/r`, `-Ro/r`), 'value' for -R/--repo, which always take one, and 'maybe'
+    for a flag this reader does not know."""
+    if '=' in a:
+        return None
+    if a.startswith('-R') and len(a) > 2:
+        return None
+    return 'value' if a in ('-R', '--repo') else 'maybe'
+
+
+def _gh_find_pr_sub(rest, subcommand, raws=None):
+    """Index in `rest` (argv after `gh`) of `subcommand` in a `gh pr <subcommand>`
+    invocation, or None. gh takes flags on both sides of `pr` (`gh pr -R o/r merge`, #1419),
+    and an unknown flag may or may not take the next word, so every reading is followed --
+    at most six states, so the walk stays linear -- and any reading that reaches the
+    subcommand is a hit: `gh -R pr pr merge` is a merge in a repository named pr. `raws`,
+    the raw spellings beside `rest`, keep a quoted `'merge)'` from reading as merge."""
+    states = {(False, None)}            # (seen `pr`, what the last flag leaves pending)
+    for j, a in enumerate(rest):
+        raw = raws[j] if j < len(raws or ()) else None
+        nxt = set()
+        for seen, pending in states:
+            if pending == 'value':
+                nxt.add((seen, None))
+                continue
+            if pending == 'maybe':
+                nxt.add((seen, None))   # the word was that flag's value
+            if seen and _unparen(a, raw) == subcommand:
+                return j
+            if a.startswith('-'):
+                nxt.add((seen, _gh_flag_pending(a)))
+            elif a == 'pr' and not seen:
+                nxt.add((True, None))
+        if not nxt:
+            return None
+        states = nxt
     return None
 
 
@@ -7455,14 +7534,14 @@ def _gh_torn_recovery(seg, argv, subcommand, fold=False):
         _rest = _gh_all[_k + 1:_end]
         _j = _gh_find_pr_sub(_rest, subcommand)
         if _j is not None:
-            return _gh_pr_number(_rest[_j + 2:])
+            return _gh_pr_number(_rest[_j + 1:])
     return None
 
 
 def _gh_seg(seg, subcommand, fold):
     """One reading of `seg` for _iter_gh: ('torn', number), ('pr', rest, j) or None.
     `fold` matches the gh command word in any case, as APFS runs it (#1284)."""
-    argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+    argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
     # Recovery first, same as _scan_commit -- see _gh_torn_recovery for the
     # tear-detection and single-result rationale. Falling through to the
     # ordinary walk after recovering would yield the SAME invocation twice.
@@ -7472,7 +7551,7 @@ def _gh_seg(seg, subcommand, fold):
     if not argv or not _is_exe(argv[0], 'gh', fold):
         return None
     rest = argv[1:]
-    j = _gh_find_pr_sub(rest, subcommand)
+    j = _gh_find_pr_sub(rest, subcommand, raw[1:] if raw else None)
     return None if j is None else ('pr', rest, j)
 
 
@@ -7502,7 +7581,7 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
-        yield True, target_dir, _gh_pr_number(rest[j + 2:]), untrusted
+        yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
 
@@ -7853,10 +7932,10 @@ def _gh_pr_argv(seg, subcommand):
     Split out of gh_pr_repo_override / gh_pr_auto_merge purely to reduce their branch
     count and nesting depth (#513); behavior unchanged."""
     for fold in _case_readings(seg, 'gh'):   # APFS runs GH as gh (#1284)
-        argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+        argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
         if not argv or not _is_exe(argv[0], 'gh', fold):
             continue
-        if _gh_find_pr_sub(argv[1:], subcommand) is not None:
+        if _gh_find_pr_sub(argv[1:], subcommand, raw[1:] if raw else None) is not None:
             return argv[1:]
     return None
 
@@ -8078,7 +8157,7 @@ def _gh_reading(chunks, subcommand, fold):
 
 
 @_past_comments(_agreed)
-def gh_pr(cmd, subcommand, with_untrusted_cd=False):
+def gh_pr(cmd, subcommand, with_untrusted_cd=False, truncated=None):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th
     element (untrusted_cd: str) when with_untrusted_cd=True — see _untrusted_cd and
@@ -8086,10 +8165,10 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     flags before the subcommand (gh --repo owner/repo pr create, gh --hostname h
     pr merge 5) are skipped, including a single value token after each flag. cd
     trust is operator-aware; command substitutions ($(...), backticks) are
-    scanned (subshell cwd → target_dir '')."""
+    scanned (subshell cwd → target_dir ''). `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _gh_chunks(chunks, subcommand)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         f = _gh_chunks(d, subcommand)      # as git_commit (#1400)
         if d3 is not None:

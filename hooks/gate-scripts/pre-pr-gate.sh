@@ -162,7 +162,35 @@ import sys
 # Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a repo-
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
+import os
+class _Deadline(BaseException):
+    # Not an Exception, so no except-Exception inside the parsers can swallow it (#1513).
+    pass
+def _expired(*_):
+    raise _Deadline
+def _disarm():
+    # Before any frame is printed, so the deadline cannot cut one short (#1513).
+    try:
+        import signal
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception:
+        # A timer that cannot be turned off could still cut the frame: block instead.
+        # One os.write: a signal handler runs between calls, never inside one.
+        os.write(1, b'error' + bytes([10]))
+        os._exit(0)
+def _uncaught(kind, *_):
+    # An exception that escapes every handler (the deadline inside one) still blocks,
+    # and exits 0 so a caller that drops a failed parse still reads the frame.
+    os.write(1, (b'slow' if kind is _Deadline else b'error') + bytes([10]))
+    os._exit(0)
+sys.excepthook = _uncaught
 try:
+    # A parse still running when the hook times out lets the command through, so stop
+    # it well inside the timeout and block instead (#1513). Real commands take under
+    # 1.2 s. Inside the try: a timer that cannot be set lands in the blocking branch.
+    import signal
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 4)
     import json
     from gitcmd_detect import gh_pr
     d = json.load(sys.stdin)
@@ -174,8 +202,13 @@ try:
     if isinstance(inp, str):
         inp = json.loads(inp)
     cmd = inp.get('command', '')
-    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True)
-    if is_create:
+    deep = []
+    is_create, target_dir, _pr, untrusted_cd = gh_pr(cmd, 'create', with_untrusted_cd=True, truncated=deep)
+    _disarm()
+    if deep:
+        # #1508: a reading stopped at the depth bound with more left to read.
+        print('deep')
+    elif is_create:
         # This hook frames its fields as LINES, so a NEWLINE in ANY emitted value
         # shifts every field after it. Directory names may legally contain one on
         # POSIX, so guarding only the cd operand was not enough: 'git -C' on a
@@ -189,7 +222,10 @@ try:
         print(target_dir)
         print(cwd)
         print(untrusted_cd)
+except _Deadline:
+    print('slow')
 except Exception:
+    _disarm()
     # Fail-CLOSED: fast pre-filter matched gh pr create but parser failed.
     print('error')
     print('')
@@ -203,9 +239,19 @@ HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '3p')
 # The cd operand that did NOT '&&'-gate the create (see gitcmd_detect._untrusted_cd).
 UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
 
+if [ "$IS_GH_PR_CREATE" = "slow" ]; then
+    block_emit "Pre-PR gate: reading this command took longer than 4 seconds, so the gate stopped before its hook timeout, which would let the command through unchecked (#1513). Run gh pr create in a shorter command. Blocking as precaution (fail-closed)."
+    exit 0
+fi
+
 # Fail-closed: parser error after fast pre-filter matched → block as precaution
 if [ "$IS_GH_PR_CREATE" = "error" ]; then
     block_emit "Pre-PR gate: failed to parse tool input for command matching gh pr create pattern. Blocking as precaution (fail-closed). If stuck, create $STATE_DIR/skip-litmus.local in your terminal."
+    exit 0
+fi
+
+if [ "$IS_GH_PR_CREATE" = "deep" ]; then
+    block_emit "Pre-PR gate: this command nests command substitutions or shell programs (\$(...), bash -c, eval, here-documents) more than six levels deep. The gate reads six levels, so a gh pr create could be hidden below what it checked (#1508). Run it with fewer levels. Blocking as precaution (fail-closed)."
     exit 0
 fi
 

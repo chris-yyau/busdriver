@@ -1,3 +1,10 @@
+## [6.5.13](https://github.com/chris-yyau/busdriver/compare/v6.5.12...v6.5.13) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block a command whose parse outlives the hook timeout ([#1513](https://github.com/chris-yyau/busdriver/issues/1513)) ([#1517](https://github.com/chris-yyau/busdriver/issues/1517)) ([ea566ee](https://github.com/chris-yyau/busdriver/commit/ea566eecb29135b1197514e36c7039eea20c69cb))
+
 ## [6.5.12](https://github.com/chris-yyau/busdriver/compare/v6.5.11...v6.5.12) (2026-12-18)
 
 

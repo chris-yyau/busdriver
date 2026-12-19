@@ -563,7 +563,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     (start, end, '', None) of what is in backticks and each substitution in a string, and of the text
     of each here-document the (start, end, `quoted` or `bare`, (where the command that opens it
     starts, how many of `ends` are before its end)). `ends`: where each command ends, and if it is at a `|`.
-    In a program `handed` on, a \\` or \\$ is read as live, since `bash -c "…"` drops the
+    In a program `handed` on, a \\` or \\$ is read as live, since the text of `bash <<E` loses the
     backslash; one it keeps is _HELD."""
     found, stack, texts = [], [], []
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
@@ -5133,6 +5133,15 @@ def _fallback_interpreter_name(tok, raw=None):
     return None
 
 
+def _dollar_escapes_dropped(seg):
+    r"""seg without the backslash bash drops before a `$` or a backtick in double quotes. shlex keeps
+    it, so the program of `bash -c "\$(git commit)"` read as text that runs nothing (#1523)."""
+    if '\\$' not in seg and '\\`' not in seg:
+        return seg
+    return _QUOTED_RE.sub(lambda quoted: quoted[0] if quoted[0][0] != '"' else re.sub(
+        r'\\(.)', lambda pair: pair[1] if pair[1] in '$`' else pair[0], quoted[0]), seg)
+
+
 @_memo_list
 def _shell_payloads(cmd):
     """Strings an interpreter/eval will itself execute — `bash -c '<s>'`,
@@ -5141,6 +5150,7 @@ def _shell_payloads(cmd):
     out = []
     for _op, seg in split_segments(cmd):
         out.extend(_env_split_string_payloads(seg))
+        seg = _dollar_escapes_dropped(seg)
         # TWO readings of the launcher run, for the reason _consumer_words
         # spells out above: wrapper-option arity is genuinely ambiguous
         # statically. `env -i bash -c '<s>'` has a NO-ARG option, while
@@ -5441,7 +5451,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     # _handed is None for a substitution's text, which lost its comments with the text around it.
     given = cmd
     if _drop[0]:
-        cmd = _uncommented(cmd, _handed) if _handed is not None else _masked(cmd, True) if _drop[0] == 3 else cmd
+        cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] == 3 else cmd
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []
@@ -5476,25 +5486,26 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
         for text, found in zip(texts, bodies_of):
-            subst, payloads = _command_substitutions(text, _skip), _shell_payloads(text)
+            subst, payloads, fed = _command_substitutions(text, _skip), _shell_payloads(text), []
             if _HID in text:            # what is hidden outside those may hold more
                 hid = [collections.Counter(m.group() for m in _HID_RE.finditer(t))
                        for t in (text, '\n'.join(x for x, _ in subst))]
                 for x in (hid[0] - hid[1]).elements():
                     hidden = strip_continuations(_shown(x))
                     if x[-1] == 'r':
-                        payloads.append(hidden)
+                        fed.append(hidden)
                     elif x[-1] == 'x':
                         subst += _command_substitutions('"${%s}"' % hidden)
                     elif x[-1] == 'b':
                         subst += _text_substitutions(hidden)
                 subst = _shown(subst)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a
-            # backslash its text keeps; a substitution body or a quoted here-document reaches
+            # backslash its text keeps (`dropped`: _shell_payloads took those before a `$` or a
+            # backtick out); a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
             extras = [] if _leaf else [(x, None, False, skip) for x, skip in subst]
-            extras += [(x, True, False, ()) for x in payloads]
+            extras += [(x, 'dropped', False, ()) for x in payloads] + [(x, True, False, ()) for x in fed]
             if text is texts[0]:
                 extras += [(x, False, _leaf, ()) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.

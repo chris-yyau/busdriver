@@ -1,3 +1,10 @@
+## [6.5.19](https://github.com/chris-yyau/busdriver/compare/v6.5.18...v6.5.19) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** read commands after a quote in here-document text ([#1456](https://github.com/chris-yyau/busdriver/issues/1456), [#1498](https://github.com/chris-yyau/busdriver/issues/1498)) ([#1520](https://github.com/chris-yyau/busdriver/issues/1520)) ([d3dff16](https://github.com/chris-yyau/busdriver/commit/d3dff16d394faceb687c439ec1cd1f785c44692a)), closes [#1524](https://github.com/chris-yyau/busdriver/issues/1524)
+
 ## [6.5.18](https://github.com/chris-yyau/busdriver/compare/v6.5.17...v6.5.18) (2026-12-19)
 
 

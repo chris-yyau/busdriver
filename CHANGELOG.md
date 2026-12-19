@@ -1,3 +1,10 @@
+## [6.5.14](https://github.com/chris-yyau/busdriver/compare/v6.5.13...v6.5.14) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** raise careful-guard and no-verify deadlines past parser fallbacks ([#1516](https://github.com/chris-yyau/busdriver/issues/1516)) ([#1518](https://github.com/chris-yyau/busdriver/issues/1518)) ([bfe6d2f](https://github.com/chris-yyau/busdriver/commit/bfe6d2f2aea285b40f82b96e1c8ec28b7bd517ad)), closes [#1513](https://github.com/chris-yyau/busdriver/issues/1513)
+
 ## [6.5.13](https://github.com/chris-yyau/busdriver/compare/v6.5.12...v6.5.13) (2026-12-19)
 
 

@@ -2025,8 +2025,14 @@ _cmd = sys.stdin.read()
 import signal
 
 
+class _Deadline(BaseException):
+    # Not an Exception, so a parser fallback that catches Exception cannot swallow
+    # it and run on until the hook is killed (#1516).
+    pass
+
+
 def _on_timeout(signum, frame):
-    raise TimeoutError
+    raise _Deadline
 
 
 try:
@@ -2113,12 +2119,12 @@ try:
                    if any(c.isalpha() for c in GLOB_BRACKET.sub("", w)))
     sqlop = "sqlop" if _sqlglob or any(TRUNCATE_WORD.search(t)
                                        for t in _sqlreadings) else "nosqlop"
-except Exception:
+except (Exception, _Deadline):
     # Conservative on every axis. Computing sqlc AFTER this block would raise
     # UnboundLocalError here (_chunks never got assigned), the scanner would
     # print nothing, and the whole verdict would silently degrade to raw grep.
     #
-    # EVERY exception, not just the SIGALRM TimeoutError this handler was
+    # EVERY exception, not just the SIGALRM deadline this handler was
     # written for. A parser fault is the same event as a timeout - the scan did
     # not finish - but it used to end the process instead, and the bash arm
     # reads a missing verdict as "no python3" and falls back to grepping the RAW

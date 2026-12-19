@@ -188,7 +188,7 @@ for c in ("bash <<A <<'B' <&-\nit's\nA\ngit commit\nB", "cat <<A <<'B' >/dev/nul
           'x="$(cat <<\'E\'\nsay "don\'t"; git commit\nE\n)"'):
     check(g.git_commit(c)[0], "accepted over-block, as before: %r" % c, "allowed: update this row")
 c = 'x="$((cat <<E)\nit\'s\nE\ngit commit)"'
-check(not g.git_commit(c)[0], "accepted miss, as before: %r" % c, "found: update this row")
+check(g.git_commit(c)[0], "found once merged with main: %r" % c, "missed")
 
 print("=== D. the real gates ===")
 PR, COMMIT, MERGE = "pre-pr-gate.sh", "pre-commit-gate.sh", "pre-merge-gate.sh"

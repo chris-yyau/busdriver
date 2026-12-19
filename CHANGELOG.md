@@ -1,3 +1,10 @@
+## [6.5.17](https://github.com/chris-yyau/busdriver/compare/v6.5.16...v6.5.17) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block gh pr create that names another repository ([#1405](https://github.com/chris-yyau/busdriver/issues/1405)) ([#1522](https://github.com/chris-yyau/busdriver/issues/1522)) ([3bf26b4](https://github.com/chris-yyau/busdriver/commit/3bf26b4749732f5c48bb4e0d31d40d3b7ee325b1)), closes [#641](https://github.com/chris-yyau/busdriver/issues/641)
+
 ## [6.5.16](https://github.com/chris-yyau/busdriver/compare/v6.5.15...v6.5.16) (2026-12-19)
 
 

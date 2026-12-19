@@ -108,8 +108,10 @@ for gate, low, why in (
     for pre in ("sudo -n", "env A=1", "timeout 5", "nice -n 5"):
         want = decision(gate, pre + " " + low)
         # timeout's operand leaves the merge's repo unresolvable: a different block.
-        check(want.startswith("block: " + why.split(":")[0]), "%s blocks  %s %s" % (gate, pre, low),
-              want)
+        # The create gets the same block since #1405.
+        check(want.startswith("block: " + why.split(":")[0])
+              or (pre == "timeout 5" and want.startswith("block: Pre-PR gate: gh pr create carries")),
+              "%s blocks  %s %s" % (gate, pre, low), want)
         for v in spellings(pre):
             got = decision(gate, v + " " + low)
             check(got == want, "%s  %s %s" % (gate, v, low), "%s, lowercase %s" % (got, want))

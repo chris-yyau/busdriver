@@ -8075,6 +8075,15 @@ def _exports_selector(seg):
 # attached value containing an R.
 _GH_VALUE_SHORTHANDS = frozenset('bFtA')
 
+# gh pr create's value-taking flags. Its argv is read with these, not merge's, or a
+# value such as `-BRelease` (base "Release") reads as -R (#1405).
+_GH_CREATE_VALUE_FLAGS = frozenset({
+    '-t', '--title', '-b', '--body', '-F', '--body-file', '-B', '--base', '-H', '--head',
+    '-l', '--label', '-a', '--assignee', '-r', '--reviewer', '-m', '--milestone',
+    '-p', '--project', '-T', '--template', '--recover',
+})
+_GH_CREATE_VALUE_SHORTHANDS = frozenset('tbFBHlarmpT')
+
 # A PR argument given as a URL rather than a number — it carries its own owner/repo.
 _GH_PR_URL_RE = re.compile(r'^(?:https?://|git@|ssh://)', re.I)
 
@@ -8099,7 +8108,7 @@ def _is_shorthand_cluster(tok):
     return tok.startswith('-') and not tok.startswith('--') and len(tok) >= 2
 
 
-def _cluster_scan(tok):
+def _cluster_scan(tok, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Classify a single-dash pflag shorthand cluster.
 
     Returns 'repo' if it really carries `-R`, 'value' if it ENDS in a value-taking
@@ -8118,13 +8127,13 @@ def _cluster_scan(tok):
     for idx, ch in enumerate(body):
         if ch == 'R':
             return 'repo'
-        if ch in _GH_VALUE_SHORTHANDS:
+        if ch in value_shorthands:
             # Last char => the value is the next TOKEN; otherwise it is attached here.
             return 'value' if idx == len(body) - 1 else None
     return None
 
 
-def _gh_scan_tokens(rest):
+def _gh_scan_tokens(rest, value_flags=_GH_VALUE_FLAGS, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Yield each word of a `gh pr` argv that is NOT consumed as a preceding flag's
     VALUE.
 
@@ -8147,25 +8156,28 @@ def _gh_scan_tokens(rest):
             skip_value = False
             continue        # this token is the previous flag's VALUE
         yield tok
-        if tok in _GH_VALUE_FLAGS or _cluster_scan(tok) == 'value':
+        if tok in value_flags or _cluster_scan(tok, value_shorthands) == 'value':
             skip_value = True
 
 
-def _argv_selects_other_repo(rest):
+def _argv_selects_other_repo(rest, create=False):
     """True iff a `gh pr` argv (the words after `gh`) carries a repo/host selector.
 
     Split out of gh_pr_repo_override purely to reduce its complexity and nesting
-    depth (#513); behavior unchanged."""
-    for tok in _gh_scan_tokens(rest):
+    depth (#513); behavior unchanged. `create` reads the argv with gh pr create's
+    value flags and skips the URL test: create takes no positional (#1405)."""
+    shorts = _GH_CREATE_VALUE_SHORTHANDS if create else _GH_VALUE_SHORTHANDS
+    flags = _GH_CREATE_VALUE_FLAGS if create else _GH_VALUE_FLAGS
+    for tok in _gh_scan_tokens(rest, flags, shorts):
         if tok in ('-R', '--repo') or tok.startswith('--repo='):
             return True
-        if _GH_PR_URL_RE.match(tok):
+        if not create and _GH_PR_URL_RE.match(tok):
             # `gh pr merge https://github.com/other/repo/pull/31` selects the
             # repo positionally — same effect as -R, no flag involved. A URL
             # for THIS repo is over-blocked; that is fail-CLOSED and rare
             # (the normal form is a bare PR number).
             return True
-        if _cluster_scan(tok) == 'repo':
+        if _cluster_scan(tok, shorts) == 'repo':
             return True
     return False
 
@@ -8243,7 +8255,7 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
         if rest is None:
             continue
         found = True
-        if _argv_selects_other_repo(rest):
+        if _argv_selects_other_repo(rest, subcommand == 'create'):
             return True
     # Env form last, and only once we know there IS such an invocation to steer --
     # otherwise a bare `GH_REPO=o/r gh pr view 5` would report a merge override.

@@ -1,3 +1,10 @@
+## [6.5.24](https://github.com/chris-yyau/busdriver/compare/v6.5.23...v6.5.24) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gates:** read the launcher spellings [#1272](https://github.com/chris-yyau/busdriver/issues/1272) left on the old reading ([#1376](https://github.com/chris-yyau/busdriver/issues/1376)) ([#1536](https://github.com/chris-yyau/busdriver/issues/1536)) ([7a74be0](https://github.com/chris-yyau/busdriver/commit/7a74be06e448823b53fc023341863809fcf65014))
+
 ## [6.5.23](https://github.com/chris-yyau/busdriver/compare/v6.5.22...v6.5.23) (2026-12-20)
 
 

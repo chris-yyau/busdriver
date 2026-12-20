@@ -1,3 +1,10 @@
+## [6.5.23](https://github.com/chris-yyau/busdriver/compare/v6.5.22...v6.5.23) (2026-12-20)
+
+
+### Bug Fixes
+
+* **pr-grind:** cap how often Completion re-enters the loop ([#1363](https://github.com/chris-yyau/busdriver/issues/1363)) ([#1537](https://github.com/chris-yyau/busdriver/issues/1537)) ([f4b2b5a](https://github.com/chris-yyau/busdriver/commit/f4b2b5a5310c1df41ca8885b92935b6e3cef267f))
+
 ## [6.5.22](https://github.com/chris-yyau/busdriver/compare/v6.5.21...v6.5.22) (2026-12-20)
 
 

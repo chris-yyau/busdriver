@@ -1,3 +1,10 @@
+## [6.5.22](https://github.com/chris-yyau/busdriver/compare/v6.5.21...v6.5.22) (2026-12-20)
+
+
+### Bug Fixes
+
+* **litmus:** review a merge of main on what git did not merge by itself ([#1365](https://github.com/chris-yyau/busdriver/issues/1365)) ([#1505](https://github.com/chris-yyau/busdriver/issues/1505)) ([c1ade63](https://github.com/chris-yyau/busdriver/commit/c1ade638b4b5dd7afaa6cd30c69e75a0fa0817a2))
+
 ## [6.5.21](https://github.com/chris-yyau/busdriver/compare/v6.5.20...v6.5.21) (2026-12-20)
 
 

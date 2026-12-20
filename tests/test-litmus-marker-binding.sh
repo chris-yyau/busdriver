@@ -399,18 +399,30 @@ else
 fi
 
 # Pinning the index alone is not enough: `--cached` re-resolves HEAD on every call, so
-# the downstream reads that decide SIZE and SHORT-CIRCUIT classification must name the
-# same base the marker was hashed against.
+# the downstream reads that decide SIZE and SHORT-CIRCUIT classification must name a
+# pinned base: the one the marker was hashed against, or _REVIEW_BASE (ADR 0067), which is
+# that same commit or the id of git's automatic merge tree. The short-circuit decides whether
+# anyone reviews at all, so it and the hash stay on _HEAD_BASE.
 missing_base=""
 for pat in 'FILTERED_FILES=$(GIT_INDEX_FILE' 'SC_PATHS=$(git --no-replace-objects' 'DIFF_FOR_FILTER=$(git --no-replace-objects -c color.ui=never'; do
     line=$(grep -F "$pat" "$PRODUCER" | grep -v '^ *#' | head -1 || true)
-    # Either pinned endpoint form counts: commit mode names _HEAD_BASE, PR mode names
-    # the pinned _PR_BASE_REF/_PR_TIP pair. What must NOT appear is a bare HEAD.
-    case "$line" in
+    # Either pinned endpoint form counts: commit mode names _HEAD_BASE or _REVIEW_BASE, PR mode
+    # names the pinned _PR_BASE_REF/_PR_TIP pair. What must NOT appear is a bare HEAD.
+    case "$pat:$line" in
         *'_HEAD_BASE[@]'*|*'_PR_BASE_REF'*) : ;;
+        SC_PATHS*) missing_base="$missing_base $pat" ;;
+        *'_REVIEW_BASE[@]'*) : ;;
         *) missing_base="$missing_base $pat" ;;
     esac
 done
+case "$(grep -F 'REVIEWED_DIFF_HASH=$(GIT_INDEX_FILE' "$PRODUCER" || true)" in
+    *'_HEAD_BASE[@]'*) : ;;
+    *) missing_base="$missing_base REVIEWED_DIFF_HASH" ;;
+esac
+[ "$(grep -cE '^ *_REVIEW_BASE=' "$PRODUCER")" = 2 ] \
+    && grep -qF '_REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})' "$PRODUCER" \
+    && grep -qF '_REVIEW_BASE=(--no-color --text --no-renames --ignore-submodules=none --submodule=short --inter-hunk-context=0 "$_merge_tree")' "$PRODUCER" \
+    || missing_base="$missing_base _REVIEW_BASE"
 if [ -z "$missing_base" ]; then
     ok "downstream size/short-circuit reads name the pinned base, not a freshly resolved HEAD"
 else

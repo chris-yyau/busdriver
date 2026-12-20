@@ -8,7 +8,8 @@ STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
 #
 # Usage (sourced):
 #   source "$SCRIPT_DIR/lib/log-metrics.sh"
-#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output"
+#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$lines"]
+#   lines: the size to record, when the review did not read the whole staged diff
 #
 # Output: appends one JSON line to $STATE_DIR/review-metrics.jsonl
 #
@@ -22,6 +23,7 @@ log_review_metrics() {
   local mode="${4:-commit}"       # commit | pr
   local cli="${5:-unknown}"       # codex | claude | etc
   local json_output="${6:-"{}"}"
+  local lines="${7:-}"
 
   mkdir -p "$(dirname "$METRICS_FILE")"
 
@@ -45,7 +47,9 @@ log_review_metrics() {
   # Diff size (lines changed) — match both singular and plural forms from git stat
   # shellcheck disable=SC2312
   local diff_lines
-  if [[ "$mode" == "pr" ]]; then
+  if [[ -n "$lines" ]]; then
+    diff_lines=$lines
+  elif [[ "$mode" == "pr" ]]; then
     diff_lines=$(git diff "${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
     diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)

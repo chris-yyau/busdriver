@@ -2932,6 +2932,7 @@ def _both_readings(cmd):
 
 
 _INTERPRETERS = frozenset(('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'))
+_INTERPRETER_ORDER = sorted(_INTERPRETERS, key=lambda s: (s != 'sh', s))
 
 # Commands that EXECUTE a heredoc body rather than consuming it as data. The
 # `source` / `.` builtins run `/dev/stdin`, so `source /dev/stdin <<'EOF'` really
@@ -4830,7 +4831,9 @@ def _interpreter_name(tok):
         # A `[` after the last `]` never closes, so it is literal and no interpreter
         # matches. fnmatch would look for its `]` again from every `[` (#1493).
         try:
-            for i in _INTERPRETERS if name.rfind('[') <= name.rfind(']') else ():
+            # In a fixed order, as set order follows the hash seed (#1491); `sh` first, the
+            # stricter reading, when the glob can name it.
+            for i in _INTERPRETER_ORDER if name.rfind('[') <= name.rfind(']') else ():
                 if fnmatch.fnmatchcase(i, name):
                     return i
         except re.error:

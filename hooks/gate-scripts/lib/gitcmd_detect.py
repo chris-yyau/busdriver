@@ -497,6 +497,7 @@ _REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!
                 for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
 _PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
 _CLOSE_RE = re.compile(r'\s*\)')
+_NESTED_RE = re.compile(r'\$[({\\]|`')
 _OPERATOR_RE = re.compile(r'[<>]|\\(?:x3[ce]|0?7[46]|u0*3[ce])', re.I)     # or as `$'…'` spells one
 
 
@@ -506,15 +507,20 @@ class _CaseInside(Exception):
     takes the whole grammar (#1133)."""
 
 
-def _comment_texts(cmd, i, texts, kind, depth, data=False):
-    """What _comments finds in the here-documents that start at `i`, and where they end."""
+def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), last=None):
+    """What _comments finds in the here-documents that start at `i`, and where they end. With
+    `last`, where each line is last, one without an end is a shift in an index, not text."""
     import shell_lex
     found, quoted = [], []
-    for delim, own in texts:        # its last line may look like a comment: `<<'#E'`
+    for n, (delim, own) in enumerate(texts):        # its last line may look like a comment: `<<'#E'`
         if data and cmd.startswith(_GONE, i):       # its text was taken out, and its last line
             i = min(i + len(_GONE) + 1, len(cmd))
             continue
+        if last is not None and last.get(delim, -1) < i:
+            continue
         at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        if nested is not None:
+            nested.append((at, end, own, by[n]))
         if data:
             quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
@@ -543,9 +549,9 @@ _SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
                                         r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
 
 
-def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None):
+def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, nested=None, ends=None):
     """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
-    too while _drop is 2. One pass with a
+    too while _drop is 2 or 3. One pass with a
     stack of what is open: `"`, a backtick, `}` for `${` (`}"` in a string), `)` for `$(`, `<(`
     and `>(`, `(` for a plain one. A closing backtick ends a comment. A here-document's text is
     read by itself, as commands, since a shell it is fed to does, three deep. `text_of` is that
@@ -553,21 +559,35 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None):
     backticks (`joined`). `quoted` collects the (start, end, `$'` or not, in backticks or not)
     of what is in single quotes. With `psubs`, for _both_readings, so is a quoted delimiter, and
     what _split_inert_heredocs left of the text of a quoted here-document: it is data; and
-    `psubs` collects where a `<(`, `>(` or `=(` is live.
-    In a program `handed` on, a \\` or \\$ is read as live, since `bash -c "…"` drops the
+    `psubs` collects where a `<(`, `>(` or `=(` is live. `nested` collects, for _masked, the
+    (start, end, '', None) of what is in backticks and each substitution in a string, and of the text
+    of each here-document the (start, end, `quoted` or `bare`, (where the command that opens it
+    starts, how many of `ends` are before its end)). `ends`: where each command ends, and if it is at a `|`.
+    In a program `handed` on, a \\` or \\$ is read as live, since the text of `bash <<E` loses the
     backslash; one it keeps is _HELD."""
     found, stack, texts = [], [], []
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
     targets = []                        # where an open redirection and its target start, and how deep in `stack`
     i, word, n = 0, False, len(cmd)
-    if '#' not in cmd and _drop[0] != 2 and psubs is None and (quoted is None or '\\' not in cmd and _HELD not in cmd):
+    if '#' not in cmd and _drop[0] < 2 and psubs is None and (quoted is None or '\\' not in cmd and _HELD not in cmd):
         return []
     esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
     dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
     joined = text_of in ('bare', 'joined')
+    starts, was, by = {0: 0}, 0, []     # where the command at each depth of `stack` starts, and the ones that open `texts`
+    last = None
+    inner = None                # where a substitution in a string, or backticks, start, and how deep in `stack`
     while i < n:
         c, top = cmd[i], stack[-1] if stack else ''
+        if inner and len(stack) <= inner[1]:
+            nested.append((inner[0], i - 1, '', None))
+            inner = None
+        if nested is not None and not inner and (stack[-2:-1] == ['"'] or top == '`'):
+            inner = (i, len(stack) - 1)
+        if len(stack) > was:
+            starts[len(stack)] = i
+        was = len(stack)
         if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
             found += _redirection(cmd, targets.pop(), i, text_of, top)
             word = False
@@ -654,16 +674,19 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None):
             if at_case and word and c in ' \t\n':
                 cases[-1][1] += 1
                 if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
-                    if _drop[0] == 2 and psubs is None:       # what comes before it is read without its redirections
+                    if _drop[0] >= 2 and psubs is None:       # what comes before it is read without its redirections
                         return found + [(i, n, _released(cmd[i:]))]
                     raise _CaseInside
                 if cases[-1][1] == 2:
                     cases.pop()
-            redirect = _drop[0] == 2 and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
+            redirect = _drop[0] >= 2 and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
             if redirect and not (c == '&' and oper == before - 1):     # `&&>f` is `&&` and `>f`
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
                 continue
+            if ends is not None and c in ';&|\n' and cmd[before - 1:before] not in ('|', '<', '>'):    # not `2>&1`
+                ends.append((i, c == '|' and cmd[i + 1:i + 2] != c, len(stack)))
+                starts[len(stack)] = i + 1
             if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
                 oper = -2 if oper == before - 1 else i
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
@@ -679,19 +702,30 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None):
                     quoted.append((i + 1, text[1] - 1))
                 if text:
                     texts.append(text[0])
+                    fd = i
+                    while fd and cmd[fd - 1] in '0123456789':
+                        fd -= 1
+                    fd = cmd[fd:i].strip('0') and cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')')
+                    by.append(None if fd else (starts[len(stack)], len(ends or ()), len(stack)))     # `3<<E` is not its input
                     i, word = text[1], True
                     continue
                 i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
                 i -= cmd[i:i + 1] != c
             elif c == '\n' and texts:
                 i, word = i + 1, False
-                inner, held, i = _comment_texts(
+                if _drop[0] == 3 and psubs is not None and last is None:
+                    last, k = {}, 0
+                    for own in cmd.split('\n'):
+                        last[own, False] = last[own.lstrip('\t'), True] = k
+                        k += len(own) + 1
+                cuts, held, i = _comment_texts(
                     cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
-                    psubs is not None)
-                found += inner
+                    psubs is not None, None if inner else nested, by, last)
+                starts[len(stack)] = i
+                found += cuts
                 if quoted is not None:
                     quoted += held
-                texts = []
+                texts, by = [], []
                 continue
             elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
                 if not at_case:
@@ -751,17 +785,136 @@ def _released(text):
     return text.replace(_KEPT, '\\\n').replace(_HELD + 'd', '\\$').replace(_HELD + 't', '\\`')
 
 
+# Before what _masked hid, in hex and with its kind after it, one word for every reader. The text of
+# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `b`. `x`: the others.
+_HID = os.urandom(8).hex()
+_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqbx])')
+_QUOTE_RE = re.compile(r'''\\[\s\S]?|\$?'|"''')
+
+
+def _quote_at_end(text):
+    """The quote that is open after `text` for split_segments and the other readers that know one
+    level of quotes."""
+    at, quote = 0, None
+    while at >= 0:
+        if quote == "'":
+            at = text.find("'", at) + 1
+            if not at:
+                break
+            quote = None
+        m = _QUOTE_RE.search(text, at)
+        if not m:
+            break
+        at, new = m.end(), m.group()
+        if new[0] != '\\':
+            quote = new if quote is None else None if new[-1] == quote[-1] else quote
+    return quote
+
+
+@functools.lru_cache(maxsize=64)
+def _masked(cmd, inner=False):
+    """`cmd` with what is nested in it as one word for those readers: backticks or a substitution in
+    a string with quotes of their own (`"$(echo "it's")"`, #1498), and the text of here-documents,
+    where one of these or a text that leaves a string open (`it's`, #1456) would mislead them.
+    `inner`: `cmd` is the text of a substitution, where `\\$(` is taken as live, since backticks
+    drop the backslash."""
+    import bisect
+    nested, ends = [], []
+    if '<<' in cmd or '"' in cmd:
+        try:
+            _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
+        except _CaseInside:
+            return cmd
+    ends.append((len(cmd), False, 0))
+    after, below, le, lt = [len(ends) - 1] * len(ends), [len(ends) - 1] * len(ends), [], []
+    for j in range(len(ends) - 1, -1, -1):      # the next end as deep or less, and the next one less deep
+        while le and ends[le[-1]][2] > ends[j][2]:
+            le.pop()
+        while lt and ends[lt[-1]][2] >= ends[j][2]:
+            lt.pop()
+        after[j], below[j] = le[-1] if le else after[j], lt[-1] if lt else below[j]
+        le.append(j)
+        lt.append(j)
+
+    def end_of(k, d):                   # the first end from `k` on of a command `d` deep: not one in a later `$(…)`
+        while k < len(ends) - 1 and ends[k][2] > d:
+            k = below[k]
+        return k
+    strings = [x[:2] for x in nested if not x[2]]
+
+    budget = [3 * len(cmd)]
+
+    @functools.lru_cache(maxsize=None)
+    def runs(start, k):                 # whether the command there runs the text, without what is hidden in it
+        parts, end = [], ends[k][0]
+        budget[0] -= end - start
+        if budget[0] < 0:               # shortcut: `a $(b <<E) a $(b <<F)…` reads one tail per opener; past three lengths a text counts as run, which only finds more; cut each at its `)` if a real command gets there
+            return True
+        at = bisect.bisect_left(strings, (start,))
+        while at < len(strings) and strings[at][0] < end:
+            parts.append(cmd[start:strings[at][0]])
+            start, at = strings[at][1], at + 1
+        return _runs_text(''.join(parts) + cmd[start:end], False)     # with a `$(… | sh)` in it: an accepted over-block
+
+    piped = {}                          # whether one that gets it from the one at `ends`[k] does
+
+    def piped_at(j):                    # only along a here-document's own pipeline, not every pipe in it
+        chain = []
+        while j < len(ends) - 1 and ends[j][1] and j not in piped:
+            chain.append(j)
+            j = after[j]
+        for c in reversed(chain):
+            piped[c] = piped.get(after[c], False) or runs(ends[c][0] + 1, after[c])
+        return piped.get(j, False) if not chain else piped[chain[0]]
+
+    hide, misled = [], False
+    for a, b, own, by in nested:
+        if own:
+            hide.append((a, b - 1, 'r' if by and (runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            misled = misled or _quote_at_end(cmd[a:b])
+        elif "'" in cmd[a:b] or '"' in cmd[a:b]:
+            hide.append((a, b, 'x'))
+            misled = True
+    if not misled:
+        return cmd
+    out, at = [], 0
+    for a, b, kind in hide:
+        if b > a:
+            out += [cmd[at:a], _HID, cmd[a:b].encode('utf-8', 'surrogatepass').hex(), kind]
+            at = b
+    return ''.join(out) + cmd[at:]
+
+
+def _shown(found):
+    """`found`, a text or what a reader returns, with what _masked hid in it."""
+    if isinstance(found, str):
+        return _HID_RE.sub(lambda m: bytes.fromhex(m.group(1)).decode('utf-8', 'surrogatepass'), found)
+    return type(found)(map(_shown, found)) if isinstance(found, (tuple, list)) else found
+
+
+def _as_before(new, got):
+    """`new`, what a reader returns with something hidden, but with the scope of `got` where both
+    are a directory that only the shell knows: the readers spell `"$(dirname "$0")"` without its
+    inner quotes, or cut it at a `;`. Were they of two commands, `new` would be torn or ambiguous
+    by itself, since it has read both."""
+    if isinstance(new, tuple) and len(new) > 3 and all(
+            any(_NESTED_RE.search(x) or x == AMBIGUOUS_CD and r is got for x in r[1:4:2]) for r in (new, got)) \
+            and not any(x[:1] in ('-', '?') for x in new[1:4:2]):
+        return (new[0], got[1], new[2], got[3], *new[4:])
+    return new
+
+
 def _held(result):
     return _KEPT in str(result) or _HELD in str(result)
 
 
 def _uncommented(cmd, handed=False):
-    """`cmd` without its comments (and redirections, while _drop is 2), and with _KEPT and _HELD.
+    """`cmd` without its comments (and redirections, while _drop is 2 or 3), and with _KEPT and _HELD.
     Backticks that held nothing else are left as
     two in a row, which _shell_payloads takes for a command word that runs nothing. A target that
     runs a command, as in `>$(git commit)`, goes to the end: for a command in a substitution every
     `cd` counts, before it or after (_nested_cds), so its place changes no reading."""
-    cmd = cmd.replace(_KEPT, '\\\n')
+    cmd = _shown(cmd).replace(_KEPT, '\\\n')
     out, at, quoted, moved, runs = [], 0, [], [], []
     try:
         cuts = _comments(cmd, quoted=quoted, handed=handed)
@@ -790,13 +943,16 @@ def _uncommented(cmd, handed=False):
         if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':
             out[-1] = out[-1].rstrip(' \t\n')
         out.append(new)
-    return ''.join(out + moved)
+    cmd = ''.join(out + moved)
+    return _masked(cmd) if _drop[0] == 3 else cmd
 
 
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
 # program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
-# redirections as well.
+# redirections as well. 3: what _masked hides too.
 _drop = [0]
+# The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
+_walked = [None, None]
 
 
 def _ref_found(r):
@@ -812,9 +968,10 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
     `g""it commit # it's`, a backslash that ends it for a line continuation (#1428, #1252), and
     a `)` for the end of a `$(`. `pick` gets the result as written and a function for the other
     one. It only adds: what the first reading finds stays, since a `#` can be misread too.
+    Last, where a quote in the text of a here-document or in a string in a substitution in a
+    string would mislead the readers, read it again with those hidden (_masked, #1456, #1498).
     The target is the ordinary comment, not evasion (see THREAT MODEL below); a shape misread here
-    is left as the first reading has it, such as a quote in here-document text that opens a
-    string for the readers but not for the shell.
+    is left as the first reading has it.
     ACCEPTED MISS, as before this: with a `case … in … esac` inside `$(…)`, backticks or `(…)`, or
     arguments there that look like one, it is read as written only (_CaseInside, #1133), so
     `# it's` still hides the next command, and a redirection after the `case` the one it is in.
@@ -829,11 +986,24 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
             def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
-                    return fn(_uncommented(cmd), *rest, **kw)
+                    new = fn(_uncommented(cmd), *rest, **kw)
+                    return _as_before(_shown(new), got) if drop == 3 else new
+                finally:
+                    _drop[0] = was
+
+            def hides():        # something, in any program that the last reading found, or may once decoded
+                if _dollar_quoted(cmd):
+                    return True
+                was, _drop[0] = _drop[0], last
+                try:
+                    text = _uncommented(cmd) if last else cmd
+                    chunks = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
+                    _drop[0] = 3
+                    return any(_HID in _masked(x) for x in chunks)
                 finally:
                     _drop[0] = was
             commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
-            again = commented
+            again, last = commented, 0
             try:
                 got = fn(cmd, *rest, **kw)
             except ValueError as err:
@@ -845,11 +1015,12 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
                     raise err from None
                 if _held(got) or not found(got):
                     raise err from None
-                again = False           # `got` is already the reading without comments
+                again, last = False, 1  # `got` is already the reading without comments
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
-            for drop, has in ((1, again), (2, _OPERATOR_RE.search(cmd))):
-                if has:
-                    got = pick(got, functools.partial(read, drop))
+            for drop, has in ((1, again), (2, _OPERATOR_RE.search(cmd)),
+                              (3, '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd))):
+                if has and (drop < 3 or hides()):
+                    got, last = pick(got, functools.partial(read, drop)), drop
             return got
         return reader
     return wrap
@@ -2730,21 +2901,33 @@ def _command_substitutions(cmd, skip=()):
     return found
 
 
+def _text_substitutions(text):
+    """_command_substitutions for the text of a here-document: as in a string, but a `"` is text too,
+    outside of a substitution."""
+    out, at = [], 0
+    for start, inner in _substitution_spans(text, {}).items():
+        end = start + len(inner) + 2
+        out += [text[at:start].replace('"', "'"), text[start:end]]
+        at = end
+    return _command_substitutions('"%s"' % (''.join(out) + text[at:].replace('"', "'")))
+
+
 @_memo_list
 def _both_readings(cmd):
     """The (start, inner text) of each substitution that a reading finds, in order."""
     subs = _substitution_spans(cmd)
-    # Without a `'` in a string or a here-document the two cannot differ. With a `#`, _past_comments
+    # Without a `'` in a string or a here-document the two differ in `"<(x)"` only. With a `#`, _past_comments
     # reads the command again without its comments, so that no quote in one counts. Read once, as
     # before, where a `<<` below an index may be a shift in it: `x[1<<true + y[0]]=1`.
-    if "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
+    if _drop[0] == 3 or "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
             re.search(r'[\w$]\[', line[:line.rfind('<<') + 1]) for line in cmd.split('\n')):
         quoted, psubs = [], []
         try:
             _comments(cmd, quoted=quoted, psubs=psubs)
         except _CaseInside:         # read once, as before
             return sorted(subs.items())
-        subs.update(_substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs)))
+        exact = _substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs))
+        subs = exact if _drop[0] == 3 else {**subs, **exact}        # 3: the other one counted before
     return sorted(subs.items())
 
 
@@ -2833,7 +3016,54 @@ def _consume_heredoc(cmd, i, m, line_start):
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd)
-    body = cmd[body_start:end]
+    payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
+    # The terminator line is shell SYNTAX, not a command — dropping it (rather
+    # than emitting it back into the scanned text) stops a delimiter that happens
+    # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
+    # real invocation, a false-positive block. Quoted delimiters may legally
+    # contain spaces.
+    chunks.append(_GONE)
+    return chunks, payload, term_end
+
+
+def _reads_program(seg, word):
+    """Whether the shell `word` in `seg` runs what it reads, since it is given no program and only
+    options that change how it runs: not `bash x.sh`, `bash -c …` or `bash --pretty-print`.
+    `| sh </dev/null` does: zsh reads the pipe and the file (MULTIOS), and as many here-documents
+    as there are."""
+    spelled, raw = _tokenize(seg), _raw_tokens(seg)
+    words = [w.strip('(){}') for w in spelled]
+    if raw is None:                     # as spelled: `'>x.sh'` is a script
+        return False
+    raw = [w.strip('(){}') for w in raw]
+    given, reads, done = iter(zip(raw, words, spelled) if word in words else ()), False, False
+    for _ in range(words.index(word) + 1 if word in words else 0):
+        next(given)
+    for arg, plain, whole in given:
+        if re.fullmatch(r'\d*[<>]+[&|]?|&>>?', arg):
+            next(given, None)           # takes the next word
+            continue
+        if re.match(r'\d*[<>]|&>', arg):
+            continue
+        arg = whole if re.search(r'[\'"\\]', arg) else plain    # as bash reads it: `"-s"` is `-s`, `"(-s)"` and `'>x.sh'` scripts
+        if done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
+            return reads or bool(re.fullmatch(r'/dev/(stdin|fd/0)|/proc/self/fd/0', arg))
+        if arg in ('-', '--'):
+            done = True
+        elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
+            reads = reads or arg[0] == '-' and 's' in arg[1:-1]     # `-so pipefail`
+            if next(given, (None, None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
+                return False
+        elif re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
+            reads = reads or arg[:2] != '--' and arg[0] == '-' and 's' in arg
+        else:                           # one that is not only how it runs: `-c`, `-n`, `--pretty-print`
+            return False
+    return True
+
+
+def _runs_text(line_text, loose=True):
+    """Whether something on the line that opens a here-document may run its text. Not `loose`: a
+    command does, and no argument that is only named like one (`| grep bash`)."""
     # A body an interpreter will run is NOT inert — keep it as a live chunk.
     # Test EVERY command on the logical line, not just the one owning the
     # redirection: the consumer can sit before it (`true; bash <<'EOF'`) or
@@ -2850,7 +3080,6 @@ def _consume_heredoc(cmd, i, m, line_start):
     # Over-matching (a mere FILENAME called `bash`) only keeps an inert body
     # as an extra chunk — an over-fire, the safe direction. Note this reads
     # the OPENER line only, never the body, so heredoc PROSE is unaffected.
-    line_text = cmd[line_start:nl]
     words = re.split(r'[\s;|&()`$=<>]+', line_text)
     # Strip shell quoting from each word before matching: `'bash'`,
     # `"bash"`, `\bash` and `/bin/"bash"` are all the bash executable, and a
@@ -2897,21 +3126,14 @@ def _consume_heredoc(cmd, i, m, line_start):
             words.append(argv[0])
         return words
 
-    dynamic = any('$' in w or '`' in w
-                  for _op, seg in split_segments(line_text)
-                  for w in _consumer_words(seg))
-    payload = None
-    if dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
-                      .rsplit('/', 1)[-1] in _BODY_EXECUTORS
-                      for w in words if w):
-        payload = body
-    # The terminator line is shell SYNTAX, not a command — dropping it (rather
-    # than emitting it back into the scanned text) stops a delimiter that happens
-    # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
-    # real invocation, a false-positive block. Quoted delimiters may legally
-    # contain spaces.
-    chunks.append(_GONE)
-    return chunks, payload, term_end
+    commands = [w for _op, seg in split_segments(line_text) for w in _consumer_words(seg)
+                if loose or _reads_program(seg, w.strip('(){}'))]
+    dynamic = any('$' in w or '`' in w for w in commands)
+    if not loose:
+        words = [w.strip('(){}') for w in commands]
+    return dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
+                          .rsplit('/', 1)[-1] in _BODY_EXECUTORS
+                          for w in words if w)
 
 
 @_memo_list
@@ -4911,6 +5133,15 @@ def _fallback_interpreter_name(tok, raw=None):
     return None
 
 
+def _dollar_escapes_dropped(seg):
+    r"""seg without the backslash bash drops before a `$` or a backtick in double quotes. shlex keeps
+    it, so the program of `bash -c "\$(git commit)"` read as text that runs nothing (#1523)."""
+    if '\\$' not in seg and '\\`' not in seg:
+        return seg
+    return _QUOTED_RE.sub(lambda quoted: quoted[0] if quoted[0][0] != '"' else re.sub(
+        r'\\(.)', lambda pair: pair[1] if pair[1] in '$`' else pair[0], quoted[0]), seg)
+
+
 @_memo_list
 def _shell_payloads(cmd):
     """Strings an interpreter/eval will itself execute — `bash -c '<s>'`,
@@ -4919,6 +5150,7 @@ def _shell_payloads(cmd):
     out = []
     for _op, seg in split_segments(cmd):
         out.extend(_env_split_string_payloads(seg))
+        seg = _dollar_escapes_dropped(seg)
         # TWO readings of the launcher run, for the reason _consumer_words
         # spells out above: wrapper-option arity is genuinely ambiguous
         # statically. `env -i bash -c '<s>'` has a NO-ARG option, while
@@ -5217,7 +5449,10 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     silently drifts from the real depth accounting, which is exactly how the
     first two attempts at this signal went wrong."""
     # _handed is None for a substitution's text, which lost its comments with the text around it.
-    cmd = strip_continuations(_uncommented(cmd, _handed) if _drop[0] and _handed is not None else cmd)
+    given = cmd
+    if _drop[0]:
+        cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] == 3 else cmd
+    cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []
     bodies_of = [bodies]          # the unquoted here-document bodies each reading found
@@ -5251,13 +5486,26 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
         for text, found in zip(texts, bodies_of):
-            subst, payloads = _command_substitutions(text, _skip), _shell_payloads(text)
+            subst, payloads, fed = _command_substitutions(text, _skip), _shell_payloads(text), []
+            if _HID in text:            # what is hidden outside those may hold more
+                hid = [collections.Counter(m.group() for m in _HID_RE.finditer(t))
+                       for t in (text, '\n'.join(x for x, _ in subst))]
+                for x in (hid[0] - hid[1]).elements():
+                    hidden = strip_continuations(_shown(x))
+                    if x[-1] == 'r':
+                        fed.append(hidden)
+                    elif x[-1] == 'x':
+                        subst += _command_substitutions('"${%s}"' % hidden)
+                    elif x[-1] == 'b':
+                        subst += _text_substitutions(hidden)
+                subst = _shown(subst)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a
-            # backslash its text keeps; a substitution body or a quoted here-document reaches
+            # backslash its text keeps (`dropped`: _shell_payloads took those before a `$` or a
+            # backtick out); a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
             extras = [] if _leaf else [(x, None, False, skip) for x, skip in subst]
-            extras += [(x, True, False, ()) for x in payloads]
+            extras += [(x, 'dropped', False, ()) for x in payloads] + [(x, True, False, ()) for x in fed]
             if text is texts[0]:
                 extras += [(x, False, _leaf, ()) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
@@ -5290,6 +5538,8 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
         _truncated.append(True)
+    if _truncated is not None and not _depth and _decode is False:
+        _walked[:] = (given, _drop[0]), chunks
     return chunks
 
 

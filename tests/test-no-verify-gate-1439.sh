@@ -110,8 +110,9 @@ ALLOWED = [
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
 OVER_BLOCKED = ['cat <<EOF\ngit push NV\nEOF', "git commit -m \"$(cat <<$'EOF'\ngit push NV\nEOF\n)\"", "git commit $'-m' NV>/dev/null"]
-# A command it does not find: a case in a substitution (#1133), and after here-documents it ends late (#1410, #1456).
-MISSED = ['echo "git push"; cat <<E\nit\'s\nE\ngit commit NV', 'echo "git push"; x="$(case x in x) git push NV;; esac)"', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
+BLOCKED += ['echo "git push"; cat <<E\nit\'s\nE\ngit commit NV', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
+# A command it does not find: a case in a substitution (#1133).
+MISSED = ['echo "git push"; x="$(case x in x) git push NV;; esac)"']
 
 verdicts('A. blocked', BLOCKED, True, True)
 check(no_verify.skipped_hooks('echo "git push"; GIT commit ' + NV), 'a re-cased git word, which macOS runs as git')

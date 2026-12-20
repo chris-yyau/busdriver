@@ -1,3 +1,10 @@
+## [6.5.21](https://github.com/chris-yyau/busdriver/compare/v6.5.20...v6.5.21) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gates:** read a glob command word the same way under every hash seed ([#1491](https://github.com/chris-yyau/busdriver/issues/1491)) ([#1534](https://github.com/chris-yyau/busdriver/issues/1534)) ([7bbf6ac](https://github.com/chris-yyau/busdriver/commit/7bbf6ac233321306b1dae387e97fa41402b5db2e))
+
 ## [6.5.20](https://github.com/chris-yyau/busdriver/compare/v6.5.19...v6.5.20) (2026-12-19)
 
 

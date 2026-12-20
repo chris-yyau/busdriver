@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-06-10). **Superseded in part by [ADR 0008](./0008-opus-default-arbiter-drop-fable.md) (2026-07-01):** the *arbiter-model* decisions here — the `model: fable` pin, the `fable → gateway fable → opus → inherit` fallback chain, the `gateway_fable_fallback`/`opus_fallback`/`inherited_fallback` status values, the inline-degraded allowance, and the Revisit trigger below — are replaced by an **opus-default** arbiter with the gateway-fable path re-cast as an opt-in "ultra arbiter" escalation. The **fresh-subagent / author≠judge / context-firewall / verdict-freshness** decisions of this ADR remain in force. Body left unedited as historical record.
+Accepted (2026-06-10). **Superseded in part by [ADR 0008](./0008-opus-default-arbiter-drop-fable.md) (2026-07-01):** the *arbiter-model* decisions here — the `model: fable` pin, the `fable → gateway fable → opus → inherit` fallback chain, the `gateway_fable_fallback`/`opus_fallback`/`inherited_fallback` status values, the inline-degraded allowance, and the Revisit trigger below — are replaced by an **opus-default** arbiter with the gateway-fable path re-cast as an opt-in "ultra arbiter" escalation. The **fresh-subagent / author≠judge / context-firewall / verdict-freshness** decisions of this ADR remain in force. Body left unedited as historical record. **Amended 2026-12-21 (#1364):** the arbiter can receive some of the user's typed messages; see the Amendment at the end.
 
 ## Context
 
@@ -207,6 +207,24 @@ script-level enforcement listed in Alternatives and Revisit triggers.
 - A stale-verdict convergence is observed despite the Decision 7 guard → the
   conservative arm (current-run `run_id`) has a bypass; escalate to the full
   context-hash arm (hash of design + all three reviewer JSONs + coverage).
+
+## Amendment (2026-12-21, #1364): the harness copies some user messages into the arbiter
+
+Where this ADR says the arbiter has no conversation history or context, read: the calling
+session adds none. Claude Code itself copies some of the user's typed messages from the calling
+session into an Agent subagent, ahead of the prompt.
+
+- **What was seen.** In the canary, a `general-purpose` subagent (the arbiter's type) quoted the
+  user's latest message and reported no assistant text or tool results. Samples from one session
+  held 0 to 7 forwarded messages; the rule for how many is not known. Stored transcripts show
+  `pr-grinder` subagents receiving them too, so the agent type does not prevent it.
+- **Earlier verdicts.** None is known to have relied on a forwarded message. The verdict in the
+  reported incident looked independent, but that arbiter's transcript is gone, so its cause is
+  not proven.
+- **Decision.** The fixed template tells the arbiter to disregard such messages. That is an
+  instruction, not isolation. If a verdict ever relies on one, launch the arbiter from a script
+  with `claude -p --setting-sources ''`, as `skills/blueprint-review/SKILL.md` records.
+
 <!-- design-reviewed: PENDING -->
 <!-- design-review-coverage: FULL 3/3  -->
 <!-- marker-downgraded: 2026-08-14. The PASS this document carried was not a convergence.

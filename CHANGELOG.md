@@ -1,3 +1,10 @@
+## [6.5.25](https://github.com/chris-yyau/busdriver/compare/v6.5.24...v6.5.25) (2026-12-20)
+
+
+### Bug Fixes
+
+* **blueprint-review:** tell the arbiter to ignore forwarded session messages ([#1364](https://github.com/chris-yyau/busdriver/issues/1364)) ([#1538](https://github.com/chris-yyau/busdriver/issues/1538)) ([c032dea](https://github.com/chris-yyau/busdriver/commit/c032dea026c4b6f1cc84a056622fed21453081aa))
+
 ## [6.5.24](https://github.com/chris-yyau/busdriver/compare/v6.5.23...v6.5.24) (2026-12-20)
 
 

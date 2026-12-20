@@ -176,8 +176,8 @@ def _launcher_assignment(wrapper, word, opts_done=False):
     name = word.split('=', 1)[0]
     if '=' not in word or not name:
         return False
-    if wrapper == 'doas' or word[:1] == '-':
-        return False
+    if wrapper == 'doas' or (word[:1] == '-' and not (wrapper == 'env' and opts_done)):
+        return False                        # env reads `-X=1` after `--` as one (#1376)
     if wrapper == 'env':
         return True
     return wrapper == 'sudo' and not opts_done and '/' not in name   # sudo: `--` ends them
@@ -1649,10 +1649,12 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # notices the walk may be lost, and two scans that need no span at
             # all pick it up: `_shell_payloads` for a payload an interpreter runs,
             # `_torn_direct_hits` for a `git`/`gh` the walk lost outright (#593).
-            # #1272: env and sudo take NAME=VALUE before their command; vouched unless a value
-            # was due (`env -u A=1`), and no option may follow one (`env X=1 -i` runs `-i`).
-            ok_step = asg_seen = (arity and sw_prev and _launcher_assignment(cur_wrap, t, opts_done)
-                                  and not (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
+            # #1272: env and sudo take NAME=VALUE before their command, and no option may follow
+            # one (`env X=1 -i` runs `-i`). Where a value is due it is that value
+            # (`sudo -p A=B`, #1376), vouched as one, not as an assignment.
+            due = prev_dash and _takes_detached_value(cur_wrap, last_opt)
+            asg_seen = arity and sw_prev and _launcher_assignment(cur_wrap, t, opts_done) and not due
+            ok_step = asg_seen or (arity and sw_prev and due)
             i += 1
             prev_dash = False
         elif t == '!':
@@ -1725,7 +1727,10 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             held = prev_dash = ok_step and prev_dash and _takes_detached_value(cur_wrap, last_opt)
         elif (saw_wrap and prev_dash and not dd
                 and (not is_target or (arity and _takes_detached_value(cur_wrap, last_opt)))
-                and (t == '--' or not t.startswith('-'))):
+                and (t == '--' or not t.startswith('-'))
+                # #1376: a launcher after a flag the tables know takes no value (`env -i env`)
+                and not (arity and wbase in _DETACHED_VALUE_OPTS and _option_known(cur_wrap, last_opt)
+                         and not _takes_detached_value(cur_wrap, last_opt))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
             # preceding wrapper option, whatever it is named. Letting the
             # wrapper branch claim it first cleared `saw_env`, so
@@ -1829,7 +1834,9 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # continues, so a `name=value` after `--` is still an assignment.
             # ...and a dash-shaped word where a value is due (`env -u -u echo`) is that value
             # to the launcher; the tables cannot say which, so main's reading.
-            strict_bad = (strict_bad or _runs_nothing(cur_wrap, t)
+            # sudo reads `-h WORD` as --host WORD, and a bare `-h` as help (#1376)
+            host = cur_wrap == 'sudo' and t == '-h' and i < len(toks) and toks[i][:1] != '-'
+            strict_bad = (strict_bad or (_runs_nothing(cur_wrap, t) and not host)
                           or (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
             strict_bad = strict_bad or (asg_seen and cur_wrap == 'env')   # sudo reads on; env runs it
             ok_step = t == '--' or _option_known(cur_wrap, t)   # `--` ends options: the command follows

@@ -176,8 +176,10 @@ def _launcher_assignment(wrapper, word, opts_done=False):
     name = word.split('=', 1)[0]
     if '=' not in word or not name:
         return False
-    if wrapper == 'doas' or (word[:1] == '-' and not (wrapper == 'env' and opts_done)):
-        return False                        # env reads `-X=1` after `--` as one (#1376)
+    if wrapper == 'doas':
+        return False
+    if word[:1] == '-':                     # env reads `-X=1` after `--` as one (#1376)
+        return wrapper == 'env' and opts_done
     if wrapper == 'env':
         return True
     return wrapper == 'sudo' and not opts_done and '/' not in name   # sudo: `--` ends them

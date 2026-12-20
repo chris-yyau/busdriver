@@ -18,6 +18,12 @@ Thanks for your interest in contributing to Busdriver! This guide covers how to 
    # ShellCheck for linting gate scripts (required for CI)
    brew install shellcheck    # macOS
    # apt-get install shellcheck  # Linux
+
+   # python3 is required by the gates. jq is required to merge:
+   # the pre-merge gate reads the head commit's checks with it (#1406).
+   brew install jq            # macOS
+   # apt-get install jq python3  # Linux
+   # Install python3 if `command -v python3` fails; the gates block without it.
    ```
 
 ## Project Structure

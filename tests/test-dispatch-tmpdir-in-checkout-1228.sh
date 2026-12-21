@@ -109,14 +109,16 @@ refused() { # <label> <cwd> <tmpdir> <cli>
 
 # The detector itself (#1292): a refusal that rewrites a file already in $TMPDIR, putting
 # back its bytes and its times, adds no entry and moves no directory. It must still show.
+# Whole-second times, so the probe can put them back exactly through Perl's doubles.
 mkdir -p "$TMP/probe/.tmp" && printf 'seed\n' > "$TMP/probe/.tmp/existing" \
+  && touch -t 200001010000 "$TMP/probe/.tmp/existing" \
   && git -C "$TMP/probe" init -q || { echo "FATAL: cannot build the probe fixture" >&2; exit 1; }
 cat > "$STUB/rewrite-dispatch" <<'SH' || { echo "FATAL: cannot write the probe dispatch" >&2; exit 1; }
 #!/bin/bash
 perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1;
   open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> }; defined $b or exit 1; close $h or exit 1;
   open($h, ">", $f) or exit 1; print $h $b or exit 1; close $h or exit 1;
-  utime($s[8], $s[9], $f) or exit 1;
+  utime($s[8], $s[9], $f) or exit 1; my @t = stat($f) or exit 1; $t[9] == $s[9] or exit 1;
   open($h, "<", $f) or exit 1; my $a = do { local $/; <$h> }; close $h or exit 1; $a eq $b or exit 1' "$TMPDIR/existing" || exit 3
 : > "$PROBE_DONE" || exit 3
 echo "refused: inside the repository"; exit 1

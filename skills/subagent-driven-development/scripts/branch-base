@@ -22,6 +22,8 @@ die() { echo "branch-base: $*" >&2; exit 1; }
 fail() { if [ "$1" = 124 ]; then die "a network call timed out after 60 s"; fi; die "$2"; }
 command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
 export GIT_TERMINAL_PROMPT=0
+# Use the history the remote has: local refs/replace entries must not change the ancestry.
+export GIT_NO_REPLACE_OBJECTS=1
 if git remote get-url upstream >/dev/null 2>&1; then remote=upstream
 elif git remote get-url origin >/dev/null 2>&1; then remote=origin
 else die "no upstream or origin remote is configured"; fi
@@ -56,7 +58,7 @@ arg=${1:-} name="" tip=""
 if [ -z "$arg" ]; then
   out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b c; do
-    if [ "$a" = "ref:" ] && [ "$c" = HEAD ]; then name=${b#refs/heads/}; fi
+    if [ "$a" = "ref:" ] && [ "$c" = HEAD ] && [ "${b#refs/heads/}" != "$b" ]; then name=${b#refs/heads/}; fi
     if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
   done <<<"$out"
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
@@ -69,10 +71,15 @@ elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-form
 fi
 
 if [ -n "$tip" ]; then
-  net git cat-file -e "$tip^{commit}" 2>/dev/null \
-    || net git fetch --quiet --no-tags --no-write-fetch-head --refmap= --no-recurse-submodules "$remote" "refs/heads/$name" 2>/dev/null \
-    || fail $? "could not fetch $remote's $name"
-  net git cat-file -e "$tip^{commit}" 2>/dev/null || fail $? "$remote's $name ($tip) is not in this checkout"
+  rc=0
+  net git cat-file -e "$tip^{commit}" 2>/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    # cat-file says 1 or 128 for a missing object; anything else (a timeout, an interrupt) stops here.
+    [ "$rc" = 1 ] || [ "$rc" = 128 ] || fail "$rc" "could not look up $remote's $name"
+    net git fetch --quiet --no-tags --no-write-fetch-head --refmap= --no-recurse-submodules "$remote" "refs/heads/$name" 2>/dev/null \
+      || fail $? "could not fetch $remote's $name"
+    net git cat-file -e "$tip^{commit}" 2>/dev/null || fail $? "$remote's $name ($tip) is not in this checkout"
+  fi
   base=$tip
 elif [ -n "$name" ]; then
   # show-ref --verify matches the branch ref exactly; rev-parse would also accept a tag named refs/heads/<name>.

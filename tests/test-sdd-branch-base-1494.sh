@@ -189,6 +189,24 @@ eq "a tag that is no branch is read as a revision" "$(bb "$T/s" v1.0)" "$f1"
 eq "a short SHA that is no branch is read as a revision" "$(bb "$T/s" "$(git -C "$T/s" rev-parse --short=12 "$f1")")" "$f1"
 eq "a revision such as HEAD~1 is read as given" "$(bb "$T/s" HEAD~1)" "$f1"
 
+# 5l. A local replace ref does not change the ancestry the base is computed from.
+remote "$T/y" main
+git -C "$T/y" checkout -q -b feat origin/main
+y1=$(c "$T/y" feat-1)
+c "$T/y" feat-2 >/dev/null
+git -C "$T/y" replace --graft "$y1"
+eq "refs/replace is ignored" "$(bb "$T/y")" "$(git -C "$T/y" rev-parse origin/main)"
+
+# 5m. A remote HEAD that points at a tag is no default branch.
+remote "$T/z" main
+git -C "$T/z.push" tag rel; git -C "$T/z.push" push -q origin rel
+git -C "$T/z.git" symbolic-ref HEAD refs/tags/rel
+git -C "$T/z" fetch -q origin
+git -C "$T/z" checkout -q -b feat origin/main
+c "$T/z" feat-1 >/dev/null
+out=$(bb "$T/z"); rc=$?
+eq "a tag as the remote HEAD exits 1" "$rc:$out" "1:"
+
 # 6. Remote unreachable: refuse rather than guess from cached refs.
 remote "$T/f" main
 git -C "$T/f" checkout -q -b feat origin/main

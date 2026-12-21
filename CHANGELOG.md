@@ -1,3 +1,10 @@
+## [6.5.29](https://github.com/chris-yyau/busdriver/compare/v6.5.28...v6.5.29) (2026-12-21)
+
+
+### Bug Fixes
+
+* **gates:** end a here-document's opener line outside its substitutions ([#1467](https://github.com/chris-yyau/busdriver/issues/1467)) ([#1548](https://github.com/chris-yyau/busdriver/issues/1548)) ([3d58cd4](https://github.com/chris-yyau/busdriver/commit/3d58cd43872285513477c3523c69f47127c27a45))
+
 ## [6.5.28](https://github.com/chris-yyau/busdriver/compare/v6.5.27...v6.5.28) (2026-12-21)
 
 

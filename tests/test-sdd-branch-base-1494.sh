@@ -167,7 +167,8 @@ git -C "$T/v" checkout -q main
 keep=$(c "$T/v" unpushed-on-main)
 git -C "$T/v" checkout -q feat
 c "$T/v.push" upstream-1 >/dev/null; git -C "$T/v.push" push -q origin main
-bb "$T/v" >/dev/null
+out=$(bb "$T/v"); rc=$?
+eq "the protected fetch succeeds" "$rc" "0"
 eq "local main with unpushed work is untouched" "$(git -C "$T/v" rev-parse refs/heads/main)" "$keep"
 
 # 5k. An explicit full SHA is that commit, even if the remote has a branch with that name.
@@ -183,6 +184,9 @@ eq "an uppercase SHA is read as a commit" "$(bb "$T/s" "$F1")" "$f1"
 git -C "$T/s" tag refs/heads/nobranch HEAD
 out=$(bb "$T/s" nobranch); rc=$?
 eq "a tag named refs/heads/<name> is not a local branch" "$rc:$out" "1:"
+git -C "$T/s" tag v1.0 "$f1"
+eq "a tag that is no branch is read as a revision" "$(bb "$T/s" v1.0)" "$f1"
+eq "a short SHA that is no branch is read as a revision" "$(bb "$T/s" "$(git -C "$T/s" rev-parse --short=12 "$f1")")" "$f1"
 eq "a revision such as HEAD~1 is read as given" "$(bb "$T/s" HEAD~1)" "$f1"
 
 # 6. Remote unreachable: refuse rather than guess from cached refs.
@@ -193,6 +197,14 @@ git -C "$T/f" remote set-url origin "$T/missing.git"
 out=$(bb "$T/f"); rc=$?
 eq "unreachable remote exits 1" "$rc" "1"
 eq "unreachable remote prints no base" "$out" ""
+
+# 6b. No upstream or origin remote: refuse, never treat a directory named origin as the remote.
+git init -q "$T/w"; c "$T/w" root >/dev/null
+if git clone -q --bare "$T/w" "$T/w/origin" 2>/dev/null && git -C "$T/w/origin" rev-parse --verify -q HEAD >/dev/null; then
+  ok "decoy repository named origin exists"
+else bad "could not create the decoy origin repository"; fi
+out=$(bb "$T/w"); rc=$?
+eq "no configured remote exits 1" "$rc:$out" "1:"
 
 # 7. The skill sends the final review through the script, not `git merge-base main HEAD`.
 if grep -qF 'scripts/branch-base' "$SKILL"; then ok "SKILL.md names scripts/branch-base"; else bad "SKILL.md does not name scripts/branch-base"; fi

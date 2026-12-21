@@ -6,7 +6,8 @@
 #   BASE  omitted: the remote's default branch.
 #         a branch name: the remote's copy; a branch the remote does not have
 #         (a stacked parent never pushed) is read from this checkout.
-#         anything else (a full SHA in either case, main~1): that commit, as given.
+#         not a branch anywhere, or a full SHA (either case), or main~1:
+#         that revision, as given.
 # The remote is upstream when the checkout has one (a fork), else origin.
 #
 # The live remote decides because a pull request is compared with it: a stale
@@ -19,8 +20,9 @@ set -euo pipefail
 die() { echo "branch-base: $*" >&2; exit 1; }
 command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
 export GIT_TERMINAL_PROMPT=0
-remote=origin
-if git remote get-url upstream >/dev/null 2>&1; then remote=upstream; fi
+if git remote get-url upstream >/dev/null 2>&1; then remote=upstream
+elif git remote get-url origin >/dev/null 2>&1; then remote=origin
+else die "no upstream or origin remote is configured"; fi
 
 # The fetch below only downloads objects: --refmap= stops the configured refspecs from moving
 # any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch.
@@ -56,8 +58,10 @@ if [ -n "$tip" ]; then
   base=$tip
 elif [ -n "$name" ]; then
   # show-ref --verify matches the branch ref exactly; rev-parse would also accept a tag named refs/heads/<name>.
+  # Not a branch anywhere: read it as a revision (a tag, a short SHA).
   base=$(git show-ref --verify --hash "refs/heads/$name" 2>/dev/null) \
-    || die "neither $remote nor this checkout has a branch $name"
+    || base=$(git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) \
+    || die "neither $remote nor this checkout has a branch or commit $name"
 else
   base=$(git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || die "no commit $arg"
 fi

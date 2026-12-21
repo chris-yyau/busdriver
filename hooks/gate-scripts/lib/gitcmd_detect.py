@@ -721,7 +721,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 if text and psubs is not None and text[0][1] == 'quoted':
                     quoted.append((i + 1, text[1] - 1))
                 if text:
-                    if texts and not all(at < texts_at for at in subs[-1:] + [tick] if at is not None):
+                    if texts and not _texts_start(texts, subs, tick, texts_at):
                         outer.append((texts, by, texts_at))     # one in a `$(` on their line: its text comes first
                         texts, by = [], []
                     texts_at = texts_at if texts else len(stack)
@@ -735,7 +735,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     continue
                 i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
                 i -= cmd[i:i + 1] != c
-            elif c == '\n' and texts and all(at < texts_at for at in subs[-1:] + [tick] if at is not None):     # not in a `$(` on its line (#1467)
+            elif c == '\n' and _texts_start(texts, subs, tick, texts_at):     # not in a `$(` on its line (#1467)
                 i, word = i + 1, False
                 if _drop[0] in (3, 5) and psubs is not None and last is None:
                     last, k = {}, 0
@@ -755,7 +755,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                         break
                     texts, by, at = outer.pop()
                     texts_at = min(at, texts_at)    # the lowest the stack has been since it was put aside
-                    if not all(at < texts_at for at in subs[-1:] + [tick] if at is not None):
+                    if not _texts_start(texts, subs, tick, texts_at):
                         break
                 continue
             elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
@@ -2999,6 +2999,12 @@ _HEREDOC_QUOTED = re.compile(
     r'(?<!<)<<-?[ \t]*(?:\'([^\']*)\'|"([^"]*)"|\\(\w+))(?=[\s;|&<>)]|$)')
 
 
+def _texts_start(texts, subs, tick, texts_at):
+    """Whether a newline here starts the open here-documents' texts: there are some, and no `$(`
+    or backtick opened on their line is still open (#1467)."""
+    return bool(texts) and all(at < texts_at for at in subs[-1:] + [tick] if at is not None)
+
+
 def _heredoc_line_end(cmd, i):
     """The newline that ends the line a here-document's opener is on, from `i`: the first one
     outside a quote, a substitution, backticks or `${…}`, as bash starts the text there (#1467):
@@ -3013,7 +3019,7 @@ def _heredoc_line_end(cmd, i):
             word = word or cmd[j + 1:j + 2] != '\n'       # a line continuation leaves it as it was
             j += 2
             continue
-        if c == '$' and cmd[j + 1:j + 2] == '(' or c in '<>' and not dq and cmd[j + 1:j + 2] == '(':
+        if cmd[j + 1:j + 2] == '(' and c in ('$' if dq else '$<>'):
             end = shell_lex._subst_body_end(cmd, j + 1)
             j = end + 1 if end >= 0 else -1
         elif c == '$' and cmd[j + 1:j + 2] == '{':

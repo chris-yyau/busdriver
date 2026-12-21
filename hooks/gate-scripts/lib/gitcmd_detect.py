@@ -3003,15 +3003,15 @@ def _heredoc_line_end(cmd, i):
     none, or a quote or span never closes: then nothing is taken for the text, and the rest is
     read as commands."""
     import shell_lex
-    j, n, dq, escaped = i, len(cmd), False, -1
+    j, n, dq, glued = i, len(cmd), False, -1     # glued: an escaped blank or a span's `)`, still in the word
     while j < n:
         c = cmd[j]
         if c == '\\':
-            escaped, j = j + 1, j + 2
+            glued, j = j + 1, j + 2
             continue
         if c == '$' and cmd[j + 1:j + 2] == '(' or c in '<>' and not dq and cmd[j + 1:j + 2] == '(':
             end = shell_lex._subst_body_end(cmd, j + 1)
-            j = end + 1 if end >= 0 else -1
+            glued, j = end, end + 1 if end >= 0 else -1
         elif c == '$' and cmd[j + 1:j + 2] == '{':
             j = shell_lex._param_span(cmd, j, dq) or -1
         elif c == '`':
@@ -3023,7 +3023,7 @@ def _heredoc_line_end(cmd, i):
         elif c == "'":
             end = shell_lex._ansi_c_span(cmd, j - 1) if _is_ansi_c_dollar(cmd, j) else cmd.find("'", j + 1) + 1
             j = end or -1
-        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()' and escaped != j - 1):
+        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()' and glued != j - 1):
             return cmd.find('\n', j)
         elif c == '\n':
             return j

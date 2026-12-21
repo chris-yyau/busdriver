@@ -116,6 +116,7 @@ for c, want in (("cat <<'E' | cat\nbody git commit\nE", NO), ("cat <<'E' \"" + S
                 ("(: <<'E')# " + D + "(\ngit commit\nE\ntrue", NO),
                 ("cat <<'E' a\\ #\"first\nsecond\"\ngit commit\nE\ntrue", NO),
                 ("cat <<'E' a\\ #\"first\nsecond\"\nE\ngit commit", YES),
+                ("cat <<'E' " + D + "(printf x)#\"first\nsecond\"\ngit commit\nE\ntrue", NO),
                 # something on the line runs the text, or the substitution never closes: commands
                 ("cat - <<'E' \"" + SUB + "\" | bash\ngit commit\nE", YES),
                 ("cat <<'E' \"" + D + "(printf x\nE\ngit commit", YES),
@@ -138,16 +139,20 @@ for gate, hidden in (("pre-commit-gate.sh", "git commit -m x"), ("pre-pr-gate.sh
     check(got == "block", "%s blocks it after the text" % gate, got)
 
 print("=== E. long commands stay far inside the 10 s hook timeout ===")
+import signal
+signal.signal(signal.SIGALRM, lambda *_: sys.exit("  FAIL  a reader stalled past 60 s"))
 for pre, unit in (("", "cat <<'E' " + D + "(\n"), ("", "<<'E' " + D + "(\n"), ("", "cat <<'E' " + D + "{\n"),
                   ("", "cat <<'E' \"" + SUB + "\" | (\n"), (": <<E " + (D + "(") * 2000, B + "x" + B + " ")):
-    c, t = pre + unit * (20000 // len(unit)) + "\ngit commit", 0
+    c, t, w = pre + unit * (20000 // len(unit)) + "\ngit commit", 0, 0
     for readers in ((commit,), (ref,), (merge, lambda c: g.gh_pr_count(c, "merge"))):
         importlib.reload(g)     # each gate is its own process: nothing is cached yet
-        start = time.process_time()
+        signal.alarm(60)
+        start, wall = time.process_time(), time.monotonic()
         for read in readers:
             read(c)
-        t = max(t, time.process_time() - start)
-    check(t < 5, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs" % t)
+        signal.alarm(0)
+        t, w = max(t, time.process_time() - start), max(w, time.monotonic() - wall)
+    check(t < 5 and w < 9, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu, %.1fs wall" % (t, w))
 
 print()
 print("════ gate-heredoc-subst-line-1467: %d passed, %d failed ════" % (PASS, FAIL))

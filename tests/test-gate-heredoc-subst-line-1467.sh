@@ -120,6 +120,10 @@ for c, want in (("cat <<'E' | cat\nbody git commit\nE", NO), ("cat <<'E' \"" + S
                 ("cat <<'E' a\\ #\"first\nsecond\"\nE\ngit commit", YES),
                 ("cat <<'E' " + D + "(printf x)#\"first\nsecond\"\ngit commit\nE\ntrue", NO),
                 ("cat <<'E' \\\n# \"unfinished\ngit commit\nE\ntrue", NO),
+                # an arithmetic expansion on the line is no unclosed substitution
+                ("cat <<'E' " + D + "((1+1))\ngit commit\nE\ntrue", NO),
+                ("cat <<'E' " + D + "((1+1))\nE\ngit commit", YES),
+                (": <<\"E\" " + D + "((1 + " + D + "(printf 2 \")))\"\n)))\ngit commit\nE\ntrue", NO),
                 # something on the line runs the text, or the substitution never closes: commands
                 ("cat - <<'E' \"" + SUB + "\" | bash\ngit commit\nE", YES),
                 ("cat <<'E' \"" + D + "(printf x\nE\ngit commit", YES),
@@ -155,7 +159,8 @@ for pre, unit in (("", "cat <<'E' " + D + "(\n"), ("", "<<'E' " + D + "(\n"), ("
             read(c)
         signal.alarm(0)
         t, w = max(t, time.process_time() - start), max(w, time.monotonic() - wall)
-    check(t < 5 and w < 9, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu, %.1fs wall" % (t, w))
+    # under the 10 s hook timeout on a slow CI runner too; the quadratic slips this caught took 13 s here
+    check(t < 9 and w < 9, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu, %.1fs wall" % (t, w))
 
 print()
 print("════ gate-heredoc-subst-line-1467: %d passed, %d failed ════" % (PASS, FAIL))

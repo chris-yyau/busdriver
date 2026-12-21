@@ -3021,6 +3021,8 @@ def _heredoc_line_end(cmd, i):
             continue
         if cmd[j + 1:j + 2] == '(' and c in ('$' if dq else '$<>'):
             end = shell_lex._subst_body_end(cmd, j + 1)
+            if end < 0 and cmd.startswith('$((', j) and shell_lex._arith_closes(cmd, j):    # arithmetic: no `$(` body
+                end = shell_lex._paren_matches[1][j + 1]
             j = end + 1 if end >= 0 else -1
         elif c == '$' and cmd[j + 1:j + 2] == '{':
             j = shell_lex._param_span(cmd, j, dq) or -1

@@ -1,3 +1,10 @@
+## [6.5.26](https://github.com/chris-yyau/busdriver/compare/v6.5.25...v6.5.26) (2026-12-21)
+
+
+### Bug Fixes
+
+* **sdd:** take the final review base from the live remote ([#1494](https://github.com/chris-yyau/busdriver/issues/1494)) ([#1542](https://github.com/chris-yyau/busdriver/issues/1542)) ([8b09284](https://github.com/chris-yyau/busdriver/commit/8b092849ecb535e139f336b2ccc128a16975a280))
+
 ## [6.5.25](https://github.com/chris-yyau/busdriver/compare/v6.5.24...v6.5.25) (2026-12-20)
 
 

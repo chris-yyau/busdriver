@@ -329,6 +329,7 @@ check_heads() {
     [[ -n "$PR_HEADS" ]] || return 0
     # All calls together end 7 s after the gate started: a hook killed at its 10 s timeout
     # lets the command through. Python bounds them because macOS ships no timeout(1).
+    # shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code, not shell expansion
     if [[ "$CREATE_COMPANY" != "no" ]] || ! printf '%s\n' "$PR_HEADS" | python3 -I -c '
 import re, subprocess, sys, time
 from urllib.parse import quote

@@ -576,6 +576,9 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     In a program `handed` on, a \\` or \\$ is read as live, since the text of `bash <<E` loses the
     backslash; one it keeps is _HELD."""
     found, stack, texts = [], [], []
+    texts_at = 0                        # how deep in `stack` the open here-documents' `<<` are
+    outer = []                          # (texts, by, texts_at) of ones whose line goes on in a `$(` with its own
+    subs = []                           # how deep in `stack` each open `$(` is
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
     targets = []                        # where an open redirection and its target start, and how deep in `stack`
@@ -640,6 +643,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = tick is not None
             if word:
                 del stack[tick:]
+                subs = [at for at in subs if at < tick]
                 tick = None
                 while cases and cases[-1][0] > len(stack):
                     cases.pop()
@@ -652,6 +656,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             i = after
             word = cmd[i] == '{'
             subst = len(stack) if subst is None and not word else subst
+            subs += [] if word else [len(stack)]
             stack.append(')' if not word else '}"' if top in ('"', '}"') and not _PATTERN_RE.match(cmd, i) else '}')
         elif c == '"':
             word = True
@@ -675,6 +680,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = top == c
             if top in ('(', ')'):
                 stack.pop()
+                if subs and subs[-1] == len(stack):
+                    subs.pop()
                 while cases and cases[-1][0] > len(stack):
                     cases.pop()
                 shift = None if shift == len(stack) else shift
@@ -711,6 +718,10 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 if text and psubs is not None and text[0][1] == 'quoted':
                     quoted.append((i + 1, text[1] - 1))
                 if text:
+                    if texts and not all(at < texts_at for at in subs[-1:] + [tick] if at is not None):
+                        outer.append((texts, by, texts_at))     # one in a `$(` on their line: its text comes first
+                        texts, by = [], []
+                    texts_at = texts_at if texts else len(stack)
                     texts.append(text[0])
                     fd = i
                     while fd and cmd[fd - 1] in '0123456789':
@@ -721,21 +732,27 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     continue
                 i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
                 i -= cmd[i:i + 1] != c
-            elif c == '\n' and texts:
+            elif c == '\n' and texts and all(at < texts_at for at in subs[-1:] + [tick] if at is not None):     # not in a `$(` on its line (#1467)
                 i, word = i + 1, False
                 if _drop[0] in (3, 5) and psubs is not None and last is None:
                     last, k = {}, 0
                     for own in cmd.split('\n'):
                         last[own, False] = last[own.lstrip('\t'), True] = k
                         k += len(own) + 1
-                cuts, held, i = _comment_texts(
-                    cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
-                    psubs is not None, None if inner else nested, by, last)
-                starts[len(stack)] = i
-                found += cuts
-                if quoted is not None:
-                    quoted += held
-                texts, by = [], []
+                while True:     # then the texts of the line's own ones, if their line ends here too
+                    cuts, held, i = _comment_texts(
+                        cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
+                        psubs is not None, None if inner else nested, by, last)
+                    starts[len(stack)] = i
+                    found += cuts
+                    if quoted is not None:
+                        quoted += held
+                    texts, by = [], []
+                    if not outer:
+                        break
+                    texts, by, texts_at = outer.pop()
+                    if not all(at < texts_at for at in subs[-1:] + [tick] if at is not None):
+                        break
                 continue
             elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
                 if not at_case:
@@ -2978,6 +2995,44 @@ _HEREDOC_QUOTED = re.compile(
     r'(?<!<)<<-?[ \t]*(?:\'([^\']*)\'|"([^"]*)"|\\(\w+))(?=[\s;|&<>)]|$)')
 
 
+def _heredoc_line_end(cmd, i):
+    """The newline that ends the line a here-document's opener is on, from `i`: the first one
+    outside a quote, a substitution, backticks or `${…}`, as bash starts the text there (#1467):
+    `cat <<'E' "$(printf x<newline>)" | (` has one inside its substitution first. -1 if there is
+    none, or a quote or span never closes: then nothing is taken for the text, and the rest is
+    read as commands."""
+    import shell_lex
+    j, n, dq = i, len(cmd), False
+    while j < n:
+        c = cmd[j]
+        if c == '\\':
+            j += 2
+            continue
+        if c == '$' and cmd[j + 1:j + 2] == '(' or c in '<>' and not dq and cmd[j + 1:j + 2] == '(':
+            end = shell_lex._subst_body_end(cmd, j + 1)
+            j = end + 1 if end >= 0 else -1
+        elif c == '$' and cmd[j + 1:j + 2] == '{':
+            j = shell_lex._param_span(cmd, j, dq) or -1
+        elif c == '`':
+            j = shell_lex._backtick_span(cmd, j) or -1
+        elif c == '"':
+            dq, j = not dq, j + 1
+        elif dq:
+            j += 1
+        elif c == "'":
+            end = shell_lex._ansi_c_span(cmd, j - 1) if _is_ansi_c_dollar(cmd, j) else cmd.find("'", j + 1) + 1
+            j = end or -1
+        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()'):
+            return cmd.find('\n', j)
+        elif c == '\n':
+            return j
+        else:
+            j += 1
+        if j < 0:
+            return -1
+    return -1
+
+
 def _consume_heredoc(cmd, i, m, line_start):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
@@ -2998,9 +3053,12 @@ def _consume_heredoc(cmd, i, m, line_start):
     chunks.append(m.group(0))
     # Body starts after the rest of the current line; the line's remainder
     # (other redirections, further args) stays in the scanned text.
-    nl = cmd.find('\n', m.end())
+    nl = _heredoc_line_end(cmd, m.end())
     if nl == -1:
-        return chunks, None, m.end()
+        # The line never ends, so nothing after it is a body: keep it all as text, and scan it once,
+        # not again from every later opener (quadratic, #1467).
+        chunks.append(cmd[m.end():])
+        return chunks, None, len(cmd)
     # ACCEPTED OVER-FIRE: only the FIRST opener on a line is consumed, so a
     # second quoted heredoc's body (`cat <<'A' <<'B'`) is still scanned as
     # commands and can produce a false-positive block. Consuming the extra
@@ -3036,6 +3094,8 @@ def _consume_heredoc(cmd, i, m, line_start):
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd)
+    # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
+    # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
     payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
     # The terminator line is shell SYNTAX, not a command — dropping it (rather
     # than emitting it back into the scanned text) stops a delimiter that happens

@@ -219,6 +219,23 @@ c "$T/z" feat-1 >/dev/null
 out=$(bb "$T/z"); rc=$?
 eq "a tag as the remote HEAD exits 1" "$rc:$out" "1:"
 
+# 5n. A local branch whose commit is missing fails; a same-named tag is not used instead.
+remote "$T/bb" main
+git -C "$T/bb" checkout -q -b feat origin/main
+c "$T/bb" feat-1 >/dev/null
+git -C "$T/bb" tag broken
+printf '%s\n' 1111111111111111111111111111111111111111 > "$T/bb/.git/refs/heads/broken"
+out=$(bb "$T/bb" broken); rc=$?
+eq "a broken local branch exits 1" "$rc:$out" "1:"
+
+# 5o. A remote branch whose name git allows but --branch rejects (-parent) is still a branch.
+git -C "$T/bb.push" push -q origin "HEAD:refs/heads/-parent"
+eq "a remote branch named -parent is found" "$(bb "$T/bb" -parent)" "$(git -C "$T/bb" rev-parse origin/main)"
+
+# 5p. A dash-led name that is no branch is a revision, never an option to rev-parse.
+out=$(bb "$T/bb" --show-toplevel); rc=$?
+eq "--show-toplevel is not run as an option" "$rc:$out" "1:"
+
 # 6. Remote unreachable: refuse rather than guess from cached refs.
 remote "$T/f" main
 git -C "$T/f" checkout -q -b feat origin/main

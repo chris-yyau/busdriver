@@ -69,7 +69,7 @@ if [ -z "$arg" ]; then
     if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
   done <<<"$out"
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
-elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-format --branch "$arg" >/dev/null 2>&1; then
+elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
   name=$arg
   out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b; do
@@ -89,14 +89,22 @@ if [ -n "$tip" ]; then
   fi
   base=$tip
 elif [ -n "$name" ]; then
-  # show-ref --verify matches the branch ref exactly; rev-parse would also accept a tag named refs/heads/<name>.
+  # The exact local branch, listed even when its commit is missing (merge-base then fails
+  # loudly). rev-parse would also accept a tag named refs/heads/<name>, so it is not used here.
+  base=""
+  refs=$(git for-each-ref --format='%(refname) %(objectname)' "refs/heads/$name") \
+    || die "could not list local branches"
+  while read -r ref oid; do
+    if [ "$ref" = "refs/heads/$name" ]; then base=$oid; fi
+  done <<<"$refs"
   # Not a branch anywhere: read it as a revision (a tag, a short SHA).
-  base=$(git show-ref --verify --hash "refs/heads/$name" 2>/dev/null) \
-    || base=$(net git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) \
-    || fail $? "neither $remote nor this checkout has a branch or commit $name"
+  if [ -z "$base" ]; then
+    base=$(net git rev-parse --verify --quiet --end-of-options "$arg^{commit}" 2>/dev/null) \
+      || fail $? "neither $remote nor this checkout has a branch or commit $name"
+  fi
 else
-  base=$(net git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || fail $? "no commit $arg"
+  base=$(net git rev-parse --verify --quiet --end-of-options "$arg^{commit}" 2>/dev/null) || fail $? "no commit $arg"
 fi
-hc=$(net git rev-parse --verify --quiet "$head^{commit}" 2>/dev/null) || fail $? "no commit $head"
+hc=$(net git rev-parse --verify --quiet --end-of-options "$head^{commit}" 2>/dev/null) || fail $? "no commit $head"
 head=$hc
 net git merge-base "$base" "$head" 2>/dev/null || fail $? "$head shares no history with ${arg:-$name} ($base)"

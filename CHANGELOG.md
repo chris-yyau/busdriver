@@ -1,3 +1,10 @@
+## [6.5.28](https://github.com/chris-yyau/busdriver/compare/v6.5.27...v6.5.28) (2026-12-21)
+
+
+### Bug Fixes
+
+* **council:** drop the Skeptic's zero-context claim ([#1539](https://github.com/chris-yyau/busdriver/issues/1539)) ([#1545](https://github.com/chris-yyau/busdriver/issues/1545)) ([48a96e1](https://github.com/chris-yyau/busdriver/commit/48a96e182e7418ac22d49208aca6b56a0d6fa5bc)), closes [#1364](https://github.com/chris-yyau/busdriver/issues/1364)
+
 ## [6.5.27](https://github.com/chris-yyau/busdriver/compare/v6.5.26...v6.5.27) (2026-12-21)
 
 

@@ -181,11 +181,11 @@ remote "$T/s" main
 git -C "$T/s" checkout -q -b feat origin/main
 f1=$(c "$T/s" feat-1)
 c "$T/s" feat-2 >/dev/null
-git -C "$T/s.push" checkout -q --orphan decoy
-git -C "$T/s.push" push -q origin "$(c "$T/s.push" decoy):refs/heads/$f1"
+# The remote has a branch named after f1 that points at its root commit.
+git -C "$T/s.push" push -q origin "main:refs/heads/$f1"
+root_s=$(git -C "$T/s" rev-parse origin/main)
 eq "--commit takes a full SHA" "$(bb "$T/s" --commit "$f1")" "$f1"
-out=$(bb "$T/s" "$f1"); rc=$?
-eq "a SHA given as a branch is not read as a commit" "$rc:$out" "1:"
+eq "a SHA given as a branch is the remote branch of that name" "$(bb "$T/s" "$f1")" "$root_s"
 F1=$(printf '%s' "$f1" | tr 'a-f' 'A-F')
 eq "--commit takes an uppercase SHA" "$(bb "$T/s" --commit "$F1")" "$f1"
 git -C "$T/s" tag refs/heads/nobranch HEAD
@@ -206,15 +206,17 @@ git -C "$T/y" checkout -q -b feat origin/main
 y1=$(c "$T/y" feat-1)
 c "$T/y" feat-2 >/dev/null
 git -C "$T/y" replace --graft "$y1"
+git -C "$T/y" merge-base origin/main HEAD >/dev/null 2>&1; mrc=$?
+eq "the replace fixture cuts the history for plain git (merge-base finds none)" "$mrc" "1"
 eq "refs/replace is ignored" "$(bb "$T/y")" "$(git -C "$T/y" rev-parse origin/main)"
 
 # 5l2. A legacy info/grafts file does not change the ancestry either.
 git -C "$T/y" replace -d "$y1" >/dev/null
 gf=$(git -C "$T/y" rev-parse --path-format=absolute --git-path info/grafts)
 mkdir -p "$(dirname "$gf")" && printf '%s\n' "$y1" > "$gf"
-if [ -s "$gf" ] && ! GIT_GRAFT_FILE="$gf" git -C "$T/y" merge-base origin/main HEAD >/dev/null 2>&1; then
-  ok "the grafts fixture cuts the history for plain git"
-else bad "the grafts fixture has no effect"; fi
+GIT_GRAFT_FILE="$gf" git -C "$T/y" merge-base origin/main HEAD >/dev/null 2>&1; mrc=$?
+if [ -s "$gf" ] && [ "$mrc" = 1 ]; then ok "the grafts fixture cuts the history for plain git"
+else bad "the grafts fixture has no effect (merge-base rc $mrc)"; fi
 eq "info/grafts is ignored" "$(bb "$T/y")" "$(git -C "$T/y" rev-parse origin/main)"
 
 # 5m. A remote HEAD that points at a tag is no default branch.

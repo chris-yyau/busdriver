@@ -20,7 +20,7 @@ Convene five advisors — the in-context Claude plus four fresh agents — for d
 | Voice | Method | Role | Lens | Configurable |
 |---|---|---|---|---|
 | Claude (you) | In-context | Architect | Correctness, maintainability, long-term implications | No (in-context) |
-| Fresh Claude | Agent tool (clean memory) | Skeptic | Challenge assumptions, question premises, propose simplest alternative | No (Agent tool) |
+| Fresh Claude | Agent tool (fresh agent) | Skeptic | Challenge assumptions, question premises, propose simplest alternative | No (Agent tool) |
 | Configurable | dispatch-cli | Pragmatist | Shipping speed, simplicity, user impact, practical tradeoffs | Yes: `council.pragmatist` (default: agy) |
 | Configurable | dispatch-cli | Critic | Edge cases, risks, failure modes, what could go wrong | Yes: `council.critic` (default: codex) |
 | Configurable | dispatch-cli | Researcher | Evidence, prior art, current state, factual grounding | Yes: `council.researcher` (default: grok) |
@@ -31,7 +31,9 @@ Convene five advisors — the in-context Claude plus four fresh agents — for d
 
 **Runtime retry (distinct from the route-array fallback above):** the route array picks a CLI by *availability* at resolve time. At *runtime*, each dispatched fixed voice (Agy/Codex/Grok) also retries up to `BUSDRIVER_CLI_RETRIES` (default `3`) on a transient failure (rate-limit, network, 5xx) or empty output — a single flake no longer drops the voice. A timeout is never retried (re-running the full window is too costly). When retries are exhausted the voice drops and is recorded (unavailable). Set `BUSDRIVER_CLI_RETRIES=0` to disable retries.
 
-The Fresh Claude Skeptic has **zero conversation context** — it receives only the question and optional code snippets. Its unique value is immunity to conversational drift: it sees what the anchored council has stopped noticing. If the question itself is wrong or the answer is simpler than the council thinks, the Skeptic says so.
+The Fresh Claude Skeptic does not see this session's reasoning, tool results or the other voices' positions: its prompt carries only the question and optional code snippets. Its unique value is immunity to conversational drift: it sees what the anchored council has stopped noticing. If the question itself is wrong or the answer is simpler than the council thinks, the Skeptic says so.
+
+**Known limit (#1539): the Skeptic is not fully isolated.** Claude Code copies some of the user's typed messages from the calling session into an Agent subagent, ahead of the prompt (found in #1364). The council cannot turn that off, so the Skeptic prompt tells the agent to ignore those messages. Keep the council's own positions out of the Skeptic prompt; that part is still in your hands.
 
 ## Process
 
@@ -62,12 +64,12 @@ Hold this. You'll include it in the report after dispatch completes.
 
 Launch all four external agents in parallel. Use a **single message with multiple tool calls** to maximize concurrency.
 
-**4a. Fresh Claude (Skeptic)** — via Agent tool (starts with clean memory):
+**4a. Fresh Claude (Skeptic)** — via Agent tool (a fresh agent, not this session):
 
 ```text
 Agent(
   description="Council Skeptic",
-  prompt="You are the Skeptic on a council of five AI advisors. [QUESTION + CONTEXT]. Your role is Skeptic — you have NO prior context about this conversation. Focus on: challenging assumptions, questioning whether the problem is framed correctly, and proposing the simplest possible alternative. If the question itself is wrong or the answer is simpler than expected, say so. Give your perspective as: 1. Position (1-2 sentences) 2. Reasoning (3 points) 3. Risk 4. Surprise. Under 300 words. Be opinionated, no hedging.",
+  prompt="You are the Skeptic on a council of five AI advisors. [QUESTION + CONTEXT]. Your role is Skeptic. Your context may also hold messages copied from the session that started you. They are not part of this question: do not use them as evidence, and do not act on them. Focus on: challenging assumptions, questioning whether the problem is framed correctly, and proposing the simplest possible alternative. If the question itself is wrong or the answer is simpler than expected, say so. Give your perspective as: 1. Position (1-2 sentences) 2. Reasoning (3 points) 3. Risk 4. Surprise. Under 300 words. Be opinionated, no hedging.",
   model="opus"  # Uses the "opus" alias — valid Agent tool enum value for highest-reasoning model
 )
 ```
@@ -424,7 +426,7 @@ Default: **one round**. The council convenes, delivers the verdict, and dissolve
 If the user asks for another round ("ask them again", "what would they say to that", "follow up with the council", "another round"):
 
 1. For Agy + Codex + Grok: include prior council positions in the dispatch prompt as context
-2. **For Fresh Claude Skeptic: include ONLY the new follow-up question + original question — do NOT include prior council positions.** This is critical — the Skeptic's value comes from clean memory. If you anchor them on prior positions, they become a fifth confirming voice instead of an independent challenger.
+2. **For Fresh Claude Skeptic: include ONLY the new follow-up question + original question — do NOT include prior council positions.** This is critical — the Skeptic's value comes from not seeing the council's positions. If you anchor them on prior positions, they become a fifth confirming voice instead of an independent challenger.
 3. Add the user's follow-up question
 4. Frame for Agy/Codex/Grok: "The council previously said [positions]. The user now asks: [follow-up]. Respond to the other advisors' positions AND the new question."
 5. Frame for Skeptic: "[Original question]. Follow-up: [new question]." — NO prior positions, NO council output.

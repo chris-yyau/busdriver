@@ -65,7 +65,8 @@ snap() {
   local d
   d="$(cd -P -- "$1" && pwd -P && echo x)" || return 1
   d="${d%$'\n'x}"
-  perl -MFile::Find -MTime::HiRes=lstat -e '
+  perl -Mwarnings -MFile::Find -MTime::HiRes=lstat -e '
+    $SIG{__WARN__} = sub { die "snap: @_" };   # File::Find only warns on a directory it cannot read
     my @out;
     find({ no_chdir => 1, follow_fast => 0, wanted => sub {
       my @s = lstat($_) or die "snap: cannot lstat $_: $!\n"; (my $n = $_) =~ s/\n/\\n/g;

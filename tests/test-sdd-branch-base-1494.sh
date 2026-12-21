@@ -164,6 +164,13 @@ git -C "$T/u" checkout -q -b child
 c "$T/u" child-1 >/dev/null
 eq "fork: a parent only on origin is found there" "$(bb "$T/u" parent)" "$pp"
 
+# 5g2b. Upstream and origin both have parent, on different commits: refuse rather than guess.
+git -C "$T/u.push" push -q origin "main:refs/heads/parent"
+out=$(bb "$T/u" parent); rc=$?
+eq "parent on both remotes, different commits, exits 1" "$rc:$out" "1:"
+git -C "$T/u" push -q -f upstream "$pp:refs/heads/parent"
+eq "parent on both remotes at the same commit is fine" "$(bb "$T/u" parent)" "$pp"
+
 # 5g3. --commit needs no remote.
 git init -q "$T/nr"; nr1=$(c "$T/nr" a); c "$T/nr" b >/dev/null
 eq "--commit works without any remote" "$(bb "$T/nr" --commit "$nr1")" "$nr1"

@@ -91,13 +91,19 @@ elif [ -z "$arg" ]; then
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
 elif git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
   name=$arg
-  # The first remote that has the branch decides; a stacked parent may live only on a fork.
+  # Every remote is asked. One that has the branch decides; two that disagree are ambiguous
+  # (which one the pull request targets is not known here), so that stops rather than guesses.
   for r in "${remotes[@]}"; do
     out=$(net git ls-remote --heads "$r" "refs/heads/$name" 2>/dev/null) || fail $? "$r did not answer"
+    t=""
     while read -r a b; do
-      if [ "$b" = "refs/heads/$name" ]; then tip=$a; fi   # ls-remote matches ref tails; take the exact ref
+      if [ "$b" = "refs/heads/$name" ]; then t=$a; fi   # ls-remote matches ref tails; take the exact ref
     done <<<"$out"
-    if [ -n "$tip" ]; then remote=$r; break; fi
+    [ -n "$t" ] || continue
+    if [ -n "$tip" ] && [ "$t" != "$tip" ]; then
+      die "$remote has branch $name at $tip but $r has it at $t; pass the base you mean with --commit (fetch it first)"
+    fi
+    [ -n "$tip" ] || { tip=$t; remote=$r; }
   done
 fi
 

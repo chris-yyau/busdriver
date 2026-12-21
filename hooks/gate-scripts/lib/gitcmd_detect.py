@@ -600,6 +600,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             inner = (i, len(stack) - 1)
         if len(stack) > was:
             starts[len(stack)] = i
+        elif texts and len(stack) < texts_at:      # what opens after this is on their line too (#1467)
+            texts_at = len(stack)
         was = len(stack)
         if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
             found += _redirection(cmd, targets.pop(), i, text_of, top)
@@ -751,7 +753,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     texts, by = [], []
                     if not outer:
                         break
-                    texts, by, texts_at = outer.pop()
+                    texts, by, at = outer.pop()
+                    texts_at = min(at, texts_at)    # the lowest the stack has been since it was put aside
                     if not all(at < texts_at for at in subs[-1:] + [tick] if at is not None):
                         break
                 continue
@@ -3003,15 +3006,16 @@ def _heredoc_line_end(cmd, i):
     none, or a quote or span never closes: then nothing is taken for the text, and the rest is
     read as commands."""
     import shell_lex
-    j, n, dq, glued = i, len(cmd), False, -1     # glued: an escaped blank or a span's `)`, still in the word
+    j, n, dq, word = i, len(cmd), False, True      # word: a `#` here would be in one, not start a comment
     while j < n:
         c = cmd[j]
         if c == '\\':
-            glued, j = j + 1, j + 2
+            word = word or cmd[j + 1:j + 2] != '\n'       # a line continuation leaves it as it was
+            j += 2
             continue
         if c == '$' and cmd[j + 1:j + 2] == '(' or c in '<>' and not dq and cmd[j + 1:j + 2] == '(':
             end = shell_lex._subst_body_end(cmd, j + 1)
-            glued, j = end, end + 1 if end >= 0 else -1
+            j = end + 1 if end >= 0 else -1
         elif c == '$' and cmd[j + 1:j + 2] == '{':
             j = shell_lex._param_span(cmd, j, dq) or -1
         elif c == '`':
@@ -3023,12 +3027,15 @@ def _heredoc_line_end(cmd, i):
         elif c == "'":
             end = shell_lex._ansi_c_span(cmd, j - 1) if _is_ansi_c_dollar(cmd, j) else cmd.find("'", j + 1) + 1
             j = end or -1
-        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()' and glued != j - 1):
+        elif c == '#' and not word:
             return cmd.find('\n', j)
         elif c == '\n':
             return j
         else:
+            word = c not in ' \t;|&()<>'
             j += 1
+            continue
+        word = True
         if j < 0:
             return -1
     return -1

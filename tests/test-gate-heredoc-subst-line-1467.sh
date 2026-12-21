@@ -103,7 +103,9 @@ for c in ("cat <<'OUT' \"" + SUB + "\" # it's\nOUT\ngit commit", "cat <<E | if !
           ": <<E \"" + D + "(cat <<I\n(\nI\n)\" | (\nit's\nE\ntrue)\ngit commit",
           # and inside a substitution, one more in it on the opener line ends nothing early
           "x=" + D + "(: <<'E' \"" + SUB + "\" | (\n(\nE\ntrue))\n# it's ok\ngit commit",
-          "x=" + D + "(: <<E \"" + SUB + "\" | (\nit's\nE\ntrue))\ngit commit"):
+          "x=" + D + "(: <<E \"" + SUB + "\" | (\nit's\nE\ntrue))\ngit commit",
+          # nor one opened after a subshell around the `<<` has closed
+          "(cat <<E) | cat " + SUB + " | (\nit's\nE\ntrue)\ngit commit"):
     check(commit(c) == YES, "%r" % c, commit(c))
 
 print("=== C. the text stays data unless the line runs it ===")
@@ -117,6 +119,7 @@ for c, want in (("cat <<'E' | cat\nbody git commit\nE", NO), ("cat <<'E' \"" + S
                 ("cat <<'E' a\\ #\"first\nsecond\"\ngit commit\nE\ntrue", NO),
                 ("cat <<'E' a\\ #\"first\nsecond\"\nE\ngit commit", YES),
                 ("cat <<'E' " + D + "(printf x)#\"first\nsecond\"\ngit commit\nE\ntrue", NO),
+                ("cat <<'E' \\\n# \"unfinished\ngit commit\nE\ntrue", NO),
                 # something on the line runs the text, or the substitution never closes: commands
                 ("cat - <<'E' \"" + SUB + "\" | bash\ngit commit\nE", YES),
                 ("cat <<'E' \"" + D + "(printf x\nE\ngit commit", YES),

@@ -74,6 +74,8 @@ m=$(c "$T/d.push" upstream-1); git -C "$T/d.push" push -q origin main
 git -C "$T/d" fetch -q origin
 git -C "$T/d" merge -q --no-edit origin/main
 eq "base merged in later" "$(bb "$T/d")" "$m"
+out=$(cd "$T/d" && "$BB" --head 2>&1); rc=$?
+eq "--head without a value is a usage error" "$rc" "2"
 out=$(cd "$T/d" && "$BB" --head no-such-rev 2>&1); rc=$?
 eq "a bad --head exits 1 and names it" "$rc:${out##*no commit }" "1:no-such-rev"
 eq "--head computes from the given tip" "$(bb "$T/d" --head HEAD^1)" "$(git -C "$T/d" merge-base origin/main~1 HEAD^1)"
@@ -97,7 +99,7 @@ git -C "$T/g" checkout -q -b feat origin/main
 c "$T/g" feat-1 >/dev/null
 git -C "$T/g" tag main HEAD
 eq "a tag named main is ignored" "$(bb "$T/g")" "$(git -C "$T/g" rev-parse origin/main)"
-eq "an explicit commit is accepted as the base" "$(bb "$T/g" "$(git -C "$T/g" rev-parse origin/main)")" "$(git -C "$T/g" rev-parse origin/main)"
+eq "an explicit commit is accepted as the base" "$(bb "$T/g" --commit "$(git -C "$T/g" rev-parse origin/main)")" "$(git -C "$T/g" rev-parse origin/main)"
 
 # 5c. The remote was rewound: its live tip decides, not the stale origin/main.
 remote "$T/h" main
@@ -181,16 +183,22 @@ f1=$(c "$T/s" feat-1)
 c "$T/s" feat-2 >/dev/null
 git -C "$T/s.push" checkout -q --orphan decoy
 git -C "$T/s.push" push -q origin "$(c "$T/s.push" decoy):refs/heads/$f1"
-eq "a full SHA is read as a commit" "$(bb "$T/s" "$f1")" "$f1"
+eq "--commit takes a full SHA" "$(bb "$T/s" --commit "$f1")" "$f1"
+out=$(bb "$T/s" "$f1"); rc=$?
+eq "a SHA given as a branch is not read as a commit" "$rc:$out" "1:"
 F1=$(printf '%s' "$f1" | tr 'a-f' 'A-F')
-eq "an uppercase SHA is read as a commit" "$(bb "$T/s" "$F1")" "$f1"
+eq "--commit takes an uppercase SHA" "$(bb "$T/s" --commit "$F1")" "$f1"
 git -C "$T/s" tag refs/heads/nobranch HEAD
 out=$(bb "$T/s" nobranch); rc=$?
 eq "a tag named refs/heads/<name> is not a local branch" "$rc:$out" "1:"
 git -C "$T/s" tag v1.0 "$f1"
-eq "a tag that is no branch is read as a revision" "$(bb "$T/s" v1.0)" "$f1"
-eq "a short SHA that is no branch is read as a revision" "$(bb "$T/s" "$(git -C "$T/s" rev-parse --short=12 "$f1")")" "$f1"
-eq "a revision such as HEAD~1 is read as given" "$(bb "$T/s" HEAD~1)" "$f1"
+eq "--commit takes a tag" "$(bb "$T/s" --commit v1.0)" "$f1"
+out=$(bb "$T/s" v1.0); rc=$?
+eq "a tag given as a branch is refused" "$rc:$out" "1:"
+eq "--commit takes a short SHA" "$(bb "$T/s" --commit "$(git -C "$T/s" rev-parse --short=12 "$f1")")" "$f1"
+eq "--commit takes HEAD~1" "$(bb "$T/s" --commit HEAD~1)" "$f1"
+out=$(bb "$T/s" HEAD~1); rc=$?
+eq "HEAD~1 given as a branch is refused" "$rc:$out" "1:"
 
 # 5l. A local replace ref does not change the ancestry the base is computed from.
 remote "$T/y" main
@@ -219,7 +227,7 @@ c "$T/z" feat-1 >/dev/null
 out=$(bb "$T/z"); rc=$?
 eq "a tag as the remote HEAD exits 1" "$rc:$out" "1:"
 
-# 5n. A local branch whose commit is missing fails; a same-named tag is not used instead.
+# 5n. A local branch whose commit is missing, or whose ref is malformed, fails; a tag is not used instead.
 remote "$T/bb" main
 git -C "$T/bb" checkout -q -b feat origin/main
 c "$T/bb" feat-1 >/dev/null
@@ -227,14 +235,26 @@ git -C "$T/bb" tag broken
 printf '%s\n' 1111111111111111111111111111111111111111 > "$T/bb/.git/refs/heads/broken"
 out=$(bb "$T/bb" broken); rc=$?
 eq "a broken local branch exits 1" "$rc:$out" "1:"
+printf 'not-an-oid\n' > "$T/bb/.git/refs/heads/broken"
+out=$(bb "$T/bb" broken); rc=$?
+eq "a malformed local branch ref exits 1" "$rc:$out" "1:"
 
 # 5o. A remote branch whose name git allows but --branch rejects (-parent) is still a branch.
 git -C "$T/bb.push" push -q origin "HEAD:refs/heads/-parent"
 eq "a remote branch named -parent is found" "$(bb "$T/bb" -parent)" "$(git -C "$T/bb" rev-parse origin/main)"
 
-# 5p. A dash-led name that is no branch is a revision, never an option to rev-parse.
-out=$(bb "$T/bb" --show-toplevel); rc=$?
+# 5p. A dash-led value is never an option to rev-parse.
+out=$(bb "$T/bb" --commit --show-toplevel); rc=$?
 eq "--show-toplevel is not run as an option" "$rc:$out" "1:"
+
+# 5q. Empty values are usage errors, never a silent default; -- names a dash-led branch.
+for args in '--commit|' '|' '--head||main'; do
+  IFS='|' read -r -a av <<<"$args|"
+  out=$(bb "$T/bb" "${av[@]}"); rc=$?
+  eq "empty value ($args) is a usage error" "$rc:$out" "2:"
+done
+git -C "$T/bb.push" push -q origin "HEAD:refs/heads/--commit"
+eq "-- --commit names a branch called --commit" "$(bb "$T/bb" -- --commit)" "$(git -C "$T/bb" rev-parse origin/main)"
 
 # 6. Remote unreachable: refuse rather than guess from cached refs.
 remote "$T/f" main

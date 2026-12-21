@@ -2,14 +2,15 @@
 # Print the commit the final whole-branch review should diff from (#1494): the
 # merge-base of HEAD with the base branch as the remote has it now.
 #
-# Usage: branch-base [--head COMMIT] [BASE]
-#   --head  the branch tip to compute from (default HEAD). Pass the commit you
-#           give review-package, so both use the same tip.
-#   BASE  omitted: the remote's default branch.
-#         a branch name: the remote's copy; a branch the remote does not have
-#         (a stacked parent never pushed) is read from this checkout.
-#         not a branch anywhere, or a full SHA (either case), or main~1:
-#         that revision, as given.
+# Usage: branch-base [--head COMMIT] [[--] BRANCH | --commit REV]
+#   --head    the branch tip to compute from (default HEAD). Pass the commit you
+#             give review-package, so both use the same tip.
+#   BRANCH    the branch this one builds on (a stacked branch): the remote's
+#             copy, or, if the remote has none, the local branch. Never a tag
+#             or other revision.
+#   --commit  an explicit base commit (a SHA, a tag, main~1), read as given.
+#   --        before a BRANCH whose name starts with a dash.
+#   neither   the remote's default branch. An empty value is a usage error.
 # The remote is upstream when the checkout has one (a fork), else origin.
 #
 # The live remote decides because a pull request is compared with it: a stale
@@ -18,13 +19,23 @@
 # local base branch stay in the review. If the remote does not answer, this
 # exits 1 rather than guess from cached refs.
 set -euo pipefail
+usage() { echo "usage: branch-base [--head COMMIT] [[--] BRANCH | --commit REV]" >&2; exit 2; }
+die() { echo "branch-base: $*" >&2; exit 1; }
 head=HEAD
 if [ "${1:-}" = --head ]; then
-  [ $# -ge 2 ] || { echo "usage: branch-base [--head COMMIT] [BASE]" >&2; exit 2; }
+  [ $# -ge 2 ] && [ -n "$2" ] || usage
   head=$2; shift 2
 fi
-[ $# -le 1 ] || { echo "usage: branch-base [--head COMMIT] [BASE]" >&2; exit 2; }
-die() { echo "branch-base: $*" >&2; exit 1; }
+rev=""
+if [ "${1:-}" = --commit ]; then
+  [ $# -eq 2 ] && [ -n "$2" ] || usage
+  rev=$2; set --
+elif [ "${1:-}" = -- ]; then
+  shift   # -- BRANCH: a branch whose name starts with a dash
+  [ $# -eq 1 ] || usage
+fi
+[ $# -le 1 ] || usage
+if [ $# -eq 1 ] && [ -z "$1" ]; then usage; fi
 # fail <rc> <message>: die, reporting a net() timeout (124) as a timeout.
 fail() { if [ "$1" = 124 ]; then die "a network call timed out after 60 s"; fi; die "$2"; }
 command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
@@ -62,14 +73,16 @@ if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
 fi
 
 arg=${1:-} name="" tip=""
-if [ -z "$arg" ]; then
+if [ -n "$rev" ]; then
+  :
+elif [ -z "$arg" ]; then
   out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b c; do
     if [ "$a" = "ref:" ] && [ "$c" = HEAD ] && [ "${b#refs/heads/}" != "$b" ]; then name=${b#refs/heads/}; fi
     if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
   done <<<"$out"
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
-elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
+elif git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
   name=$arg
   out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b; do
@@ -97,14 +110,12 @@ elif [ -n "$name" ]; then
   while read -r ref oid; do
     if [ "$ref" = "refs/heads/$name" ]; then base=$oid; fi
   done <<<"$refs"
-  # Not a branch anywhere: read it as a revision (a tag, a short SHA).
-  if [ -z "$base" ]; then
-    base=$(net git rev-parse --verify --quiet --end-of-options "$arg^{commit}" 2>/dev/null) \
-      || fail $? "neither $remote nor this checkout has a branch or commit $name"
-  fi
+  [ -n "$base" ] || die "neither $remote nor this checkout has a branch $name (for another commit, use --commit)"
+elif [ -n "$rev" ]; then
+  base=$(net git rev-parse --verify --quiet --end-of-options "$rev^{commit}" 2>/dev/null) || fail $? "no commit $rev"
 else
-  base=$(net git rev-parse --verify --quiet --end-of-options "$arg^{commit}" 2>/dev/null) || fail $? "no commit $arg"
+  die "'$arg' is not a valid branch name (for another commit, use --commit)"
 fi
 hc=$(net git rev-parse --verify --quiet --end-of-options "$head^{commit}" 2>/dev/null) || fail $? "no commit $head"
 head=$hc
-net git merge-base "$base" "$head" 2>/dev/null || fail $? "$head shares no history with ${arg:-$name} ($base)"
+net git merge-base "$base" "$head" 2>/dev/null || fail $? "$head shares no history with ${rev:-${arg:-$name}} ($base)"

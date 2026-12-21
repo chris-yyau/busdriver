@@ -18,6 +18,8 @@
 set -euo pipefail
 [ $# -le 1 ] || { echo "usage: branch-base [BASE]" >&2; exit 2; }
 die() { echo "branch-base: $*" >&2; exit 1; }
+# fail <rc> <message>: die, reporting a net() timeout (124) as a timeout.
+fail() { if [ "$1" = 124 ]; then die "a network call timed out after 60 s"; fi; die "$2"; }
 command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
 export GIT_TERMINAL_PROMPT=0
 if git remote get-url upstream >/dev/null 2>&1; then remote=upstream
@@ -25,7 +27,9 @@ elif git remote get-url origin >/dev/null 2>&1; then remote=origin
 else die "no upstream or origin remote is configured"; fi
 
 # The fetch below only downloads objects: --refmap= stops the configured refspecs from moving
-# any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch.
+# any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch, and
+# --no-recurse-submodules keeps it out of submodules. Every git call that can reach the network
+# (a partial clone fetches missing objects lazily) runs under net().
 # net <cmd...>: run in its own process group; kill the whole group after 60 s.
 net() {
   perl -MPOSIX -e '
@@ -45,12 +49,12 @@ net() {
 
 # A shallow history can hide the real merge-base and give an older one.
 if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
-  die "this checkout is shallow (or not a repository); run git fetch --unshallow, or pass the base"
+  die "this checkout is shallow (or not a repository); run git fetch --unshallow first"
 fi
 
 arg=${1:-} name="" tip=""
 if [ -z "$arg" ]; then
-  out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || die "$remote did not answer"
+  out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b c; do
     if [ "$a" = "ref:" ] && [ "$c" = HEAD ]; then name=${b#refs/heads/}; fi
     if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
@@ -58,7 +62,7 @@ if [ -z "$arg" ]; then
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
 elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-format --branch "$arg" >/dev/null 2>&1; then
   name=$arg
-  out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || die "$remote did not answer"
+  out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || fail $? "$remote did not answer"
   while read -r a b; do
     if [ "$b" = "refs/heads/$name" ]; then tip=$a; fi   # ls-remote matches ref tails; take the exact ref
   done <<<"$out"
@@ -66,17 +70,17 @@ fi
 
 if [ -n "$tip" ]; then
   net git cat-file -e "$tip^{commit}" 2>/dev/null \
-    || net git fetch --quiet --no-tags --no-write-fetch-head --refmap= "$remote" "refs/heads/$name" 2>/dev/null \
-    || die "could not fetch $remote's $name"
-  net git cat-file -e "$tip^{commit}" 2>/dev/null || die "$remote's $name ($tip) is not in this checkout"
+    || net git fetch --quiet --no-tags --no-write-fetch-head --refmap= --no-recurse-submodules "$remote" "refs/heads/$name" 2>/dev/null \
+    || fail $? "could not fetch $remote's $name"
+  net git cat-file -e "$tip^{commit}" 2>/dev/null || fail $? "$remote's $name ($tip) is not in this checkout"
   base=$tip
 elif [ -n "$name" ]; then
   # show-ref --verify matches the branch ref exactly; rev-parse would also accept a tag named refs/heads/<name>.
   # Not a branch anywhere: read it as a revision (a tag, a short SHA).
   base=$(git show-ref --verify --hash "refs/heads/$name" 2>/dev/null) \
-    || base=$(git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) \
-    || die "neither $remote nor this checkout has a branch or commit $name"
+    || base=$(net git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) \
+    || fail $? "neither $remote nor this checkout has a branch or commit $name"
 else
-  base=$(git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || die "no commit $arg"
+  base=$(net git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || fail $? "no commit $arg"
 fi
-git merge-base "$base" HEAD 2>/dev/null || die "HEAD shares no history with $arg ($base)"
+net git merge-base "$base" HEAD 2>/dev/null || fail $? "HEAD shares no history with ${arg:-$name} ($base)"

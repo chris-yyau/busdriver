@@ -6,6 +6,11 @@
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The 25 s cut-off needs coreutils timeout(1), or gtimeout as Homebrew's coreutils names it on
+# macOS (#1531). Without either the test fails here instead of every gate run exiting 127.
+TO=$(type -P timeout || type -P gtimeout) \
+    || { echo "  FAIL  timeout(1) or gtimeout not found; one is required (brew install coreutils)"; exit 1; }
+[[ $TO == /* ]] || TO="$PWD/$TO"   # type -P skips functions; a relative PATH entry still needs this
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  ok    $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
@@ -41,7 +46,7 @@ run_gate() {  # dir gate command -> output, and the seconds it took in ELAPSED
     local start=$SECONDS
     local p
     p=$(payload "$3") || { OUT=; RC=99; ELAPSED=0; return; }
-    OUT=$(cd "$TMP/repo" && printf '%s' "$p" | timeout 25 bash "$1/$2" 2>/dev/null)
+    OUT=$(cd "$TMP/repo" && printf '%s' "$p" | "$TO" 25 bash "$1/$2" 2>/dev/null)
     RC=$?
     ELAPSED=$((SECONDS - start))
 }

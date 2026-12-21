@@ -30,6 +30,10 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 ROOT=$(mktemp -d) || exit 1
 [ -d "$ROOT" ] || exit 1
 trap 'cd /; rm -rf "$ROOT"' EXIT
+# A TMPDIR of the suite's own: section 52 counts litmus temp files, and any other review
+# running on the machine at the same time would add to the count (#1504).
+mkdir "$ROOT/tmp" || exit 1
+export TMPDIR="$ROOT/tmp"
 
 ISSUE='{"file":"test_target.txt","line":1,"severity":"high","category":"bug","description":"deterministic transition-test issue","suggestion":"none","confidence":95}'
 

@@ -11,7 +11,8 @@
 #   --commit  an explicit base commit (a SHA, a tag, main~1), read as given.
 #   --        before a BRANCH whose name starts with a dash.
 #   neither   the remote's default branch. An empty value is a usage error.
-# The remote is upstream when the checkout has one (a fork), else origin.
+# The default branch is upstream's when the checkout has one (a fork), else
+# origin's. A named branch is looked up on upstream, then origin.
 #
 # The live remote decides because a pull request is compared with it: a stale
 # local main or origin/main, a narrowed fetch refspec, a rewound remote and a
@@ -44,9 +45,13 @@ export GIT_TERMINAL_PROMPT=0
 export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 # No implicit promisor fetch in a partial clone: only the protected fetch below downloads anything.
 export GIT_NO_LAZY_FETCH=1
-if git remote get-url upstream >/dev/null 2>&1; then remote=upstream
-elif git remote get-url origin >/dev/null 2>&1; then remote=origin
-else die "no upstream or origin remote is configured"; fi
+# Remotes to ask, in order: upstream (where a fork's pull requests go), then origin.
+remotes=()
+for r in upstream origin; do
+  if git remote get-url "$r" >/dev/null 2>&1; then remotes+=("$r"); fi
+done
+if [ -z "$rev" ] && [ ${#remotes[@]} -eq 0 ]; then die "no upstream or origin remote is configured"; fi
+remote=${remotes[0]:-}
 
 # The fetch below only downloads objects: --refmap= stops the configured refspecs from moving
 # any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch, and
@@ -86,10 +91,14 @@ elif [ -z "$arg" ]; then
   [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
 elif git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
   name=$arg
-  out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || fail $? "$remote did not answer"
-  while read -r a b; do
-    if [ "$b" = "refs/heads/$name" ]; then tip=$a; fi   # ls-remote matches ref tails; take the exact ref
-  done <<<"$out"
+  # The first remote that has the branch decides; a stacked parent may live only on a fork.
+  for r in "${remotes[@]}"; do
+    out=$(net git ls-remote --heads "$r" "refs/heads/$name" 2>/dev/null) || fail $? "$r did not answer"
+    while read -r a b; do
+      if [ "$b" = "refs/heads/$name" ]; then tip=$a; fi   # ls-remote matches ref tails; take the exact ref
+    done <<<"$out"
+    if [ -n "$tip" ]; then remote=$r; break; fi
+  done
 fi
 
 if [ -n "$tip" ]; then

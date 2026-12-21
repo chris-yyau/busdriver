@@ -154,6 +154,20 @@ git -C "$T/u" push -q origin feat:main
 c "$T/u" feat-1 >/dev/null
 eq "fork: the base is upstream's main" "$(bb "$T/u")" "$(git -C "$T/u" rev-parse upstream/main)"
 
+# 5g2. Fork, stacked: the parent exists only on origin (the fork); its unpushed local commits
+# are part of the child's PR against origin/parent and stay in the review.
+git -C "$T/u" checkout -q -b parent origin/main
+pp=$(c "$T/u" parent-1)
+git -C "$T/u" push -q origin parent
+c "$T/u" parent-unpushed >/dev/null
+git -C "$T/u" checkout -q -b child
+c "$T/u" child-1 >/dev/null
+eq "fork: a parent only on origin is found there" "$(bb "$T/u" parent)" "$pp"
+
+# 5g3. --commit needs no remote.
+git init -q "$T/nr"; nr1=$(c "$T/nr" a); c "$T/nr" b >/dev/null
+eq "--commit works without any remote" "$(bb "$T/nr" --commit "$nr1")" "$nr1"
+
 # 5h. The remote answers but has no default branch: refuse rather than use stale refs.
 remote "$T/q" main
 git -C "$T/q.git" symbolic-ref HEAD refs/heads/gone

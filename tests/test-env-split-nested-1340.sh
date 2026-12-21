@@ -85,10 +85,17 @@ check(g._env_split_string_payloads("env -u0 env -S 'git merge t'") == ["git merg
 for c in ("env GIT_DIR=/o env -i -S 'git merge f'", "env GIT_DIR=/o env -u GIT_DIR -S 'git merge f'",
           "env GIT_DIR=/o env --unset=GIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --un GIT_DIR -S 'git merge f'",
           "env GIT_DIR=/o env -iuX -S 'git merge f'", "env GIT_DIR=/o env -uGIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --ign -S 'git merge f'", "env GIT_DIR=/o env -S '-u GIT_DIR git merge f'",
-          "env GIT_DIR=/o env -S '-i git merge f'", "env GIT_DIR=/o env -iS 'git merge f'", "env GIT_DIR=/o env - -S 'git merge f'"):
+          "env GIT_DIR=/o env -S '-i git merge f'", "env GIT_DIR=/o env -iS 'git merge f'", "env GIT_DIR=/o env - -S 'git merge f'",
+          # an option before any assignment, not one itself (#1372)
+          "env GIT_DIR=/o env -S '--unset=GIT_DIR git merge f'", "env GIT_DIR=/o env -S '--un=GIT_DIR git merge f'",
+          "env GIT_DIR=/o env -S '--unset GIT_DIR git merge f'"):
     check(g._env_split_string_payloads(c) == ["git merge f"], "scope cleared  " + c, g._env_split_string_payloads(c))
 c = "env GIT_DIR=/o env -u X -S 'git merge f'"
 check(g._env_split_string_payloads(c) == ["GIT_DIR=/o git merge f"], "other -u keeps the scope", g._env_split_string_payloads(c))
+# After an assignment env sets `--unset=GIT_DIR` as one too: GIT_DIR stays.
+c = "env GIT_DIR=/o env -S 'A=1 --unset=GIT_DIR git merge f'"
+check(any(x.startswith("GIT_DIR=") for x in g._env_split_string_payloads(c)), "--unset= after an assignment",
+      g._env_split_string_payloads(c))
 # No raws, redirection on the env word itself: its target is not the utility.
 c = "env> \"build log\" -S 'git merge t' 2>\"error log\""
 check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "env> target is not the utility", ref(c))
@@ -130,11 +137,24 @@ for c in (" ".join(["env"] * 9) + " git status", " ".join(["env -i"] * 8) + " pr
           " ".join(["env -i"] * 8) + " env -u XS printf x"):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2] and not g._env_split_string_payloads(c),
           "past the cap without an env -S nothing is refused  " + c[-24:], ref(c))
-# Behind a launcher's options or operands the env's position needs that launcher's
-# arity (#1272), so no nested env is followed there, as on main.
-for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "sudo -u root env -i env -S 'git merge t'",
-          "timeout 5 printf x env env -S 'git merge t'"):
-    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+# Behind a launcher's options or operands the nested env is followed too (#1372):
+# `timeout 5 env -i env -S …` hid its payload from every reader.
+for pre in ("timeout 5", "timeout -s KILL 5", "flock /tmp/l", "flock -w 5 /tmp/l", "sudo -u root", "nice -n 5"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"] and ref(c)[:3] == ("merge", "", ["t"]),
+          "followed  " + c, (g._env_split_string_payloads(c), ref(c)))
+    c = pre + " env X=1 env -S 'git commit -m x'"
+    check(g.git_commit(c, True)[0], "commit seen  " + c, g.git_commit(c, True))
+    c = pre + " env -i env -S 'gh pr merge 1'"
+    check(g.gh_pr(c, "merge", True)[0], "merge seen  " + c, g.gh_pr(c, "merge", True))
+# No raws: the walk follows it as well, rather than leaving it to the refusal.
+c = "timeout 5 env -i 2>\"a b\" env -S 'git merge t'"
+check(g._raw_tokens(c) is None and g._env_split_string_payloads(c) == ["git merge t"],
+      "no raws, followed  " + c, g._env_split_string_payloads(c))
+# ACCEPTED OVER-READ: the launcher's own utility is not identified (#1272), so an env that
+# is only its argument is read as well. It only blocks more.
+for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "timeout 5 printf x env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))
 for v in ("--version", "--help", "-0"):

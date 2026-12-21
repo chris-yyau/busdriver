@@ -3626,9 +3626,11 @@ def _env_fallback_has_split(toks, e):
     return False
 
 def _env_lead(toks, raws=None):
-    """Index of the env that leads `toks`, past assignments and bare launcher names
-    (`command env`, `nohup env`). None when anything else comes first: a launcher's
-    options and operands need its arity, which the walk does not model (#1272)."""
+    """Index of the env that leads `toks`, past assignments and launchers (`command env`,
+    `timeout 5 env`). None when anything else comes first. A launcher's options and
+    operands are read past up to an env (#1372): `timeout 5 env -i env -S …` hid its payload.
+    shortcut: the launcher's own utility is not identified (#1272), so an env that is only
+    its argument (`timeout 5 printf env`) is read too; that only over-blocks."""
     launcher = False
     for i, t in enumerate(toks):
         # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
@@ -3645,6 +3647,8 @@ def _env_lead(toks, raws=None):
         if base == 'env':
             return i
         if base not in _ANY_WRAPPERS:
+            if launcher:
+                continue        # the launcher's option or operand (`timeout 5`, `sudo -u root`)
             return None
         launcher = True
     return None
@@ -4778,8 +4782,9 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
                 while scope and p < len(opts) and (
                         opts[p].startswith('-') or _wrapper_base(opts[p], True) == 'env'
                         or _ENV_ASSIGN_TOK_RE.match(opts[p])):
-                    if _ENV_ASSIGN_TOK_RE.match(opts[p]):
+                    if not opts[p].startswith('-') and _ENV_ASSIGN_TOK_RE.match(opts[p]):
                         # Assignments end the options; read on only into an env after them.
+                        # Options come first: `--unset=GIT_DIR` is one, not an assignment (#1372).
                         q = p
                         while q < len(opts) and _ENV_ASSIGN_TOK_RE.match(opts[q]):
                             q += 1

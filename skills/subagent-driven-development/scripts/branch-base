@@ -2,7 +2,9 @@
 # Print the commit the final whole-branch review should diff from (#1494): the
 # merge-base of HEAD with the base branch as the remote has it now.
 #
-# Usage: branch-base [BASE]
+# Usage: branch-base [--head COMMIT] [BASE]
+#   --head  the branch tip to compute from (default HEAD). Pass the commit you
+#           give review-package, so both use the same tip.
 #   BASE  omitted: the remote's default branch.
 #         a branch name: the remote's copy; a branch the remote does not have
 #         (a stacked parent never pushed) is read from this checkout.
@@ -16,14 +18,19 @@
 # local base branch stay in the review. If the remote does not answer, this
 # exits 1 rather than guess from cached refs.
 set -euo pipefail
-[ $# -le 1 ] || { echo "usage: branch-base [BASE]" >&2; exit 2; }
+head=HEAD
+if [ "${1:-}" = --head ]; then
+  [ $# -ge 2 ] || { echo "usage: branch-base [--head COMMIT] [BASE]" >&2; exit 2; }
+  head=$2; shift 2
+fi
+[ $# -le 1 ] || { echo "usage: branch-base [--head COMMIT] [BASE]" >&2; exit 2; }
 die() { echo "branch-base: $*" >&2; exit 1; }
 # fail <rc> <message>: die, reporting a net() timeout (124) as a timeout.
 fail() { if [ "$1" = 124 ]; then die "a network call timed out after 60 s"; fi; die "$2"; }
 command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
 export GIT_TERMINAL_PROMPT=0
-# Use the history the remote has: local refs/replace entries must not change the ancestry.
-export GIT_NO_REPLACE_OBJECTS=1
+# Use the history the remote has: local refs/replace entries and info/grafts must not change it.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
 if git remote get-url upstream >/dev/null 2>&1; then remote=upstream
 elif git remote get-url origin >/dev/null 2>&1; then remote=origin
 else die "no upstream or origin remote is configured"; fi
@@ -90,4 +97,6 @@ elif [ -n "$name" ]; then
 else
   base=$(net git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || fail $? "no commit $arg"
 fi
-net git merge-base "$base" HEAD 2>/dev/null || fail $? "HEAD shares no history with ${arg:-$name} ($base)"
+hc=$(net git rev-parse --verify --quiet "$head^{commit}" 2>/dev/null) || fail $? "no commit $head"
+head=$hc
+net git merge-base "$base" "$head" 2>/dev/null || fail $? "$head shares no history with ${arg:-$name} ($base)"

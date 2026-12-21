@@ -74,6 +74,9 @@ m=$(c "$T/d.push" upstream-1); git -C "$T/d.push" push -q origin main
 git -C "$T/d" fetch -q origin
 git -C "$T/d" merge -q --no-edit origin/main
 eq "base merged in later" "$(bb "$T/d")" "$m"
+out=$(cd "$T/d" && "$BB" --head no-such-rev 2>&1); rc=$?
+eq "a bad --head exits 1 and names it" "$rc:${out##*no commit }" "1:no-such-rev"
+eq "--head computes from the given tip" "$(bb "$T/d" --head HEAD^1)" "$(git -C "$T/d" merge-base origin/main~1 HEAD^1)"
 eq "the review range then lists no upstream commit" "$(git -C "$T/d" log --format=%s "$m..HEAD" | grep -c upstream)" "0"
 
 # 5. Unpushed commits on local main stay in the review: the PR against origin/main has them.
@@ -196,6 +199,15 @@ y1=$(c "$T/y" feat-1)
 c "$T/y" feat-2 >/dev/null
 git -C "$T/y" replace --graft "$y1"
 eq "refs/replace is ignored" "$(bb "$T/y")" "$(git -C "$T/y" rev-parse origin/main)"
+
+# 5l2. A legacy info/grafts file does not change the ancestry either.
+git -C "$T/y" replace -d "$y1" >/dev/null
+gf=$(git -C "$T/y" rev-parse --path-format=absolute --git-path info/grafts)
+mkdir -p "$(dirname "$gf")" && printf '%s\n' "$y1" > "$gf"
+if [ -s "$gf" ] && ! GIT_GRAFT_FILE="$gf" git -C "$T/y" merge-base origin/main HEAD >/dev/null 2>&1; then
+  ok "the grafts fixture cuts the history for plain git"
+else bad "the grafts fixture has no effect"; fi
+eq "info/grafts is ignored" "$(bb "$T/y")" "$(git -C "$T/y" rev-parse origin/main)"
 
 # 5m. A remote HEAD that points at a tag is no default branch.
 remote "$T/z" main

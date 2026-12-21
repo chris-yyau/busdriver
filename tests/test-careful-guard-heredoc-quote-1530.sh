@@ -6,7 +6,6 @@
 # `truncate` ran without a prompt. The commit, PR and merge gates read such a command again
 # with those hidden (#1456, #1498); careful-guard now takes the same readings.
 set -uo pipefail
-# shellcheck disable=SC1091  # sourced by path at run time
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 _HERE=$(cd "$(dirname "$0")" && pwd) || exit 1
 cd "$_HERE/.." || exit 1

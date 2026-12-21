@@ -113,12 +113,18 @@ mkdir -p "$TMP/probe/.tmp" && printf 'seed\n' > "$TMP/probe/.tmp/existing" \
   && git -C "$TMP/probe" init -q || { echo "FATAL: cannot build the probe fixture" >&2; exit 1; }
 cat > "$STUB/rewrite-dispatch" <<'SH' || { echo "FATAL: cannot write the probe dispatch" >&2; exit 1; }
 #!/bin/bash
-perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1; open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> };
-  close $h; open($h, ">", $f) or exit 1; print $h $b; close $h; utime($s[8], $s[9], $f) or exit 1' "$TMPDIR/existing" || exit 3
+perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1;
+  open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> }; defined $b or exit 1; close $h or exit 1;
+  open($h, ">", $f) or exit 1; print $h $b or exit 1; close $h or exit 1;
+  utime($s[8], $s[9], $f) or exit 1;
+  open($h, "<", $f) or exit 1; my $a = do { local $/; <$h> }; close $h or exit 1; $a eq $b or exit 1' "$TMPDIR/existing" || exit 3
 : > "$PROBE_DONE" || exit 3
 echo "refused: inside the repository"; exit 1
 SH
 export PROBE_DONE="$TMP/probe-done"
+# Where change times are kept to the second, start the rewrite in a later second than the seed.
+perl -MTime::HiRes=lstat -e 'my @s = lstat(shift) or exit 1; exit($s[10] == int($s[10]) ? 0 : 1)' \
+  "$TMP/probe/.tmp/existing" && sleep 1.1
 p="$(DISPATCH="$STUB/rewrite-dispatch" refusal_problem "$TMP/probe" "$TMP/probe/.tmp" codex)"
 # The probe must have finished its rewrite and refused; then only the snapshot can report it.
 [[ -e "$PROBE_DONE" && "$p" == "rc=1 saved=(written during the run: "*"/existing) invoked=none: refused: inside the repository" ]] \

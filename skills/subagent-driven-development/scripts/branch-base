@@ -28,11 +28,25 @@ else die "no upstream or origin remote is configured"; fi
 # any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch.
 # net <cmd...>: run in its own process group; kill the whole group after 60 s.
 net() {
-  perl -e 'my $t = shift; my $p = fork; defined $p or exit 127;
-    if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
-    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t;
+  perl -MPOSIX -e '
+    my $t = shift;
+    # Block the signals across the fork so no handler runs before the group exists.
+    my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP, SIGALRM);
+    sigprocmask(SIG_BLOCK, $set);
+    my $p = fork; defined $p or exit 127;
+    if (!$p) { setpgrp(0, 0); sigprocmask(SIG_UNBLOCK, $set); exec @ARGV or exit 127 }
+    setpgrp($p, $p);
+    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 };
+    $SIG{$_} = sub { kill "KILL", -$p; exit 130 } for qw(INT TERM HUP);
+    sigprocmask(SIG_UNBLOCK, $set);
+    alarm $t;
     waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 60 "$@"
 }
+
+# A shallow history can hide the real merge-base and give an older one.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
+  die "this checkout is shallow (or not a repository); run git fetch --unshallow, or pass the base"
+fi
 
 arg=${1:-} name="" tip=""
 if [ -z "$arg" ]; then

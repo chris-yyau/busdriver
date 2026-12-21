@@ -206,6 +206,13 @@ else bad "could not create the decoy origin repository"; fi
 out=$(bb "$T/w"); rc=$?
 eq "no configured remote exits 1" "$rc:$out" "1:"
 
+# 6c. A shallow checkout is refused rather than given a merge-base from cut-off history.
+remote "$T/x" main
+git clone -q --depth 1 "file://$T/x.git" "$T/x.shallow" 2>/dev/null
+if [ "$(git -C "$T/x.shallow" rev-parse --is-shallow-repository)" = true ]; then ok "shallow fixture is shallow"; else bad "shallow fixture is not shallow"; fi
+out=$(bb "$T/x.shallow"); rc=$?
+eq "a shallow checkout exits 1" "$rc:$out" "1:"
+
 # 7. The skill sends the final review through the script, not `git merge-base main HEAD`.
 if grep -qF 'scripts/branch-base' "$SKILL"; then ok "SKILL.md names scripts/branch-base"; else bad "SKILL.md does not name scripts/branch-base"; fi
 if grep -qF 'git merge-base main HEAD' "$SKILL"; then bad "SKILL.md still says git merge-base main HEAD"; else ok "SKILL.md no longer says git merge-base main HEAD"; fi

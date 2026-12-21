@@ -8618,7 +8618,7 @@ def _is_company(seg, piped=False):
                                or toks[0] in _PRINTERS and (piped or toks[0] not in _READERS)
                                and not (toks[0] == 'printf' and not _PRINTF_LITERAL_RE.match(seg))
                                or toks[0] == 'set' and re.fullmatch(r'(?:-[eux]*(?:o pipefail)? ?)+', ' '.join(toks[1:]))
-                               or toks[0] == 'git' and toks[1:2] and toks[1] in ('diff', 'log', 'rev-parse', 'show', 'status')
+                               or toks[0] == 'git' and toks[1:2] == ['rev-parse']   # status/diff/log/show can run programs a repo config names
                                and not any(t[:5] == '--out' or t == '--no-index' for t in toks)
                                and not re.search(r'[$`*?[{]', seg))
 

@@ -162,11 +162,11 @@ EOF
 )\"" \
     "# one PR
 gh pr create --fill --head topic" \
-    "set -e; cd $R || exit 1; [ -f b.md ] && git status -sb; gh pr create --fill --head topic" \
+    "set -e; cd $R || exit 1; [ -f b.md ] && git rev-parse -q --verify HEAD; gh pr create --fill --head topic" \
     "gh pr create --title=Fix[123] --body ok" \
     "gh pr create -tFix? --body=a{b,c} --label a{b,c} --head topic" \
     "gh pr create --title Why? --body fix[1]* --head topic" \
-    "gh pr create --head topic --title \"\$(git log -1 --format=%s 2>/dev/null)\" --body 'a > b'" \
+    "gh pr create --head topic --title \"\$(git rev-parse --short HEAD 2>/dev/null)\" --body 'a > b'" \
     'gh pr create --title "$(head -1 "$F")" --body "$(sed 1d "$F" | tr -d "*?")"' \
     "gh pr create --head topic --body \"\$(cat <<'EOF'
 It's \`git push\` and \$X, \"quoted\".
@@ -253,6 +253,8 @@ E
     'gh pr create --title Fix --body "${=x:-text --head other}"' \
     'gh pr create --title Fix --body "${a:-$=x}"' \
     'gh pr create --head topic --title Fix --body-file fifo' \
+    'git status -s; gh pr create --fill --head topic' \
+    'gh pr create --head topic --title "$(git log -1 --format=%s)" --body b' \
     'gh pr create -dF fifo -H topic' \
     "cat fifo | gh pr create --head topic --title 'a << b' --body-file -" \
     "gh repo set-default them/repo && gh pr create --fill --head topic" \

@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Print the commit the final whole-branch review should diff from (#1494): the
+# merge-base of HEAD with the base branch as the remote has it now.
+#
+# Usage: branch-base [--head COMMIT] [[--] BRANCH | --commit REV]
+#   --head    the branch tip to compute from (default HEAD). Pass the commit you
+#             give review-package, so both use the same tip.
+#   BRANCH    the branch this one builds on (a stacked branch): the remote's
+#             copy, or, if the remote has none, the local branch. Never a tag
+#             or other revision.
+#   --commit  an explicit base commit (a SHA, a tag, main~1), read as given.
+#   --        before a BRANCH whose name starts with a dash.
+#   neither   the remote's default branch. An empty value is a usage error.
+# The default branch is upstream's when the checkout has one (a fork), else
+# origin's. A named branch is looked up on upstream, then origin.
+#
+# The live remote decides because a pull request is compared with it: a stale
+# local main or origin/main, a narrowed fetch refspec, a rewound remote and a
+# base merged in later all give the right base, and unpushed commits on the
+# local base branch stay in the review. If the remote does not answer, this
+# exits 1 rather than guess from cached refs.
+set -euo pipefail
+usage() { echo "usage: branch-base [--head COMMIT] [[--] BRANCH | --commit REV]" >&2; exit 2; }
+die() { echo "branch-base: $*" >&2; exit 1; }
+head=HEAD
+if [ "${1:-}" = --head ]; then
+  [ $# -ge 2 ] && [ -n "$2" ] || usage
+  head=$2; shift 2
+fi
+rev=""
+if [ "${1:-}" = --commit ]; then
+  [ $# -eq 2 ] && [ -n "$2" ] || usage
+  rev=$2; set --
+elif [ "${1:-}" = -- ]; then
+  shift   # -- BRANCH: a branch whose name starts with a dash
+  [ $# -eq 1 ] || usage
+fi
+[ $# -le 1 ] || usage
+if [ $# -eq 1 ] && [ -z "$1" ]; then usage; fi
+# fail <rc> <message>: die, reporting a net() timeout (124) as a timeout.
+fail() { if [ "$1" = 124 ]; then die "a network call timed out after 60 s"; fi; die "$2"; }
+command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
+export GIT_TERMINAL_PROMPT=0
+# Use the history the remote has: local refs/replace entries and info/grafts must not change it.
+export GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null
+# No implicit promisor fetch in a partial clone: only the protected fetch below downloads anything.
+export GIT_NO_LAZY_FETCH=1
+# Remotes to ask, in order: upstream (where a fork's pull requests go), then origin.
+remotes=()
+for r in upstream origin; do
+  if git remote get-url "$r" >/dev/null 2>&1; then remotes+=("$r"); fi
+done
+if [ -z "$rev" ] && [ ${#remotes[@]} -eq 0 ]; then die "no upstream or origin remote is configured"; fi
+remote=${remotes[0]:-}
+
+# The fetch below only downloads objects: --refmap= stops the configured refspecs from moving
+# any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch, and
+# --no-recurse-submodules keeps it out of submodules. Every git call that can reach the network
+# (a partial clone fetches missing objects lazily) runs under net().
+# net <cmd...>: run in its own process group; kill the whole group after 60 s.
+net() {
+  perl -MPOSIX -e '
+    my $t = shift;
+    # Block the signals across the fork so no handler runs before the group exists.
+    my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP, SIGALRM);
+    sigprocmask(SIG_BLOCK, $set);
+    my $p = fork; defined $p or exit 127;
+    if (!$p) { setpgrp(0, 0); sigprocmask(SIG_UNBLOCK, $set); exec @ARGV or exit 127 }
+    setpgrp($p, $p);
+    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 };
+    $SIG{$_} = sub { kill "KILL", -$p; exit 130 } for qw(INT TERM HUP);
+    sigprocmask(SIG_UNBLOCK, $set);
+    alarm $t;
+    waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 60 "$@"
+}
+
+# A shallow history can hide the real merge-base and give an older one.
+if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" != false ]; then
+  die "this checkout is shallow (or not a repository); run git fetch --unshallow first"
+fi
+
+arg=${1:-} name="" tip=""
+if [ -n "$rev" ]; then
+  :
+elif [ -z "$arg" ]; then
+  out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || fail $? "$remote did not answer"
+  while read -r a b c; do
+    if [ "$a" = "ref:" ] && [ "$c" = HEAD ] && [ "${b#refs/heads/}" != "$b" ]; then name=${b#refs/heads/}; fi
+    if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
+  done <<<"$out"
+  [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
+elif git check-ref-format "refs/heads/$arg" >/dev/null 2>&1; then
+  name=$arg
+  # Every remote is asked. One that has the branch decides; two that disagree are ambiguous
+  # (which one the pull request targets is not known here), so that stops rather than guesses.
+  for r in "${remotes[@]}"; do
+    out=$(net git ls-remote --heads "$r" "refs/heads/$name" 2>/dev/null) || fail $? "$r did not answer"
+    t=""
+    while read -r a b; do
+      if [ "$b" = "refs/heads/$name" ]; then t=$a; fi   # ls-remote matches ref tails; take the exact ref
+    done <<<"$out"
+    [ -n "$t" ] || continue
+    if [ -n "$tip" ] && [ "$t" != "$tip" ]; then
+      die "$remote has branch $name at $tip but $r has it at $t; pass the base you mean with --commit (fetch it first)"
+    fi
+    [ -n "$tip" ] || { tip=$t; remote=$r; }
+  done
+fi
+
+if [ -n "$tip" ]; then
+  rc=0
+  net git cat-file -e "$tip^{commit}" 2>/dev/null || rc=$?
+  if [ "$rc" != 0 ]; then
+    # cat-file says 1 or 128 for a missing object; anything else (a timeout, an interrupt) stops here.
+    [ "$rc" = 1 ] || [ "$rc" = 128 ] || fail "$rc" "could not look up $remote's $name"
+    net git fetch --quiet --no-tags --no-write-fetch-head --refmap= --no-recurse-submodules "$remote" "refs/heads/$name" 2>/dev/null \
+      || fail $? "could not fetch $remote's $name"
+    net git cat-file -e "$tip^{commit}" 2>/dev/null || fail $? "$remote's $name ($tip) is not in this checkout"
+  fi
+  base=$tip
+elif [ -n "$name" ]; then
+  # The exact local branch, listed even when its commit is missing (merge-base then fails
+  # loudly). rev-parse would also accept a tag named refs/heads/<name>, so it is not used here.
+  base=""
+  refs=$(git for-each-ref --format='%(refname) %(objectname)' "refs/heads/$name") \
+    || die "could not list local branches"
+  while read -r ref oid; do
+    if [ "$ref" = "refs/heads/$name" ]; then base=$oid; fi
+  done <<<"$refs"
+  [ -n "$base" ] || die "neither $remote nor this checkout has a branch $name (for another commit, use --commit)"
+elif [ -n "$rev" ]; then
+  base=$(net git rev-parse --verify --quiet --end-of-options "$rev^{commit}" 2>/dev/null) || fail $? "no commit $rev"
+else
+  die "'$arg' is not a valid branch name (for another commit, use --commit)"
+fi
+hc=$(net git rev-parse --verify --quiet --end-of-options "$head^{commit}" 2>/dev/null) || fail $? "no commit $head"
+head=$hc
+net git merge-base "$base" "$head" 2>/dev/null || fail $? "$head shares no history with ${rev:-${arg:-$name}} ($base)"

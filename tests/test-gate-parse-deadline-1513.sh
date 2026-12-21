@@ -10,6 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # macOS (#1531). Without either the test fails here instead of every gate run exiting 127.
 TO=$(command -v timeout || command -v gtimeout) \
     || { echo "  FAIL  timeout(1) or gtimeout not found; one is required (brew install coreutils)"; exit 1; }
+[[ $TO == /* ]] || TO="$PWD/$TO"   # a relative PATH entry; run_gate changes directory
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS + 1)); echo "  ok    $1"; }
 bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }

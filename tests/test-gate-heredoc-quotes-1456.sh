@@ -217,7 +217,7 @@ g.git_commit("cat <<E\nhi\nE\ngit commit -m $'hello'")
 check(len(walks) == len(set(walks)), "no text is walked twice in one mode", walks)
 walks.clear()
 g.gh_pr_count('cat <<E\nhi\nE\necho "$(date)"; gh pr merge 1', "merge")
-check(len({w[:2] for w in walks}) == len([w for w in walks if w[1] < 3]), "nor for a count", walks)
+check(len({w[:2] for w in walks}) == len([w for w in walks if w[1] not in (3, 5)]), "nor for a count", walks)
 g._all_chunks = walk
 # Counted, not timed: one more reading of the same texts, whatever the length.
 for unit in ("cat <<E\nit's\nE\n", '"$(echo "it\'s")" ', "$(<<E '\n"):

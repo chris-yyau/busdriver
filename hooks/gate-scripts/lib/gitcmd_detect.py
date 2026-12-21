@@ -497,6 +497,14 @@ _JOINED_RE = re.compile(_NL)
 _REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!~<))|&~>(?:~>)?)'
                             r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
                 for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
+# What zsh may take for a redirection as well as what bash does (#1479), for _drop 4 and 5: `>!`,
+# `>>|`, `&>!`, `>&|`, `>>&` and the like, where bash takes the `!` for the target or refuses the
+# line; and an `&` and a `>` split by a line continuation, which zsh reads as two operators.
+# ACCEPTED MISS (#1541): zsh takes no descriptor of two digits, or one split by a line continuation,
+# so `git -C 12>>| f commit` runs in `12`; this reading takes the digits, as bash's does.
+_ZSH_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:(?:>~>~&|>~>|>~&|>)(?:~[|!])?|<~>|<~<~<|<~&|<(?!~<))|&>(?:~>)?(?:~[|!])?)'
+                                r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
+                    for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
 _PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
 _CLOSE_RE = re.compile(r'\s*\)')
 _NESTED_RE = re.compile(r'\$[({\\]|`')
@@ -681,7 +689,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     raise _CaseInside
                 if cases[-1][1] == 2:
                     cases.pop()
-            redirect = _drop[0] >= 2 and c in '&<>{0123456789' and _REDIRECT_RE[word].match(cmd, i)
+            redirect = _drop[0] >= 2 and c in '&<>{0123456789' and (_ZSH_REDIRECT_RE if _drop[0] in (4, 5) else _REDIRECT_RE)[word].match(cmd, i)
             if redirect and not (c == '&' and oper == before - 1):     # `&&>f` is `&&` and `>f`
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
@@ -715,7 +723,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 i -= cmd[i:i + 1] != c
             elif c == '\n' and texts:
                 i, word = i + 1, False
-                if _drop[0] == 3 and psubs is not None and last is None:
+                if _drop[0] in (3, 5) and psubs is not None and last is None:
                     last, k = {}, 0
                     for own in cmd.split('\n'):
                         last[own, False] = last[own.lstrip('\t'), True] = k
@@ -946,7 +954,7 @@ def _uncommented(cmd, handed=False):
             out[-1] = out[-1].rstrip(' \t\n')
         out.append(new)
     cmd = ''.join(out + moved)
-    return _masked(cmd) if _drop[0] == 3 else cmd
+    return _masked(cmd) if _drop[0] in (3, 5) else cmd
 
 
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
@@ -968,7 +976,8 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
     And read a command with a comment again without it. The readers take a quote in
     one for the start of a string, so `# it's` hid the next line's command and a respelled
     `g""it commit # it's`, a backslash that ends it for a line continuation (#1428, #1252), and
-    a `)` for the end of a `$(`. `pick` gets the result as written and a function for the other
+    a `)` for the end of a `$(`. Where zsh's `>!`, `&>|` and the like may be, without redirections as
+    zsh may take for one too (_drop 4, and 5 with what _masked hides; #1479): `>!`, `&>|` and the like. `pick` gets the result as written and a function for the other
     one. It only adds: what the first reading finds stays, since a `#` can be misread too.
     Last, where a quote in the text of a here-document or in a string in a substitution in a
     string would mislead the readers, read it again with those hidden (_masked, #1456, #1498).
@@ -989,7 +998,7 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
                 was, _drop[0] = _drop[0], drop
                 try:
                     new = fn(_uncommented(cmd), *rest, **kw)
-                    return _as_before(_shown(new), got) if drop == 3 else new
+                    return _as_before(_shown(new), got) if drop in (3, 5) else new
                 finally:
                     _drop[0] = was
 
@@ -1019,9 +1028,10 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
                     raise err from None
                 again, last = False, 1  # `got` is already the reading without comments
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
-            for drop, has in ((1, again), (2, _OPERATOR_RE.search(cmd)),
-                              (3, '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd))):
-                if has and (drop < 3 or hides()):
+            redirects, masks = _OPERATOR_RE.search(cmd), '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd)
+            # zsh's operators too wherever there is one: quotes can spell `>!` in a program handed on
+            for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks)):
+                if has and (drop not in (3, 5) or hides()):
                     got, last = pick(got, functools.partial(read, drop)), drop
             return got
         return reader
@@ -2928,7 +2938,7 @@ def _both_readings(cmd):
     # Without a `'` in a string or a here-document the two differ in `"<(x)"` only. With a `#`, _past_comments
     # reads the command again without its comments, so that no quote in one counts. Read once, as
     # before, where a `<<` below an index may be a shift in it: `x[1<<true + y[0]]=1`.
-    if _drop[0] == 3 or "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
+    if _drop[0] in (3, 5) or "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
             re.search(r'[\w$]\[', line[:line.rfind('<<') + 1]) for line in cmd.split('\n')):
         quoted, psubs = [], []
         try:
@@ -2936,7 +2946,7 @@ def _both_readings(cmd):
         except _CaseInside:         # read once, as before
             return sorted(subs.items())
         exact = _substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs))
-        subs = exact if _drop[0] == 3 else {**subs, **exact}        # 3: the other one counted before
+        subs = exact if _drop[0] in (3, 5) else {**subs, **exact}        # 3: the other one counted before
     return sorted(subs.items())
 
 
@@ -5463,7 +5473,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     # _handed is None for a substitution's text, which lost its comments with the text around it.
     given = cmd
     if _drop[0]:
-        cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] == 3 else cmd
+        cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] in (3, 5) else cmd
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []

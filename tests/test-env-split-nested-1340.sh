@@ -151,10 +151,17 @@ for pre in ("timeout 5", "timeout -s KILL 5", "flock /tmp/l", "flock -w 5 /tmp/l
 c = "timeout 5 env -i 2>\"a b\" env -S 'git merge t'"
 check(g._raw_tokens(c) is None and g._env_split_string_payloads(c) == ["git merge t"],
       "no raws, followed  " + c, g._env_split_string_payloads(c))
-# ACCEPTED OVER-READ: the launcher's own utility is not identified (#1272), so an env that
-# is only its argument is read as well. It only blocks more.
-for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "timeout 5 printf x env env -S 'git merge t'"):
+# ACCEPTED OVER-READ: inside timeout or flock a bare word may be their operand, so an env
+# that is only an argument is read too, as main reads `timeout 5 echo git commit`. It only blocks more.
+# And the word after any option is read as its value, as the command walk reads
+# `stdbuf -oL echo git commit`.
+for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "timeout 5 printf x env env -S 'git merge t'",
+          "stdbuf -oL echo env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
+# Other launchers take no operand: a bare word that is no option's value is the command.
+for c in ("nohup printf x env env -S 'git merge t'", "nice echo env env -S 'git merge t'",
+          "sudo printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))
 for v in ("--version", "--help", "-0"):

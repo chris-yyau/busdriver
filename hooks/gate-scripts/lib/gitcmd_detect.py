@@ -3627,11 +3627,12 @@ def _env_fallback_has_split(toks, e):
 
 def _env_lead(toks, raws=None):
     """Index of the env that leads `toks`, past assignments and launchers (`command env`,
-    `timeout 5 env`). None when anything else comes first. A launcher's options and
-    operands are read past up to an env (#1372): `timeout 5 env -i env -S …` hid its payload.
-    shortcut: the launcher's own utility is not identified (#1272), so an env that is only
-    its argument (`timeout 5 printf env`) is read too; that only over-blocks."""
-    launcher = False
+    `timeout 5 env`). None when anything else comes first. A launcher's options are read
+    past as the command walk reads them (#1372): `timeout 5 env -i env -S …` hid its payload.
+    The word after an option is its value (`nice -n 5`, `sudo -u root`), and inside timeout
+    or flock a bare word is their operand, so `timeout 5 printf env` is read on, as main reads
+    `timeout 5 echo git commit`; that only over-blocks."""
+    launcher = operands = dash = False
     for i, t in enumerate(toks):
         # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
         # that launcher's utility (`nohup X=1 env` runs `X=1`).
@@ -3646,11 +3647,15 @@ def _env_lead(toks, raws=None):
         base = _wrapper_base(t, True)
         if base == 'env':
             return i
-        if base not in _ANY_WRAPPERS:
-            if launcher:
-                continue        # the launcher's option or operand (`timeout 5`, `sudo -u root`)
+        if base in _ANY_WRAPPERS:
+            launcher, dash = True, False
+            operands = operands or base in _OPERAND_WRAPPERS
+        elif launcher and t.startswith('-'):
+            dash = t != '--'            # an option; `--` ends them
+        elif launcher and (dash or operands):
+            dash = False                # an option's value, or timeout's or flock's operand
+        else:
             return None
-        launcher = True
     return None
 
 

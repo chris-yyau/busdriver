@@ -118,8 +118,8 @@ cat > "$STUB/rewrite-dispatch" <<'SH' || { echo "FATAL: cannot write the probe d
 perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1;
   open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> }; defined $b or exit 1; close $h or exit 1;
   open($h, ">", $f) or exit 1; print $h $b or exit 1; close $h or exit 1;
-  utime($s[8], $s[9], $f) or exit 1; my @t = stat($f) or exit 1; $t[9] == $s[9] or exit 1;
-  open($h, "<", $f) or exit 1; my $a = do { local $/; <$h> }; close $h or exit 1; $a eq $b or exit 1' "$TMPDIR/existing" || exit 3
+  open($h, "<", $f) or exit 1; my $a = do { local $/; <$h> }; close $h or exit 1; $a eq $b or exit 1;
+  utime($s[8], $s[9], $f) or exit 1; my @t = stat($f) or exit 1; $t[8] == $s[8] && $t[9] == $s[9] or exit 1' "$TMPDIR/existing" || exit 3
 : > "$PROBE_DONE" || exit 3
 echo "refused: inside the repository"; exit 1
 SH

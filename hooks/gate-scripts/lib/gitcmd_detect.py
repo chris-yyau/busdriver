@@ -643,7 +643,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = tick is not None
             if word:
                 del stack[tick:]
-                subs = [at for at in subs if at < tick]
+                while subs and subs[-1] >= tick:
+                    subs.pop()
                 tick = None
                 while cases and cases[-1][0] > len(stack):
                     cases.pop()
@@ -3002,11 +3003,11 @@ def _heredoc_line_end(cmd, i):
     none, or a quote or span never closes: then nothing is taken for the text, and the rest is
     read as commands."""
     import shell_lex
-    j, n, dq = i, len(cmd), False
+    j, n, dq, escaped = i, len(cmd), False, -1
     while j < n:
         c = cmd[j]
         if c == '\\':
-            j += 2
+            escaped, j = j + 1, j + 2
             continue
         if c == '$' and cmd[j + 1:j + 2] == '(' or c in '<>' and not dq and cmd[j + 1:j + 2] == '(':
             end = shell_lex._subst_body_end(cmd, j + 1)
@@ -3022,7 +3023,7 @@ def _heredoc_line_end(cmd, i):
         elif c == "'":
             end = shell_lex._ansi_c_span(cmd, j - 1) if _is_ansi_c_dollar(cmd, j) else cmd.find("'", j + 1) + 1
             j = end or -1
-        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()'):
+        elif c == '#' and (j == i or cmd[j - 1] in ' \t;|&()' and escaped != j - 1):
             return cmd.find('\n', j)
         elif c == '\n':
             return j

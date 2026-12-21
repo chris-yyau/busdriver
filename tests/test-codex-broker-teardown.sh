@@ -536,6 +536,16 @@ fi
 # "withdrawn" (emptied, as _execute_codex does after its own reap: must stay inert) or
 # "stalled" (a reap that never returns: the watchdog must still collapse the subtree).
 RUNNER="$ROOT/skills/litmus/scripts/run-review-loop.sh"
+# Up to 25 s for every named path to be gone; the assertions after it decide.
+files_gone() {
+  local p
+  for _ in $(seq 1 250); do
+    for p in "$@"; do [[ -n "$p" && -e "$p" ]] && break; p=""; done
+    [[ -z "$p" ]] && return 0
+    sleep 0.1
+  done
+  return 0
+}
 WATCH_KILL() {
   local mode="$1" d
   new_repo
@@ -613,6 +623,9 @@ if [[ -n "$W_PID" ]] && { for _ in $(seq 1 250); do alive "$W_PID" || break; sle
 else
   bad "(f) broker ${W_PID:-?} survived its SIGKILLed runner"
 fi
+# The reap removes the registration and session dir only after the broker is gone, so on a
+# busy machine they can outlive it for a moment (#1504): wait for them as for the broker.
+files_gone "$W_REG" "$W_SD"
 [[ ! -e "$W_REG" ]] && ok "(f) and its registration is gone" || bad "(f) registration left behind: $W_REG"
 [[ -n "$W_SD" && ! -e "$W_SD" ]] && ok "(f) and its session dir is gone (reaped, not merely killed by the subtree sweep)" || bad "(f) session dir left behind: ${W_SD:-?}"
 # #930: the runner-owned prompt file dies with the watchdog (its EXIT trap), not with
@@ -625,6 +638,7 @@ if [[ -n "$W_PID" ]] && { for _ in $(seq 1 250); do alive "$W_PID" || break; sle
 else
   bad "(f) broker ${W_PID:-?} leaked: review child gone, hand-off populated, runner SIGKILLed"
 fi
+files_gone "$W_REG" "$W_SD"
 [[ ! -e "$W_REG" ]] && ok "(f) ...and its registration is gone" || bad "(f) registration left behind after child-exited reap: $W_REG"
 [[ -n "$W_SD" && ! -e "$W_SD" ]] && ok "(f) ...and its session dir is gone" || bad "(f) session dir left behind after child-exited reap: ${W_SD:-?}"
 reap "$R" "$STUB" absent >/dev/null 2>&1 || true   # cleanup through the same path

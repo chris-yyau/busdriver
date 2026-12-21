@@ -58,8 +58,9 @@ run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
 # snap <dir>: <dir> and every entry below it, one line each: inode, change time and path.
 # A write in place moves the change time even when it puts back the bytes and the
 # modification time, and touch cannot set it back (#1292). Newlines in names are escaped.
-# shortcut: a file system that keeps change times to the second only misses a write in the
-# same second as the snapshot; APFS and ext4 keep nanoseconds.
+# shortcut: Perl reads the change time as a double (about 0.25 us at today's dates), and a
+# file system that keeps it to the second only misses a write in the same second as the
+# snapshot; APFS and ext4 keep nanoseconds, and a dispatch takes milliseconds to start.
 snap() {
   local d
   d="$(cd -P -- "$1" && pwd -P && echo x)" || return 1
@@ -68,7 +69,7 @@ snap() {
     my @out;
     find({ no_chdir => 1, follow_fast => 0, wanted => sub {
       my @s = lstat($_) or die "snap: cannot lstat $_: $!\n"; (my $n = $_) =~ s/\n/\\n/g;
-      push @out, "$s[1] $s[10] $n";
+      push @out, sprintf("%d %.9f %s", $s[1], $s[10], $n);
     } }, $ARGV[0]);
     print map { "$_\n" } sort @out;' "$d"
 }
@@ -114,10 +115,13 @@ cat > "$STUB/rewrite-dispatch" <<'SH' || { echo "FATAL: cannot write the probe d
 #!/bin/bash
 perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1; open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> };
   close $h; open($h, ">", $f) or exit 1; print $h $b; close $h; utime($s[8], $s[9], $f) or exit 1' "$TMPDIR/existing" || exit 3
+: > "$PROBE_DONE" || exit 3
 echo "refused: inside the repository"; exit 1
 SH
+export PROBE_DONE="$TMP/probe-done"
 p="$(DISPATCH="$STUB/rewrite-dispatch" refusal_problem "$TMP/probe" "$TMP/probe/.tmp" codex)"
-[[ "$p" == *"written during the run"*"existing"* ]] \
+# The probe must have finished its rewrite and refused; then only the snapshot can report it.
+[[ -e "$PROBE_DONE" && "$p" == "rc=1 saved=(written during the run: "*"/existing) invoked=none: refused: inside the repository" ]] \
   && ok "the check sees a file rewritten in place during a refusal (#1292)" \
   || bad "a file rewritten in place during a refusal went unseen: ${p:-no problem reported}"
 

@@ -1,3 +1,10 @@
+## [6.5.27](https://github.com/chris-yyau/busdriver/compare/v6.5.26...v6.5.27) (2026-12-21)
+
+
+### Bug Fixes
+
+* **gates:** read zsh's >! and &>| redirections too ([#1479](https://github.com/chris-yyau/busdriver/issues/1479)) ([#1543](https://github.com/chris-yyau/busdriver/issues/1543)) ([7f8675f](https://github.com/chris-yyau/busdriver/commit/7f8675ffde503c7821f092269caade360243f627)), closes [#1362](https://github.com/chris-yyau/busdriver/issues/1362) [#1541](https://github.com/chris-yyau/busdriver/issues/1541)
+
 ## [6.5.26](https://github.com/chris-yyau/busdriver/compare/v6.5.25...v6.5.26) (2026-12-21)
 
 

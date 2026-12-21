@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Print the commit the final whole-branch review should diff from (#1494): the
+# merge-base of HEAD with the base branch as the remote has it now.
+#
+# Usage: branch-base [BASE]
+#   BASE  omitted: the remote's default branch.
+#         a branch name: the remote's copy; a branch the remote does not have
+#         (a stacked parent never pushed) is read from this checkout.
+#         anything else (a full SHA in either case, main~1): that commit, as given.
+# The remote is upstream when the checkout has one (a fork), else origin.
+#
+# The live remote decides because a pull request is compared with it: a stale
+# local main or origin/main, a narrowed fetch refspec, a rewound remote and a
+# base merged in later all give the right base, and unpushed commits on the
+# local base branch stay in the review. If the remote does not answer, this
+# exits 1 rather than guess from cached refs.
+set -euo pipefail
+[ $# -le 1 ] || { echo "usage: branch-base [BASE]" >&2; exit 2; }
+die() { echo "branch-base: $*" >&2; exit 1; }
+command -v perl >/dev/null 2>&1 || die "needs perl to bound the network calls"
+export GIT_TERMINAL_PROMPT=0
+remote=origin
+if git remote get-url upstream >/dev/null 2>&1; then remote=upstream; fi
+
+# The fetch below only downloads objects: --refmap= stops the configured refspecs from moving
+# any ref, so a mapping such as +refs/heads/*:refs/heads/* cannot overwrite a local branch.
+# net <cmd...>: run in its own process group; kill the whole group after 60 s.
+net() {
+  perl -e 'my $t = shift; my $p = fork; defined $p or exit 127;
+    if (!$p) { setpgrp(0, 0); exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$p; exit 124 }; alarm $t;
+    waitpid($p, 0); exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' 60 "$@"
+}
+
+arg=${1:-} name="" tip=""
+if [ -z "$arg" ]; then
+  out=$(net git ls-remote --symref "$remote" HEAD 2>/dev/null) || die "$remote did not answer"
+  while read -r a b c; do
+    if [ "$a" = "ref:" ] && [ "$c" = HEAD ]; then name=${b#refs/heads/}; fi
+    if [ "$b" = HEAD ] && [ "$a" != "ref:" ]; then tip=$a; fi
+  done <<<"$out"
+  [ -n "$name" ] && [ -n "$tip" ] || die "$remote has no default branch"
+elif [[ ! "$arg" =~ ^[0-9a-fA-F]{40}([0-9a-fA-F]{24})?$ ]] && git check-ref-format --branch "$arg" >/dev/null 2>&1; then
+  name=$arg
+  out=$(net git ls-remote --heads "$remote" "refs/heads/$name" 2>/dev/null) || die "$remote did not answer"
+  while read -r a b; do
+    if [ "$b" = "refs/heads/$name" ]; then tip=$a; fi   # ls-remote matches ref tails; take the exact ref
+  done <<<"$out"
+fi
+
+if [ -n "$tip" ]; then
+  net git cat-file -e "$tip^{commit}" 2>/dev/null \
+    || net git fetch --quiet --no-tags --no-write-fetch-head --refmap= "$remote" "refs/heads/$name" 2>/dev/null \
+    || die "could not fetch $remote's $name"
+  net git cat-file -e "$tip^{commit}" 2>/dev/null || die "$remote's $name ($tip) is not in this checkout"
+  base=$tip
+elif [ -n "$name" ]; then
+  # show-ref --verify matches the branch ref exactly; rev-parse would also accept a tag named refs/heads/<name>.
+  base=$(git show-ref --verify --hash "refs/heads/$name" 2>/dev/null) \
+    || die "neither $remote nor this checkout has a branch $name"
+else
+  base=$(git rev-parse --verify --quiet "$arg^{commit}" 2>/dev/null) || die "no commit $arg"
+fi
+git merge-base "$base" HEAD 2>/dev/null || die "HEAD shares no history with $arg ($base)"

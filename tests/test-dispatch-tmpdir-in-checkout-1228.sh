@@ -55,31 +55,71 @@ run() { ( cd "$1" && PATH="$STUB:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$2" \
           CDPATH="${CDP:-}" BUSDRIVER_STATE_DIR="$TEST_STATE" \
           /bin/bash "$DISPATCH" --cli "$3" --prompt p 2>&1 ); }
 
-refused() { # <label> <cwd> <tmpdir> <cli>
+# snap <dir>: <dir> and every entry below it, one line each: inode, change time and path.
+# A write in place moves the change time even when it puts back the bytes and the
+# modification time, and touch cannot set it back (#1292). Newlines in names are escaped.
+# shortcut: a file system that keeps change times to the second only misses a write in the
+# same second as the snapshot; APFS and ext4 keep nanoseconds.
+snap() {
+  local d
+  d="$(cd -P -- "$1" && pwd -P && echo x)" || return 1
+  d="${d%$'\n'x}"
+  perl -MFile::Find -MTime::HiRes=lstat -e '
+    my @out;
+    find({ no_chdir => 1, follow_fast => 0, wanted => sub {
+      my @s = lstat($_) or die "snap: cannot lstat $_: $!\n"; (my $n = $_) =~ s/\n/\\n/g;
+      push @out, "$s[1] $s[10] $n";
+    } }, $ARGV[0]);
+    print map { "$_\n" } sort @out;' "$d"
+}
+
+# refusal_problem <cwd> <tmpdir> <cli>: prints why the dispatch was not a clean refusal, or nothing.
+refusal_problem() {
   rm -f "$TMP"/invoked-*
-  loc="$3"; [[ "$loc" == /* ]] || loc="$2/$loc"
+  loc="$2"; [[ "$loc" == /* ]] || loc="$1/$loc"
   # Any new entry at any depth counts, not just the answer and draft names (#1276).
   # -H: a $TMPDIR given as a link is listed through the link.
   before="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)"; lrc=$?
   # Back-dated, so a change in the same timestamp tick as the run's start still shows.
   find -H "$loc" -type d -exec touch -t 200001010000 {} + && touch -t 200001010001 "$TMP/mark" || lrc=1
-  out="$(run "$2" "$3" "$4")"; rc=$?
+  cbefore="$(snap "$loc")" || lrc=1
+  out="$(run "$1" "$2" "$3")"; rc=$?
   after="$(find -H "$loc" -mindepth 1 | LC_ALL=C sort)" || lrc=1
   # A file made and removed again during the run still moves its directory's mtime.
   moved="$(find -H "$loc" -type d -newer "$TMP/mark")" || lrc=1
+  cafter="$(snap "$loc")" || lrc=1
+  touched="$(LC_ALL=C comm -3 <(printf '%s\n' "$cbefore") <(printf '%s\n' "$cafter"))" || lrc=1
   if [[ $lrc -eq 0 ]]; then
     saved="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after"))" || saved="(cannot compare the listings of $loc)"
     [[ -z "$moved" ]] || saved="${saved}${saved:+ }(changed during the run: $moved)"
+    [[ -z "$touched" ]] || saved="${saved}${saved:+ }(written during the run: $touched)"
   else
     saved="(cannot list $loc)"
   fi
   invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
-  if [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]]; then
-    ok "$1"
-  else
-    bad "$1 (rc=$rc saved=${saved:-none} invoked=${invoked:-none}): $out"
-  fi
+  [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]] \
+    || printf 'rc=%s saved=%s invoked=%s: %s' "$rc" "${saved:-none}" "${invoked:-none}" "$out"
 }
+
+refused() { # <label> <cwd> <tmpdir> <cli>
+  local p; p="$(refusal_problem "$2" "$3" "$4")"
+  [[ -z "$p" ]] && ok "$1" || bad "$1 ($p)"
+}
+
+# The detector itself (#1292): a refusal that rewrites a file already in $TMPDIR, putting
+# back its bytes and its times, adds no entry and moves no directory. It must still show.
+mkdir -p "$TMP/probe/.tmp" && printf 'seed\n' > "$TMP/probe/.tmp/existing" \
+  && git -C "$TMP/probe" init -q || { echo "FATAL: cannot build the probe fixture" >&2; exit 1; }
+cat > "$STUB/rewrite-dispatch" <<'SH' || { echo "FATAL: cannot write the probe dispatch" >&2; exit 1; }
+#!/bin/bash
+perl -MTime::HiRes=stat,utime -e 'my $f = shift; my @s = stat($f) or exit 1; open(my $h, "<", $f) or exit 1; my $b = do { local $/; <$h> };
+  close $h; open($h, ">", $f) or exit 1; print $h $b; close $h; utime($s[8], $s[9], $f) or exit 1' "$TMPDIR/existing" || exit 3
+echo "refused: inside the repository"; exit 1
+SH
+p="$(DISPATCH="$STUB/rewrite-dispatch" refusal_problem "$TMP/probe" "$TMP/probe/.tmp" codex)"
+[[ "$p" == *"written during the run"*"existing"* ]] \
+  && ok "the check sees a file rewritten in place during a refusal (#1292)" \
+  || bad "a file rewritten in place during a refusal went unseen: ${p:-no problem reported}"
 
 echo "── dispatch.sh refuses a \$TMPDIR inside the checkout, on every lane (#1228) ──"
 

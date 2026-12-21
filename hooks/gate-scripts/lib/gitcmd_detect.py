@@ -3005,6 +3005,53 @@ def _texts_start(texts, subs, tick, texts_at):
     return bool(texts) and all(at < texts_at for at in subs[-1:] + [tick] if at is not None)
 
 
+def _paren_end(cmd, j, depth=0):
+    """The `)` closing the `$(`, `<(` or `>(` at cmd[j], or below 0. Arithmetic is read first: the
+    command reader fails on `$((1))` only at the end of the line, and asking it at every `$((`
+    was quadratic on a long one. -2 past shell_lex's nesting bound: no reader is asked again."""
+    import shell_lex
+    if depth > shell_lex._SPAN_MAX_DEPTH:
+        return -2
+    end = _arith_paren_end(cmd, j, depth) if cmd.startswith('$((', j) else -1
+    return end if end != -1 else shell_lex._subst_body_end(cmd, j + 1, depth)
+
+
+def _arith_paren_end(cmd, j, depth):
+    """The last `)` of the `$((…))` at cmd[j], read past quotes and expansions, or -1 when its
+    parens do not close as one `))`: then bash reads a `$(` holding a subshell, which the
+    command reader takes."""
+    import shell_lex
+    k, n, dq, parens, inner = j + 1, len(cmd), False, 0, -1
+    while k < n:
+        c = cmd[k]
+        if c == '\\':
+            k += 2
+            continue
+        if c == '$' and cmd[k + 1:k + 2] == '(':
+            k = _paren_end(cmd, k, depth + 1)
+            if k == -2:
+                return -2
+        elif c == '$' and cmd[k + 1:k + 2] == '{':
+            k = (shell_lex._param_span(cmd, k, dq, depth + 1) or 0) - 1
+        elif c == '`':
+            k = (shell_lex._backtick_span(cmd, k) or 0) - 1
+        elif c == '"':
+            dq = not dq
+        elif dq:
+            pass
+        elif c == "'":
+            k = -1 if cmd[k - 1] == '$' else cmd.find("'", k + 1)     # `$'…'`: left to the command reader
+        elif c in '()':
+            parens += 1 if c == '(' else -1
+            inner = k if parens == 1 and c == ')' else inner
+            if parens == 0:
+                return k if inner == k - 1 else -1
+        if k < 0:
+            return -1
+        k += 1
+    return -1
+
+
 def _heredoc_line_end(cmd, i):
     """The newline that ends the line a here-document's opener is on, from `i`: the first one
     outside a quote, a substitution, backticks or `${…}`, as bash starts the text there (#1467):
@@ -3020,9 +3067,7 @@ def _heredoc_line_end(cmd, i):
             j += 2
             continue
         if cmd[j + 1:j + 2] == '(' and c in ('$' if dq else '$<>'):
-            end = shell_lex._subst_body_end(cmd, j + 1)
-            if end < 0 and cmd.startswith('$((', j) and shell_lex._arith_closes(cmd, j):    # arithmetic: no `$(` body
-                end = shell_lex._paren_matches[1][j + 1]
+            end = _paren_end(cmd, j)
             j = end + 1 if end >= 0 else -1
         elif c == '$' and cmd[j + 1:j + 2] == '{':
             j = shell_lex._param_span(cmd, j, dq) or -1

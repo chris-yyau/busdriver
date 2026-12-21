@@ -124,12 +124,15 @@ for c, want in (("cat <<'E' | cat\nbody git commit\nE", NO), ("cat <<'E' \"" + S
                 ("cat <<'E' " + D + "((1+1))\ngit commit\nE\ntrue", NO),
                 ("cat <<'E' " + D + "((1+1))\nE\ngit commit", YES),
                 (": <<\"E\" " + D + "((1 + " + D + "(printf 2 \")))\"\n)))\ngit commit\nE\ntrue", NO),
+                ("cat <<'E' " + D + "((\")\")) | (\ngit commit\nE\ntrue)\ntrue", NO),
                 # something on the line runs the text, or the substitution never closes: commands
                 ("cat - <<'E' \"" + SUB + "\" | bash\ngit commit\nE", YES),
                 ("cat <<'E' \"" + D + "(printf x\nE\ngit commit", YES),
                 # ACCEPTED OVER-FIRES: a backtick span over the newline marks the text as run, and so does
                 # a word named like a shell in quotes over it, as `'bash'` on one line does on main
                 (": <<'E' 'a\nbash\nb'\ngit commit\nE\ntrue", YES),
+                # and an ANSI-C quote in arithmetic is left to the command reader, which cannot close it
+                ("cat <<'E' " + D + "((" + D + "'1'))\ngit commit\nE\ntrue", YES),
                 ("cat <<'E' " + B + "printf x\n" + B + " | (\ngit commit\nE\ntrue)\ntrue", YES)):
     check(commit(c) == want, "%r" % c, commit(c))
 
@@ -161,6 +164,17 @@ for pre, unit in (("", "cat <<'E' " + D + "(\n"), ("", "<<'E' " + D + "(\n"), ("
         t, w = max(t, time.process_time() - start), max(w, time.monotonic() - wall)
     # under the 10 s hook timeout on a slow CI runner too; the quadratic slips this caught took 13 s here
     check(t < 9 and w < 9, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu, %.1fs wall" % (t, w))
+# one $(( after another on an opener line: asking the command reader first at each took 4-5 s here
+for unit in ("<<'E' x " + D + "((1)) ", "<<'E' x " + D + "((\"1\")) ", "<<'E' x " + D + "((" + D + "{y})) "):
+    c = unit * (20000 // len(unit)) + "\ngit commit"
+    importlib.reload(g)
+    start = time.process_time()
+    commit(c)
+    t = time.process_time() - start
+    check(t < 2, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu" % t)
+for unit in (D + "((", D + "((\""):      # nested past the bound: the strict reading, not a RecursionError
+    c = "cat <<'E' x " + unit * 3000 + "\ngit commit"
+    check(commit(c) == YES, "%r x 3000" % unit, commit(c))
 
 print()
 print("════ gate-heredoc-subst-line-1467: %d passed, %d failed ════" % (PASS, FAIL))

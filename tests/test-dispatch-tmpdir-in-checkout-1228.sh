@@ -99,13 +99,15 @@ refusal_problem() {
     saved="(cannot list $loc)"
   fi
   invoked="$(ls "$TMP"/invoked-* 2>/dev/null)"
-  [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]] \
-    || printf 'rc=%s saved=%s invoked=%s: %s' "$rc" "${saved:-none}" "${invoked:-none}" "$out"
+  [[ $rc -ne 0 && "$out" == *"inside the repository"* && -z "$invoked" && -z "$saved" ]] && return 0
+  printf 'rc=%s saved=%s invoked=%s: %s' "$rc" "${saved:-none}" "${invoked:-none}" "$out"
+  return 1
 }
 
 refused() { # <label> <cwd> <tmpdir> <cli>
-  local p; p="$(refusal_problem "$2" "$3" "$4")"
-  [[ -z "$p" ]] && ok "$1" || bad "$1 ($p)"
+  # Only a status of 0 is a clean refusal: a check that dies before it prints is not one.
+  local p
+  if p="$(refusal_problem "$2" "$3" "$4")" && [[ -z "$p" ]]; then ok "$1"; else bad "$1 (${p:-the check did not finish})"; fi
 }
 
 # The detector itself (#1292): a refusal that rewrites a file already in $TMPDIR, putting
@@ -128,9 +130,9 @@ export PROBE_DONE="$TMP/probe-done"
 # Where change times are kept to the second, start the rewrite in a later second than the seed.
 perl -MTime::HiRes=lstat -e 'my @s = lstat(shift) or exit 1; exit($s[10] == int($s[10]) ? 0 : 1)' \
   "$TMP/probe/.tmp/existing" && sleep 1.1
-p="$(DISPATCH="$STUB/rewrite-dispatch" refusal_problem "$TMP/probe" "$TMP/probe/.tmp" codex)"
+p="$(DISPATCH="$STUB/rewrite-dispatch" refusal_problem "$TMP/probe" "$TMP/probe/.tmp" codex)"; prc=$?
 # The probe must have finished its rewrite and refused; then only the snapshot can report it.
-[[ -e "$PROBE_DONE" && "$p" == "rc=1 saved=(written during the run: "*"/existing) invoked=none: refused: inside the repository" ]] \
+[[ $prc -eq 1 && -e "$PROBE_DONE" && "$p" == "rc=1 saved=(written during the run: "*"/existing) invoked=none: refused: inside the repository" ]] \
   && ok "the check sees a file rewritten in place during a refusal (#1292)" \
   || bad "a file rewritten in place during a refusal went unseen: ${p:-no problem reported}"
 

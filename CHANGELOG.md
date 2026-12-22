@@ -1,3 +1,10 @@
+## [6.5.38](https://github.com/chris-yyau/busdriver/compare/v6.5.37...v6.5.38) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read an operand wrapper after a launcher flag that takes no value ([#1562](https://github.com/chris-yyau/busdriver/issues/1562)) ([#1566](https://github.com/chris-yyau/busdriver/issues/1566)) ([ffab81a](https://github.com/chris-yyau/busdriver/commit/ffab81aaf06926ee032a013c278d5fa79eb37407)), closes [#1376](https://github.com/chris-yyau/busdriver/issues/1376)
+
 ## [6.5.37](https://github.com/chris-yyau/busdriver/compare/v6.5.36...v6.5.37) (2026-12-22)
 
 

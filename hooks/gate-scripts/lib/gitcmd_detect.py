@@ -3626,28 +3626,141 @@ def _env_fallback_has_split(toks, e):
     return False
 
 def _env_lead(toks, raws=None):
-    """Index of the env that leads `toks`, past assignments and bare launcher names
-    (`command env`, `nohup env`). None when anything else comes first: a launcher's
-    options and operands need its arity, which the walk does not model (#1272)."""
-    launcher = False
-    for i, t in enumerate(toks):
+    """Index of the env that leads `toks`, past assignments and launchers (`command env`,
+    `timeout 5 env`, `sudo -u root env`). None when anything else comes first: the word a
+    launcher runs is read past its options (#1372), so `timeout 5 env -i env -S …` is
+    followed and `timeout 5 printf env …` is not."""
+    launcher, i = False, 0
+    while i < len(toks):
+        t = toks[i]
         # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
         # that launcher's utility (`nohup X=1 env` runs `X=1`).
         if _ASSIGN_TOK_RE.match(t):
             if launcher:
                 return None
+            i += 1
             continue
         # A quoted `'if'` is a command name, not a keyword (told only when spelled).
         if not launcher and (raws is None or raws[i] == t) and (t in _CD_LEAD_WORDS or t == '{'
                              or (i and toks[i - 1] in ('time', '-p') and t in ('-p', '--'))):
+            i += 1
             continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
         if base == 'env':
             return i
         if base not in _ANY_WRAPPERS:
             return None
-        launcher = True
+        launcher, i = True, _launched_at(toks, i, base)
     return None
+
+
+# Options of the launchers _DETACHED_VALUE_OPTS leaves out, as the env lead walk reads them:
+# (value letters, flag letters, value long names, flag long names). From GNU coreutils
+# timeout/nice/stdbuf/time --help, util-linux flock/setsid/ionice(1), BSD/macOS time(1), bash.
+_LAUNCHER_OPTS = {
+    'timeout': ('sk', 'vfpq', ('--signal', '--kill-after'),
+                ('--verbose', '--foreground', '--preserve-status', '--quiet')),
+    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length', '--fd'),
+              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--nonblocking', '--close',
+               '--no-fork', '--fcntl', '--verbose')),
+    'command': ('', 'p', (), ()),
+    'nice': ('n', '+0123456789', ('--adjustment',), ()),   # -N, -+N: the old adjustment
+    'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),
+    # time: GNU, and BSD/macOS -h -l
+    'time': ('fo', 'apqvhl', ('--format', '--output'), ('--append', '--portability', '--quiet', '--verbose')),
+    'exec': ('a', 'cl', (), ()),
+    'setsid': ('', 'cfw', (), ('--ctty', '--fork', '--wait')),
+    'ionice': ('cn', 't', ('--class', '--classdata'), ('--ignore',)),
+}
+# ...and their options that run no command: `command -v` looks one up, `ionice -p` takes
+# process IDs, -h and -V print help or a version.
+_LAUNCHER_NO_RUN = {
+    'command': ('vV', ()),
+    'flock': ('hV', ()),
+    'setsid': ('hV', ()),
+    'ionice': ('hVpPu', ('--pid', '--pgid', '--uid')),
+    'time': ('V', ()),                      # GNU time -V
+}
+
+
+def _launcher_runs_nothing(base, o):
+    """True when option word o puts launcher base in a mode that runs no command."""
+    letters, longs = _LAUNCHER_NO_RUN.get(base, ('', ()))
+    if o.startswith('--'):
+        name = o.split('=', 1)[0]
+        return len(name) > 2 and any(n.startswith(name) for n in longs)
+    vshort = _LAUNCHER_OPTS.get(base, ('',))[0]
+    for ch in o[1:]:
+        if ch in letters:
+            return True
+        if ch in vshort:
+            return False                    # the rest of the word is a value
+    return False
+
+
+def _launcher_opt_takes(base, o):
+    """True when option word o of launcher base takes the next word as its value, False when
+    it does not, None when the tables do not know it. A long name may be a unique prefix, as
+    getopt_long reads it (#1372)."""
+    if base in _DETACHED_VALUE_OPTS:
+        spec, nov = _DETACHED_VALUE_OPTS[base], _NO_VALUE_OPTS.get(base, _NO_OPTS)
+        vshort, fshort, vlong, flong = spec[0], nov[0], tuple(spec[1]), tuple(nov[1])
+        if base == 'sudo':  # the rest of sudo's options, which the command walk leaves out
+            vshort, fshort = vshort | set('CTU'), fshort | set('ABbiNPSs')
+            vlong += ('--close-from', '--command-timeout', '--other-user')
+            flong += ('--askpass', '--background', '--bell', '--login', '--shell', '--stdin',
+                      '--preserve-groups', '--no-update')
+    else:
+        vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
+    if o.startswith('--'):
+        if base == 'nice' and o[2:].isdigit():
+            return False                # `nice --5`: the old negative adjustment
+        name = o.split('=', 1)[0]
+        hits = [name] if name in vlong + flong else [n for n in vlong + flong if n.startswith(name)]
+        if not hits or len({n in vlong for n in hits}) != 1:
+            return None     # no match, or matches that disagree (aliases agree: --nonb)
+        return hits[0] in vlong and '=' not in o
+    for k, ch in enumerate(o[1:], 1):   # a cluster: its first value letter takes the rest
+        if ch in vshort:
+            return k == len(o) - 1
+        if ch not in fshort:
+            return None
+    return False
+
+
+def _launched_at(toks, i, base):
+    """Index of the word the launcher `base` at toks[i] runs: past its options, their
+    values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
+    j, fd = i + 1, False
+    while j < len(toks) and _is_option_word(toks[j]):
+        o = toks[j]
+        if o == '--':
+            j += 1
+            break
+        if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
+            return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
+        takes = _launcher_opt_takes(base, o)
+        if takes is None:
+            return _read_on_to_launcher(toks, j)
+        fd = fd or (base == 'flock' and o.split('=', 1)[0] == '--fd')
+        j += 2 if takes else 1
+    if base in _OPERAND_WRAPPERS and not fd:
+        j += 1                          # the duration or the lock file (none with flock --fd)
+        if j < len(toks) and toks[j] in ('-c', '--command'):
+            return _read_on_to_launcher(toks, j)    # flock runs a shell string
+    return j
+
+
+def _is_option_word(w):
+    return w.startswith('-') and w != '-'     # a lone `-` is an operand
+
+
+def _read_on_to_launcher(toks, j):
+    # shortcut: an option no table knows (`sudo --bogus 3`) leaves the word the launcher runs
+    # unknown, so the words are read on to the next launcher or env: the gate fails closed.
+    while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
+        j += 1
+    return j
 
 
 def _env_split_string_payloads(seg):
@@ -4778,8 +4891,9 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
                 while scope and p < len(opts) and (
                         opts[p].startswith('-') or _wrapper_base(opts[p], True) == 'env'
                         or _ENV_ASSIGN_TOK_RE.match(opts[p])):
-                    if _ENV_ASSIGN_TOK_RE.match(opts[p]):
+                    if not opts[p].startswith('-') and _ENV_ASSIGN_TOK_RE.match(opts[p]):
                         # Assignments end the options; read on only into an env after them.
+                        # Options come first: `--unset=GIT_DIR` is one, not an assignment (#1372).
                         q = p
                         while q < len(opts) and _ENV_ASSIGN_TOK_RE.match(opts[q]):
                             q += 1

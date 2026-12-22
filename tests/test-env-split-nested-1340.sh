@@ -190,9 +190,15 @@ for c in ("nice --adj 5 printf env env -S 'git merge t'", "sudo -l env env -S 'g
           "/usr/bin/time -l printf env env -S 'git merge t'",
           "sudo --us root printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
-# ACCEPTED OVER-READ: an option the tables do not model leaves its value unknown, so the
-# words are read on to an env. It only blocks more.
-for c in ("timeout --bogus 3 printf env env -S 'git merge t'", "sudo -C 3 printf env env -S 'git merge t'"):
+for c in ("sudo -C 3 printf env env -S 'git merge t'", "sudo -bT 5 printf env env -S 'git merge t'",
+          "timeout -vk5 3 printf env env -S 'git merge t'", "timeout -vk 5 3 printf env env -S 'git merge t'",
+          "flock -nw5 /l printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+c = "timeout -vk 5 3 env -i env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# ACCEPTED OVER-READ: an option no table knows leaves its value unknown, so the words are
+# read on to an env. It only blocks more, and a launcher refuses an option that does not exist.
+for c in ("timeout --bogus 3 printf env env -S 'git merge t'", "sudo --bogus 3 printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))

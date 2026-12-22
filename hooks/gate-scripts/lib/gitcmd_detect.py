@@ -3675,6 +3675,11 @@ def _launcher_opt_takes(base, o):
     if base in _DETACHED_VALUE_OPTS:
         spec, nov = _DETACHED_VALUE_OPTS[base], _NO_VALUE_OPTS.get(base, _NO_OPTS)
         vshort, fshort, vlong, flong = spec[0], nov[0], tuple(spec[1]), tuple(nov[1])
+        if base == 'sudo':  # the rest of sudo's options, which the command walk leaves out
+            vshort, fshort = vshort | set('CTU'), fshort | set('ABbiNPSs')
+            vlong += ('--close-from', '--command-timeout', '--other-user')
+            flong += ('--askpass', '--background', '--bell', '--login', '--shell', '--stdin',
+                      '--preserve-groups', '--no-update')
     else:
         vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
     if o.startswith('--'):
@@ -9291,9 +9296,17 @@ def _wa_operand_end(argv, start, fold=False, attached=False):
             break
         if a in vals:
             i += 2
-        elif (a in flags or (a.startswith('--') and a.split('=', 1)[0] in vals)
-              or (attached and a[1] != '-' and a[:2] in vals)):
+        elif a in flags or (a.startswith('--') and a.split('=', 1)[0] in vals):
             i += 1
+        elif attached and a[1] != '-':   # a cluster: `-vk5`, `-vk 5`
+            for k, ch in enumerate(a[1:], 1):
+                if '-' + ch in vals:
+                    i += 2 if k == len(a) - 1 else 1
+                    break
+                if '-' + ch not in flags:
+                    return None
+            else:
+                i += 1
         else:
             return None
     if i + 1 >= len(argv) or argv[i + 1] in ('-c', '--command'):

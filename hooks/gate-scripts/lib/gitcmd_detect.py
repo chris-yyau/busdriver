@@ -984,7 +984,6 @@ def _uncommented(cmd, handed=False):
 _SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
 _ASSIGN_NAME_RE = re.compile(r'\w+(?:\[[^]]*\])?\+?=')
 
-
 def _prefix_word(words, k):
     """Whether words[k] may come before a command word: a keyword, a launcher, an assignment, an
     option, or the word after one (`env -u HOME`)."""
@@ -1031,6 +1030,7 @@ def _unsubstituted(s, probe=False):
     op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
     spare = 0                       # operands the last launcher may still take (`timeout 5`)
     aw, asg = None, False           # the word the assignment check last read, and its answer
+    dec = []                        # the probe's decoded ANSI-C spans in this word: (start, end, text)
     while i < n:
         c, e = s[i], i + 1
         if sep and start is None and c not in ' \t\n;&|()<>':
@@ -1043,8 +1043,10 @@ def _unsubstituted(s, probe=False):
                 return True
         elif c == '$' and not dq and s.startswith("'", i + 1):
             e = shell_lex._ansi_c_span(s, i)
-            if probe and e and _SUBST_OPEN_RE.search(shell_lex._bash_ansi_c(s[i + 2:e - 1])):
-                return True     # a program handed on, as bash decodes it: `\x24(` spells `$(`
+            if probe and e:
+                dec.append((i, e, shell_lex._bash_ansi_c(s[i + 2:e - 1])))
+                if _SUBST_OPEN_RE.search(dec[-1][2]):
+                    return True     # a program handed on, as bash decodes it: `\x24(` spells `$(`
         elif c == '$' and s.startswith('(', i + 1):
             e = _body_end(s, i + 1) + 1 or None
         elif c == '$' and s.startswith('{', i + 1):
@@ -1085,7 +1087,12 @@ def _unsubstituted(s, probe=False):
             out.append(s[i:e])
         sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
         if sep and start is not None:
-            words.append(s[start:i])
+            p, parts = start, []    # its ANSI-C spans decoded, as bash runs `$'git'` (#1524)
+            for a, b, d in dec:
+                parts += [s[p:a], d]
+                p = b
+            words.append(''.join(parts) + s[p:i])
+            dec = []
             start = None
             if probe:
                 w = re.sub(r'''['"\\]''', '', words[-1])

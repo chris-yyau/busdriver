@@ -128,8 +128,17 @@ for base in ("git log", "echo git commit", "X=1 git log", "git log >f", 'echo "g
         for at in ("$(true) " + words[k], "$(true)" + words[k], words[k] + "$(true)"):
             c = " ".join(words[:k] + [at] + words[k + 1:])
             check(not g.git_commit(c)[0], "no commit with an empty substitution: %r" % c)
-# Read as on main, which already takes the text before `=` for a name: bash runs a command `X=1`.
-for c in ("X$(true)=1 git commit", "$(true)X=1 git commit"):
+# An ANSI-C quoted word is read decoded, as bash runs it.
+for c, found in (("$'git' $( true ) commit", lambda c: g.git_commit(c)[0]),
+                 ("$'\\x67it' $(true) commit", lambda c: g.git_commit(c)[0]),
+                 ("$'env' $(true) git commit", lambda c: g.git_commit(c)[0]),
+                 ("$'gh' pr $(true) merge 1", lambda c: g.gh_pr(c, "merge")[0])):
+    check(found(c), "found past an ANSI-C quoted word: %r" % c)
+for c in ('echo "$\'git\'" $(true)', "echo \\$'git' $(true)"):    # no ANSI-C span: not git
+    check(not g._subst_word_hides(c), "not read again: %r" % c)
+# Read as on main, which already takes the text before `=` for a name: bash runs a command `X=1`,
+# and `!` as the negation, where bash runs a command `!`.
+for c in ("X$(true)=1 git commit", "$(true)X=1 git commit", "!$(true) git commit"):
     check(g.git_commit(c)[0], "accepted over-block, as on main: %r" % c)
 
 print("=== B. nested escaped backticks ===")

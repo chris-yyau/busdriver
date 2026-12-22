@@ -115,6 +115,19 @@ run_hook "gh pr create --fill" "$(pl_output 'gh pr create --fill' "$URL")"
 if [[ "$RC" == 0 && -z "$OUT" ]]; then ok "success+active: silent approve"; else fail "success+active: rc=$RC stdout='$OUT'"; fi
 if [[ "$N" == 1 && "$CMT" == "$PR" ]]; then ok "success+active: one nudge on PR $PR"; else fail "success+active: N=$N cmt='$CMT' body='$B'"; fi
 
+# ── Case 1b: gh pr new, gh's alias of create (#1544) → fires ──
+setup_case
+run_hook "gh pr new --fill" "$(pl_output 'gh pr new --fill' "$URL")"
+if [[ "$RC" == 0 && "$N" == 1 && "$CMT" == "$PR" ]]; then ok "gh pr new: nudge fires"; else fail "gh pr new: rc=$RC N=$N cmt='$CMT'"; fi
+
+# ── Case 1c: a JSON escape inside the command decodes to the same command → fires ──
+for esc in 'gh pr \u006Eew --fill' 'gh\u0020pr new' 'gh \u0070r cr\u0065ate'; do
+  setup_case
+  pl=$(pl_output 'CMD' "$URL")
+  run_hook "$esc" "${pl/CMD/$esc}"
+  if [[ "$RC" == 0 && "$N" == 1 && "$CMT" == "$PR" ]]; then ok "escaped $esc: nudge fires"; else fail "escaped $esc: rc=$RC N=$N cmt='$CMT'"; fi
+done
+
 # ── Case 2: created-PR URL delivered via tool_response (not tool_output) → fires ──
 setup_case
 run_hook "gh pr create --fill" "$(pl_response 'gh pr create --fill' "$URL")"

@@ -93,11 +93,19 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 [[ -z "$HOOK_DATA" ]] && exit 0
 
 # Fast pre-filter: bail on anything that can't be a `gh pr create` before paying
-# for python/gh. `pr`+`create` are the subcommand tokens the caller always writes
-# unquoted; a near-no-op for the vast majority of Bash calls.
+# for python/gh. `pr`+`create`/`new` are the subcommand tokens the caller always writes
+# unquoted; a near-no-op for the vast majority of Bash calls. A split spelling (cr"eate",
+# n"ew") gets no nudge, by design: this is a reminder, and the gates read those forms.
 # One single-star glob per word: a glob with two stars backtracks on a large payload (#1403).
 case "$HOOK_DATA" in
-    *pr*) case "$HOOK_DATA" in *create*) ;; *) exit 0 ;; esac ;;
+    # A JSON escape can spell a letter or blank: the parser decides. Not \u001b, which colored
+    # tool output is full of.
+    *\\u00[2-7]*|*\\u000[9AaDd]*) ;;
+    *pr*) case "$HOOK_DATA" in
+        *create*) ;;
+        # gh pr new is an alias (#1544); new is a common word, so it needs a gh beside it.
+        *new*) case "$HOOK_DATA" in *[Gg][Hh]*) ;; *) exit 0 ;; esac ;;
+        *) exit 0 ;; esac ;;
     *) exit 0 ;;
 esac
 

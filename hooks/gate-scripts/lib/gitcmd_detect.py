@@ -3658,7 +3658,7 @@ def _env_lead(toks, raws=None):
 # (value letters, flag letters, value long names, flag long names).
 _LAUNCHER_OPTS = {
     'timeout': ('sk', 'vfp', ('--signal', '--kill-after'), ('--verbose', '--foreground', '--preserve-status')),
-    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code'),
+    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length'),
               ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--close', '--no-fork', '--fcntl',
                '--verbose')),
     'command': ('', 'p', (), ()),

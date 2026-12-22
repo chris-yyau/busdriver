@@ -171,6 +171,32 @@ pres = ("timeout 5", "timeout -s KILL 5", "flock -w 5 /tmp/l", "sudo -u root -E"
 bad = [a + " " + b for a in pres for b in pres
        if g._env_split_string_payloads(a + " " + b + " env -i env -S 'git merge t'") != ["git merge t"]]
 check(not bad, "every launcher pair followed", bad[:5])
+# Every spelling the tables allow, in random runs: a value detached, attached or after a
+# flag in a cluster, a long name whole, abbreviated or with =. The launcher still runs env,
+# and with printf in env's place the words after it stay data.
+import random
+rnd = random.Random(1372)
+def spell(vs, fs, vl, fl):
+    pick = rnd.randrange(6)
+    if pick == 0 and vs: return "-%s 7" % rnd.choice(vs)
+    if pick == 1 and vs: return "-%s7" % rnd.choice(vs)
+    if pick == 2 and vs and fs: return "-%s%s 7" % (rnd.choice(fs), rnd.choice(vs))
+    if pick == 3 and vl: n = rnd.choice(vl); return rnd.choice(("%s 7", "%s=7")) % n
+    if pick == 4 and fl: return rnd.choice(fl)
+    if fs: return "-" + rnd.choice(fs)
+    return ""
+gen_bad = []
+for base, (vs, fs, vl, fl) in sorted(g._LAUNCHER_OPTS.items()):
+    fs = fs.replace("0123456789", "")
+    for _ in range(60):
+        opts = " ".join(o for o in (spell(vs, fs, vl, fl) for _ in range(rnd.randrange(1, 4))) if o)
+        oper = " /tmp/l" if base == "flock" else " 3" if base == "timeout" else ""
+        pre = ("/usr/bin/time" if base == "time" else base) + (" " + opts if opts else "") + oper
+        if g._env_split_string_payloads(pre + " env -i env -S 'git merge t'") != ["git merge t"]:
+            gen_bad.append(pre + " env")
+        if g._env_split_string_payloads(pre + " printf x env env -S 'git merge t'"):
+            gen_bad.append(pre + " printf")
+check(not gen_bad, "generated launcher spellings keep the utility boundary", gen_bad[:5])
 # ...and with printf as the word they run, its arguments are data. (An env ahead of them is
 # read by the env chain walk, which over-reads this on main as well.)
 bad = [a + " " + b for a in pres for b in pres if "env" not in a + b

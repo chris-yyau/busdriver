@@ -984,56 +984,57 @@ def _uncommented(cmd, handed=False):
 _SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
 
 
+def _prefix_word(words, k):
+    """Whether words[k] may come before a command word: a keyword, a launcher, an assignment, an
+    option, or the word after one (`env -u HOME`)."""
+    w = re.sub(r'''['"\\]''', '', words[k])
+    n = w.rsplit('/', 1)[-1].casefold()
+    return (n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or '=' in w or w[:1] in ('', '-')
+            or k > 0 and re.sub(r'''['"\\]''', '', words[k - 1])[:1] == '-')
+
+
 def _subst_word_hides(cmd):
-    """Whether _past_comments reads `cmd` again without its substitution words (#1524): a `$(` or
-    backtick in a quote still open on its line, where a program handed on may start (`bash -c '
-    $( a ) git commit'`), or after nothing on its line but keywords, launchers, assignments,
-    options and the word after each option (`env -u HOME $( a ) git commit`), or after a git or
-    gh word. Not elsewhere (`X=1 printf %s $(date)`): another
-    full reading of a long command with many of them took a 60 KB one to 2.7 times as long. Each
-    looks back 256 characters at most, so this stays linear.
-    ACCEPTED MISS: such a word more than 256 characters after its `git`."""
-    for m in _SUBST_OPEN_RE.finditer(cmd):
-        i = m.start()
-        piece = re.split(r'[\n;&|(){}!]', cmd[max(0, i - 256):i])[-1]
-        quote = ''
-        for c in re.sub(r'\\.', '', piece):
-            quote = '' if c == quote else c if not quote and c in '\'"' else quote
-        try:
-            words = _tokenize(piece) or ['']     # as the readers split it: `X='a b'` is one word
-        except ValueError:
-            return True
-        names = [w.rsplit('/', 1)[-1].casefold() for w in words]
-        if quote or any(n in ('git', 'gh') for n in names) or all(
-                n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or '=' in w or w[:1] in ('', '-')
-                or k and words[k - 1][:1] == '-' for k, (w, n) in enumerate(zip(words, names))):
-            return True
-    return False
+    """Whether _past_comments reads `cmd` again without its substitution words (#1524).
+    Not for every one: another full reading of a long command with many of them took a 60 KB one
+    to 2.7 times as long. See _unsubstituted."""
+    return _unsubstituted(cmd, probe=True)
 
 
-def _unsubstituted(s):
+def _unsubstituted(s, probe=False):
     r"""`s` without each unquoted `$(…)` or backtick substitution that is a whole word, as bash
     has it once that expands to nothing: `$( a ) git commit`, `git \`# n\` commit` and
     `gh $(true) pr merge 1` run the command (#1524). The readers split a body with an
     operator or a blank at its start apart, so the command after it was never in command
-    position. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is still
-    read (where, changes no reading: for a command in a substitution every `cd` counts, before it
-    or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr merge 2` is two merges. Where a
-    quote or expansion never closes, the rest is kept as written, and the words moved after it are
-    text there: the reading as written reads them. The text of a here-document is kept as written,
-    as data (`gh issue comment 1 --body-file - <<'EOF'` with \`git commit\` in it): ACCEPTED MISS,
-    such a word in the text of one a shell reads (`bash <<EOF`).
-    ACCEPTED OVER-BLOCK: what a substitution prints is not known here, so `git $(echo log) commit`
-    reads as a commit too, in no directory a gate resolves, as `$(echo echo) git commit` and
-    `$X git commit` already did before this."""
+    position. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is
+    still read (where, changes no reading: for a command in a substitution every `cd` counts,
+    before it or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr
+    merge 2` is two merges. Where a quote or expansion never closes, the rest is kept as written,
+    and the words moved after it are text there: the reading as written reads them. The text of a
+    here-document is kept as written, as data (`gh issue comment 1 --body-file - <<'EOF'` with
+    \`git commit\` in it).
+    `probe`: only whether there is one where it may hide a command: after nothing in its simple
+    command but words that may come before a command word (_prefix_word), or after a git or gh
+    word, or one in a quoted string, where a program handed on may hold it (`bash -c '$( a )
+    git commit'`). The same one pass, so it stays linear.
+    ACCEPTED MISS: such a word inside another substitution, or in the text of a here-document a
+    shell reads (`bash <<EOF`).
+    ACCEPTED OVER-BLOCK: what a substitution prints is not known here, so `git $(echo log)
+    commit` reads as a commit too, in no directory a gate resolves, as `$(echo echo) git
+    commit` and `$X git commit` already did before this."""
     import shell_lex
-    out, runs, pend, i, n, dq, sep = [], [], [], 0, len(s), False, True
+    out, runs, pend, words = [], [], [], []
+    i, n, dq, sep, start = 0, len(s), False, True, None
+    named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
     while i < n:
         c, e = s[i], i + 1
+        if sep and start is None and c not in ' \t\n;&|()<>':
+            start = i                   # a word starts
         if c == '\\':
             e = i + 2
         elif c == "'" and not dq:
             e = s.find("'", i + 1) + 1 or None
+            if probe and e and _SUBST_OPEN_RE.search(s, i, e):
+                return True
         elif c == '$' and not dq and s.startswith("'", i + 1):
             e = shell_lex._ansi_c_span(s, i)
         elif c == '$' and s.startswith('(', i + 1):
@@ -1059,12 +1060,25 @@ def _unsubstituted(s):
         if e is None:
             break
         word = c == '`' or s.startswith('$(', i) and not s.startswith('$((', i)   # not arithmetic
-        if word and sep and not dq and s[e:e + 1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>'):
+        whole = word and not dq and start == i and s[e:e + 1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>')
+        if probe and (word and dq or whole and (named or lead)):
+            return True
+        if whole and not probe:
             runs.append('\n: ' + s[i:e])
         else:
             out.append(s[i:e])
         sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
+        if sep and start is not None:
+            words.append(s[start:i])
+            start = None
+            if probe:
+                named = named or re.sub(r'''['"\\]''', '', words[-1]).rsplit('/', 1)[-1].casefold() in ('git', 'gh')
+                lead = lead and _prefix_word(words, len(words) - 1)
+        if not dq and (c == '\n' or e == i + 1 and c in ';&|()'):
+            words, named, lead = [], False, True    # a new simple command
         i = e
+    if probe:
+        return False
     return ''.join(out) + s[i:] + ''.join(runs)
 
 

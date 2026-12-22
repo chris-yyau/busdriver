@@ -1570,7 +1570,8 @@ def _next_is_target(toks, i, targets, fold):
     if i + 1 >= len(toks):
         return False
     word = toks[i + 1].rsplit('/', 1)[-1]
-    if fold is True and set(targets) <= {'git', 'gh'} or fold == _FOLD_NEXT:
+    git_fold = fold is True and set(targets) <= {'git', 'gh'}
+    if git_fold or fold == _FOLD_NEXT:
         word = word.casefold()
     return _is_target_word(word, targets)
 

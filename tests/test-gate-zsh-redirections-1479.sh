@@ -6,7 +6,9 @@
 #   - the command is read once more with zsh's operators, and that only adds (A, C);
 #   - bash's reading stays: `git >! commit` writes to a file named `!` and commits (B);
 #   - accepted misses, as on main (#1541): zsh's one-digit descriptors (B);
-#   - the gates block what they let through (D), well inside the hook timeout (E).
+#   - the gates block what they let through (D), well inside the hook timeout (E);
+#   - a command in a redirection target, in the text of an unquoted here-document for a shell,
+#     moves out of the target as it does outside one, so the command is seen (F).
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
@@ -145,6 +147,28 @@ for pre, unit, post in (("git ", ">! f ", " commit"), ("git ", "&>| f ", " commi
             read(c)
         t = max(t, time.process_time() - start)
     check(t < 5, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs" % t)
+
+print("=== F. a command in a redirection target, in an unquoted here-document for a shell (#1479 item 2) ===")
+for c, want in (("bash <<E\nenv git >$(echo f) commit -m x\nE", YES), ("sh <<E\ngit >$(echo f) commit\nE", YES),
+                ("bash <<E\ngit >\"$(echo f)\" commit\nE", YES), ("bash <<E\ngit 2>`echo f` commit\nE", YES),
+                ("bash <<'E'\ngit >$(echo f) commit\nE", YES), ("bash <<E\ngit status >$(echo f)\nE", NO)):
+    check(commit(c) == want, "%r" % c, commit(c))
+for c in ("bash <<E\nenv git >$(echo f) merge t\nE", "bash <<E\ngit >$(echo f) merge t\nE"):
+    check(ref(c)[:3] == ("merge", "", ["t"]), "%r" % c, ref(c))
+c = "bash <<E\nenv gh >$(echo f) pr merge 3\nE"
+check(merge(c) == (True, "", "3", ""), "%r" % c, merge(c))
+# ACCEPTED OVER-BLOCK, as the comment reader already has it: the text of an unquoted
+# here-document for `cat` is read as commands too, and `$(…)` there runs in any case.
+c = "cat <<E\ngit >$(echo f) commit\nE"
+check(commit(c) == YES, "over-block  %r" % c, commit(c))
+# Data stays data: a quoted delimiter for `cat` runs nothing.
+c = "cat <<'E'\ngit >$(echo f) commit\nE"
+check(commit(c) == NO, "%r" % c, commit(c))
+for gate, c in (("pre-commit-gate.sh", "bash <<E\nenv git >$(echo f) commit -m x\nE"),
+                ("pre-merge-gate.sh", "bash <<E\ngh >$(echo f) pr merge 3\nE"),
+                ("ref-ff-gate.sh", "bash <<E\ngit >$(echo f) merge --ff-only feature\nE")):
+    got = hook(gate, c)
+    check(got == "block", "%s blocks  %r" % (gate, c), got)
 
 print()
 print("════ gate-zsh-redirections-1479: %d passed, %d failed ════" % (PASS, FAIL))

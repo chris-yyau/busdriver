@@ -1,3 +1,10 @@
+## [6.5.35](https://github.com/chris-yyau/busdriver/compare/v6.5.34...v6.5.35) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a re-cased interpreter after a lockfile named like one ([#1306](https://github.com/chris-yyau/busdriver/issues/1306)) ([#1561](https://github.com/chris-yyau/busdriver/issues/1561)) ([e042ce6](https://github.com/chris-yyau/busdriver/commit/e042ce652711b38e690e1355fa3bd0a00402d7a8)), closes [#641](https://github.com/chris-yyau/busdriver/issues/641)
+
 ## [6.5.34](https://github.com/chris-yyau/busdriver/compare/v6.5.33...v6.5.34) (2026-12-22)
 
 

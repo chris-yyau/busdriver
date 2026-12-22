@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # #1319: non-gate hooks stay off node when they have nothing to do.
 # - post-bash-pr-created: a perl pre-filter starts node only when the payload contains
-#   "create" (a superset of the hook's own /\bgh\s+pr\s+create\b/ test on the command).
+#   "create" or "pr new" (a superset of the hook's own /\bgh\s+pr\s+(?:create|new)\b/ test
+#   on the command).
 # - Every run-with-flags registration on the tool path exports run(), so the runner never
 #   falls back to spawning a second node process for it; so do the Stop hooks session-end and
 #   cost-tracker, which must behave the same in-process as from their direct CLI.
@@ -43,14 +44,18 @@ payload() {  # COMMAND OUTPUT
 url=$'https://github.com/o/r/pull/7\n'
 starts() { grep -c . "$tmp/node-calls" || true; }
 
-for c in 'gh pr create --title t' 'cd x && gh  pr create' $'gh\tpr\tcreate' $'gh pr\ncreate -f'; do
+for c in 'gh pr create --title t' 'cd x && gh  pr create' $'gh\tpr\tcreate' $'gh pr\ncreate -f' 'gh pr new -f' $'gh\tpr\tnew'; do
   run_reg "$(payload "$c" "$url")" || fail "registration exited non-zero for: $c"
   grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for: $(printf %q "$c")"
 done
-# A JSON \u escape inside "create" decodes to the same command; the filter must not miss it.
+# A JSON \u escape inside the command decodes to the same command; the filter must not miss it.
 esc='{"tool_name":"Bash","tool_input":{"command":"gh pr cr\u0065\u0061te"},"tool_output":{"output":"https://github.com/o/r/pull/7\n"}}'
 run_reg "$esc" || fail "registration exited non-zero for the escaped payload"
 grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for an escaped create"
+for c in 'gh pr\u0020new -f' 'gh pr\u0009new' 'gh pr \u006Eew' 'gh pr n\u0065\u0077' 'gh \u0070r new'; do
+  run_reg '{"tool_name":"Bash","tool_input":{"command":"'"$c"'"},"tool_output":{"output":"https://github.com/o/r/pull/7"}}' || fail "registration exited non-zero for: $c"
+  grep -q 'PR Grind Required' "$tmp/out" || fail "no pr-grind instruction for: $c"
+done
 # perl's own startup variables (perlrun ENVIRONMENT) are cleared, so a bad inherited one cannot stop it.
 run_reg "$(payload 'gh pr create' "$url")" PERL_UNICODE=bogus PERL5OPT=-Mnonexistent::module || fail "an inherited perl variable broke the filter"
 grep -q 'PR Grind Required' "$tmp/out" || fail "an inherited perl variable lost the pr-grind instruction"

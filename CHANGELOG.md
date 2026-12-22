@@ -1,3 +1,17 @@
+## [6.5.32](https://github.com/chris-yyau/busdriver/compare/v6.5.31...v6.5.32) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** treat gh pr new as gh pr create ([#1544](https://github.com/chris-yyau/busdriver/issues/1544)) ([#1558](https://github.com/chris-yyau/busdriver/issues/1558)) ([4f01b7c](https://github.com/chris-yyau/busdriver/commit/4f01b7c8552d93534e775ae7cde01cf717aabebf))
+
+## [6.5.31](https://github.com/chris-yyau/busdriver/compare/v6.5.30...v6.5.31) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** follow a nested env -S behind launcher options and operands ([#1372](https://github.com/chris-yyau/busdriver/issues/1372)) ([#1555](https://github.com/chris-yyau/busdriver/issues/1555)) ([1f84e9b](https://github.com/chris-yyau/busdriver/commit/1f84e9b3c5659241b70165880d8a46806dabe8df))
+
 ## [6.5.30](https://github.com/chris-yyau/busdriver/compare/v6.5.29...v6.5.30) (2026-12-21)
 
 

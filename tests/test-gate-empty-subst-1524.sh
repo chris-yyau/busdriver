@@ -67,6 +67,7 @@ for c in ("$( a ) git commit", "$( true > f ) git commit", "$( a; b ) git commit
           "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'", "X=/tmp $( true ) git commit",
           ">out $( true ) git commit", "# it's\n$( true ) git commit", "bash -c $'$( a ) git commit'",
           "! $( a ) git commit", "{ $( a ) git commit; }",
+          "<<< input $( true ) git commit",
           "env -u /x/y $( true ) git commit"):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] == TORN, "a commit in no directory a gate resolves: %r" % c, got)
@@ -85,7 +86,7 @@ for c in ("git $(true) merge topic", "$( a ) git pull", "git -C /r $(true) merge
 for a, b in (("$(a) git commit", "$( a ) git commit"), ("`a` git commit", "` a ` git commit")):
     check(g.git_commit(a)[0] and g.git_commit(b)[0], "as without a blank: %r and %r" % (a, b))
 # ACCEPTED, as on main: the first reading finds these already, with the session's repository.
-for c in ("$(true) git commit", "$(echo env GIT_DIR=/x) git commit"):
+for c in ("$(true) git commit", "$(echo env GIT_DIR=/x) git commit", "timeout 5 $( true ) git commit"):
     check(g.git_commit(c, with_untrusted_cd=True) == (True, "", False, ""), "read as before: %r" % c)
 
 # ACCEPTED OVER-BLOCK: what a substitution prints is not known (_unsubstituted).
@@ -99,7 +100,8 @@ for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log 
                 ("2>/dev/null $(x)", True), ("2>&1 $(x)", True), ("&>f $(x)", True), ("# it's\n$(x)", True),
                 ("echo x >out $(x)", False), ("echo # $(x)", False), ("! $(x)", True), ("{ $(x)", True),
                 ("bash -c $'$(x) git commit'", True), ("bash -c $'\\x24(x) git commit'", True),
-                ("echo 'unclosed $(x)", True), ("echo \\>&$(x)", True), ("cat <<E\nx\nE\n$(x) git commit", True)):
+                ("echo 'unclosed $(x)", True), ("echo \\>&$(x)", True), ("timeout 5 $(x)", True), ("{fd}>f $(x)", True),
+                ("nice -n 5 flock /tmp/l $(x)", True), ("<<< input $(x)", True), ("X=1 printf %s $(x)", False), ("cat <<E\nx\nE\n$(x) git commit", True)):
     check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
 
 import time

@@ -1027,6 +1027,7 @@ def _unsubstituted(s, probe=False):
     named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
     redir = False                   # a redirection operator before the next word: its target
     op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
+    launched = False                # a launcher word so far
     while i < n:
         c, e = s[i], i + 1
         if sep and start is None and c not in ' \t\n;&|()<>':
@@ -1054,7 +1055,7 @@ def _unsubstituted(s, probe=False):
         elif c == '#' and start == i:   # a comment, to the end of its line
             e, start = (s.find('\n', i) + 1 or n + 1) - 1, None
         elif s.startswith('<<<', i):
-            e = i + 3
+            e, redir = i + 3, True      # a here-string: its word is no command word either
         elif s.startswith('<<', i):
             hd = shell_lex._heredoc_delim(s, i)
             e = hd[1] if hd else i + 2
@@ -1082,14 +1083,16 @@ def _unsubstituted(s, probe=False):
             if probe:
                 w = re.sub(r'''['"\\]''', '', words[-1])
                 named = named or w.rsplit('/', 1)[-1].casefold() in ('git', 'gh')
-                # A redirection's target, or its descriptor (`2>f`), may come before a command word too.
-                lead = lead and (redir or w.isdigit() and c in '<>' or _prefix_word(words, len(words) - 1))
+                # After a launcher any word may be one of its operands (`timeout 5`), as the walk reads it.
+                fd = c in '<>' and re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', w)   # `2>f`, `{fd}>f`
+                lead = lead and (redir or fd or launched or _prefix_word(words, len(words) - 1))
+                launched = launched or w.rsplit('/', 1)[-1].casefold() in _ANY_WRAPPERS
             redir = False
         if not dq and e == i + 1 and c in '<>':
             redir = True
         if not dq and (c == '\n' or e == i + 1 and c in ';&|()' and not (
                 c in '&|' and op or c == '&' and s[i + 1:i + 2] == '>')):
-            words, named, lead, redir = [], False, True, False     # a new simple command
+            words, named, lead, redir, launched = [], False, True, False, False    # a new simple command
         op = c if not dq and e == i + 1 and c in '<>' else ''
         i = e
     if probe:

@@ -1979,8 +1979,11 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
         elif (saw_wrap and prev_dash and not dd
                 and (not is_target or (arity and _takes_detached_value(cur_wrap, last_opt)))
                 and (t == '--' or not t.startswith('-'))
-                # #1376: a launcher after a flag the tables know takes no value (`env -i env`)
-                and not (arity and wbase in _DETACHED_VALUE_OPTS and _option_known(cur_wrap, last_opt)
+                # #1376: a launcher after a flag the tables know takes no value (`env -i env`),
+                # and an operand wrapper there too (`sudo -n flock x bash -c`, #1562)
+                and not (arity and (wbase in _DETACHED_VALUE_OPTS
+                                    or wrapper_operands and wbase in _OPERAND_WRAPPERS)
+                         and _option_known(cur_wrap, last_opt)
                          and not _takes_detached_value(cur_wrap, last_opt))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
             # preceding wrapper option, whatever it is named. Letting the
@@ -8400,6 +8403,15 @@ _READABLE_NAME = re.compile(r'^:$|^\[$|^\.$|^(?=.*\w)/?[\w.@:+-]+(?:/[\w.@:+-]+)
 # so the payload was never extracted -- the same fail-OPEN one layer down.
 _ENV_ASSIGN_TOK_RE = re.compile(r'^[^=]+=')
 
+
+def _wrapper_after_noarg_flag(t, wrapper, opt):
+    """True iff `t` is a launcher or operand wrapper and `wrapper`'s `opt` is known to take no value."""
+    nb = _wrapper_base(t, True)
+    if nb not in _DETACHED_VALUE_OPTS and nb not in _OPERAND_WRAPPERS:
+        return False
+    return _option_known(wrapper, opt) and not _takes_detached_value(wrapper, opt)
+
+
 def _env_selector_in_prefix(seg):
     """True when `seg` carries a `GH_REPO=` / `GH_HOST=` assignment in its PREFIX,
     OR when an operand-taking wrapper makes that prefix unresolvable (fail-CLOSED;
@@ -8446,6 +8458,7 @@ def _env_selector_in_prefix(seg):
     # stalls on a command it could have scoped), which is the direction this repo
     # chooses everywhere; the alternative is a silent wrong-repo validation.
     prev_dash = False
+    cur_wrap = last_opt = ''        # #1562: the launcher and option a value would belong to
     toks = list(_tokenize(seg))
     j = 0
     while j < len(toks):
@@ -8512,13 +8525,16 @@ def _env_selector_in_prefix(seg):
             # reporting NO override for a merge that really does retarget
             # `other/repo`, the exact mis-scope this function exists to
             # prevent (verified; Codex finding, PR #650).
-            prev_dash = t != '--'
+            prev_dash, last_opt = t != '--', t
             j += 1
             continue
         if prev_dash:
-            prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)
-            j += 1
-            continue
+            prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)...
+            # ...unless the flag takes none and a launcher or operand wrapper follows, which
+            # the command-word walk reads as one too (#1376, #1562): `sudo -n env -i timeout 5`.
+            if not _wrapper_after_noarg_flag(t, cur_wrap, last_opt):
+                j += 1
+                continue
         # `!` is pipeline negation — the command still runs, so it is not the
         # command word. _command_argv skips it too; diverging here fails OPEN.
         # Folded (#1257): `SUDO GH_REPO=o/r gh` runs as sudo does. A folded name can
@@ -8531,6 +8547,7 @@ def _env_selector_in_prefix(seg):
                 # failing closed. `ionice -c3 env GH_REPO=o/r gh pr merge 1` must
                 # still find the selector.
                 or wb in _SCOPED_WRAPPERS):
+            cur_wrap = wb
             j += 1
             continue
         if wb in _OPERAND_WRAPPERS:

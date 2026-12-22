@@ -280,11 +280,13 @@ if [ "$CODEX_DONE" = "none" ]; then
   # .claude/pr-grind-codex-expected.local and gets exactly that. Decoupling further
   # would mean detecting on every switched-off repo, which is the network cost the
   # switch exists to avoid.
+  # The case pattern below keeps its opening parenthesis: bash 3.2 takes a bare closing one in a
+  # command substitution for the end of it (#1565).
   CODEX_EXPECTED=$( cd "$WORKTREE_DIR" 2>/dev/null || { echo 0; exit 0; }
     _MR="${BUSDRIVER_MAIN_ROOT:-}"
     if [ -z "$_MR" ]; then
       _G=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
-      case "$_G" in /*) _MR="$(dirname "$_G")" ;; esac
+      case "$_G" in (/*) _MR="$(dirname "$_G")" ;; esac
     fi
     if [ -n "$_MR" ] && [ -f "${_MR}/.claude/pr-grind-codex-expected.local" ]; then
       echo 1; else echo 0; fi )

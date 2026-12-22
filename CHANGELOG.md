@@ -1,3 +1,10 @@
+## [6.5.37](https://github.com/chris-yyau/busdriver/compare/v6.5.36...v6.5.37) (2026-12-22)
+
+
+### Bug Fixes
+
+* **pr-grind:** let bash 3.2 parse the ack re-query ([#1565](https://github.com/chris-yyau/busdriver/issues/1565)) ([#1568](https://github.com/chris-yyau/busdriver/issues/1568)) ([628f4e8](https://github.com/chris-yyau/busdriver/commit/628f4e833aa675bcf343e3ad4b0fb708e43bc649))
+
 ## [6.5.36](https://github.com/chris-yyau/busdriver/compare/v6.5.35...v6.5.36) (2026-12-22)
 
 

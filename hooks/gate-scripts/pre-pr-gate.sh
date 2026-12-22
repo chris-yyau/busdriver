@@ -132,7 +132,7 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # (26 s on 1 MB of tool output on bash 3.2, #1403). It over-matches; the parser decides.
 _pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
 # gh pr new is gh's alias of gh pr create (#1544).
-_pf_create() { _pf_all "$1" '[Gg][Hh]' pr create || _pf_all "$1" '[Gg][Hh]' pr new; }
+_pf_create() { _pf_all "$1" '[Gg][Hh]' pr && case "$1" in *create*|*new*) ;; *) return 1 ;; esac; }
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 case "$HOOK_DATA" in
     # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the

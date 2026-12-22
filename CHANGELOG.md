@@ -1,3 +1,10 @@
+## [6.5.36](https://github.com/chris-yyau/busdriver/compare/v6.5.35...v6.5.36) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a program past the backslash its shell drops ([#1532](https://github.com/chris-yyau/busdriver/issues/1532)) ([#1563](https://github.com/chris-yyau/busdriver/issues/1563)) ([49abac2](https://github.com/chris-yyau/busdriver/commit/49abac2465e296cf49ebc20ec3d56e82d4df9720))
+
 ## [6.5.35](https://github.com/chris-yyau/busdriver/compare/v6.5.34...v6.5.35) (2026-12-22)
 
 

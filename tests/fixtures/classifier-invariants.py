@@ -156,15 +156,15 @@ DEADLINE = time.monotonic() + 120
 
 KNOWN_SPEC = [
     # #1251: an expansion in the command or subcommand word.
-    ("#1251", "commit", ["ansic"], "1786:71f2fa3fa9dd"), ("#1251", "commit", ["bt"], "5040:87ca7b81033f"),
-    ("#1251", "commit", ["param"], "5226:b69610e3e86f"), ("#1251", "commit", ["posparam"], "5226:a89a77fa2323"),
-    ("#1251", "commit", ["subst"], "5226:e22630835525"),
-    ("#1251", "create", ["ansic"], "1090:8c8b7065ec6c"), ("#1251", "create", ["bt"], "3072:58a3a476cd24"),
-    ("#1251", "create", ["param"], "3186:131bf2a65899"), ("#1251", "create", ["posparam"], "3186:fd718036e27c"),
-    ("#1251", "create", ["subst"], "3186:1ac4eacf8fcf"),
-    ("#1251", "merge", ["ansic"], "1090:caf6510048a9"), ("#1251", "merge", ["bt"], "3072:3b8ea57752e1"),
-    ("#1251", "merge", ["param"], "3186:ad589c660527"), ("#1251", "merge", ["posparam"], "3186:38c683e16b55"),
-    ("#1251", "merge", ["subst"], "3186:66934165f09e"),
+    ("#1251", "commit", ["ansic"], "990:b4e2fd97331e"), ("#1251", "commit", ["bt"], "1298:5497a4feb525"),
+    ("#1251", "commit", ["param"], "4962:eb8e8a7b228e"), ("#1251", "commit", ["posparam"], "4962:b063620f1695"),
+    ("#1251", "commit", ["subst"], "1484:76a7aafc9f6a"),
+    ("#1251", "create", ["ansic"], "605:7f6063ca622e"), ("#1251", "create", ["bt"], "762:f187d6d77ec0"),
+    ("#1251", "create", ["param"], "3054:a2d88b814300"), ("#1251", "create", ["posparam"], "3054:a46eaa98ce03"),
+    ("#1251", "create", ["subst"], "876:3ff0a69705e9"),
+    ("#1251", "merge", ["ansic"], "605:faf617b2fa1a"), ("#1251", "merge", ["bt"], "762:c706f91bcd68"),
+    ("#1251", "merge", ["param"], "3054:fb82dea9b036"), ("#1251", "merge", ["posparam"], "3054:bbe0a203e0b6"),
+    ("#1251", "merge", ["subst"], "876:86ee9cccbb75"),
     # #1253: cmdword, an ANSI-C + continuation command word after an escaped quote in $'...'.
     ("#1253", "file_mod", ["ansic", "contin", "ansic_quote_1043"], "6:bb1a04054c04"),
     ("#1253", "file_mod", ["ansic", "contin", "ansic_comment_1043"], "6:793ac6ab0315"),

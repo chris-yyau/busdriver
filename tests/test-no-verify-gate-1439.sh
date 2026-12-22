@@ -105,11 +105,13 @@ ALLOWED = [
     'git push # (NV)', 'git push \\\n# NV)', 'echo "git push" && echo \'git commit NV is banned\'', '(echo "git push NV")',
     '(echo $(git push) NV)', 'git push origin $(true; echo NV >/dev/null; echo main)', 'git merge -m "NV>docs" topic', "git merge -m 'NV)' topic",
     'git merge -m NV\\) topic', 'git merge -m NV`printf docs` topic', 'git merge -m NV<(printf docs) topic',
-    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git push --dry-run -- origin NV', 'git push -s -- origin NV', 'git merge -m NV topic', 'git am -p 1 -- -n', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git commit -m $(printf "%s" "(" -n )', 'git commit -m "$(printf "(" -n )"', 'git merge $(echo a)NV topic', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git push $(echo "a b")NV', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
+    'git commit -- NV', 'git commit -m -- -- NV', 'git commit --no-verbose', 'git push --dry-run -- origin NV', 'git push -s -- origin NV', 'git merge -m NV topic', 'git am -p 1 -- -n', 'git commit -q -- -notes.txt', 'git commit --mess NV', 'git push origin -- NV', 'git commit -m $(printf "%s" "(" -n )', 'git commit -m "$(printf "(" -n )"', 'git commit -m "$(echo "git push" "NV")"', 'git commit -m "${x:-it\'s} NV"', 'echo "${x:-example; git commit NV}"', 'git log -n 3', 'git push -n', 'git merge -n topic', 'git -c user.name=core.hooksPath= commit',
     'git -C core.hooksPath=/x commit', 'git push origin a\\>| echo NV',
 ]
 # Text gitcmd_detect reads as a command on purpose, for every gate.
 OVER_BLOCKED = ['cat <<EOF\ngit push NV\nEOF', "git commit -m \"$(cat <<$'EOF'\ngit push NV\nEOF\n)\"", "git commit $'-m' NV>/dev/null"]
+# A substitution that starts a word is also read as empty, as $(true)NV would be (#1524).
+OVER_BLOCKED += ['git merge $(echo a)NV topic', 'git push $(echo "a b")NV']
 BLOCKED += ['echo "git push"; cat <<E\nit\'s\nE\ngit commit NV', 'echo "git push"; (cat <<E)\nit\'s\nE\ngit commit NV']
 # A command it does not find: a case in a substitution (#1133).
 MISSED = ['echo "git push"; x="$(case x in x) git push NV;; esac)"']

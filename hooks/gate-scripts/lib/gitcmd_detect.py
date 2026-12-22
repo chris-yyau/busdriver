@@ -825,6 +825,7 @@ def _released(text):
 # a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `b`. `x`: the others.
 _HID = os.urandom(8).hex()
 _HID_RE = re.compile(_HID + '([0-9a-f]*)([rqbx])')
+_FED_RE = re.compile(r'\\[\\$`]|\$\(|`')
 _QUOTE_RE = re.compile(r'''\\[\s\S]?|\$?'|"''')
 
 
@@ -847,13 +848,41 @@ def _quote_at_end(text):
     return quote
 
 
+def _as_fed(text):
+    r"""The text of an unquoted here-document as the shell that reads it gets it: the one that opened
+    it drops the backslash of `\$`, `\\` and a backtick's, but not in a substitution it runs (#1532).
+    A line continuation stays: every reader joins it.
+    ACCEPTED OVER-BLOCK: the text stays where it is, and in a here-document `'` quotes nothing, so
+    `echo '\$(git commit)'` in one for a shell counts.
+    ACCEPTED MISS: a reader _runs_text does not see (`{ bash; } <<E`, #1529), and, as before, one in a
+    `case` inside `$(…)` (_CaseInside)."""
+    import shell_lex
+    out, at, odd = [], 0, False         # an odd run of backslashes that `\\` pairs left ends `out`
+    for m in iter(lambda: _FED_RE.search(text, at), None):
+        out.append(text[at:m.start()])
+        odd = odd and m.start() == at
+        at, c = m.end(), m.group()
+        if c[0] == '\\':
+            out.append(c[1])
+            odd = c[1] == '\\' and not odd
+            continue
+        out.append('\\' * odd)          # `\\$(…)`: a live one still reads as live
+        odd = False
+        end = shell_lex._backtick_span(text, m.start()) if c == '`' else _body_end(text, at - 1) + 1
+        at = end or len(text)               # one that never closes: the rest as written
+        out.append(text[m.start():at])
+    return ''.join(out) + text[at:]
+
+
 @functools.lru_cache(maxsize=64)
-def _masked(cmd, inner=False):
+def _masked(cmd, inner=False, fed=0):
     """`cmd` with what is nested in it as one word for those readers: backticks or a substitution in
     a string with quotes of their own (`"$(echo "it's")"`, #1498), and the text of here-documents,
     where one of these or a text that leaves a string open (`it's`, #1456) would mislead them.
     `inner`: `cmd` is the text of a substitution, where `\\$(` is taken as live, since backticks
-    drop the backslash."""
+    drop the backslash. `fed`: hide nothing, but put the text of each unquoted here-document that a
+    shell may run as that shell gets it (_as_fed), and so for one in it: `fed` counts how deep, and
+    past six, as _all_chunks, every escaped substitution is read as live, which only finds more."""
     import bisect
     nested, ends = [], []
     if '<<' in cmd or '"' in cmd:
@@ -904,6 +933,19 @@ def _masked(cmd, inner=False):
         return piped.get(j, False) if not chain else piped[chain[0]]
 
     hide, misled = [], False
+    if fed:
+        out, at = [], 0
+        spans = _both_readings(cmd) if nested else []       # each is read, and so put, by itself
+        starts, reach = [k for k, _ in spans], [0]
+        for k, x in spans:
+            reach.append(max(reach[-1], k + len(x)))
+        for a, b, own, by in nested:
+            if own == 'bare' and by and reach[bisect.bisect_left(starts, a)] < a and _NESTED_RE.search(cmd, a, b) and (
+                    runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))):
+                out += [cmd[at:a], _masked(_as_fed(cmd[a:b]), fed=fed + 1) if fed <= 6 else re.sub(
+                    r'\\+(\$\(|`)?', lambda slashes: slashes[1] or slashes[0], cmd[a:b])]
+                at = b
+        return ''.join(out) + cmd[at:]
     for a, b, own, by in nested:
         if own:
             hide.append((a, b - 1, 'r' if by and (runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
@@ -1124,7 +1166,8 @@ def _unsubstituted(s, probe=False):
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
 # program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
 # redirections as well. 3: what _masked hides too. 6: as 2, and without each unquoted substitution
-# outside an assignment's value (_unsubstituted, #1524).
+# outside an assignment's value (_unsubstituted, #1524). 7: as 2, and with what a shell or `env -S`
+# hands on as the next one gets it, without the backslash dropped on the way (#1532).
 _drop = [0]
 # The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
 _walked = [None, None]
@@ -1166,7 +1209,8 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
-                    new = fn(_uncommented(cmd), *rest, **kw)
+                    text = _uncommented(cmd)
+                    new = fn(_masked(text, fed=1) if drop == 7 else text, *rest, **kw)
                     return _as_before(_shown(new), got) if drop in (3, 5) else new
                 finally:
                     _drop[0] = was
@@ -1199,7 +1243,8 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
             redirects, masks = _OPERATOR_RE.search(cmd), '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd)
             # zsh's operators too wherever there is one: quotes can spell `>!` in a program handed on
-            for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks)):
+            handed = ('\\$' in cmd or '\\`' in cmd) and ('<<' in cmd or 'env' in cmd.casefold())
+            for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks), (7, handed)):
                 if has and (drop not in (3, 5) or hides()):
                     got, last = pick(got, functools.partial(read, drop)), drop
             if not _subst_word_hides(cmd):
@@ -3438,7 +3483,8 @@ def _runs_text(line_text, loose=True):
         argv = _command_argv(seg, '')   # B: wrapper option treated as arg-taking
         if argv:
             words.append(argv[0])
-        return words
+        # C: a shell behind a launcher's operand, `timeout 5 bash <<E` (#1532).
+        return words + _command_argv(seg, tuple(_BODY_EXECUTORS), wrapper_operands=True)[:1]
 
     commands = [w for _op, seg in split_segments(line_text) for w in _consumer_words(seg)
                 if loose or _reads_program(seg, w.strip('(){}'))]
@@ -4291,6 +4337,8 @@ def _env_S_tokenize(payload):
     Returns ``None`` when placeholders cannot be allocated without colliding
     with the payload — callers must fail closed (#838 exhausted-PUA HIGH).
     """
+    if _drop[0] == 7:           # env drops the backslash of a `\$` in double quotes too (#1532)
+        payload = _dollar_escapes_dropped(_released(payload))
     expanded, inserted = _env_S_expand_underscore_seps(payload)
     if expanded is None:
         return None
@@ -4960,6 +5008,8 @@ def _env_S_rejoin(toks, raws=None):
     bare space-join (drops `-c` script quotes); #838 cycle-E / PR / metachar
     / quote-char / glob-brace / quoted-dollar / ws-live.
     """
+    if _drop[0] == 7:           # env's words are literal: what the shell expands is read as written
+        return ' '.join(map(shlex.quote, toks))
     parts = []
     for i, t in enumerate(toks):
         raw = raws[i] if raws is not None and i < len(raws) else None
@@ -5579,7 +5629,7 @@ def _shell_payloads(cmd):
     import shell_lex
     out = []
     for _op, seg in split_segments(cmd):
-        out.extend(_env_split_string_payloads(seg))
+        out.extend(_env_split_string_payloads(_dollar_escapes_dropped(seg) if _drop[0] == 7 else seg))
         seg = _dollar_escapes_dropped(seg)
         # TWO readings of the launcher run, for the reason _consumer_words
         # spells out above: wrapper-option arity is genuinely ambiguous
@@ -5882,6 +5932,8 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     given = cmd
     if _drop[0]:
         cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] in (3, 5) else cmd
+    if _drop[0] == 7 and _depth:            # the command itself came so from _past_comments
+        cmd = _masked(cmd, _handed is None, 1)
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []

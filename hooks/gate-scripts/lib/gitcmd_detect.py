@@ -7960,6 +7960,10 @@ def _gh_flag_pending(a):
     return 'value' if a in ('-R', '--repo') else 'maybe'
 
 
+# gh's own aliases of a `gh pr` subcommand (#1544). `gh pr merge` has none.
+_GH_PR_ALIASES = {'create': ('create', 'new')}
+
+
 def _gh_find_pr_sub(rest, subcommand, raws=None):
     """Index in `rest` (argv after `gh`) of `subcommand` in a `gh pr <subcommand>`
     invocation, or None. gh takes flags on both sides of `pr` (`gh pr -R o/r merge`, #1419),
@@ -7967,6 +7971,7 @@ def _gh_find_pr_sub(rest, subcommand, raws=None):
     at most six states, so the walk stays linear -- and any reading that reaches the
     subcommand is a hit: `gh -R pr pr merge` is a merge in a repository named pr. `raws`,
     the raw spellings beside `rest`, keep a quoted `'merge)'` from reading as merge."""
+    names = _GH_PR_ALIASES.get(subcommand, (subcommand,))
     states = {(False, None)}            # (seen `pr`, what the last flag leaves pending)
     for j, a in enumerate(rest):
         raw = raws[j] if j < len(raws or ()) else None
@@ -7977,7 +7982,7 @@ def _gh_find_pr_sub(rest, subcommand, raws=None):
                 continue
             if pending == 'maybe':
                 nxt.add((seen, None))   # the word was that flag's value
-            if seen and _unparen(a, raw) == subcommand:
+            if seen and _unparen(a, raw) in names:
                 return j
             if a.startswith('-'):
                 nxt.add((seen, _gh_flag_pending(a)))

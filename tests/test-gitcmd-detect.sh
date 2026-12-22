@@ -1219,16 +1219,24 @@ CREATE_YES = [
     'gh \\\npr create --fill',           # line continuation before subcommand
     'gh pr \\\ncreate --fill',           # continuation before the verb
     'cat <(gh pr create --fill)',        # process substitution runs the create
+    'gh pr new --fill',                  # gh's own alias of create (#1544)
+    'GH -R o/r pr --foo new',
+    "sh -c 'gh pr new'",
 ]
 CREATE_NO = [
     'echo run gh pr create when ready',  # prose
     'gh pr list',
+    'gh pr list --label new',            # new is not the subcommand (#1544)
+    'gh pr view new',
+    'gh repo new',
+    'echo gh pr new',
     "printf 'x; gh pr create https://github.com/o/r/pull/1'",  # quoted ; bypass
 ]
 for c in CREATE_YES:
     check(f"create+ {c!r}", g.gh_pr(c, 'create')[0], True)
 for c in CREATE_NO:
     check(f"create- {c!r}", g.gh_pr(c, 'create')[0], False)
+check("merge has no 'new' alias", g.gh_pr('gh pr new 5', 'merge')[0], False)
 
 # ── gh pr merge (command-word; distinct from pre-merge's multi-merge count) ──
 MERGE_YES = ['gh pr merge 5', 'command gh pr merge 5', 'gh  pr  merge 5',

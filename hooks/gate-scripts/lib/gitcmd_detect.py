@@ -3655,21 +3655,45 @@ def _env_lead(toks, raws=None):
 
 
 # Options of the launchers _DETACHED_VALUE_OPTS leaves out, as the env lead walk reads them:
-# (value letters, flag letters, value long names, flag long names).
+# (value letters, flag letters, value long names, flag long names). From GNU coreutils
+# timeout/nice/stdbuf/time --help, util-linux flock/setsid/ionice(1), BSD/macOS time(1), bash.
 _LAUNCHER_OPTS = {
     'timeout': ('sk', 'vfp', ('--signal', '--kill-after'), ('--verbose', '--foreground', '--preserve-status')),
-    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length'),
-              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--close', '--no-fork', '--fcntl',
-               '--verbose')),
+    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length', '--fd'),
+              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--nonblocking', '--close',
+               '--no-fork', '--fcntl', '--verbose')),
     'command': ('', 'p', (), ()),
-    'nice': ('n', '0123456789', ('--adjustment',), ()),
+    'nice': ('n', '+0123456789', ('--adjustment',), ()),   # -N, -+N: the old adjustment
     'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),
     # time: GNU, and BSD/macOS -h -l
     'time': ('fo', 'apqvhl', ('--format', '--output'), ('--append', '--portability', '--quiet', '--verbose')),
     'exec': ('a', 'cl', (), ()),
     'setsid': ('', 'cfw', (), ('--ctty', '--fork', '--wait')),
-    'ionice': ('cnpPu', 't', ('--class', '--classdata', '--pid', '--pgid', '--uid'), ('--ignore',)),
+    'ionice': ('cn', 't', ('--class', '--classdata'), ('--ignore',)),
 }
+# ...and their options that run no command: `command -v` looks one up, `ionice -p` takes
+# process IDs, -h and -V print help or a version.
+_LAUNCHER_NO_RUN = {
+    'command': ('vV', ()),
+    'flock': ('hV', ()),
+    'setsid': ('hV', ()),
+    'ionice': ('hVpPu', ('--pid', '--pgid', '--uid')),
+}
+
+
+def _launcher_runs_nothing(base, o):
+    """True when option word o puts launcher base in a mode that runs no command."""
+    letters, longs = _LAUNCHER_NO_RUN.get(base, ('', ()))
+    if o.startswith('--'):
+        name = o.split('=', 1)[0]
+        return len(name) > 2 and any(n.startswith(name) for n in longs)
+    vshort = _LAUNCHER_OPTS.get(base, ('',))[0]
+    for ch in o[1:]:
+        if ch in letters:
+            return True
+        if ch in vshort:
+            return False                    # the rest of the word is a value
+    return False
 
 
 def _launcher_opt_takes(base, o):
@@ -3705,28 +3729,29 @@ def _launcher_opt_takes(base, o):
 def _launched_at(toks, i, base):
     """Index of the word the launcher `base` at toks[i] runs: past its options, their
     values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
-    j = i + 1
+    j, fd = i + 1, False
     while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
         o = toks[j]
         if o == '--':
             j += 1
             break
-        if _runs_nothing(base, o) or (base == 'command' and o[1] != '-' and ('v' in o or 'V' in o)):
+        if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
             return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
         takes = _launcher_opt_takes(base, o)
         if takes is None:
             return _read_on_to_launcher(toks, j)
+        fd = fd or (base == 'flock' and o.split('=', 1)[0] == '--fd')
         j += 2 if takes else 1
-    if base in _OPERAND_WRAPPERS:
-        j += 1                          # the duration or the lock file
+    if base in _OPERAND_WRAPPERS and not fd:
+        j += 1                          # the duration or the lock file (none with flock --fd)
         if j < len(toks) and toks[j] in ('-c', '--command'):
             return _read_on_to_launcher(toks, j)    # flock runs a shell string
     return j
 
 
 def _read_on_to_launcher(toks, j):
-    # shortcut: an option no table knows (`sudo --bogus 3`) leaves its value unknown, so the
-    # words are read on to the next launcher or env; that only over-blocks.
+    # shortcut: an option no table knows (`sudo --bogus 3`) leaves the word the launcher runs
+    # unknown, so the words are read on to the next launcher or env: the gate fails closed.
     while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
         j += 1
     return j

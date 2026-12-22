@@ -173,7 +173,8 @@ bad = [a + " " + b for a in pres for b in pres
 check(not bad, "every launcher pair followed", bad[:5])
 # Every spelling the tables allow, in random runs: a value detached, attached or after a
 # flag in a cluster, a long name whole, abbreviated or with =. The launcher still runs env,
-# and with printf in env's place the words after it stay data.
+# and with printf in env's place the words after it stay data. The words come from the
+# tables, so this checks the reader against them; the tables come from the man pages.
 import random
 rnd = random.Random(1372)
 def spell(vs, fs, vl, fl):
@@ -181,7 +182,11 @@ def spell(vs, fs, vl, fl):
     if pick == 0 and vs: return "-%s 7" % rnd.choice(vs)
     if pick == 1 and vs: return "-%s7" % rnd.choice(vs)
     if pick == 2 and vs and fs: return "-%s%s 7" % (rnd.choice(fs), rnd.choice(vs))
-    if pick == 3 and vl: n = rnd.choice(vl); return rnd.choice(("%s 7", "%s=7")) % n
+    if pick == 3 and vl:
+        n = rnd.choice(vl)
+        known = vl + fl + ("--help", "--version") + g._LAUNCHER_NO_RUN.get(base, ("", ()))[1]
+        n = next((n[:k] for k in range(3, len(n)) if [m for m in known if m.startswith(n[:k])] == [n]), n)
+        return rnd.choice(("%s 7", "%s=7")) % n
     if pick == 4 and fl: return rnd.choice(fl)
     if fs: return "-" + rnd.choice(fs)
     return ""
@@ -190,7 +195,7 @@ for base, (vs, fs, vl, fl) in sorted(g._LAUNCHER_OPTS.items()):
     fs = fs.replace("0123456789", "")
     for _ in range(60):
         opts = " ".join(o for o in (spell(vs, fs, vl, fl) for _ in range(rnd.randrange(1, 4))) if o)
-        oper = " /tmp/l" if base == "flock" else " 3" if base == "timeout" else ""
+        oper = "" if base == "flock" and "--fd" in opts else " /tmp/l" if base == "flock" else " 3" if base == "timeout" else ""
         pre = ("/usr/bin/time" if base == "time" else base) + (" " + opts if opts else "") + oper
         if g._env_split_string_payloads(pre + " env -i env -S 'git merge t'") != ["git merge t"]:
             gen_bad.append(pre + " env")
@@ -203,7 +208,10 @@ bad = [a + " " + b for a in pres for b in pres if "env" not in a + b
        and g._env_split_string_payloads(a + " " + b + " printf x env env -S 'git merge t'")]
 check(not bad, "no launcher pair reads past printf", bad[:5])
 for c in ("timeout --kill-a 5 3 printf env env -S 'git merge t'", "nice --5 printf env env -S 'git merge t'",
-          "timeout --sig KILL 3 printf env env -S 'git merge t'", "flock --fcntl /tmp/l printf env env -S 'git merge t'"):
+          "timeout --sig KILL 3 printf env env -S 'git merge t'", "flock --fcntl /tmp/l printf env env -S 'git merge t'",
+          "nice -+5 printf env env -S 'git merge t'", "flock --fd 3 printf env env -S 'git merge t'",
+          "ionice -p 5 env env -S 'git merge t'", "setsid -V env env -S 'git merge t'",
+          "flock --nonblocking /tmp/l printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 t = time.time()
 c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"
@@ -230,8 +238,8 @@ for c in ("sudo -C 3 printf env env -S 'git merge t'", "sudo -bT 5 printf env en
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 c = "timeout -vk 5 3 env -i env -S 'git merge t'"
 check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
-# ACCEPTED OVER-READ: an option no table knows leaves its value unknown, so the words are
-# read on to an env. It only blocks more, and a launcher refuses an option that does not exist.
+# ACCEPTED OVER-READ: an option no table knows leaves the word the launcher runs unknown,
+# so the words are read on to an env and the gate fails closed.
 for c in ("timeout --bogus 3 printf env env -S 'git merge t'", "sudo --bogus 3 printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"

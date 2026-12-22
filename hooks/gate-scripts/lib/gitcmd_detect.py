@@ -989,7 +989,7 @@ def _prefix_word(words, k):
     option, or the word after one (`env -u HOME`)."""
     w = re.sub(r'''['"\\]''', '', words[k])
     n = w.rsplit('/', 1)[-1].casefold()
-    return (n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or '=' in w or w[:1] in ('', '-')
+    return (n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or n in ('!', '{') or '=' in w or w[:1] in ('', '-')
             or k > 0 and re.sub(r'''['"\\]''', '', words[k - 1])[:1] == '-')
 
 
@@ -1025,6 +1025,8 @@ def _unsubstituted(s, probe=False):
     out, runs, pend, words = [], [], [], []
     i, n, dq, sep, start = 0, len(s), False, True, None
     named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
+    redir = False                   # a redirection operator before the next word: its target
+    op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
     while i < n:
         c, e = s[i], i + 1
         if sep and start is None and c not in ' \t\n;&|()<>':
@@ -1037,6 +1039,8 @@ def _unsubstituted(s, probe=False):
                 return True
         elif c == '$' and not dq and s.startswith("'", i + 1):
             e = shell_lex._ansi_c_span(s, i)
+            if probe and e and _SUBST_OPEN_RE.search(shell_lex._bash_ansi_c(s[i + 2:e - 1])):
+                return True     # a program handed on, as bash decodes it: `\x24(` spells `$(`
         elif c == '$' and s.startswith('(', i + 1):
             e = _body_end(s, i + 1) + 1 or None
         elif c == '$' and s.startswith('{', i + 1):
@@ -1047,6 +1051,8 @@ def _unsubstituted(s, probe=False):
             dq = not dq
         elif dq:
             pass
+        elif c == '#' and start == i:   # a comment, to the end of its line
+            e, start = (s.find('\n', i) + 1 or n + 1) - 1, None
         elif s.startswith('<<<', i):
             e = i + 3
         elif s.startswith('<<', i):
@@ -1058,6 +1064,8 @@ def _unsubstituted(s, probe=False):
                 e = shell_lex._heredoc_terminator(s, e, hd)[1]
             pend = []
         if e is None:
+            if probe:           # a quote or expansion that never closes: read again if one may follow
+                return bool(_SUBST_OPEN_RE.search(s, i))
             break
         word = c == '`' or s.startswith('$(', i) and not s.startswith('$((', i)   # not arithmetic
         whole = word and not dq and start == i and s[e:e + 1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>')
@@ -1072,10 +1080,17 @@ def _unsubstituted(s, probe=False):
             words.append(s[start:i])
             start = None
             if probe:
-                named = named or re.sub(r'''['"\\]''', '', words[-1]).rsplit('/', 1)[-1].casefold() in ('git', 'gh')
-                lead = lead and _prefix_word(words, len(words) - 1)
-        if not dq and (c == '\n' or e == i + 1 and c in ';&|()'):
-            words, named, lead = [], False, True    # a new simple command
+                w = re.sub(r'''['"\\]''', '', words[-1])
+                named = named or w.rsplit('/', 1)[-1].casefold() in ('git', 'gh')
+                # A redirection's target, or its descriptor (`2>f`), may come before a command word too.
+                lead = lead and (redir or w.isdigit() and c in '<>' or _prefix_word(words, len(words) - 1))
+            redir = False
+        if not dq and e == i + 1 and c in '<>':
+            redir = True
+        if not dq and (c == '\n' or e == i + 1 and c in ';&|()' and not (
+                c in '&|' and op or c == '&' and s[i + 1:i + 2] == '>')):
+            words, named, lead, redir = [], False, True, False     # a new simple command
+        op = c if not dq and e == i + 1 and c in '<>' else ''
         i = e
     if probe:
         return False

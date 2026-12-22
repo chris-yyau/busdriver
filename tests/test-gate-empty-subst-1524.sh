@@ -65,6 +65,8 @@ for c in ("$( a ) git commit", "$( true > f ) git commit", "$( a; b ) git commit
           "git $(echo -C /x) commit", "bash -c '$( true ) git commit'", 'bash -c "$( a ) git commit"',
           "X=1 $( a ) git commit", "env -i $( a ) git commit", "/usr/bin/git -C /r $( a ) commit",
           "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'", "X=/tmp $( true ) git commit",
+          ">out $( true ) git commit", "# it's\n$( true ) git commit", "bash -c $'$( a ) git commit'",
+          "! $( a ) git commit", "{ $( a ) git commit; }",
           "env -u /x/y $( true ) git commit"):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] == TORN, "a commit in no directory a gate resolves: %r" % c, got)
@@ -93,7 +95,11 @@ check(g.git_commit("git $(echo log) commit", with_untrusted_cd=True)[3] == TORN,
 for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log $(x)", True), ("then $(x)", True),
                 ("X=1 printf %s $(date)", False), ("X=/tmp $(x)", True), ("env -u HOME $(x)", True),
                 ("X='foo bar' $(x)", True), ('X="a b" Y=1 $(x)', True), ("X=${HOME}/tmp $(x)", True),
-                ("printf %s $(date) $(date)", False), ("env '-u' HOME $(x)", True), ("cat <<E\nx\nE\n$(x) git commit", True)):
+                ("printf %s $(date) $(date)", False), ("env '-u' HOME $(x)", True), (">out $(x)", True),
+                ("2>/dev/null $(x)", True), ("2>&1 $(x)", True), ("&>f $(x)", True), ("# it's\n$(x)", True),
+                ("echo x >out $(x)", False), ("echo # $(x)", False), ("! $(x)", True), ("{ $(x)", True),
+                ("bash -c $'$(x) git commit'", True), ("bash -c $'\\x24(x) git commit'", True),
+                ("echo 'unclosed $(x)", True), ("echo \\>&$(x)", True), ("cat <<E\nx\nE\n$(x) git commit", True)):
     check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
 
 import time

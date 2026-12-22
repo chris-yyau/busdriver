@@ -169,7 +169,7 @@ import shlex
 # _all_chunks is private but deliberately reused: it expands $(...), backticks
 # and `bash -c` payloads recursively, so `bash -c "rm -rf /etc"` is still seen.
 # Scanning only the literal command would miss every nested form.
-from gitcmd_detect import split_segments, chunks_and_truncation
+from gitcmd_detect import split_segments, chunks_and_truncation, _past_comments
 
 # Build artifacts a rebuild reproduces. `out` is Next.js static export (and the
 # `distDir`/output convention generally): measured over ~/.claude/watch-hooks.log,
@@ -2002,6 +2002,17 @@ def unsafe(chunks, truncated):
 # python-absent path.
 
 
+# Every reading the commit, PR and merge gates take (#1530): the command as written, and again
+# without its comments, without its redirections, and with the text of here-documents and of
+# strings in substitutions in strings hidden, where a lone quote in them (an apostrophe in a
+# comment or a here-document line) misleads the readers into hiding a later command. A finding
+# in any reading counts.
+@_past_comments(lambda got, other: tuple(a or b for a, b in zip(got, other())))
+def _verdicts(cmd):
+    chunks, truncated = chunks_and_truncation(cmd)
+    return unsafe(chunks, truncated), has_truncate(chunks), has_sql_client(chunks)
+
+
 _cmd = sys.stdin.read()
 # Bound the scan. _all_chunks expands nested command substitutions with an
 # exponential over-count (accepted in #426), and the #377 truncation collector
@@ -2041,12 +2052,15 @@ try:
 except (ValueError, AttributeError):
     pass  # no SIGALRM (non-Unix / non-main-thread) — run unbounded, fail-open trap still applies
 try:
+    _rm, _tr, _sc = _verdicts(_cmd)
+    # The walk _verdicts made of the command as written: _all_chunks.walk caches
+    # it per (text, reading), so this reads that result back rather than walking again.
     _chunks, _truncated = chunks_and_truncation(_cmd)
-    verdict = "unsafe" if unsafe(_chunks, _truncated) else "safe"
+    verdict = "unsafe" if _rm else "safe"
     # Same single pass, same bound: a second interpreter spawn on every Bash
     # call is what the SINGLE PASS note above exists to avoid.
-    trunc = "truncate" if has_truncate(_chunks) else "notruncate"
-    sqlc = "sqlclient" if has_sql_client(_chunks) else "nosqlclient"
+    trunc = "truncate" if _tr else "notruncate"
+    sqlc = "sqlclient" if _sc else "nosqlclient"
     # The SQL KEYWORD, read the way bash reads it. The bash arm below used to
     # grep the raw command for it, which `TR"UNC"ATE users` walks straight past:
     # quoting is invisible to a text match but not to the shell. Quotes and

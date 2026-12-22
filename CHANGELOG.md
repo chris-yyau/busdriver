@@ -1,3 +1,10 @@
+## [6.5.30](https://github.com/chris-yyau/busdriver/compare/v6.5.29...v6.5.30) (2026-12-21)
+
+
+### Bug Fixes
+
+* **careful-guard:** read past a quote in here-document text ([#1530](https://github.com/chris-yyau/busdriver/issues/1530)) ([#1553](https://github.com/chris-yyau/busdriver/issues/1553)) ([4ca3237](https://github.com/chris-yyau/busdriver/commit/4ca3237b5bef77eb16a69d5e84c81f3823cc038d)), closes [#1456](https://github.com/chris-yyau/busdriver/issues/1456) [#1498](https://github.com/chris-yyau/busdriver/issues/1498)
+
 ## [6.5.29](https://github.com/chris-yyau/busdriver/compare/v6.5.28...v6.5.29) (2026-12-21)
 
 

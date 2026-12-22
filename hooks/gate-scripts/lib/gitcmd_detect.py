@@ -987,8 +987,9 @@ _SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
 def _subst_word_hides(cmd):
     """Whether _past_comments reads `cmd` again without its substitution words (#1524): a `$(` or
     backtick in a quote still open on its line, where a program handed on may start (`bash -c '
-    $( a ) git commit'`), or after nothing on its line but keywords, launchers, their options and
-    the values after those, and assignments, or after a git or gh word. Not elsewhere: another
+    $( a ) git commit'`), or after nothing on its line but keywords, launchers, assignments,
+    options and the word after each option (`env -u HOME $( a ) git commit`), or after a git or
+    gh word. Not elsewhere (`X=1 printf %s $(date)`): another
     full reading of a long command with many of them took a 60 KB one to 2.7 times as long. Each
     looks back 256 characters at most, so this stays linear.
     ACCEPTED MISS: such a word more than 256 characters after its `git`."""
@@ -998,10 +999,11 @@ def _subst_word_hides(cmd):
         quote = ''
         for c in re.sub(r'\\.', '', piece):
             quote = '' if c == quote else c if not quote and c in '\'"' else quote
-        names = [w.strip('\'"').rsplit('/', 1)[-1].casefold() for w in piece.split()]
-        if quote or any(w in ('git', 'gh') for w in names) or all(
-                w in _SHELL_KEYWORDS or w in _ANY_WRAPPERS or '=' in w or w[:1] == '-' or k and names[k - 1][:1] == '-'
-                for k, w in enumerate(names)):
+        words = [w.strip('\'"') for w in piece.split()] or ['']
+        names = [w.rsplit('/', 1)[-1].casefold() for w in words]
+        if quote or any(n in ('git', 'gh') for n in names) or all(
+                n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or '=' in w or w[:1] in ('', '-')
+                or k and words[k - 1][:1] == '-' for k, (w, n) in enumerate(zip(words, names))):
             return True
     return False
 

@@ -64,7 +64,8 @@ for c in ("$( a ) git commit", "$( true > f ) git commit", "$( a; b ) git commit
           "x=1; $( a ) git commit", "if true; then $( a ) git commit; fi", "bash -c 'git $(true) commit'",
           "git $(echo -C /x) commit", "bash -c '$( true ) git commit'", 'bash -c "$( a ) git commit"',
           "X=1 $( a ) git commit", "env -i $( a ) git commit", "/usr/bin/git -C /r $( a ) commit",
-          "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'"):
+          "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'", "X=/tmp $( true ) git commit",
+          "env -u /x/y $( true ) git commit"):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] == TORN, "a commit in no directory a gate resolves: %r" % c, got)
 for c in ("gh $(true) pr merge 3", "gh pr $(true) merge 3", "$( a ) gh pr merge 3", "gh pr `# n` merge 3"):
@@ -89,7 +90,8 @@ for c in ("$(true) git commit", "$(echo env GIT_DIR=/x) git commit"):
 check(g.git_commit("git $(echo log) commit", with_untrusted_cd=True)[3] == TORN, "read as a commit too")
 
 # Read again only where such a word may be a command word or a subcommand: not after an argument.
-for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log $(x)", True), ("then $(x)", True)):
+for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log $(x)", True), ("then $(x)", True),
+                ("X=1 printf %s $(date)", False), ("X=/tmp $(x)", True), ("env -u HOME $(x)", True)):
     check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
 
 print("=== B. nested escaped backticks ===")

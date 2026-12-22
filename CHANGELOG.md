@@ -1,3 +1,10 @@
+## [6.5.34](https://github.com/chris-yyau/busdriver/compare/v6.5.33...v6.5.34) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a command in a redirection target in a here-document for a shell ([#1479](https://github.com/chris-yyau/busdriver/issues/1479)) ([#1560](https://github.com/chris-yyau/busdriver/issues/1560)) ([04d0faa](https://github.com/chris-yyau/busdriver/commit/04d0faa19784643092d2bca841dc664b53f92f47))
+
 ## [6.5.33](https://github.com/chris-yyau/busdriver/compare/v6.5.32...v6.5.33) (2026-12-22)
 
 

@@ -47,7 +47,8 @@ function run(rawInput) {
     const input = JSON.parse(rawInput);
     const cmd = String(input.tool_input?.command || '');
 
-    if (!/\bgh\s+pr\s+create\b/.test(cmd)) {
+    // new is gh's alias of create (#1544).
+    if (!/\bgh\s+pr\s+(?:create|new)\b/.test(cmd)) {
       return rawInput;
     }
 

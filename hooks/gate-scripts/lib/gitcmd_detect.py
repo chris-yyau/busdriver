@@ -535,7 +535,8 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
-        found += [(at + a, at + b, left) for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
+        found += [(at + a, at + b, at + left if isinstance(left, int) else left)     # a target moved out (#1479)
+                  for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
     return found, quoted, i
@@ -789,10 +790,14 @@ def _target_ends(cmd, i, targets, depth, tick):
 
 def _redirection(cmd, target, end, text_of, top):
     """What _comments finds for a redirection: where its target starts, when that runs a command.
-    ACCEPTED MISS, as before: `git >$(x) commit` in the text of a here-document for a shell."""
+    In the text of an unquoted here-document a command in the target runs whoever reads the text,
+    since the shell expands `$(…)` before handing it on, so it moves out there too (#1479)."""
     start, to, _depth = target
     runs = _RUNS_RE.search(cmd, to, end)
-    if end == to or text_of and (runs or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
+    if end == to:
+        return []
+    kept = runs and text_of != 'bare'       # only the text of an unquoted here-document moves a command out
+    if text_of and (kept or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
         return []
     # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
     return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ')]

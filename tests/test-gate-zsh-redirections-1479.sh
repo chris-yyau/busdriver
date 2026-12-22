@@ -157,6 +157,15 @@ for c in ("bash <<E\nenv git >$(echo f) merge t\nE", "bash <<E\ngit >$(echo f) m
     check(ref(c)[:3] == ("merge", "", ["t"]), "%r" % c, ref(c))
 c = "bash <<E\nenv gh >$(echo f) pr merge 3\nE"
 check(merge(c) == (True, "", "3", ""), "%r" % c, merge(c))
+# With text before the here-document, the target moved out is its own, not a piece from the start.
+for c, want in (("echo 'aaaaaaaaaaaa'; bash <<E\necho hi >$(git 2>f commit)\nE", YES),
+                ("echo 'aaaaaaaaaaaa'; bash <<E\ngit >$(echo f) commit\nE", YES),
+                ('echo "run\ngit commit now"\ncat <<E\nlog x >$(date)\nE', NO),
+                ("x=1; bash <<A\necho >$(echo a)\nA\nbash <<B\ngit >$(echo f) commit\nB", YES)):
+    check(commit(c) == want, "%r" % c, commit(c))
+c, t = "echo '" + "a" * 10000 + "'\nbash <<E\n" + ">$(a) " * 1700 + "git status\nE", time.process_time()
+got = commit(c)
+check(got == NO and time.process_time() - t < 5, "1700 targets after a 10 kB prefix", (got, time.process_time() - t))
 # ACCEPTED OVER-BLOCK, as the comment reader already has it: the text of an unquoted
 # here-document for `cat` is read as commands too, and `$(…)` there runs in any case.
 c = "cat <<E\ngit >$(echo f) commit\nE"

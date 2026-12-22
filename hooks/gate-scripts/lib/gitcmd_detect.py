@@ -535,7 +535,8 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
-        found += [(at + a, at + b, left) for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
+        found += [(at + a, at + b, at + left if isinstance(left, int) else left)     # a target moved out (#1479)
+                  for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
     return found, quoted, i

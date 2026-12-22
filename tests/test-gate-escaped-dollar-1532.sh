@@ -61,6 +61,8 @@ for want, cmds in ((True, (
         r"""env -S "sh -c" "\$(git commit)" """,
         r"""env -S "timeout 5 bash -c '\$(git commit)'" """,
         r"""bash -c "env -S \"bash -c '\\\$(git commit)'\"" """,
+        r"""e"n"v -S "bash -c '\$(git commit)'" """, r"""e\nv -S "bash -c '\$(git commit)'" """,
+        r"""$'\x65nv' -S "bash -c '\$(git commit)'" """,
         doc("bash <<E"), doc("bash <<E", r"\~git commit\~"), doc("bash <<E", 'echo "%s"' % X),
         doc("bash <<-E", "\t" + X, "\n\tE"), doc("bash -s <<E", r"X=\$(git commit -m x); echo \$X"),
         doc("bash <<E", r"\\$(git commit)"), doc("bash <<E", r"echo \${x:-\$(git commit)}"),
@@ -88,8 +90,8 @@ for want, cmds in ((True, (
               "bash ran it: %s, found: %s" % (ran, found))
 
 print("=== B. accepted over-blocks, counts, and time ===")
-cmd = doc("bash <<E", "echo '%s'" % X)
-check(g.git_commit(cmd)[0] and not runs(cmd), "accepted over-block %r" % cmd)
+for cmd in (doc("bash <<E", "echo '%s'" % X), doc("timeout 5 grep bash <<E")):
+    check(g.git_commit(cmd)[0] and not runs(cmd), "accepted over-block %r" % cmd)
 for cmd in (doc("bash <<E", r'gh pr merge 5 --body "\$X"'), doc("bash <<E", r"a=\$(date); gh pr merge 5"),
             r"""env -S "bash -c 'gh pr merge 5 --body \$X'" """, doc("bash <<E", r"\$(gh pr merge 5)")):
     check(g.gh_pr_count(cmd, "merge") == 1, "one merge counts once %r" % cmd, g.gh_pr_count(cmd, "merge"))

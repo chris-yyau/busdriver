@@ -1243,7 +1243,8 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
             redirects, masks = _OPERATOR_RE.search(cmd), '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd)
             # zsh's operators too wherever there is one: quotes can spell `>!` in a program handed on
-            handed = ('\\$' in cmd or '\\`' in cmd) and ('<<' in cmd or 'env' in cmd.casefold())
+            handed = ('\\$' in cmd or '\\`' in cmd) and (       # `e"n"v` and `$'\x65nv'` are env too
+                '<<' in cmd or _dollar_quoted(cmd) or 'env' in re.sub(r'''['"\\\n]''', '', cmd).casefold())
             for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks), (7, handed)):
                 if has and (drop not in (3, 5) or hides()):
                     got, last = pick(got, functools.partial(read, drop)), drop
@@ -3483,7 +3484,8 @@ def _runs_text(line_text, loose=True):
         argv = _command_argv(seg, '')   # B: wrapper option treated as arg-taking
         if argv:
             words.append(argv[0])
-        # C: a shell behind a launcher's operand, `timeout 5 bash <<E` (#1532).
+        # C: a shell behind a launcher's operand, `timeout 5 bash <<E` (#1532). ACCEPTED OVER-BLOCK:
+        # which words are its operands is not known, so `timeout 5 grep bash <<E` counts too.
         return words + _command_argv(seg, tuple(_BODY_EXECUTORS), wrapper_operands=True)[:1]
 
     commands = [w for _op, seg in split_segments(line_text) for w in _consumer_words(seg)

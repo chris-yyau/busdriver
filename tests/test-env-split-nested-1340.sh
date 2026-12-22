@@ -177,7 +177,7 @@ bad = [a + " " + b for a in pres for b in pres if "env" not in a + b
        and g._env_split_string_payloads(a + " " + b + " printf x env env -S 'git merge t'")]
 check(not bad, "no launcher pair reads past printf", bad[:5])
 for c in ("timeout --kill-a 5 3 printf env env -S 'git merge t'", "nice --5 printf env env -S 'git merge t'",
-          "timeout --sig KILL 3 printf env env -S 'git merge t'"):
+          "timeout --sig KILL 3 printf env env -S 'git merge t'", "flock --fcntl /tmp/l printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 t = time.time()
 c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"

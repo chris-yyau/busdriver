@@ -3659,7 +3659,8 @@ def _env_lead(toks, raws=None):
 _LAUNCHER_OPTS = {
     'timeout': ('sk', 'vfp', ('--signal', '--kill-after'), ('--verbose', '--foreground', '--preserve-status')),
     'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code'),
-              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--close', '--no-fork', '--verbose')),
+              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--close', '--no-fork', '--fcntl',
+               '--verbose')),
     'command': ('', 'p', (), ()),
     'nice': ('n', '0123456789', ('--adjustment',), ()),
     'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),

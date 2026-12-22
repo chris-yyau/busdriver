@@ -3669,7 +3669,7 @@ def _launched_at(toks, i, base):
     """Index of the word the launcher `base` at toks[i] runs: past its options, their
     values, and timeout's or flock's operand (#1372)."""
     if base in _OPERAND_WRAPPERS:
-        k = _wa_operand_end(toks, i, True)
+        k = _wa_operand_end(toks, i, True, attached=True)
         if k is not None:
             return k
         # shortcut: an option the table does not model (`timeout -k5 3`) leaves the operand
@@ -3685,6 +3685,8 @@ def _launched_at(toks, i, base):
             return j + 1
         if base in _DETACHED_VALUE_OPTS:
             takes = _takes_detached_value(base, o)
+        elif base == 'command' and o[1] != '-' and ('v' in o or 'V' in o):
+            return len(toks)    # `command -v env` looks env up and runs nothing
         else:   # `nice -n 5`, `stdbuf -o L`; `command -p` takes none
             short, long_ = _LAUNCHER_VALUE_OPTS.get(base, ('', ()))
             if o.startswith('--'):
@@ -9252,9 +9254,10 @@ def _wa_peel_operand_wrapper(argv, fold=False):
     return None if k is None else argv[k:]
 
 
-def _wa_operand_end(argv, start, fold=False):
+def _wa_operand_end(argv, start, fold=False, attached=False):
     """Index in argv of the command the timeout(1) or flock(1) at argv[start] runs, or None
-    as _wa_peel_operand_wrapper says. An index, so a chain of them is read without copies."""
+    as _wa_peel_operand_wrapper says. An index, so a chain of them is read without copies.
+    `attached` also reads a short option with its value joined on (`-k5`) as one word."""
     args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[start], fold))
     if args is None:                  # an _OPERAND_WRAPPERS member not modelled here
         return None
@@ -9267,7 +9270,8 @@ def _wa_operand_end(argv, start, fold=False):
             break
         if a in vals:
             i += 2
-        elif a in flags or (a.startswith('--') and a.split('=', 1)[0] in vals):
+        elif (a in flags or (a.startswith('--') and a.split('=', 1)[0] in vals)
+              or (attached and a[1] != '-' and a[:2] in vals)):
             i += 1
         else:
             return None

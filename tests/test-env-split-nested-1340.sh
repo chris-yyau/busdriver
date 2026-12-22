@@ -175,9 +175,15 @@ t = time.time()
 c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"
 got = g._env_split_string_payloads(c)
 check(got == ["git merge t"] and time.time() - t < 2, "20000 timeout prefixes read in linear time", (got, time.time() - t))
+# A value joined to its option is one word; `command -v` runs nothing.
+for c in ("timeout -k5 3 printf env env -S 'git merge t'", "flock -w5 /tmp/l printf env env -S 'git merge t'",
+          "command -v env env -S 'git merge t'", "command -pV env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+c = "timeout -k5 3 env -i env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
 # ACCEPTED OVER-READ: an option the timeout/flock table does not model leaves the operand
 # unknown, so the words are read on to an env. It only blocks more.
-c = "timeout -k5 3 printf env env -S 'git merge t'"
+c = "timeout --bogus 3 printf env env -S 'git merge t'"
 check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))

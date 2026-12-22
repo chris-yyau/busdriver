@@ -3654,9 +3654,12 @@ def _env_lead(toks, raws=None):
     return None
 
 
-# Options of the launchers _DETACHED_VALUE_OPTS leaves out: (value letters, flag letters,
-# value long names, flag long names).
+# Options of the launchers _DETACHED_VALUE_OPTS leaves out, as the env lead walk reads them:
+# (value letters, flag letters, value long names, flag long names).
 _LAUNCHER_OPTS = {
+    'timeout': ('sk', 'vfp', ('--signal', '--kill-after'), ('--verbose', '--foreground', '--preserve-status')),
+    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code'),
+              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--close', '--no-fork', '--verbose')),
     'command': ('', 'p', (), ()),
     'nice': ('n', '0123456789', ('--adjustment',), ()),
     'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),
@@ -3683,6 +3686,8 @@ def _launcher_opt_takes(base, o):
     else:
         vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
     if o.startswith('--'):
+        if base == 'nice' and o[2:].isdigit():
+            return False                # `nice --5`: the old negative adjustment
         name = o.split('=', 1)[0]
         hits = [name] if name in vlong + flong else [n for n in vlong + flong if n.startswith(name)]
         if len(hits) != 1:
@@ -3700,25 +3705,27 @@ def _launched_at(toks, i, base):
     """Index of the word the launcher `base` at toks[i] runs: past its options, their
     values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
     j = i + 1
+    while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
+        o = toks[j]
+        if o == '--':
+            j += 1
+            break
+        if _runs_nothing(base, o) or (base == 'command' and o[1] != '-' and ('v' in o or 'V' in o)):
+            return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
+        takes = _launcher_opt_takes(base, o)
+        if takes is None:
+            return _read_on_to_launcher(toks, j)
+        j += 2 if takes else 1
     if base in _OPERAND_WRAPPERS:
-        k = _wa_operand_end(toks, i, True, attached=True)
-        if k is not None:
-            return k
-    else:
-        while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
-            o = toks[j]
-            if o == '--':
-                return j + 1
-            if _runs_nothing(base, o) or (base == 'command' and o[1] != '-' and ('v' in o or 'V' in o)):
-                return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
-            takes = _launcher_opt_takes(base, o)
-            if takes is None:
-                break
-            j += 2 if takes else 1
-        else:
-            return j
-    # shortcut: an option the tables do not know (`timeout --bogus 3`, `sudo -C 3`) leaves its value
-    # unknown, so the words are read on to the next launcher or env; that only over-blocks.
+        j += 1                          # the duration or the lock file
+        if j < len(toks) and toks[j] in ('-c', '--command'):
+            return _read_on_to_launcher(toks, j)    # flock runs a shell string
+    return j
+
+
+def _read_on_to_launcher(toks, j):
+    # shortcut: an option no table knows (`sudo --bogus 3`) leaves its value unknown, so the
+    # words are read on to the next launcher or env; that only over-blocks.
     while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
         j += 1
     return j
@@ -9276,19 +9283,11 @@ def _wa_peel_operand_wrapper(argv, fold=False):
     options and its one operand (a duration, a lock file). None for an argument this
     does not model -- a joined (`-k5`) or unknown option, flock's `-c` shell string --
     or for no command after the operand."""
-    k = _wa_operand_end(argv, 0, fold)
-    return None if k is None else argv[k:]
-
-
-def _wa_operand_end(argv, start, fold=False, attached=False):
-    """Index in argv of the command the timeout(1) or flock(1) at argv[start] runs, or None
-    as _wa_peel_operand_wrapper says. An index, so a chain of them is read without copies.
-    `attached` also reads a short option with its value joined on (`-k5`) as one word."""
-    args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[start], fold))
+    args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[0], fold))
     if args is None:                  # an _OPERAND_WRAPPERS member not modelled here
         return None
     vals, flags = args
-    i = start + 1
+    i = 1
     while i < len(argv) and argv[i].startswith('-') and argv[i] != '-':
         a = argv[i]
         if a == '--':
@@ -9298,20 +9297,11 @@ def _wa_operand_end(argv, start, fold=False, attached=False):
             i += 2
         elif a in flags or (a.startswith('--') and a.split('=', 1)[0] in vals):
             i += 1
-        elif attached and a[1] != '-':   # a cluster: `-vk5`, `-vk 5`
-            for k, ch in enumerate(a[1:], 1):
-                if '-' + ch in vals:
-                    i += 2 if k == len(a) - 1 else 1
-                    break
-                if '-' + ch not in flags:
-                    return None
-            else:
-                i += 1
         else:
             return None
     if i + 1 >= len(argv) or argv[i + 1] in ('-c', '--command'):
         return None
-    return i + 1
+    return argv[i + 1:]
 
 
 def _wa_opens_file(op, target):

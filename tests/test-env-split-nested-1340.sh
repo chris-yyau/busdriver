@@ -171,6 +171,14 @@ pres = ("timeout 5", "timeout -s KILL 5", "flock -w 5 /tmp/l", "sudo -u root -E"
 bad = [a + " " + b for a in pres for b in pres
        if g._env_split_string_payloads(a + " " + b + " env -i env -S 'git merge t'") != ["git merge t"]]
 check(not bad, "every launcher pair followed", bad[:5])
+# ...and with printf as the word they run, its arguments are data. (An env ahead of them is
+# read by the env chain walk, which over-reads this on main as well.)
+bad = [a + " " + b for a in pres for b in pres if "env" not in a + b
+       and g._env_split_string_payloads(a + " " + b + " printf x env env -S 'git merge t'")]
+check(not bad, "no launcher pair reads past printf", bad[:5])
+for c in ("timeout --kill-a 5 3 printf env env -S 'git merge t'", "nice --5 printf env env -S 'git merge t'",
+          "timeout --sig KILL 3 printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 t = time.time()
 c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"
 got = g._env_split_string_payloads(c)

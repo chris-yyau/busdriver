@@ -1524,6 +1524,7 @@ def _tokenize(seg):
 # The launcher-only reading (#1257): launcher names fold, target names stay exact, so a
 # username spelled GIT stays sudo's value in `SUDO -u GIT git commit`.
 _LAUNCHERS = 'launchers'
+_FOLD_NEXT = 'next'   # a folded reading whose #641 successor folds too: `flock EVAL BASH -c` (#1306)
 
 
 def _is_exe(tok, name, fold=False):
@@ -1564,11 +1565,13 @@ def _case_readings(seg, name):
 def _next_is_target(toks, i, targets, fold):
     # #641: the token after toks[i] names a target too. Folded only on the git/gh reading
     # (#1284); the #1247 interpreter reading keeps main's exact successor, so it adds no
-    # payload main does not (`timeout 5 BASH EVAL -c` keeps BASH as main does; #1306).
+    # payload main does not (`timeout 5 BASH EVAL -c` keeps BASH as main does); _FOLD_NEXT is
+    # the added reading that folds it as well, for `flock EVAL BASH -c` (#1306).
     if i + 1 >= len(toks):
         return False
     word = toks[i + 1].rsplit('/', 1)[-1]
-    if fold is True and set(targets) <= {'git', 'gh'}:
+    git_fold = fold is True and set(targets) <= {'git', 'gh'}
+    if git_fold or fold == _FOLD_NEXT:
         word = word.casefold()
     return _is_target_word(word, targets)
 
@@ -1759,7 +1762,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
         argv = out[0] if with_raw else out
         cw = argv[0].rsplit('/', 1)[-1] if argv else ''
         targets = (target,) if isinstance(target, str) else tuple(target)
-        if strict_bad or not _is_target_word(cw.casefold() if fold is True else cw, targets):
+        if strict_bad or not _is_target_word(cw.casefold() if fold in (True, _FOLD_NEXT) else cw, targets):
             out = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, False)[0]
     return out
 
@@ -1831,7 +1834,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
               and _option_known(cur_wrap, last_opt) and not _takes_detached_value(cur_wrap, last_opt))
         base = t.rsplit('/', 1)[-1]
         wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
-        is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
+        is_target = _is_target_word(base.casefold() if fold in (True, _FOLD_NEXT) else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,
@@ -5624,8 +5627,10 @@ def _shell_payloads(cmd):
             # ADDED so the launcher walk does not consume them as operands (#1247).
             # The launcher-only one too: `SUDO -u BASH bash -c` (#1257), only when a
             # launcher is re-cased, since otherwise it is the exact walk.
-            for f in (True, _LAUNCHERS):
-                if f is True or _LAUNCHERS in _case_readings(seg, 'eval'):
+            # And one whose lockfile-shaped successor folds too, added beside the others so
+            # each payload they read is still read: `flock EVAL BASH -c` (#1306).
+            for f in (True, _LAUNCHERS, _FOLD_NEXT):
+                if f is not _LAUNCHERS or _LAUNCHERS in _case_readings(seg, 'eval'):
                     readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
                                                   wrapper_operands=True, fold=f))
         # ...plus a GRAMMAR-FREE reading: every interpreter token, wherever it

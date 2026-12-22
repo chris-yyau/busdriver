@@ -3732,7 +3732,7 @@ def _launched_at(toks, i, base):
     """Index of the word the launcher `base` at toks[i] runs: past its options, their
     values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
     j, fd = i + 1, False
-    while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
+    while j < len(toks) and _is_option_word(toks[j]):
         o = toks[j]
         if o == '--':
             j += 1
@@ -3749,6 +3749,10 @@ def _launched_at(toks, i, base):
         if j < len(toks) and toks[j] in ('-c', '--command'):
             return _read_on_to_launcher(toks, j)    # flock runs a shell string
     return j
+
+
+def _is_option_word(w):
+    return w.startswith('-') and w != '-'     # a lone `-` is an operand
 
 
 def _read_on_to_launcher(toks, j):

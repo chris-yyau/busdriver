@@ -997,7 +997,7 @@ def _subst_word_hides(cmd):
     """Whether _past_comments reads `cmd` again without its substitution words (#1524).
     Not for every one: another full reading of a long command with many of them took a 60 KB one
     to 2.7 times as long. See _unsubstituted."""
-    return _unsubstituted(cmd, probe=True)
+    return ('$(' in cmd or '`' in cmd or "$'" in cmd) and _unsubstituted(cmd, probe=True)
 
 
 def _unsubstituted(s, probe=False):
@@ -1074,7 +1074,7 @@ def _unsubstituted(s, probe=False):
             return True
         if whole and not probe:
             runs.append('\n: ' + s[i:e])
-        else:
+        elif not probe:
             out.append(s[i:e])
         sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
         if sep and start is not None:

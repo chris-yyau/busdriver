@@ -132,8 +132,10 @@ for c, want in (("git log $(git commit -m x); cd /r", (True, "", False, "/r")),
     check(got == want, "as before, in a substitution: %r" % c, got)
 check(g.gh_pr("cd /r; git log $(gh pr merge 1)", "merge", with_untrusted_cd=True) == (True, "", "1", "/r"),
       "and a merge in one")
-got = g.git_ref_op("git merge topic && echo $(date)", with_untrusted_cd=True)
-check(got[:3] == ("merge", "", ["topic"]), "a merge beside one keeps its operand", got)
+c = "git merge topic; git log $(date)"      # read again: a word after git
+check(g._subst_word_hides(c), "read again: %r" % c)
+got = g.git_ref_op(c, with_untrusted_cd=True)
+check(got == ("merge", "", ["topic"], "", 1, True, []), "a merge beside one reads as on main", got)
 
 print("=== D. the real gates ===")
 PR, COMMIT, MERGE = "pre-pr-gate.sh", "pre-commit-gate.sh", "pre-merge-gate.sh"

@@ -1,3 +1,10 @@
+## [6.5.31](https://github.com/chris-yyau/busdriver/compare/v6.5.30...v6.5.31) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** follow a nested env -S behind launcher options and operands ([#1372](https://github.com/chris-yyau/busdriver/issues/1372)) ([#1555](https://github.com/chris-yyau/busdriver/issues/1555)) ([1f84e9b](https://github.com/chris-yyau/busdriver/commit/1f84e9b3c5659241b70165880d8a46806dabe8df))
+
 ## [6.5.30](https://github.com/chris-yyau/busdriver/compare/v6.5.29...v6.5.30) (2026-12-21)
 
 

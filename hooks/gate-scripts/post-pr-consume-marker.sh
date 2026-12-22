@@ -48,13 +48,15 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # One single-star glob per word, in any order: linear, where a glob with two stars backtracks
 # (26 s on 1 MB of tool output on bash 3.2, #1403). It over-matches; the parser decides.
 _pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
+# gh pr new is gh's alias of gh pr create (#1544).
+_pf_create() { _pf_all "$1" '[Gg][Hh]' pr create || _pf_all "$1" '[Gg][Hh]' pr new; }
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
 case "$HOOK_DATA" in
     # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
     # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
     *\\u00[0-7][0-9A-Fa-f]*) ;;
     *\"Bash\"*)
-        _pf_all "$HOOK_DATA" '[Gg][Hh]' pr create || case "$HOOK_DATA" in
+        _pf_create "$HOOK_DATA" || case "$HOOK_DATA" in
             # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the
             # parser decodes it (#1400).
             *\$[\'\\]*) ;;
@@ -65,7 +67,7 @@ case "$HOOK_DATA" in
                 # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
                 # A failed sed falls through to the parser.
                 if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
-                    _pf_all "$_PF" '[Gg][Hh]' pr create || exit 0
+                    _pf_create "$_PF" || exit 0
                 fi ;;
             *) exit 0 ;;
         esac ;;

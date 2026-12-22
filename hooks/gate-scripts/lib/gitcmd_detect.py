@@ -8403,6 +8403,15 @@ _READABLE_NAME = re.compile(r'^:$|^\[$|^\.$|^(?=.*\w)/?[\w.@:+-]+(?:/[\w.@:+-]+)
 # so the payload was never extracted -- the same fail-OPEN one layer down.
 _ENV_ASSIGN_TOK_RE = re.compile(r'^[^=]+=')
 
+
+def _wrapper_after_noarg_flag(t, wrapper, opt):
+    """True iff `t` is a launcher or operand wrapper and `wrapper`'s `opt` is known to take no value."""
+    nb = _wrapper_base(t, True)
+    if nb not in _DETACHED_VALUE_OPTS and nb not in _OPERAND_WRAPPERS:
+        return False
+    return _option_known(wrapper, opt) and not _takes_detached_value(wrapper, opt)
+
+
 def _env_selector_in_prefix(seg):
     """True when `seg` carries a `GH_REPO=` / `GH_HOST=` assignment in its PREFIX,
     OR when an operand-taking wrapper makes that prefix unresolvable (fail-CLOSED;
@@ -8521,12 +8530,9 @@ def _env_selector_in_prefix(seg):
             continue
         if prev_dash:
             prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)...
-            nb = _wrapper_base(t, True)
             # ...unless the flag takes none and a launcher or operand wrapper follows, which
             # the command-word walk reads as one too (#1376, #1562): `sudo -n env -i timeout 5`.
-            if not ((nb in _DETACHED_VALUE_OPTS or nb in _OPERAND_WRAPPERS)
-                    and _option_known(cur_wrap, last_opt)
-                    and not _takes_detached_value(cur_wrap, last_opt)):
+            if not _wrapper_after_noarg_flag(t, cur_wrap, last_opt):
                 j += 1
                 continue
         # `!` is pipeline negation — the command still runs, so it is not the

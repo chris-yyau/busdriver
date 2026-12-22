@@ -1,6 +1,6 @@
 8267dfcb95d690d03b2444c7a7aa4bd3b92bf36f8cf3201b209af0c70a677271  hooks/gate-scripts/careful-guard.sh
 96b48d9c566d841e6f3ecf86c0af17d6a7ede51e8f6071711032664b688213da  hooks/gate-scripts/check-design-document.sh
-fea3c31dbdd19c339a274ba9b300ba8a8e69a863e330263e9fb2eff6d566cb11  hooks/gate-scripts/codex-nudge-precreate.sh
+ef740d8a68033e0195211e9e4ae903ef062b118be66c26297341446ff739f60a  hooks/gate-scripts/codex-nudge-precreate.sh
 f1409302e706639772c3a3413af41d4e756bf531f6a98c1aab9caa6ebc7e25c4  hooks/gate-scripts/codex-nudge-premerge.sh
 475a283c443b8cb95dca6a866b52cf364027e609b071fbe629b0560d18603b40  hooks/gate-scripts/freeze-guard.sh
 14f28159e1a033fe40ea5b5fc090ae0b4608f7cdf04338af028039b92515b593  hooks/gate-scripts/go-post-edit.sh
@@ -46,7 +46,7 @@ ee5c5c366958848683c17527d1572f10cf86f8ec52a9ba645202db8652d9c046  scripts/hooks/
 dfff6fb5a25aa5adbceb966d8db90fa677631d9dc5da6a93cd72808502ce2eca  scripts/hooks/gateguard-fact-force.js
 58a7fb0e94603b7802e36fb6b6bb574a96ad5420ccbf1060e588e8517d99f768  scripts/hooks/lib/transcript-scan.js
 660ab6577c5367db48c863c0a760006d9cf2a7deb1f20dd0e22a8f80d1b530e5  scripts/hooks/mcp-health-check.js
-618386050dbad1a5c3ca7c2dda806f0f5fb95e45547824f633b4789ee47d79fa  scripts/hooks/post-bash-pr-created.js
+f80a218a12f31f68265bf9f2fc2b38e40e8d1b0e71aa3507011ca4ae898803f3  scripts/hooks/post-bash-pr-created.js
 23818eb833bcb2a54f1d8a98ea1ade1d417f4edc398a0553ce2d1d602d6379f7  scripts/hooks/post-edit-console-warn.js
 c85a5026810c82f706e1f4edb17484a97bf710dc6c27eef6d6312b59417e27e5  scripts/hooks/post-edit-format.js
 9b64a28cacee7c7dcdc2672445a03448fd5b3520e994b407a91150cb7a990a79  scripts/hooks/post-memory-recall-reminder.sh

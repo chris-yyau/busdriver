@@ -47,7 +47,8 @@ function run(rawInput) {
     const input = JSON.parse(rawInput);
     const cmd = String(input.tool_input?.command || '');
 
-    // new is gh's alias of create (#1544).
+    // new is gh's alias of create (#1544). Plain spelling only: this is a reminder, and a
+    // split one (cr"eate", n"ew") is left to the PR and merge gates, which read it.
     if (!/\bgh\s+pr\s+(?:create|new)\b/.test(cmd)) {
       return rawInput;
     }

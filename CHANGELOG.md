@@ -1,3 +1,10 @@
+## [6.5.33](https://github.com/chris-yyau/busdriver/compare/v6.5.32...v6.5.33) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read past an unquoted substitution that may expand to nothing ([#1524](https://github.com/chris-yyau/busdriver/issues/1524)) ([#1556](https://github.com/chris-yyau/busdriver/issues/1556)) ([b5294a5](https://github.com/chris-yyau/busdriver/commit/b5294a541bf9294e27d80bb2b9fffeb7e12df50d)), closes [#1251](https://github.com/chris-yyau/busdriver/issues/1251) [#1251](https://github.com/chris-yyau/busdriver/issues/1251)
+
 ## [6.5.32](https://github.com/chris-yyau/busdriver/compare/v6.5.31...v6.5.32) (2026-12-22)
 
 

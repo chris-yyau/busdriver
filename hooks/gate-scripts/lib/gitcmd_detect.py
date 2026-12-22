@@ -952,7 +952,8 @@ def _uncommented(cmd, handed=False):
     try:
         cuts = _comments(cmd, quoted=quoted, handed=handed)
     except _CaseInside:         # read as written, as before: `# it's` still hides the next line there
-        return _released(cmd)
+        cmd = _released(cmd)
+        return _unsubstituted(cmd) if _drop[0] == 6 else cmd
     for a, b, ansi, tick in quoted:     # in `$'…'` as the escape for it: _ansi_c_text holds what it decodes
         for m in _BACKSLASHES_RE.finditer(cmd, a, b):
             end = m.end()
@@ -977,12 +978,150 @@ def _uncommented(cmd, handed=False):
             out[-1] = out[-1].rstrip(' \t\n')
         out.append(new)
     cmd = ''.join(out + moved)
+    if _drop[0] == 6:
+        cmd = _unsubstituted(cmd)
     return _masked(cmd) if _drop[0] in (3, 5) else cmd
+
+
+_SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
+_ASSIGN_NAME_RE = re.compile(r'\w+(?:\[[^]]*\])?\+?=')
+
+def _prefix_word(words, k):
+    """Whether words[k] may come before a command word: a keyword, a launcher, an assignment, an
+    option, or the word after one (`env -u HOME`)."""
+    w = re.sub(r'''['"\\]''', '', words[k])
+    n = w.rsplit('/', 1)[-1].casefold()
+    return (n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or n in ('!', '{') or '=' in w or w[:1] in ('', '-')
+            or k > 0 and re.sub(r'''['"\\]''', '', words[k - 1])[:1] == '-')
+
+
+def _subst_word_hides(cmd):
+    """Whether _past_comments reads `cmd` again without its unquoted substitutions (#1524).
+    Not for every one: another full reading of a long command with many of them took a 60 KB one
+    to 2.7 times as long. See _unsubstituted."""
+    return ('$(' in cmd or '`' in cmd or "$'" in cmd) and _unsubstituted(cmd, probe=True)
+
+
+def _unsubstituted(s, probe=False):
+    r"""`s` without each unquoted `$(…)` or backtick substitution, as bash has it once that
+    expands to nothing: `$( a ) git commit`, `git \`# n\` commit`, `gh $(true) pr merge 1` and
+    `git $(true)commit` run the command (#1524). The readers split a body with an operator or a
+    blank at its start apart, so the command after it was never in command position, and a word
+    with one in it is not the word it leaves. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is
+    still read (where, changes no reading: for a command in a substitution every `cd` counts,
+    before it or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr
+    merge 2` is two merges. Where a quote or expansion never closes, the rest is kept as written,
+    and the words moved after it are text there: the reading as written reads them. The text of a
+    here-document is kept as written, as data (`gh issue comment 1 --body-file - <<'EOF'` with
+    \`git commit\` in it).
+    `probe`: only whether there is one where it may hide a command: in a word after nothing in
+    its simple command but words that may come before a command word (_prefix_word), or after a
+    git or gh word, or one in a quoted string, where a program handed on may hold it (`bash -c
+    '$( a ) git commit'`). The same one pass, so it stays linear.
+    ACCEPTED MISS: such a word inside another substitution, or in the text of a here-document a
+    shell reads (`bash <<EOF`).
+    ACCEPTED OVER-BLOCK: what a substitution prints is not known here, so `git $(echo log)
+    commit` reads as a commit too, in no directory a gate resolves, as `$(echo echo) git
+    commit` and `$X git commit` already did before this."""
+    import shell_lex
+    s = strip_continuations(s)      # `git $( a )\<newline>commit`: joined, as the readers join it
+    out, runs, pend, words = [], [], [], []
+    i, n, dq, sep, start = 0, len(s), False, True, None
+    named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
+    redir = False                   # a redirection operator before the next word: its target
+    op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
+    spare = 0                       # operands the last launcher may still take (`timeout 5`)
+    aw, asg = None, False           # the word the assignment check last read, and its answer
+    dec = []                        # the probe's decoded ANSI-C spans in this word: (start, end, text)
+    while i < n:
+        c, e = s[i], i + 1
+        if sep and start is None and c not in ' \t\n;&|()<>':
+            start = i                   # a word starts
+        if c == '\\':
+            e = i + 2
+        elif c == "'" and not dq:
+            e = s.find("'", i + 1) + 1 or None
+            if probe and e and _SUBST_OPEN_RE.search(s, i, e):
+                return True
+        elif c == '$' and not dq and s.startswith("'", i + 1):
+            e = shell_lex._ansi_c_span(s, i)
+            if probe and e:
+                dec.append((i, e, shell_lex._bash_ansi_c(s[i + 2:e - 1])))
+                if _SUBST_OPEN_RE.search(dec[-1][2]):
+                    return True     # a program handed on, as bash decodes it: `\x24(` spells `$(`
+        elif c == '$' and s.startswith('(', i + 1):
+            e = _body_end(s, i + 1) + 1 or None
+        elif c == '$' and s.startswith('{', i + 1):
+            e = shell_lex._param_span(s, i, dq)
+        elif c == '`':
+            e = shell_lex._backtick_span(s, i)
+        elif c == '"':
+            dq = not dq
+        elif dq:
+            pass
+        elif c == '#' and start == i:   # a comment, to the end of its line
+            e, start = (s.find('\n', i) + 1 or n + 1) - 1, None
+        elif s.startswith('<<<', i):
+            e, redir = i + 3, True      # a here-string: its word is no command word either
+        elif s.startswith('<<', i):
+            hd = shell_lex._heredoc_delim(s, i)
+            e = hd[1] if hd else i + 2
+            pend += [hd[0]] if hd else []
+        elif c == '\n' and pend:
+            for hd in pend:         # the text of each here-document opened on this line, as written
+                e = shell_lex._heredoc_terminator(s, e, hd)[1]
+            pend = []
+        if e is None:
+            if probe:           # a quote or expansion that never closes: read again if one may follow
+                return bool(_SUBST_OPEN_RE.search(s, i))
+            break
+        word = c == '`' or s.startswith('$(', i) and not s.startswith('$((', i)   # not arithmetic
+        live = word and not dq          # expanding to nothing, it leaves the rest of its word
+        if live and start is not None:
+            if aw != start:             # once a word, so many substitutions in one stay linear
+                aw, asg = start, bool(_ASSIGN_NAME_RE.match(s, start, i))
+            live = not asg              # an assignment's value: emptied, GIT_COMMON_DIR=$(…) reads as an override
+        if probe and (word and dq or live and (named or lead)):
+            return True
+        if live and not probe:
+            runs.append('\n: ' + s[i:e])
+        elif not probe:
+            out.append(s[i:e])
+        sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
+        if sep and start is not None:
+            p, parts = start, []    # its ANSI-C spans decoded, as bash runs `$'git'` (#1524)
+            for a, b, d in dec:
+                parts += [s[p:a], d]
+                p = b
+            words.append(''.join(parts) + s[p:i])
+            dec = []
+            start = None
+            if probe:
+                w = re.sub(r'''['"\\]''', '', words[-1])
+                named = named or w.rsplit('/', 1)[-1].casefold() in ('git', 'gh')
+                fd = c in '<>' and re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', w)   # `2>f`, `{fd}>f`
+                ok = redir or fd or _prefix_word(words, len(words) - 1)
+                if not ok and spare:    # the one operand a launcher takes: `timeout 5`, `flock /tmp/l`
+                    ok, spare = True, spare - 1
+                lead = lead and ok
+                spare = 1 if w.rsplit('/', 1)[-1].casefold() in _ANY_WRAPPERS else spare
+            redir = False
+        if not dq and e == i + 1 and c in '<>':
+            redir = True
+        if not dq and (c == '\n' or e == i + 1 and c in ';&|()' and not (
+                c in '&|' and op or c == '&' and s[i + 1:i + 2] == '>')):
+            words, named, lead, redir, spare = [], False, True, False, 0    # a new simple command
+        op = c if not dq and e == i + 1 and c in '<>' else ''
+        i = e
+    if probe:
+        return False
+    return ''.join(out) + s[i:] + ''.join(runs)
 
 
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
 # program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
-# redirections as well. 3: what _masked hides too.
+# redirections as well. 3: what _masked hides too. 6: as 2, and without each unquoted substitution
+# outside an assignment's value (_unsubstituted, #1524).
 _drop = [0]
 # The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
 _walked = [None, None]
@@ -993,7 +1132,7 @@ def _ref_found(r):
     return r[0] or r[2] or any(r[6:])
 
 
-def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
+def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, torn=None):
     """Decorator: read a command with a redirection again without it: the readers cut
     `env 2>&1 git commit` at its `&`, and take the `2>f` in `git 2>f commit` for the subcommand (#1362).
     And read a command with a comment again without it. The readers take a quote in
@@ -1013,7 +1152,11 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
     here-document for `cat` counts below `# it's` as well.
     A first reading that raises, as `cd /r # it's` does when the string runs on into the
     `cd` target (#1461), is replaced by the one without comments only when that one reads, finds
-    the command (`found`) and holds nothing _hold took out; otherwise the error stands."""
+    the command (`found`) and holds nothing _hold took out; otherwise the error stands.
+    And last, read it without each unquoted substitution, a whole word or part of one, which may
+    expand to nothing (_unsubstituted, #1524). Where that reading finds something, `torn`, when given, takes
+    both instead of `pick`: what only it finds names no directory, since the word may as well
+    expand to `-C /x` or `env GIT_DIR=/x`."""
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
@@ -1056,6 +1199,12 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r):
             for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks)):
                 if has and (drop not in (3, 5) or hides()):
                     got, last = pick(got, functools.partial(read, drop)), drop
+            if not _subst_word_hides(cmd):
+                return got
+            if torn:
+                new = read(6)
+                return torn(got, new) if found(new) else pick(got, lambda: new)
+            return pick(got, functools.partial(read, 6))    # as lazily as `pick` asks for it
             return got
         return reader
     return wrap
@@ -1079,6 +1228,21 @@ def _agreed(got, other):
         if got == new or new[3:] and got[2] == new[2] and len(places) == 1:
             return new if got == new else (True, '', new[2], *places)
     return new[:3] + (_TORN_SCOPE,) if new[3:] else new
+
+
+def _torn_scope(got, new):
+    """_past_comments' `torn` for git_commit and gh_pr: what only the reading without substitution
+    words finds has the scope no gate resolves."""
+    if got[0]:
+        return _agreed(got, lambda: new)
+    return (new[0], '', new[2], _TORN_SCOPE) if new[3:] else new
+
+
+def _ref_op_torn(got, new):
+    """_torn_scope for git_ref_op."""
+    if got[0] or not new[0]:
+        return _agreed_ref_op(got, lambda: new)
+    return _ref_torn(got, new, len(got) > 3)
 
 
 def _agreed_ref_op(got, other):
@@ -2939,6 +3103,10 @@ def _command_substitutions(cmd, skip=()):
         if skip[text]:
             skip[text] -= 1
             continue
+        if cmd[at] == '`' and '\\' in text:
+            # In backticks bash drops the backslash before a backslash, `$` or backtick first,
+            # so `echo \`git commit\`` there runs git commit (#1524): read the text it runs.
+            text = re.sub(r'\\([\\$`])', r'\1', text)
         found.append((text, inside))
     return found
 
@@ -6192,7 +6360,7 @@ def _merge_readings(exact, folded, third):
     return (True, exact[1], third, _TORN_SCOPE)
 
 
-@_past_comments(_agreed)
+@_past_comments(_agreed, torn=_torn_scope)
 def git_commit(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a real `git commit` invocation via command-word analysis.
 
@@ -7819,7 +7987,7 @@ def _has_companion_command(chunks):
     return False
 
 
-@_past_comments(_agreed_ref_op, _ref_found)
+@_past_comments(_agreed_ref_op, _ref_found, _ref_op_torn)
 def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
@@ -8707,7 +8875,7 @@ def _gh_reading(chunks, subcommand, fold):
     return _one_scope(_gh_matches(chunks, subcommand, fold))
 
 
-@_past_comments(_agreed)
+@_past_comments(_agreed, torn=_torn_scope)
 def gh_pr(cmd, subcommand, with_untrusted_cd=False, truncated=None):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th

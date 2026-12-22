@@ -190,7 +190,7 @@ for c in ("bash <<A <<'B' <&-\nit's\nA\ngit commit\nB", "cat <<A <<'B' >/dev/nul
 c = 'x="$((cat <<E)\nit\'s\nE\ngit commit)"'
 check(g.git_commit(c)[0], "found once merged with main: %r" % c, "missed")
 for c in ('$( a ) git commit', '$( true > f ) git commit', 'git `# n` commit', 'echo `echo \\`git commit\\``'):
-    check(not g.git_commit(c)[0], "accepted miss, listed in #1456, tracked in #1524: %r" % c, "found: update this row")
+    check(g.git_commit(c)[0], "found since #1524, listed in #1456: %r" % c, "missed")
 
 print("=== D. the real gates ===")
 PR, COMMIT, MERGE = "pre-pr-gate.sh", "pre-commit-gate.sh", "pre-merge-gate.sh"

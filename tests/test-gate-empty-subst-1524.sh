@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+# shellcheck source=/dev/null
+# Regression tests for #1524 -- a substitution that is a whole word may expand to nothing, and
+# bash then runs the command after it: `$( a ) git commit`, `git \`# n\` commit` and
+# `gh $(true) pr merge 1` commit or merge. The readers split such a body apart where it holds a
+# blank or an operator, so _past_comments reads the command once more without those words
+# (_unsubstituted); what only that reading finds has a scope no gate resolves. And a backtick
+# body is read with the backslashes bash drops in it, for nested escaped backticks.
+set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIB="$ROOT/hooks/gate-scripts/lib"
+. "$ROOT/tests/lib/gate-cwd-isolation.sh" || exit 1
+
+TMP=""
+trap 'rm -rf ${TMP:+"$TMP"}' EXIT
+TMP="$(mktemp -d)" || TMP=""
+[[ -n "$TMP" && -d "$TMP" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
+REPO="$TMP/repo"
+mkdir -p "$REPO/.claude" || { echo "  FAIL  mkdir"; exit 1; }
+g=(git -C "$REPO" -c user.email=t@t -c user.name=t)
+if ! { git init -q -b main "$REPO" && "${g[@]}" commit -q --allow-empty -m init \
+        && "${g[@]}" checkout -q -b feature && "${g[@]}" commit -q --allow-empty -m ahead \
+        && echo 'x = 1' > "$REPO/a.py" && "${g[@]}" add a.py; }; then
+    echo "  FAIL  fixture repository"; exit 1
+fi
+
+python3 -I - "$ROOT" "$LIB" "$REPO" <<'EOF'
+import json, subprocess, sys
+ROOT, LIB, REPO = sys.argv[1:4]
+sys.path.insert(0, LIB)
+import gitcmd_detect as g
+PASS = FAIL = 0
+TORN = g._TORN_SCOPE
+
+
+def check(cond, label, why=""):
+    global PASS, FAIL
+    if cond:
+        PASS += 1
+        print("  ok    " + label)
+    else:
+        FAIL += 1
+        print("  FAIL  %s :: %s" % (label, why))
+
+
+def hook(script, cmd):
+    p = json.dumps({"tool_name": "Bash", "cwd": REPO, "tool_input": {"command": cmd}})
+    r = subprocess.run(["bash", "%s/hooks/gate-scripts/%s" % (ROOT, script)], input=p, cwd=REPO,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return "error: exit %d" % r.returncode
+    try:      # an allow says nothing; anything but a block decision is no verdict
+        return json.loads(r.stdout)["decision"] if r.stdout.strip() else "allow"
+    except (ValueError, KeyError, TypeError):
+        return "error: " + r.stdout[:200]
+
+
+print("=== A. a word that may expand to nothing, before the command or its subcommand ===")
+# Each of these runs git commit in bash (checked with a stub git).
+for c in ("$( a ) git commit", "$( true > f ) git commit", "$( a; b ) git commit", "$( a | b ) git commit",
+          "$( a\nb ) git commit", "git `# n` commit", "git $(true) commit", "git `` commit", "git $( true ) commit -m x",
+          "x=1; $( a ) git commit", "if true; then $( a ) git commit; fi", "bash -c 'git $(true) commit'",
+          "git $(echo -C /x) commit", "bash -c '$( true ) git commit'", 'bash -c "$( a ) git commit"',
+          "X=1 $( a ) git commit", "env -i $( a ) git commit", "/usr/bin/git -C /r $( a ) commit",
+          "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'"):
+    got = g.git_commit(c, with_untrusted_cd=True)
+    check(got[0] and got[3] == TORN, "a commit in no directory a gate resolves: %r" % c, got)
+for c in ("gh $(true) pr merge 3", "gh pr $(true) merge 3", "$( a ) gh pr merge 3", "gh pr `# n` merge 3"):
+    got = g.gh_pr(c, "merge", with_untrusted_cd=True)
+    check(got[0] and got[3] == TORN, "a merge in no directory a gate resolves: %r" % c, got)
+    check(g.gh_pr_count(c, "merge") == 1, "counted once: %r" % c, g.gh_pr_count(c, "merge"))
+check(g.gh_pr_count("gh pr merge 1; gh $(true) pr merge 2", "merge") == 2, "both merges counted")
+check(g.gh_pr_count("echo $(gh pr merge 1); gh $(true) pr merge 2", "merge") == 2, "and one in the word")
+check(g.gh_pr_count('echo `gh pr merge 1 --body "\\$msg"`', "merge") == 1, "a backtick body counted once")
+check(g.gh_pr("gh $(true) pr create --fill", "create")[0], "a create too")
+for c in ("git $(true) merge topic", "$( a ) git pull", "git -C /r $(true) merge x"):
+    got = g.git_ref_op(c, with_untrusted_cd=True)
+    check(got[0] and got[2] == [g.REF_OP_UNRESOLVABLE], "a merge with no operand a gate trusts: %r" % c, got)
+# The same word without a blank in it was found before as well; it still is, scope and all.
+for a, b in (("$(a) git commit", "$( a ) git commit"), ("`a` git commit", "` a ` git commit")):
+    check(g.git_commit(a)[0] and g.git_commit(b)[0], "as without a blank: %r and %r" % (a, b))
+# ACCEPTED, as on main: the first reading finds these already, with the session's repository.
+for c in ("$(true) git commit", "$(echo env GIT_DIR=/x) git commit"):
+    check(g.git_commit(c, with_untrusted_cd=True) == (True, "", False, ""), "read as before: %r" % c)
+
+# ACCEPTED OVER-BLOCK: what a substitution prints is not known (_unsubstituted).
+check(g.git_commit("git $(echo log) commit", with_untrusted_cd=True)[3] == TORN, "read as a commit too")
+
+# Read again only where such a word may be a command word or a subcommand: not after an argument.
+for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log $(x)", True), ("then $(x)", True)):
+    check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
+
+print("=== B. nested escaped backticks ===")
+check(g.git_commit("echo `echo \\`git commit\\``")[0], "the inner backticks run")
+check(g.gh_pr("echo `echo \\`gh pr merge 1\\``", "merge")[0], "and a merge in them")
+check(not g.git_commit("echo `echo \\\\\\`git commit\\\\\\``")[0], "an escaped one in them stays text")
+
+print("=== C. what runs no command, or keeps its scope ===")
+for c in ("echo $(date) git commit", "git log $(git rev-parse HEAD)",
+          "echo '$(a) git commit'", 'echo "$( a ) git commit"', "printf %s `a` git commit"):
+    check(not g.git_commit(c)[0], "no commit: %r" % c)
+for c, want in (("git commit -m $(cat msg)", (True, "", False, "")),
+                ("git -C /r commit -m $(cat msg)", (True, "/r", False, "")),
+                ('git -C /r commit -m "$(cat <<EOF\nit\'s\nEOF\n)"', (True, "/r", False, "")),
+                ("cd /r && git commit -m `cat msg`", (True, "/r", False, ""))):
+    got = g.git_commit(c, with_untrusted_cd=True)
+    check(got == want, "a substitution after the subcommand keeps the scope: %r" % c, got)
+got = g.git_ref_op("git merge topic && echo $(date)", with_untrusted_cd=True)
+check(got[:3] == ("merge", "", ["topic"]), "a merge beside one keeps its operand", got)
+
+print("=== D. the real gates ===")
+PR, COMMIT, MERGE = "pre-pr-gate.sh", "pre-commit-gate.sh", "pre-merge-gate.sh"
+for script, c, want in (
+        (COMMIT, "$( a ) git commit -m x", "block"),
+        (COMMIT, "git `# n` commit -m x", "block"),
+        (COMMIT, "echo `echo \\`git commit -m x\\``", "block"),
+        (MERGE, "gh $(true) pr merge 3 --squash", "block"),
+        (PR, "gh pr $(true) create --fill", "block"),
+        (COMMIT, "echo $(date) git commit", "allow"),
+        (COMMIT, "git log $(git rev-parse HEAD)", "allow")):
+    got = hook(script, c)
+    check(got == want, "%s %s: %r" % (want, script, c), got)
+
+print("\n%d passed, %d failed" % (PASS, FAIL))
+sys.exit(1 if FAIL else 0)
+EOF

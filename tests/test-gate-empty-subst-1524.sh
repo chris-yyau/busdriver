@@ -107,6 +107,14 @@ for c, want in (("git commit -m $(cat msg)", (True, "", False, "")),
                 ("cd /r && git commit -m `cat msg`", (True, "/r", False, ""))):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got == want, "a substitution after the subcommand keeps the scope: %r" % c, got)
+# A word moved to the end keeps the scope of what it runs: every cd counts in a substitution.
+for c, want in (("git log $(git commit -m x); cd /r", (True, "", False, "/r")),
+                ("cd /r && git log $(git commit -m x)", (True, "", False, "/r")),
+                ("git log $(git -C /a commit -m x); cd /r", (True, "", False, "-ambiguous-cd-operands"))):
+    got = g.git_commit(c, with_untrusted_cd=True)
+    check(got == want, "as before, in a substitution: %r" % c, got)
+check(g.gh_pr("cd /r; git log $(gh pr merge 1)", "merge", with_untrusted_cd=True) == (True, "", "1", "/r"),
+      "and a merge in one")
 got = g.git_ref_op("git merge topic && echo $(date)", with_untrusted_cd=True)
 check(got[:3] == ("merge", "", ["topic"]), "a merge beside one keeps its operand", got)
 

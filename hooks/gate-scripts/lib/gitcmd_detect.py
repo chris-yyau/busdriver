@@ -1012,7 +1012,8 @@ def _unsubstituted(s):
     `gh $(true) pr merge 1` run the command (#1524). The readers split a body with an
     operator or a blank at its start apart, so the command after it was never in command
     position. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is still
-    read, and counted once: `echo $(gh pr merge 1); gh $(true) pr merge 2` is two merges. Where a
+    read (where, changes no reading: for a command in a substitution every `cd` counts, before it
+    or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr merge 2` is two merges. Where a
     quote or expansion never closes, the rest is kept as written, and the words moved after it are
     text there: the reading as written reads them. The text of a here-document is kept as written,
     as data (`gh issue comment 1 --body-file - <<'EOF'` with \`git commit\` in it): ACCEPTED MISS,
@@ -1143,11 +1144,12 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks)):
                 if has and (drop not in (3, 5) or hides()):
                     got, last = pick(got, functools.partial(read, drop)), drop
-            if torn and _subst_word_hides(cmd):
+            if not _subst_word_hides(cmd):
+                return got
+            if torn:
                 new = read(6)
-                got = torn(got, new) if found(new) else pick(got, lambda: new)
-            elif _subst_word_hides(cmd):            # as lazily as `pick` asks for it
-                got = pick(got, functools.partial(read, 6))
+                return torn(got, new) if found(new) else pick(got, lambda: new)
+            return pick(got, functools.partial(read, 6))    # as lazily as `pick` asks for it
             return got
         return reader
     return wrap

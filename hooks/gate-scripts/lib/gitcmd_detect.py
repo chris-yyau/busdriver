@@ -982,6 +982,7 @@ def _uncommented(cmd, handed=False):
 
 
 _SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
+_ASSIGN_NAME_RE = re.compile(r'\w+(?:\[[^]]*\])?\+?=')
 
 
 def _prefix_word(words, k):
@@ -1001,33 +1002,35 @@ def _subst_word_hides(cmd):
 
 
 def _unsubstituted(s, probe=False):
-    r"""`s` without each unquoted `$(…)` or backtick substitution that is a whole word, as bash
-    has it once that expands to nothing: `$( a ) git commit`, `git \`# n\` commit` and
-    `gh $(true) pr merge 1` run the command (#1524). The readers split a body with an
-    operator or a blank at its start apart, so the command after it was never in command
-    position. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is
+    r"""`s` without each unquoted `$(…)` or backtick substitution, as bash has it once that
+    expands to nothing: `$( a ) git commit`, `git \`# n\` commit`, `gh $(true) pr merge 1` and
+    `git $(true)commit` run the command (#1524). The readers split a body with an operator or a
+    blank at its start apart, so the command after it was never in command position, and a word
+    with one in it is not the word it leaves. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is
     still read (where, changes no reading: for a command in a substitution every `cd` counts,
     before it or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr
     merge 2` is two merges. Where a quote or expansion never closes, the rest is kept as written,
     and the words moved after it are text there: the reading as written reads them. The text of a
     here-document is kept as written, as data (`gh issue comment 1 --body-file - <<'EOF'` with
     \`git commit\` in it).
-    `probe`: only whether there is one where it may hide a command: after nothing in its simple
-    command but words that may come before a command word (_prefix_word), or after a git or gh
-    word, or one in a quoted string, where a program handed on may hold it (`bash -c '$( a )
-    git commit'`). The same one pass, so it stays linear.
+    `probe`: only whether there is one where it may hide a command: in a word after nothing in
+    its simple command but words that may come before a command word (_prefix_word), or after a
+    git or gh word, or one in a quoted string, where a program handed on may hold it (`bash -c
+    '$( a ) git commit'`). The same one pass, so it stays linear.
     ACCEPTED MISS: such a word inside another substitution, or in the text of a here-document a
     shell reads (`bash <<EOF`).
     ACCEPTED OVER-BLOCK: what a substitution prints is not known here, so `git $(echo log)
     commit` reads as a commit too, in no directory a gate resolves, as `$(echo echo) git
     commit` and `$X git commit` already did before this."""
     import shell_lex
+    s = strip_continuations(s)      # `git $( a )\<newline>commit`: joined, as the readers join it
     out, runs, pend, words = [], [], [], []
     i, n, dq, sep, start = 0, len(s), False, True, None
     named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
     redir = False                   # a redirection operator before the next word: its target
     op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
-    launched = False                # a launcher word so far
+    spare = 0                       # operands the last launcher may still take (`timeout 5`)
+    aw, asg = None, False           # the word the assignment check last read, and its answer
     while i < n:
         c, e = s[i], i + 1
         if sep and start is None and c not in ' \t\n;&|()<>':
@@ -1069,10 +1072,14 @@ def _unsubstituted(s, probe=False):
                 return bool(_SUBST_OPEN_RE.search(s, i))
             break
         word = c == '`' or s.startswith('$(', i) and not s.startswith('$((', i)   # not arithmetic
-        whole = word and not dq and start == i and s[e:e + 1] in ('', ' ', '\t', '\n', ';', '&', '|', ')', '<', '>')
-        if probe and (word and dq or whole and (named or lead)):
+        live = word and not dq          # expanding to nothing, it leaves the rest of its word
+        if live and start is not None:
+            if aw != start:             # once a word, so many substitutions in one stay linear
+                aw, asg = start, bool(_ASSIGN_NAME_RE.match(s, start, i))
+            live = not asg              # an assignment's value: emptied, GIT_COMMON_DIR=$(…) reads as an override
+        if probe and (word and dq or live and (named or lead)):
             return True
-        if whole and not probe:
+        if live and not probe:
             runs.append('\n: ' + s[i:e])
         elif not probe:
             out.append(s[i:e])
@@ -1083,16 +1090,18 @@ def _unsubstituted(s, probe=False):
             if probe:
                 w = re.sub(r'''['"\\]''', '', words[-1])
                 named = named or w.rsplit('/', 1)[-1].casefold() in ('git', 'gh')
-                # After a launcher any word may be one of its operands (`timeout 5`), as the walk reads it.
                 fd = c in '<>' and re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', w)   # `2>f`, `{fd}>f`
-                lead = lead and (redir or fd or launched or _prefix_word(words, len(words) - 1))
-                launched = launched or w.rsplit('/', 1)[-1].casefold() in _ANY_WRAPPERS
+                ok = redir or fd or _prefix_word(words, len(words) - 1)
+                if not ok and spare:    # the one operand a launcher takes: `timeout 5`, `flock /tmp/l`
+                    ok, spare = True, spare - 1
+                lead = lead and ok
+                spare = 1 if w.rsplit('/', 1)[-1].casefold() in _ANY_WRAPPERS else spare
             redir = False
         if not dq and e == i + 1 and c in '<>':
             redir = True
         if not dq and (c == '\n' or e == i + 1 and c in ';&|()' and not (
                 c in '&|' and op or c == '&' and s[i + 1:i + 2] == '>')):
-            words, named, lead, redir, launched = [], False, True, False, False    # a new simple command
+            words, named, lead, redir, spare = [], False, True, False, 0    # a new simple command
         op = c if not dq and e == i + 1 and c in '<>' else ''
         i = e
     if probe:

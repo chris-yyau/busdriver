@@ -67,7 +67,7 @@ for c in ("$( a ) git commit", "$( true > f ) git commit", "$( a; b ) git commit
           "env -u HOME $( true ) git commit", "bash -c '  $( true ) git commit'", "X=/tmp $( true ) git commit",
           ">out $( true ) git commit", "# it's\n$( true ) git commit", "bash -c $'$( a ) git commit'",
           "! $( a ) git commit", "{ $( a ) git commit; }",
-          "<<< input $( true ) git commit",
+          "<<< input $( true ) git commit", "git $( true )\\\ncommit", "git $(true)commit", "gi$(true)t commit",
           "env -u /x/y $( true ) git commit"):
     got = g.git_commit(c, with_untrusted_cd=True)
     check(got[0] and got[3] == TORN, "a commit in no directory a gate resolves: %r" % c, got)
@@ -101,13 +101,25 @@ for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log 
                 ("echo x >out $(x)", False), ("echo # $(x)", False), ("! $(x)", True), ("{ $(x)", True),
                 ("bash -c $'$(x) git commit'", True), ("bash -c $'\\x24(x) git commit'", True),
                 ("echo 'unclosed $(x)", True), ("echo \\>&$(x)", True), ("timeout 5 $(x)", True), ("{fd}>f $(x)", True),
-                ("nice -n 5 flock /tmp/l $(x)", True), ("<<< input $(x)", True), ("X=1 printf %s $(x)", False), ("cat <<E\nx\nE\n$(x) git commit", True)):
+                ("nice -n 5 flock /tmp/l $(x)", True), ("<<< input $(x)", True), ("X=1 printf %s $(x)", False), ("env printf %s $(x)", False),
+                ("git $( true )\\\ncommit", True), ("cat <<E\nx\nE\n$(x) git commit", True)):
     check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
 
 import time
 t = time.process_time()
 g._subst_word_hides("printf %s" + " $(date)" * 20000)
 check(time.process_time() - t < 2, "one pass, however many words")
+t = time.process_time()
+g._unsubstituted("git " + "$(true)" * 20000 + "commit")
+check(time.process_time() - t < 2, "one pass, however many substitutions in a word")
+# An empty substitution before, at the start or at the end of any word leaves the command.
+for base, found in (("git commit -m x", lambda c: g.git_commit(c)[0]),
+                    ("gh pr merge 1", lambda c: g.gh_pr(c, "merge")[0])):
+    words = base.split()
+    for k in range(len(words)):
+        for at in ("$(true) " + words[k], "$(true)" + words[k], words[k] + "$(true)", "`true` " + words[k]):
+            c = " ".join(words[:k] + [at] + words[k + 1:])
+            check(found(c), "found with an empty substitution: %r" % c)
 
 print("=== B. nested escaped backticks ===")
 check(g.git_commit("echo `echo \\`git commit\\``")[0], "the inner backticks run")
@@ -136,6 +148,9 @@ c = "git merge topic; git log $(date)"      # read again: a word after git
 check(g._subst_word_hides(c), "read again: %r" % c)
 got = g.git_ref_op(c, with_untrusted_cd=True)
 check(got == ("merge", "", ["topic"], "", 1, True, []), "a merge beside one reads as on main", got)
+c = 'git update-ref -d "r"\nGIT_COMMON_DIR=$(git -C "$W" rev-parse --path-format=absolute --git-common-dir)'
+got = g.git_ref_op(c, with_untrusted_cd=True)    # an assignment keeps its value: emptied, it reads as a git override
+check(got[0] == "" and got[4] == 0, "no merge in an assignment's substitution: %r" % c, got)
 
 print("=== D. the real gates ===")
 PR, COMMIT, MERGE = "pre-pr-gate.sh", "pre-commit-gate.sh", "pre-merge-gate.sh"

@@ -181,10 +181,19 @@ for c in ("timeout -k5 3 printf env env -S 'git merge t'", "flock -w5 /tmp/l pri
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 c = "timeout -k5 3 env -i env -S 'git merge t'"
 check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
-# ACCEPTED OVER-READ: an option the timeout/flock table does not model leaves the operand
-# unknown, so the words are read on to an env. It only blocks more.
-c = "timeout --bogus 3 printf env env -S 'git merge t'"
-check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
+# A long option may be abbreviated; an option the tables do not know reads on to the env.
+for pre in ("nice --adj 5", "sudo --us root", "stdbuf --out L", "ionice --class 2", "ionice --classd 4",
+            "sudo -C 3", "sudo -T 5 -u root", "/usr/bin/time --form x"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+for c in ("nice --adj 5 printf env env -S 'git merge t'", "sudo -l env env -S 'git merge t'",
+          "/usr/bin/time -l printf env env -S 'git merge t'",
+          "sudo --us root printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+# ACCEPTED OVER-READ: an option the tables do not model leaves its value unknown, so the
+# words are read on to an env. It only blocks more.
+for c in ("timeout --bogus 3 printf env env -S 'git merge t'", "sudo -C 3 printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))
 for v in ("--version", "--help", "-0"):

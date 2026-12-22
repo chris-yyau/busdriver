@@ -3654,47 +3654,68 @@ def _env_lead(toks, raws=None):
     return None
 
 
-# Separate-value options of the launchers _DETACHED_VALUE_OPTS leaves out (short letters, long
-# words); every other option of theirs is read as a flag.
-_LAUNCHER_VALUE_OPTS = {
-    'nice': ('n', ('--adjustment',)),
-    'stdbuf': ('ioe', ('--input', '--output', '--error')),
-    'time': ('fo', ('--format', '--output')),
-    'exec': ('a', ()),
-    'ionice': ('cnpPu', ('--class', '--classdata', '--pid', '--pgid', '--uid')),
+# Options of the launchers _DETACHED_VALUE_OPTS leaves out: (value letters, flag letters,
+# value long names, flag long names).
+_LAUNCHER_OPTS = {
+    'command': ('', 'p', (), ()),
+    'nice': ('n', '0123456789', ('--adjustment',), ()),
+    'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),
+    # time: GNU, and BSD/macOS -h -l
+    'time': ('fo', 'apqvhl', ('--format', '--output'), ('--append', '--portability', '--quiet', '--verbose')),
+    'exec': ('a', 'cl', (), ()),
+    'setsid': ('', 'cfw', (), ('--ctty', '--fork', '--wait')),
+    'ionice': ('cnpPu', 't', ('--class', '--classdata', '--pid', '--pgid', '--uid'), ('--ignore',)),
 }
+
+
+def _launcher_opt_takes(base, o):
+    """True when option word o of launcher base takes the next word as its value, False when
+    it does not, None when the tables do not know it. A long name may be a unique prefix, as
+    getopt_long reads it (#1372)."""
+    if base in _DETACHED_VALUE_OPTS:
+        spec, nov = _DETACHED_VALUE_OPTS[base], _NO_VALUE_OPTS.get(base, _NO_OPTS)
+        vshort, fshort, vlong, flong = spec[0], nov[0], tuple(spec[1]), tuple(nov[1])
+    else:
+        vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
+    if o.startswith('--'):
+        name = o.split('=', 1)[0]
+        hits = [name] if name in vlong + flong else [n for n in vlong + flong if n.startswith(name)]
+        if len(hits) != 1:
+            return None
+        return hits[0] in vlong and '=' not in o
+    for k, ch in enumerate(o[1:], 1):   # a cluster: its first value letter takes the rest
+        if ch in vshort:
+            return k == len(o) - 1
+        if ch not in fshort:
+            return None
+    return False
 
 
 def _launched_at(toks, i, base):
     """Index of the word the launcher `base` at toks[i] runs: past its options, their
-    values, and timeout's or flock's operand (#1372)."""
+    values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
+    j = i + 1
     if base in _OPERAND_WRAPPERS:
         k = _wa_operand_end(toks, i, True, attached=True)
         if k is not None:
             return k
-        # shortcut: an option the table does not model (`timeout -k5 3`) leaves the operand
-        # unknown, so its words are read on to the next launcher or env; that only over-blocks.
-        j = i + 1
-        while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
-            j += 1
-        return j
-    j = i + 1
-    while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
-        o = toks[j]
-        if o == '--':
-            return j + 1
-        if base in _DETACHED_VALUE_OPTS:
-            takes = _takes_detached_value(base, o)
-        elif base == 'command' and o[1] != '-' and ('v' in o or 'V' in o):
-            return len(toks)    # `command -v env` looks env up and runs nothing
-        else:   # `nice -n 5`, `stdbuf -o L`; `command -p` takes none
-            short, long_ = _LAUNCHER_VALUE_OPTS.get(base, ('', ()))
-            if o.startswith('--'):
-                takes = o in long_
-            else:   # a cluster: its first value letter takes the rest, or the next word when last
-                k = next((k for k, ch in enumerate(o[1:], 1) if ch in short), None)
-                takes = k == len(o) - 1
-        j += 2 if takes else 1
+    else:
+        while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
+            o = toks[j]
+            if o == '--':
+                return j + 1
+            if _runs_nothing(base, o) or (base == 'command' and o[1] != '-' and ('v' in o or 'V' in o)):
+                return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
+            takes = _launcher_opt_takes(base, o)
+            if takes is None:
+                break
+            j += 2 if takes else 1
+        else:
+            return j
+    # shortcut: an option the tables do not know (`timeout --bogus 3`, `sudo -C 3`) leaves its value
+    # unknown, so the words are read on to the next launcher or env; that only over-blocks.
+    while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
+        j += 1
     return j
 
 

@@ -3658,7 +3658,8 @@ def _env_lead(toks, raws=None):
 # (value letters, flag letters, value long names, flag long names). From GNU coreutils
 # timeout/nice/stdbuf/time --help, util-linux flock/setsid/ionice(1), BSD/macOS time(1), bash.
 _LAUNCHER_OPTS = {
-    'timeout': ('sk', 'vfp', ('--signal', '--kill-after'), ('--verbose', '--foreground', '--preserve-status')),
+    'timeout': ('sk', 'vfpq', ('--signal', '--kill-after'),
+                ('--verbose', '--foreground', '--preserve-status', '--quiet')),
     'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length', '--fd'),
               ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--nonblocking', '--close',
                '--no-fork', '--fcntl', '--verbose')),
@@ -3678,6 +3679,7 @@ _LAUNCHER_NO_RUN = {
     'flock': ('hV', ()),
     'setsid': ('hV', ()),
     'ionice': ('hVpPu', ('--pid', '--pgid', '--uid')),
+    'time': ('V', ()),                      # GNU time -V
 }
 
 
@@ -3715,8 +3717,8 @@ def _launcher_opt_takes(base, o):
             return False                # `nice --5`: the old negative adjustment
         name = o.split('=', 1)[0]
         hits = [name] if name in vlong + flong else [n for n in vlong + flong if n.startswith(name)]
-        if len(hits) != 1:
-            return None
+        if not hits or len({n in vlong for n in hits}) != 1:
+            return None     # no match, or matches that disagree (aliases agree: --nonb)
         return hits[0] in vlong and '=' not in o
     for k, ch in enumerate(o[1:], 1):   # a cluster: its first value letter takes the rest
         if ch in vshort:

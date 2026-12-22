@@ -211,7 +211,9 @@ for c in ("timeout --kill-a 5 3 printf env env -S 'git merge t'", "nice --5 prin
           "timeout --sig KILL 3 printf env env -S 'git merge t'", "flock --fcntl /tmp/l printf env env -S 'git merge t'",
           "nice -+5 printf env env -S 'git merge t'", "flock --fd 3 printf env env -S 'git merge t'",
           "ionice -p 5 env env -S 'git merge t'", "setsid -V env env -S 'git merge t'",
-          "flock --nonblocking /tmp/l printf env env -S 'git merge t'"):
+          "flock --nonblocking /tmp/l printf env env -S 'git merge t'", "flock --nonb /tmp/l printf env env -S 'git merge t'",
+          "timeout -qk5 5 printf env env -S 'git merge t'", "timeout --qui 5 printf env env -S 'git merge t'",
+          "/usr/bin/time -pV printf env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
 t = time.time()
 c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"

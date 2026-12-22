@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source=/dev/null
-# Regression tests for #1524 -- a substitution that is a whole word may expand to nothing, and
-# bash then runs the command after it: `$( a ) git commit`, `git \`# n\` commit` and
+# Regression tests for #1524 -- an unquoted substitution may expand to nothing, and bash then
+# runs the command around it: `$( a ) git commit`, `git \`# n\` commit`, `git $(true)commit` and
 # `gh $(true) pr merge 1` commit or merge. The readers split such a body apart where it holds a
 # blank or an operator, so _past_comments reads the command once more without those words
 # (_unsubstituted); what only that reading finds has a scope no gate resolves. And a backtick
@@ -120,6 +120,17 @@ for base, found in (("git commit -m x", lambda c: g.git_commit(c)[0]),
         for at in ("$(true) " + words[k], "$(true)" + words[k], words[k] + "$(true)", "`true` " + words[k]):
             c = " ".join(words[:k] + [at] + words[k + 1:])
             check(found(c), "found with an empty substitution: %r" % c)
+# And one in a command that commits nothing leaves it so; an assignment keeps its value.
+for base in ("git log", "echo git commit", "X=1 git log", "git log >f", 'echo "git commit"', "git -C /r status"):
+    words = base.split()
+    # Glued to echo's own word it makes a command word main reads as unknown, and blocks.
+    for k in range(base.startswith("echo"), len(words)):
+        for at in ("$(true) " + words[k], "$(true)" + words[k], words[k] + "$(true)"):
+            c = " ".join(words[:k] + [at] + words[k + 1:])
+            check(not g.git_commit(c)[0], "no commit with an empty substitution: %r" % c)
+# Read as on main, which already takes the text before `=` for a name: bash runs a command `X=1`.
+for c in ("X$(true)=1 git commit", "$(true)X=1 git commit"):
+    check(g.git_commit(c)[0], "accepted over-block, as on main: %r" % c)
 
 print("=== B. nested escaped backticks ===")
 check(g.git_commit("echo `echo \\`git commit\\``")[0], "the inner backticks run")

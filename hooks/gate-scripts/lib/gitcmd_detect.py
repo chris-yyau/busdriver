@@ -995,7 +995,7 @@ def _prefix_word(words, k):
 
 
 def _subst_word_hides(cmd):
-    """Whether _past_comments reads `cmd` again without its substitution words (#1524).
+    """Whether _past_comments reads `cmd` again without its unquoted substitutions (#1524).
     Not for every one: another full reading of a long command with many of them took a 60 KB one
     to 2.7 times as long. See _unsubstituted."""
     return ('$(' in cmd or '`' in cmd or "$'" in cmd) and _unsubstituted(cmd, probe=True)
@@ -1111,8 +1111,8 @@ def _unsubstituted(s, probe=False):
 
 # Set while _past_comments reads a command again: _all_chunks then drops the comments of each
 # program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
-# redirections as well. 3: what _masked hides too. 6: as 2, and without each substitution that
-# is a word (_unsubstituted, #1524).
+# redirections as well. 3: what _masked hides too. 6: as 2, and without each unquoted substitution
+# outside an assignment's value (_unsubstituted, #1524).
 _drop = [0]
 # The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
 _walked = [None, None]
@@ -1144,8 +1144,8 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
     A first reading that raises, as `cd /r # it's` does when the string runs on into the
     `cd` target (#1461), is replaced by the one without comments only when that one reads, finds
     the command (`found`) and holds nothing _hold took out; otherwise the error stands.
-    And last, read it without each substitution that is a whole word, which may expand to
-    nothing (_unsubstituted, #1524). Where that reading finds something, `torn`, when given, takes
+    And last, read it without each unquoted substitution, a whole word or part of one, which may
+    expand to nothing (_unsubstituted, #1524). Where that reading finds something, `torn`, when given, takes
     both instead of `pick`: what only it finds names no directory, since the word may as well
     expand to `-C /x` or `env GIT_DIR=/x`."""
     def wrap(fn):

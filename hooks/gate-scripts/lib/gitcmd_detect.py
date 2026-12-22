@@ -999,7 +999,10 @@ def _subst_word_hides(cmd):
         quote = ''
         for c in re.sub(r'\\.', '', piece):
             quote = '' if c == quote else c if not quote and c in '\'"' else quote
-        words = [w.strip('\'"') for w in piece.split()] or ['']
+        try:
+            words = _tokenize(piece) or ['']     # as the readers split it: `X='a b'` is one word
+        except ValueError:
+            return True
         names = [w.rsplit('/', 1)[-1].casefold() for w in words]
         if quote or any(n in ('git', 'gh') for n in names) or all(
                 n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or '=' in w or w[:1] in ('', '-')

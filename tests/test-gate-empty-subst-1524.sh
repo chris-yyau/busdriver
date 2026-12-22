@@ -91,7 +91,8 @@ check(g.git_commit("git $(echo log) commit", with_untrusted_cd=True)[3] == TORN,
 
 # Read again only where such a word may be a command word or a subcommand: not after an argument.
 for c, want in (("echo it $(date)", False), ('echo "$(date)"', True), ("git log $(x)", True), ("then $(x)", True),
-                ("X=1 printf %s $(date)", False), ("X=/tmp $(x)", True), ("env -u HOME $(x)", True)):
+                ("X=1 printf %s $(date)", False), ("X=/tmp $(x)", True), ("env -u HOME $(x)", True),
+                ("X='foo bar' $(x)", True), ('X="a b" Y=1 $(x)', True)):
     check(g._subst_word_hides(c) == want, "%s reading: %r" % ("one more" if want else "no extra", c))
 
 print("=== B. nested escaped backticks ===")

@@ -47,7 +47,11 @@ function run(rawInput) {
     const input = JSON.parse(rawInput);
     const cmd = String(input.tool_input?.command || '');
 
-    if (!/\bgh\s+pr\s+create\b/.test(cmd)) {
+    // new is gh's alias of create (#1544). A text match, not a parse, for both names: this is a
+    // reminder. A split spelling (cr"eate", n"ew") gets none; the PR and merge gates read those.
+    // A match in a comment or a quoted argument is harmless: the text below says to grind no PR
+    // this command did not create.
+    if (!/\bgh\s+pr\s+(?:create|new)\b/.test(cmd)) {
       return rawInput;
     }
 

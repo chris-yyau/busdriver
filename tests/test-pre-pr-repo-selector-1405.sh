@@ -79,6 +79,7 @@ expect() {   # expect <want> <cwd> <command>
 echo "=== A. baseline: a create without a selector, in the reviewed checkout ==="
 expect allow "$R" "gh pr create --fill"
 expect allow "$R" "cd $R && gh pr create --fill"
+expect allow "$R" "gh pr new --fill -BRelease"
 # A selector on a sibling gh command does not move the create.
 expect allow "$R" "gh -R o/other pr view 5; gh pr create --fill"
 expect allow "$R" "gh pr create --fill --body 'pass --repo o/r to gh'"
@@ -93,6 +94,7 @@ echo "=== B. a selector on the create blocks (main allowed every one) ==="
 for c in \
     "gh --repo o/other pr create --fill" \
     "gh -R o/other pr create --fill" \
+    "gh pr new --fill -R o/other" \
     "gh pr create --fill -R o/other" \
     "gh pr create --fill -Ro/other" \
     "gh pr create -dfR o/other" \

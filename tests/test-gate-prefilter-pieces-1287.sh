@@ -105,7 +105,8 @@ GATES = {
                ["git commit -m x", "git -C . commit -m x", "cd {R} && git commit -m x",
                 "GIT commit -m x"], ("git", "GIT", "commit")),
     "create": ("pre-pr-gate.sh", "Code review required before creating a PR",
-               ["gh pr create --fill", "cd {R} && gh pr create --fill"], ("gh", "pr", "create")),
+               ["gh pr create --fill", "cd {R} && gh pr create --fill", "gh pr new --fill"],
+               ("gh", "pr", "create", "new")),
     "merge": ("pre-merge-gate.sh", "Pre-merge gate: pr-grind has not declared this PR clean",
               ["gh pr merge 1 --squash", "GH pr merge 1 --squash"], ("gh", "GH", "pr", "merge")),
 }
@@ -144,6 +145,10 @@ for gate, marker, cmd, out in (
         ("post-commit-consume-marker.sh", "litmus-passed.local", "gi\\\nt commit -m x",
          "[master abc1234] x"),
         ("post-pr-consume-marker.sh", "pr-review-passed.local", "g''h p\\r cr\"\"eate --fill",
+         "https://github.com/o/r/pull/7"),
+        ("post-pr-consume-marker.sh", "pr-review-passed.local", "gh pr new --fill",
+         "https://github.com/o/r/pull/7"),
+        ("post-pr-consume-marker.sh", "pr-review-passed.local", "gh pr n\"ew\" --fill",
          "https://github.com/o/r/pull/7")):
     path = os.path.join(CLAUDE, marker)
     with open(path, "w") as f:

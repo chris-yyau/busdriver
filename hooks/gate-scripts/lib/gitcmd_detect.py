@@ -3627,36 +3627,73 @@ def _env_fallback_has_split(toks, e):
 
 def _env_lead(toks, raws=None):
     """Index of the env that leads `toks`, past assignments and launchers (`command env`,
-    `timeout 5 env`). None when anything else comes first. A launcher's options are read
-    past as the command walk reads them (#1372): `timeout 5 env -i env -S …` hid its payload.
-    The word after an option is its value (`nice -n 5`, `sudo -u root`), and inside timeout
-    or flock a bare word is their operand, so `timeout 5 printf env` is read on, as main reads
-    `timeout 5 echo git commit`; that only over-blocks."""
-    launcher = operands = dash = False
-    for i, t in enumerate(toks):
+    `timeout 5 env`, `sudo -u root env`). None when anything else comes first: the word a
+    launcher runs is read past its options (#1372), so `timeout 5 env -i env -S …` is
+    followed and `timeout 5 printf env …` is not."""
+    launcher, i = False, 0
+    while i < len(toks):
+        t = toks[i]
         # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
         # that launcher's utility (`nohup X=1 env` runs `X=1`).
         if _ASSIGN_TOK_RE.match(t):
             if launcher:
                 return None
+            i += 1
             continue
         # A quoted `'if'` is a command name, not a keyword (told only when spelled).
         if not launcher and (raws is None or raws[i] == t) and (t in _CD_LEAD_WORDS or t == '{'
                              or (i and toks[i - 1] in ('time', '-p') and t in ('-p', '--'))):
+            i += 1
             continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
         if base == 'env':
             return i
-        if base in _ANY_WRAPPERS:
-            launcher, dash = True, False
-            operands = operands or base in _OPERAND_WRAPPERS
-        elif launcher and t.startswith('-'):
-            dash = t != '--'            # an option; `--` ends them
-        elif launcher and (dash or operands):
-            dash = False                # an option's value, or timeout's or flock's operand
-        else:
+        if base not in _ANY_WRAPPERS:
             return None
+        launcher, i = True, _launched_at(toks, i, base)
     return None
+
+
+# Separate-value options of the launchers _DETACHED_VALUE_OPTS leaves out (short letters, long
+# words); every other option of theirs is read as a flag.
+_LAUNCHER_VALUE_OPTS = {
+    'nice': ('n', ('--adjustment',)),
+    'stdbuf': ('ioe', ('--input', '--output', '--error')),
+    'time': ('fo', ('--format', '--output')),
+    'exec': ('a', ()),
+    'ionice': ('cnpPu', ('--class', '--classdata', '--pid', '--pgid', '--uid')),
+}
+
+
+def _launched_at(toks, i, base):
+    """Index of the word the launcher `base` at toks[i] runs: past its options, their
+    values, and timeout's or flock's operand (#1372)."""
+    if base in _OPERAND_WRAPPERS:
+        k = _wa_operand_end(toks, i, True)
+        if k is not None:
+            return k
+        # shortcut: an option the table does not model (`timeout -k5 3`) leaves the operand
+        # unknown, so its words are read on to the next launcher or env; that only over-blocks.
+        j = i + 1
+        while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
+            j += 1
+        return j
+    j = i + 1
+    while j < len(toks) and toks[j].startswith('-') and toks[j] != '-':
+        o = toks[j]
+        if o == '--':
+            return j + 1
+        if base in _DETACHED_VALUE_OPTS:
+            takes = _takes_detached_value(base, o)
+        else:   # `nice -n 5`, `stdbuf -o L`; `command -p` takes none
+            short, long_ = _LAUNCHER_VALUE_OPTS.get(base, ('', ()))
+            if o.startswith('--'):
+                takes = o in long_
+            else:   # a cluster: its first value letter takes the rest, or the next word when last
+                k = next((k for k, ch in enumerate(o[1:], 1) if ch in short), None)
+                takes = k == len(o) - 1
+        j += 2 if takes else 1
+    return j
 
 
 def _env_split_string_payloads(seg):
@@ -9211,11 +9248,18 @@ def _wa_peel_operand_wrapper(argv, fold=False):
     options and its one operand (a duration, a lock file). None for an argument this
     does not model -- a joined (`-k5`) or unknown option, flock's `-c` shell string --
     or for no command after the operand."""
-    args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[0], fold))
+    k = _wa_operand_end(argv, 0, fold)
+    return None if k is None else argv[k:]
+
+
+def _wa_operand_end(argv, start, fold=False):
+    """Index in argv of the command the timeout(1) or flock(1) at argv[start] runs, or None
+    as _wa_peel_operand_wrapper says. An index, so a chain of them is read without copies."""
+    args = _WA_WRAPPER_ARGS.get(_wrapper_base(argv[start], fold))
     if args is None:                  # an _OPERAND_WRAPPERS member not modelled here
         return None
     vals, flags = args
-    i = 1
+    i = start + 1
     while i < len(argv) and argv[i].startswith('-') and argv[i] != '-':
         a = argv[i]
         if a == '--':
@@ -9229,7 +9273,7 @@ def _wa_peel_operand_wrapper(argv, fold=False):
             return None
     if i + 1 >= len(argv) or argv[i + 1] in ('-c', '--command'):
         return None
-    return argv[i + 1:]
+    return i + 1
 
 
 def _wa_opens_file(op, target):

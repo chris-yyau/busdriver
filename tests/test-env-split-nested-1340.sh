@@ -151,17 +151,34 @@ for pre in ("timeout 5", "timeout -s KILL 5", "flock /tmp/l", "flock -w 5 /tmp/l
 c = "timeout 5 env -i 2>\"a b\" env -S 'git merge t'"
 check(g._raw_tokens(c) is None and g._env_split_string_payloads(c) == ["git merge t"],
       "no raws, followed  " + c, g._env_split_string_payloads(c))
-# ACCEPTED OVER-READ: inside timeout or flock a bare word may be their operand, so an env
-# that is only an argument is read too, as main reads `timeout 5 echo git commit`. It only blocks more.
-# And the word after any option is read as its value, as the command walk reads
-# `stdbuf -oL echo git commit`.
-for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "timeout 5 printf x env env -S 'git merge t'",
-          "stdbuf -oL echo env env -S 'git merge t'"):
-    check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
-# Other launchers take no operand: a bare word that is no option's value is the command.
+# The word a launcher runs ends the walk: an env that is only its argument is not followed.
 for c in ("nohup printf x env env -S 'git merge t'", "nice echo env env -S 'git merge t'",
-          "sudo printf env env -S 'git merge t'"):
+          "sudo printf env env -S 'git merge t'", "timeout --foreground 5 printf env env -S 'git merge t'",
+          "timeout 5 printf x env env -S 'git merge t'", "stdbuf -oL echo env env -S 'git merge t'",
+          "sudo -E echo env env -S 'git merge t'", "nice -5 echo env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+# Launchers inside launchers, and option values the tables or the short form give.
+for c in ("timeout 5 nice -n 5 env -i env -S 'git merge t'", "stdbuf -o L env -i env -S 'git merge t'",
+          "sudo -u root -E timeout -s KILL 5 env -i env -S 'git merge t'", "nice --adjustment 5 env -i env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# A launcher's flags take no value: `command -p env` runs env.
+for pre in ("command -p", "time -p", "setsid -f", "exec -a x", "exec -la x", "exec -cl", "ionice -c 2", "stdbuf -oL", "nice -5", "nice -n5", "sudo -E"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# Any two launcher prefixes in a row keep the nested payload followed.
+pres = ("timeout 5", "timeout -s KILL 5", "flock -w 5 /tmp/l", "sudo -u root -E", "nice -n 5", "stdbuf -o L",
+        "command -p", "nohup", "time -p", "setsid -f", "exec -a x", "ionice -c 2", "env -i", "doas -u root")
+bad = [a + " " + b for a in pres for b in pres
+       if g._env_split_string_payloads(a + " " + b + " env -i env -S 'git merge t'") != ["git merge t"]]
+check(not bad, "every launcher pair followed", bad[:5])
+t = time.time()
+c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"
+got = g._env_split_string_payloads(c)
+check(got == ["git merge t"] and time.time() - t < 2, "20000 timeout prefixes read in linear time", (got, time.time() - t))
+# ACCEPTED OVER-READ: an option the timeout/flock table does not model leaves the operand
+# unknown, so the words are read on to an env. It only blocks more.
+c = "timeout -k5 3 printf env env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))
 for v in ("--version", "--help", "-0"):

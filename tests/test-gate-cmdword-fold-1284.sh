@@ -173,11 +173,11 @@ print("=== E. the exact and folded first matches never pick a target on their ow
 # first match. When the two readings' first matches differ the scope is unresolvable, so
 # the gates block instead of checking either repo.
 # The #1247 interpreter reading keeps main's exact successor, so it adds no payload main
-# does not: these read as main reads them (a re-cased lockfile/interpreter pair, as in
-# `flock EVAL BASH -c`, is #1247's own residual, #1306).
+# does not. A re-cased lockfile/interpreter pair, as in `flock EVAL BASH -c`, reads as
+# its lowercase spelling through an added reading (#1306), the first commit's amend flag included.
 for c, want in (("timeout 5 BASH EVAL -c 'git commit -m x'", (True, '', False, '')),
                 ("flock EVAL BASH -c 'git commit -m x'; bash -c 'git commit --amend -m y'",
-                 (True, '', True, ''))):
+                 (True, '', False, ''))):
     check(g.git_commit(c, True) == want, "main reading  " + c, g.git_commit(c, True))
 for c in ("GIT -C /tmp/nr commit; git -C /repo commit", "GIT -C /a commit || git -C /b commit",
           "GIT -C /tmp/nr commit; bash -c 'git -C /repo commit'"):

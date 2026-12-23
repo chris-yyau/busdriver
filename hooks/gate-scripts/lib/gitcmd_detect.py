@@ -173,8 +173,22 @@ def _takes_detached_value(wrapper, opt):
 # Value options _DETACHED_VALUE_OPTS leaves out on purpose (a number, or list mode only),
 # which still take the next word: _may_take_value reads them as main does (#1567).
 _OMITTED_VALUE_OPTS = {
+    'env': (frozenset('LU'), frozenset()),   # BSD env's user
     'sudo': (frozenset('CTU'), frozenset(('--close-from', '--command-timeout', '--other-user'))),
 }
+
+
+def _murky_opt(wrapper, opt, host=False):
+    """True when option word `opt` may leave `wrapper` running no command (`sudo -l`, under
+    any reading), or holding its command in the option itself (`env -Secho`): the words after
+    it are then no wrapper's (#1567)."""
+    split = wrapper == 'env' and opt.startswith('--s')
+    if wrapper == 'env' and opt[:2] != '--':
+        for ch in opt[1:]:                  # a letter of the option, not of a value (`-uSHELL`)
+            if ch == 'S' or ch in _DETACHED_VALUE_OPTS['env'][0] or ch in _OMITTED_VALUE_OPTS['env'][0]:
+                split = ch == 'S'
+                break
+    return split or (_runs_nothing(wrapper, opt) and not host)
 
 
 def _may_take_value(wrapper, opt):
@@ -1894,7 +1908,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
     held = False                          # a redirection sits between an option and its value
     raw_tried = with_raw
     asg_seen = False                      # a NAME=VALUE the launcher took
-    murky = False                         # a no-command option, or a dash word read as a value
+    murky = False                         # see _murky_opt
     while i < len(toks):
         t = toks[i]
         took_prev, ok_step, wrap_step, sw_prev = took, False, False, saw_wrap
@@ -2013,8 +2027,10 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
                                     # ...and an operand wrapper after an env/sudo/doas flag the
                                     # tables do not know (`sudo -b flock x`, #1567): none of theirs
                                     # takes a duration or lockfile word. Only while every option
-                                    # read so far is plain (murky: no `sudo -l` mode, no dash word
-                                    # read as a value); else main's reading. Parity with the bare
+                                    # read so far is plain (no _murky_opt word, `sudo -l` or
+                                    # `env -S`, even as another's value); else main's reading.
+                                    # A dash word that is really a value only moves the command
+                                    # word, which still runs (`sudo -p -x -b`). Parity with the bare
                                     # form, #641's accepted fail-closed over-block included
                                     # (`timeout 5 echo git commit` reads as a commit, as bare).
                                     or wbase in _OPERAND_WRAPPERS and cur_wrap in _DETACHED_VALUE_OPTS
@@ -2124,8 +2140,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # to the launcher; the tables cannot say which, so main's reading.
             # sudo reads `-h WORD` as --host WORD, and a bare `-h` as help (#1376)
             host = cur_wrap == 'sudo' and t == '-h' and i < len(toks) and toks[i][:1] != '-'
-            murky = (murky or (_runs_nothing(cur_wrap, t) and not host)
-                     or (prev_dash and _may_take_value(cur_wrap, last_opt)))
+            murky = murky or _murky_opt(cur_wrap, t, host)
             strict_bad = (strict_bad or (_runs_nothing(cur_wrap, t) and not host)
                           or (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
             strict_bad = strict_bad or (asg_seen and cur_wrap == 'env')   # sudo reads on; env runs it
@@ -8565,8 +8580,7 @@ def _env_selector_in_prefix(seg):
             # `other/repo`, the exact mis-scope this function exists to
             # prevent (verified; Codex finding, PR #650).
             host = cur_wrap == 'sudo' and t == '-h' and j + 1 < len(toks) and toks[j + 1][:1] != '-'
-            murky = (murky or (_runs_nothing(cur_wrap, t) and not host)
-                     or (prev_dash and _may_take_value(cur_wrap, last_opt)))
+            murky = murky or _murky_opt(cur_wrap, t, host)
             prev_dash, last_opt = t != '--', t
             j += 1
             continue

@@ -83,19 +83,24 @@ for c in ("sudo -l flock /tmp/lock git commit -m x", "sudo -l -b flock x git com
     check(not any(found(c)), "not detected  " + c, found(c))
 # ...nor where a dash word is read as a value, whichever way the launcher reads it:
 # -u is -p's prompt, so -l lists. A known no-value flag after it still reads as #1562 does.
-for c in ("sudo -p -u -l timeout 5 git commit -m x", "env -u -u -0 timeout 5 git commit -m x"):
+for c in ("sudo -p -u -l timeout 5 git commit -m x", "env -u -u -0 timeout 5 git commit -m x",
+          "env -u -x -S 'echo /tmp/timeout' 5 git commit -m x",
+          "env -u -x -Secho timeout 5 git commit -m x", "env -u -x --split-string=echo timeout 5 git commit -m x"):
     check(not any(found(c)), "not detected  " + c, found(c))
-for c in ("env -u -0 -i flock x git commit -m x", "env -u -0 -v timeout 5 gh pr merge 1"):
+for c in ("env -u -0 -i flock x git commit -m x", "env -u -0 -v timeout 5 gh pr merge 1",
+          "env -uSHELL - timeout 5 git commit -m x",
+          "sudo -p -x -b timeout 5 git commit -m x", "sudo -u -b timeout 5 gh pr merge 1"):
     check(any(found(c)), "detected  " + c, found(c))
 for c in ("sudo -bp timeout echo tee /r/f", "env --uns timeout echo tee /r/f",
           "sudo --list timeout 5 tee /r/f", "sudo -p -u -l timeout 5 tee /r/f",
-          "sudo -l -n timeout 5 tee /r/f"):
+          "sudo -l -n timeout 5 tee /r/f", "env -u -x -S 'echo /tmp/timeout' 5 tee /r/f",
+          "env -u -x -Secho timeout 5 tee /r/f"):
     check(list(g.write_anchors(c)) == [], "no anchor  " + c)
 check(not g.gh_pr_repo_override("sudo -bp timeout gh pr merge 1", "merge"),
       "no override  sudo -bp timeout gh pr merge 1")
 for c in ("sudo -b timeout 5 gh pr merge 1", "sudo -S flock x gh pr merge 1",
           "sudo -b timeout 5 env GH_REPO=o/r gh pr merge 1", "doas -x flock x gh pr merge 1",
-          "SUDO -b timeout 5 gh pr merge 1"):
+          "SUDO -b timeout 5 gh pr merge 1", "sudo -p -x -b timeout 5 env GH_REPO=o/r gh pr merge 1"):
     check(g.gh_pr_repo_override(c, "merge"), "unresolvable prefix  " + c)
 for c in ("sudo -u timeout gh pr merge 1", "env -u flock gh pr merge 1",
           "sudo -b env -u X gh pr merge 1", "sudo -b nice gh pr merge 1",
@@ -103,11 +108,14 @@ for c in ("sudo -u timeout gh pr merge 1", "env -u flock gh pr merge 1",
           "sudo -l -b timeout 5 echo ok; gh pr merge 1",
           # -U names the user whose rights -l lists; -T and --close-from take a number
           "sudo -U timeout -l echo ok; gh pr merge 1", "sudo -bU flock -l echo ok; gh pr merge 1",
-          "sudo -T timeout echo ok; gh pr merge 1", "sudo --other timeout -l; gh pr merge 1"):
+          "sudo -T timeout echo ok; gh pr merge 1", "sudo --other timeout -l; gh pr merge 1",
+          "env -u -x -S 'echo /tmp/timeout' 5 echo ok; gh pr merge 1",
+          "env -u -x -Secho timeout 5 echo ok; gh pr merge 1"):
     check(not g.gh_pr_repo_override(c, "merge"), "no override  " + c)
 
 print("=== C. write anchors see through the prefix; the cd walk does not move ===")
-for pre in ("", "sudo -n", "sudo -b", "sudo -S", "env -i", "doas -n", "sudo -E -b"):
+for pre in ("", "sudo -n", "sudo -b", "sudo -S", "env -i", "doas -n", "sudo -E -b", "env -uSHELL -v",
+            "env -USTEVE", "env -LSTEVE -v"):
     for cmd, want in (("timeout 5 tee /r/f", ["/r/f"]), ("flock /l tee -a /r/f", ["/r/f"]),
                       ("flock -w 1 /l git -C /r commit -m x", ["/r"]),
                       ("timeout -s TERM 5 git -C /r push", ["/r"])):

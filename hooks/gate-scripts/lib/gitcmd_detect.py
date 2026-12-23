@@ -2048,7 +2048,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, set
             prev_dash = False
         elif by_table and _is_launcher(wbase):
             # bash's own `time` may be followed by A=b, `!` or a group: one more try after it
-            after = toks[i + 1] if t == 'time' and tried < 0 and i + 1 < len(toks) else ''
+            after = ''.join(toks[i + 1:i + 2]) if t == 'time' and tried < 0 else ''
             listed, tried = bool(re.match(r'[!({]', after) or _ASSIGN_TOK_RE.match(after)), i
             put = []
             ran = _listed_command(toks, i, put)
@@ -4043,6 +4043,10 @@ def _is_launcher_option(base, t):
     return bool(base) and _is_option_word(t)
 
 
+def _is_env_split(base, toks, i):
+    return base == 'env' and _env_S_payload(toks[i], toks, i) is not None
+
+
 def _listed_opt_takes(base, o):
     """_launcher_opt_takes, but None too for an option _listed_command refuses."""
     if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
@@ -4074,7 +4078,7 @@ def _listed_command(toks, i, sets):
             if base == 'arch' and toks[i - 1] == '-e':
                 sets.append(t)
         elif not ended and _is_launcher_option(base, t):
-            if base == 'env' and seen and _env_S_payload(t, toks, i) is not None:
+            if seen and _is_env_split(base, toks, i):
                 return at
             ended = t in ('-', '--')
             value = not ended and _listed_opt_takes(base, t)

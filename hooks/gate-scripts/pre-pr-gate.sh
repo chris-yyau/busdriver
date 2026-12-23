@@ -194,7 +194,7 @@ try:
     signal.signal(signal.SIGALRM, _expired)
     signal.setitimer(signal.ITIMER_REAL, 4)
     import json
-    from gitcmd_detect import gh_pr, gh_pr_repo_override
+    from gitcmd_detect import gh_pr, gh_pr_create_has_company, gh_pr_create_heads, gh_pr_repo_override
     d = json.load(sys.stdin)
     tool = d.get('tool_name', d.get('toolName', ''))
     if tool != 'Bash':
@@ -209,6 +209,8 @@ try:
     # -R/--repo/GH_REPO=/GH_HOST= send the PR to a repository this checkout's marker
     # never reviewed (#1405), as gh_pr_repo_override reads it for the merge gate.
     override = 'yes' if is_create and gh_pr_repo_override(cmd, 'create') else 'no'
+    heads = sorted(gh_pr_create_heads(cmd)) if is_create else []
+    company = 'yes' if heads and gh_pr_create_has_company(cmd) else 'no'
     _disarm()
     if deep:
         # #1508: a reading stopped at the depth bound with more left to read.
@@ -221,13 +223,16 @@ try:
         # chosen HOOK_CWD anchor, and a BLANK untrusted_cd that erases this very
         # defense. No emitted field can legitimately contain a newline, so treat
         # it as unparseable and fail CLOSED rather than trying to re-frame.
-        if any(not isinstance(v, str) or chr(10) in v or chr(13) in v for v in (target_dir, cwd, untrusted_cd)):
+        if any(not isinstance(v, str) or chr(10) in v or chr(13) in v for v in (target_dir, cwd, untrusted_cd, *heads)):
             raise ValueError('non-string or newline in an emitted field')
         print('yes')
         print(target_dir)
         print(cwd)
         print(untrusted_cd)
         print(override)
+        print(company)
+        for head in heads:
+            print(head)
 except _Deadline:
     print('slow')
 except Exception:
@@ -247,6 +252,9 @@ UNTRUSTED_CD=$(echo "$PARSE_RESULT" | sed -n '4p')
 # 'yes' when the create names another repository or host (#1405); anything else blocks.
 REPO_OVERRIDE=$(echo "$PARSE_RESULT" | sed -n '5p')
 case "$REPO_OVERRIDE" in yes|no) ;; *) REPO_OVERRIDE=yes ;; esac
+# Each branch that --head or -H names, one per line, and whether another command runs too (#1525).
+CREATE_COMPANY=$(echo "$PARSE_RESULT" | sed -n '6p')
+PR_HEADS=$(echo "$PARSE_RESULT" | sed -n '7,$p')
 OVERRIDE_WHY="Pre-PR gate: gh pr create carries a repository or host selector (-R, --repo, GH_REPO= or GH_HOST=), or a wrapper such as timeout hides where one would sit, so the PR may be opened in a repository whose changes this checkout's review never covered (#1405). Drop the selector and run gh pr create from a checkout of the target repository. For a PR from a fork to its upstream, run gh repo set-default once in the fork's checkout; gh pr create then targets the upstream without a selector."
 
 if [ "$IS_GH_PR_CREATE" = "slow" ]; then
@@ -311,6 +319,44 @@ if [[ "$REPO_OVERRIDE" = "yes" ]]; then
     exit 0
 fi
 
+# --head opens the PR for the branch as GitHub has it, not for this checkout (#1525). Every
+# allow path below reads HEAD's diff, so ask GitHub whether each branch is at that commit: a
+# local tracking ref can be stale. gh pr create reads a plain branch in the repository that
+# gh repo set-default chose; gh api ignores that choice, so it is passed on. No answer blocks,
+# and so does another command beside the create: it could move the branch after GitHub was asked.
+HEAD_SHA=$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null || true)
+# Asked just before each allow below, so nothing slow runs after the answer, and before the
+# check that the checkout did not move, which then covers the time GitHub took.
+check_heads() {
+    [[ -n "$PR_HEADS" ]] || return 0
+    # All calls together end 7 s after the gate started: a hook killed at its 10 s timeout
+    # lets the command through. Python bounds them because macOS ships no timeout(1).
+    # shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code, not shell expansion
+    if [[ "$CREATE_COMPANY" != "no" ]] || ! printf '%s\n' "$PR_HEADS" | python3 -I -c '
+import re, subprocess, sys, time
+from urllib.parse import quote
+repo_dir, tip, seconds = sys.argv[1], sys.argv[2], int(sys.argv[3])
+end = time.monotonic() + seconds
+def out(*argv):
+    return subprocess.run(argv, cwd=repo_dir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=max(end - time.monotonic(), 0), check=True).stdout.decode().strip()
+repo = out("gh", "repo", "set-default", "--view") or "{owner}/{repo}"
+if not tip or repo != "{owner}/{repo}" and not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+    sys.exit(1)
+for head in sys.stdin.buffer.read().rstrip(b"\n").split(b"\n"):
+    owner, colon, branch = head.rpartition(b":")
+    # refs/heads/: a tag of the same name is not the branch. Quoted: {owner} stays literal.
+    ref = quote(owner + colon + b"refs/heads/" + branch, safe="")
+    # The shell expands $B, a backquote and {a,b}, which git allows in a branch name. GitHub reads
+    # topic~1 and topic^ as a parent commit.
+    if re.search(rb"[$`{~^]|[.][.]|(?:^|:)/", head) or out("gh", "api", f"repos/{repo}/compare/{tip}...{ref}", "--jq", ".status") != "identical":
+        sys.exit(1)
+' "$REPO_DIR" "$HEAD_SHA" "$((7 - SECONDS))" 2>/dev/null; then
+        block_emit "Pre-PR gate: gh pr create names the branch $PR_HEADS (--head or -H), and GitHub did not confirm that it is at the commit checked out here, so the PR could hold changes its review never covered (#1525). Push the branch first, then run gh pr create from a checkout of it, in a command of its own: only cd and commands that just print may be beside it, a command that reads a file only in its pipeline (as | tail -1), and no file may be written: the create reads no file: pass the body with --body or a heredoc to --body-file -, not --body-file b.md or \"\$(cat b.md)\". A word the shell expands could name a branch unseen here: write the branch out, and quote a variable or leave it out. A value glued to a short flag with no text of its own, as in -t\"\$T\", may be empty and move the next word: write --title \"\$T\". If GitHub could not be reached in time, retry."
+        exit 0
+    fi
+}
+
 # ── ~/.claude repo: auto-generated file bypass ────────────────────────
 # If all changes on this branch vs main are auto-generated files, skip review.
 REPO_ROOT=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null || echo "")
@@ -346,9 +392,11 @@ if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
             ALL_AUTO=false
             break
         fi
-    done < <(git -C "$REPO_DIR" diff --name-only "${BASE_BRANCH}...HEAD" 2>/dev/null)
+    done < <(git -C "$REPO_DIR" diff --name-only "${BASE_BRANCH}...$HEAD_SHA" 2>/dev/null)
     if [ "$HAS_FILES" = true ] && [ "$ALL_AUTO" = true ]; then
-        exit 0
+        check_heads
+        # The checkout may have moved while GitHub was asked: then the review below decides.
+        [[ "$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null)" = "$HEAD_SHA" ]] && exit 0
     fi
 fi
 
@@ -421,11 +469,10 @@ PR_BASE="${LITMUS_PR_BASE:-$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin
 # disables an operator diff.external driver without breaking the diff; --no-textconv
 # disables a .gitattributes textconv filter (which --no-ext-diff does NOT cover);
 # color/quotePath pinned so operator git config cannot make writer/gate hashes diverge.
-# Pin the tip BEFORE the merge-base, and derive the merge-base from the pin. Resolving
-# `HEAD` here and again below let the two describe different commits: the merge-base
+# HEAD_SHA, the tip, was pinned above, before the --head check that has to name the same
+# commit. Derive the merge-base from the pin: resolving `HEAD` here and again below let the two describe different commits: the merge-base
 # could be computed against commit A while the diff was taken against B, so the hash
 # would not name either snapshot honestly.
-HEAD_SHA=$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null || true)
 MERGE_BASE=""
 [ -n "$HEAD_SHA" ] && MERGE_BASE=$(git -C "$REPO_DIR" merge-base "${PR_BASE}" "$HEAD_SHA" 2>/dev/null || true)
 # #576: --full-index, byte-identical to compute_pr_diff_hash in run-review-loop.sh.
@@ -532,7 +579,7 @@ if [ -n "$MERGE_BASE" ] && [ "$DIFF_FAILED" -eq 0 ] && [ "$DIFF_EMPTY" -eq 0 ] &
         if [ "$PR_MARKER_CONTENT" = "$CURRENT_HASH" ] \
             && verify_pr_artifact_gate "$CODEX_LEAD_ART" "$CURRENT_HASH" "$MAX_AGE" \
             && verify_pr_artifact_gate "$BACKSTOP_ART" "$CURRENT_HASH" "$MAX_AGE" \
-            && require_diff_endpoints_unmoved; then
+            && check_heads && require_diff_endpoints_unmoved; then
             exit 0  # defer consumption to post-pr-consume-marker.sh
         else
             echo "[pre-pr-gate] PR marker present but dual-voice artifacts missing/stale/mismatched, or a diff endpoint moved mid-check — re-run litmus PR review." >&2
@@ -552,7 +599,7 @@ if [ -n "$MERGE_BASE" ] && [ "$DIFF_FAILED" -eq 0 ] && [ "$DIFF_EMPTY" -eq 0 ] &
         FAST_EPOCH=$(printf '%s' "$PR_MARKER_CONTENT" | sed -E 's/^PASS-(FAST|EXCLUDED)-[a-f0-9]{64}-([0-9]+)$/\2/')
         FAST_AGE=$(( $(date +%s) - FAST_EPOCH ))
         if [ "$FAST_HASH" = "$CURRENT_HASH" ] && [ "$FAST_AGE" -ge 0 ] && [ "$FAST_AGE" -le "$MAX_AGE" ] \
-            && require_diff_endpoints_unmoved; then
+            && check_heads && require_diff_endpoints_unmoved; then
             exit 0  # defer consumption to post-pr-consume-marker.sh
         else
             echo "[pre-pr-gate] Bypass marker stale or for a different diff — re-run litmus PR review." >&2

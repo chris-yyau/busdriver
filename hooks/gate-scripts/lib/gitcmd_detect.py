@@ -42,6 +42,7 @@ import os
 import re
 import fnmatch
 import functools
+import itertools
 import shlex
 
 # Command wrappers that transparently precede the real command. Basename-matched
@@ -8668,7 +8669,7 @@ _GH_VALUE_SHORTHANDS = frozenset('bFtA')
 _GH_CREATE_VALUE_FLAGS = frozenset({
     '-t', '--title', '-b', '--body', '-F', '--body-file', '-B', '--base', '-H', '--head',
     '-l', '--label', '-a', '--assignee', '-r', '--reviewer', '-m', '--milestone',
-    '-p', '--project', '-T', '--template', '--recover',
+    '-p', '--project', '-T', '--template', '--recover', '--attach',
 })
 _GH_CREATE_VALUE_SHORTHANDS = frozenset('tbFBHlarmpT')
 
@@ -8874,6 +8875,419 @@ def _is_auto_flag(tok):
         return True
     return (tok.startswith('--auto=')
             and tok[len('--auto='):] not in _PFLAG_FALSE)
+
+
+_GH_HEAD_UNREAD = '$(a word the shell expands)'
+_NO_VALUE = r'(?!-)[^ \t\n\0%s]*' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS))   # short flags that take no value
+_GH_HEAD_ATTACHED_RE = re.compile(r'(?:--head=|-[^-=%s]*H=?)(.*)' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS)), re.S)
+# An expansion that may write a flag: at the start of a word, or in a flag's name.
+_EXPANDED_FLAG_RE = re.compile(r'(?:--[^=]*|-' + _NO_VALUE + r')?[$`]', re.S)
+# gh pr create's long flags that take no value. Any other long flag may take the next word.
+_GH_CREATE_BOOL_FLAGS = frozenset({
+    '--draft', '--dry-run', '--editor', '--fill', '--fill-first', '--fill-verbose',
+    '--no-maintainer-edit', '--web', '--help',
+})
+_SHORT_VALUE_RE = re.compile(r'-' + _NO_VALUE + r'[%s]' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS)))
+# A word that starts with an expansion, chr(5) here: once the shell may have moved it, a flag.
+_BLANKED_FLAG_RE = re.compile(r'(?:--[^=]*|-' + _NO_VALUE + r')?' + chr(5))
+
+
+def _may_be_empty(value):
+    """Whether an attached value may expand to nothing. The rule is written, not read: a value
+    with no text of its own (only expansions, chr(5), and patterns, chr(2)) may, as may one with
+    a splitting brace (chr(4)) before its first text, so `-t"${T:-fix}"` counts. `--title "$T"`
+    never moves the next word."""
+    for ch in value:
+        if ch == chr(4):
+            return True
+        if ch not in (chr(2), chr(5)):
+            return False
+    return True
+
+
+# `${!}` is one PID; zsh splits `"${(@s:,:)x}"` too.
+# Inside quotes only a plain `${name…}`, `${#name}` or a one-character special is one word: zsh's
+# `${=x}`, `${(f)x}`, `${^x}` and any `[@]`, as in `${a[1,-1][@]}`, make many.
+_MANY_WORDS_RE = re.compile(r'\$(?:@|[=~^]|\{(?!#?\w|[$?#!-]\}))|(?<!\$\{#)(?:\b[A-Za-z_]\w*|\])\[@\]')   # and zsh `$=x`; not the count ${#a[@]}
+_ZSH_ARRAY_RE = re.compile(r'\$(?:\w+\[@\]|[=~^])')    # zsh `"$a[@]"`, `"$=x"`
+# Where a pattern or a brace can make a flag: at the start of a word, in a flag's name or after a quoted part.
+_FLAG_PLACE = r'(?<![^ \t\n])(?:--[^ \t\n\0=]*|-' + _NO_VALUE + r')?(?:\0[^ \t\n]*)?'
+_MAY_SPLIT_RE = re.compile(r'\$[^ \t\n\'"\0]|`|[*?@+!]\(|' + _FLAG_PLACE + r'[*?]')   # `$!` may be no word
+_FLAG_BRACE_RE = re.compile(_FLAG_PLACE + r'[{][^ \t\n]*')
+_ASSIGN_PREFIX_RE = re.compile(r'[ \t\n]*(?:[A-Za-z_][0-9A-Za-z_]*=[^ \t\n`()]*[ \t\n]+)*')   # bash splits no assignment
+_SINGLE_QUOTED_RE = re.compile(r"\$'(?:[^'\\]|\\.)*'|'[^']*'", re.S)
+
+
+
+_SIMPLE_PARAM_RE = re.compile(r'\$(?:[0-9]|\w+|[@*!"-])')
+_NONEMPTY_PARAM_RE = re.compile(r'\$(?:[$?#]|\{[$?#]\})')   # a PID, a status, a count: never empty, so text
+
+
+def _expansions_blanked(seg):
+    """`seg` with chr(5) for each character of an expansion the shell runs, quoted or not, so a
+    word's own text shows; None when one cannot be read."""
+    import shell_lex
+    out, i, in_d = list(seg), 0, False
+    while i < len(seg):
+        c, end = seg[i], i + 1
+        if c == '\\':
+            i += 2
+            continue
+        if c == "'" and not in_d:
+            i = seg.find("'", i + 1) % (len(seg) + 1) + 1
+            continue
+        if seg.startswith("$'", i) and not in_d:   # ANSI-C quoting: text
+            j = i + 2
+            while j < len(seg) and seg[j] != "'":
+                j += 2 if seg[j] == '\\' else 1
+            i = j + 1
+            continue
+        if c == '"':
+            in_d = not in_d
+        elif c == '`':
+            end = shell_lex._backtick_span(seg, i)
+        elif _NONEMPTY_PARAM_RE.match(seg, i):
+            i = _NONEMPTY_PARAM_RE.match(seg, i).end()
+            continue
+        elif seg.startswith('$(', i):
+            end = shell_lex._subst_body_end(seg, i + 1) + 1
+        elif seg.startswith('${', i):
+            end = shell_lex._param_span(seg, i, in_d)
+        elif _SIMPLE_PARAM_RE.match(seg, i):
+            end = _SIMPLE_PARAM_RE.match(seg, i).end() - seg.startswith('$"', i)
+        if _runs_expansion(seg, i, end):
+            if not end or end <= i:
+                return None
+            out[i:end] = chr(5) * (end - i)
+        i = end
+    return ''.join(out)
+
+
+def _runs_expansion(seg, i, end):
+    """Whether seg[i:end], as _expansions_blanked reads it, is an expansion the shell runs."""
+    return seg[i] in '$`' and end != i + 1 or seg[i] == '$' and _SIMPLE_PARAM_RE.match(seg, i)
+
+
+def _opens_subst(s, i):
+    """Whether s[i] starts a `$(…)` that is no `$((…))` arithmetic."""
+    import shell_lex
+    return s.startswith('$(', i) and not (s.startswith('$((', i) and shell_lex._arith_closes(s, i))
+
+
+def _comment_at(s, i, out):
+    """Whether the `#` at s[i] starts a comment, `out` being what is read before it."""
+    return s[i] == '#' and (not out or out[-1] in ' \t\n')
+
+
+def _bracket_at_flag_place(unquoted):
+    """A `[…]` pattern where _FLAG_PLACE stands, read word by word: a regex retried at each `[`
+    of `--[[[…` takes quadratic time."""
+    for w in re.split(r'[ \t\n]+', unquoted):
+        i = w.find('[')
+        if i < 0 or w.find(']', i + 1) < 0:
+            continue
+        place = re.match(r'--[^\0=]*|-' + _NO_VALUE, w)
+        end = place.end() if place else 0
+        if i <= end or w[end:end + 1] == '\0':
+            return True
+    return False
+
+
+_REDIRECTION_RE = re.compile(
+    r'(?:(?<![^ \t\n])[0-9]+)?(?:[<>]&[ \t]*-|(?:&>>?|<<<|<>|>>|>\||[<>]&?)(?!\()[ \t]*[^ \t\n<>|&;()]*)')
+
+
+def _outside_quotes(s):
+    """`s` with a NUL for each quoted character, as no expansion there makes a second word, and a
+    space for each character of a comment. `"$@"` and `"${a[@]}"` make many: each keeps a `$@`,
+    as does a quoted part whose end cannot be read. A quoted `${X:=v}` starts with chr(1)."""
+    import shell_lex
+    out, i, in_d = '', 0, False
+    while i < len(s):
+        step, kept = i + 1, ''
+        single = None if in_d else _SINGLE_QUOTED_RE.match(s, i)
+        if s[i] == '\\':
+            step = i + 2
+        elif single:
+            step = single.end()
+        elif in_d and _opens_subst(s, i):
+            step = shell_lex._subst_body_end(s, i + 1) + 1
+        elif in_d and s[i] == '`':
+            step = shell_lex._backtick_span(s, i)
+        elif in_d and s.startswith('${', i):
+            step = shell_lex._param_span(s, i, True)
+            kept = '$@' if step and _many_words(s, i, step) else chr(1) if step and _SETS_RE.search(s, i, step) else ''
+        elif s[i] == '"':
+            in_d = not in_d
+        elif not in_d and _comment_at(s, i, out):
+            step = (s + '\n').index('\n', i)
+            kept = ' ' * (step - i)
+        elif not in_d:
+            kept = s[i]
+        elif s.startswith('$$', i):
+            step = i + 2                          # the PID: `$$@host` has no `$@`
+        elif s.startswith('$@', i):
+            step, kept = i + 2, '$@'
+        elif _ZSH_ARRAY_RE.match(s, i):           # zsh: `"$a[@]"` is a word per element
+            step, kept = _ZSH_ARRAY_RE.match(s, i).end(), '$@'
+        if not step:
+            break
+        out += kept.ljust(min(step, len(s)) - i, chr(0))
+        i = step
+    return out if i >= len(s) and not in_d else '$@'.ljust(len(s), chr(0))
+
+
+def _many_words(s, i, end):
+    """Whether the quoted `${…}` in s[i:end] makes many words, read past its escapes and past the
+    command substitutions in it, whose words stay inside them."""
+    import shell_lex
+    text, j = '', i
+    while j < end:
+        if s[j] == '\\':
+            j += 2
+        elif s.startswith('$$', j):
+            j += 2                                # the PID: `$$@host` has no `$@`
+        elif _opens_subst(s, j):
+            stop = shell_lex._subst_body_end(s, j + 1) + 1
+            if stop <= j:
+                return True
+            j = stop
+        elif s[j] == '`':
+            stop = shell_lex._backtick_span(s, j)
+            if not stop or stop <= j:
+                return True
+            j = stop
+        else:
+            text += s[j]
+            j += 1
+    return bool(_MANY_WORDS_RE.search(text))
+
+
+def _argv_heads(seg):
+    """The branches a `gh pr create` in `seg` names with -H or --head, in every spelling pflag
+    takes, and _GH_HEAD_UNREAD when the shell may add a flag that is not written out: an
+    expansion outside quotes splits into words, and one where a flag may stand can be --head."""
+    if _gh_pr_argv(seg, 'create') is None:
+        return set()
+    # Cut comments, redirections and a `)` first: in `(… --head topic)>log` the branch is `topic`.
+    raw = seg
+    unquoted = _REDIRECTION_RE.sub(lambda m: ' ' * len(m[0]), _outside_quotes(seg).replace(chr(1), chr(0)))
+    seg = ''.join(' ' if u in ' )' else c for u, c in zip(unquoted, seg))
+    # The same words with chr(2) for each pattern character, as they may match no file, and chr(4)
+    # for each splitting brace.
+    closed, shut = [], False                     # a `[` with a `]` after it in its word, else literal
+    for u in reversed(unquoted):
+        shut = u == ']' or shut and u not in ' \t\n'
+        closed.append(shut)
+    braces = set()                               # each `{` of a word that brace expansion splits
+    for m in re.finditer(r'[^ \t\n]+', unquoted):
+        if '{' in m[0] and _brace_expands(m[0]):
+            braces.update(m.start() + i for i, u in enumerate(m[0]) if u == '{')
+    blank = _expansions_blanked(raw) or raw
+    marked = ''.join(chr(5) if b == chr(5) else chr(2) if u in '*?' or u == '[' and s else chr(4) if i in braces else c
+                     for i, (u, c, s, b) in enumerate(zip(unquoted, seg, reversed(closed), blank)))
+    unquoted = _ASSIGN_PREFIX_RE.sub('', unquoted, count=1)
+    heads = {_GH_HEAD_UNREAD} if _may_add_flag(unquoted) else set()
+    toks = _gh_pr_argv(seg, 'create') or ['$']
+    marks = _gh_pr_argv(marked, 'create') or []
+    # A value with a pattern or a brace may make no word or two: then a value may be a flag.
+    flag, shifts = '', len(marks) != len(toks) or _expansions_blanked(raw) is None
+    for tok, mark in zip(toks, marks if len(marks) == len(toks) else toks):
+        if flag:
+            if _names_head(flag):
+                heads.add(tok)
+            if _value_may_be_head(tok, mark, shifts):
+                heads.add(_GH_HEAD_UNREAD)
+            shifts = shifts or chr(2) in mark or chr(4) in mark
+            flag = ''
+        elif _EXPANDED_FLAG_RE.match(tok):
+            heads.add(_GH_HEAD_UNREAD)
+        elif tok in _GH_CREATE_VALUE_FLAGS or _cluster_scan(tok, _GH_CREATE_VALUE_SHORTHANDS) == 'value':
+            flag = tok
+        else:
+            # `-t"$T"` takes the next word if $T is empty, and a flag gh adds later may take one.
+            short = _SHORT_VALUE_RE.match(mark)
+            shifts = shifts or bool(short and _may_be_empty(mark[short.end():])) or (
+                tok[:2] == '--' and '=' not in tok and tok not in _GH_CREATE_BOOL_FLAGS)
+            attached = _GH_HEAD_ATTACHED_RE.fullmatch(tok)
+            if attached:
+                heads.add(attached[1])
+    return heads - {''}
+
+
+def _may_add_flag(unquoted):
+    """Whether the unquoted words of a create may make a flag that is not written out."""
+    return _MAY_SPLIT_RE.search(unquoted) or _bracket_at_flag_place(unquoted) or any(
+        _brace_expands(m[0]) for m in _FLAG_BRACE_RE.finditer(unquoted))
+
+
+def _names_head(flag):
+    """Whether `flag`, a create flag that takes a value, is --head or a cluster that ends in -H."""
+    return flag == '--head' or flag[:2] != '--' and flag[-1] == 'H'
+
+
+def _value_may_be_head(tok, mark, shifts):
+    """Whether the value `tok` of a flag (`mark` as _argv_heads marks it) may be a --head flag."""
+    # A value here, a flag once a word before it may be gone or a pattern here makes two;
+    # then `$B` may be `--head=x` too, so `-t"$T" --body "$B"` blocks. A space inside the
+    # value of `-H Authorization: x` names no branch (git refuses one; a no-break space it takes).
+    attached = _GH_HEAD_ATTACHED_RE.fullmatch(tok)
+    spelled = _GH_HEAD_ATTACHED_RE.fullmatch(mark)     # a space an expansion holds is gone after it
+    return (shifts or chr(2) in mark or chr(4) in mark) and (tok == '--head' or _BLANKED_FLAG_RE.match(mark) or (
+        attached and not (spelled and re.search(r'[ \t\n]', spelled[1].strip(' \t\n')))))
+
+
+@_past_comments(lambda got, other: got | other())
+def gh_pr_create_heads(cmd, _decode=None):
+    """Each branch that a `gh pr create` in `cmd` opens its PR for by name (#1525), as written:
+    the caller must refuse what the shell would expand."""
+    if _decode is None:
+        return set().union(*(gh_pr_create_heads.__wrapped__(cmd, x) for x in [False] + _decodings(cmd)))
+    heads = set()
+    for chunk in _all_chunks(cmd, _decode=_decode):
+        for whole, segs, _op in _commands(chunk):
+            heads |= set().union(*map(_argv_heads, segs), _argv_heads(whole) if len(segs) > 1 else ())
+    return heads
+
+
+def _commands(chunk):
+    """The commands of split_segments(chunk) as (text, segments, operator before): that cuts `2>&1 --head x` at its
+    `&` and `>|log` at its `|`, which end no command."""
+    out, last = [], ''
+    for op, seg in split_segments(chunk):
+        if last in ('<', '>') and op in ('&', '|'):
+            out[-1][0] += [op, seg]
+            out[-1][1].append(seg)
+        else:
+            out.append([[seg], [seg], op])
+        last = _outside_quotes(seg)[-1:]   # not an escaped `\>`
+    return [(''.join(parts), segs, op) for parts, segs, op in out]
+
+
+# Commands that only print, or end the shell: none changes a branch or a repository.
+# Not sleep or wait: a branch may move while they hold the create back, as may a read of a FIFO,
+# so the readers stand only in the create's pipeline.
+_PRINTERS = frozenset((':', '[', 'cat', 'cut', 'echo', 'exit', 'grep', 'head', 'jq', 'ls', 'printf', 'pwd',
+                       'tail', 'test', 'tr', 'true', 'wc'))
+_READERS = frozenset(('cat', 'cut', 'grep', 'head', 'jq', 'tail', 'tr', 'wc'))
+# The redirections that write no file.
+_SETS_RE = re.compile(r'\$\{\w+(?:\[[^]]*\])?(?::?=|@P)')   # `${X:=v}` sets X, and `${X@P}` runs what X holds
+_HARMLESS_REDIRECTION_RE = re.compile(r'[0-9]?(?:>(?:>?[ \t]*/dev/null|&[ \t]*(?:[0-9]+|-))|<[ \t]*/dev/null)(?![^ \t\n)])')
+
+
+# `--body "$(cat <<'EOF' … EOF)"`: its text runs nothing, but has quotes and backticks the readers trip
+# over. Every word up to it must be plain, so that the `"` does start a string, and the first line that
+# starts with the delimiter must be the last. ACCEPTED MISS: bash 3.2 ends a `$(…)` at a `)` in the text.
+_PLAIN_ARGS = r'''(?:(?:[ \t]|\\\n)+(?:[\w./:@=,+-]|'[^']*'|"[^"\\$`]*")+)'''
+_BODY_TEXT_RE = re.compile(
+    r'([ \t\n]*(?:cd' + _PLAIN_ARGS + r'[ \t]*&&\s*)?gh' + _PLAIN_ARGS + r'*(?:[ \t]|\\\n)+)'
+    r'"\$\(cat <<[ \t]*(?:([\'"])(\w+)\2\n(?![ \t]*\3)(?:(?!\n[ \t]*\3).)*\n\3'
+    r'|(\w+)\n(?![ \t]*\4)(?:(?!\n[ \t]*\4)(?:\\.|[^\\$`]))*\n\4)\n[ \t]*\)"', re.S)
+
+# A printf whose first word is written out and is no option: `printf "$x"` may be `printf -v GH_REPO`.
+_PRINTF_LITERAL_RE = re.compile(r'[ \t\n(]*printf[ \t]+(?:\'[^\'-][^\']*\'|"[^"$`\\-][^"$`\\]*"|[^ \t\n$`\'"\\-][^ \t\n$`\'"\\]*)(?:[ \t]|$)')
+
+
+def _is_company(seg, piped=False):
+    """True iff `seg` is anything but a `gh pr create`, a `cd`, one of _PRINTERS or a git command that
+    only prints, all written out (`"$o"` may be `--output=x`), or if it sets a variable or writes a file."""
+    shape, toks = _outside_quotes(seg), toks_once(seg)
+    rest = _HARMLESS_REDIRECTION_RE.sub('', shape)
+    if re.fullmatch(r'[ \t\n]*[0-9]*-?[ \t\n)]*', rest):
+        return False            # nothing, a comment, or the end of `2>&1` or `2>&-`
+    # A `<` opens its file first, and a FIFO holds the create back until someone writes to it.
+    if _writes_or_sets(seg, shape, rest):
+        return True
+    if _gh_pr_argv(seg, 'create') is not None:      # `timeout 60 gh` runs the same gh, `env -C /x gh` elsewhere
+        lead = itertools.takewhile(lambda t: t.lstrip('(').rsplit('/', 1)[-1].casefold() != 'gh', toks)
+        if _create_reads_file(_gh_pr_argv(seg, 'create'), '<<' in shape):
+            return True
+        return any(t[:1] == '-' or '=' in t and not re.match(r'(?:GH|GITHUB)_TOKEN=', t) for t in lead)
+    return '(' in rest or not (_record_cds(seg, []) is not None
+                               or toks[0] in _PRINTERS and (piped or toks[0] not in _READERS)
+                               and not (toks[0] == 'printf' and not _PRINTF_LITERAL_RE.match(seg))
+                               or toks[0] == 'set' and re.fullmatch(r'(?:-[eux]*(?:o pipefail)? ?)+', ' '.join(toks[1:]))
+                               or toks[0] == 'git' and toks[1:2] == ['rev-parse']   # status/diff/log/show can run programs a repo config names
+                               and not any(t[:5] == '--out' or t == '--no-index' for t in toks)
+                               and not re.search(r'[$`*?[{]', seg))
+
+
+def _writes_or_sets(seg, shape, rest):
+    """Whether `seg` writes a file, reads one with `<`, or sets a variable: `shape` is its
+    _outside_quotes, `rest` that without the redirections that write no file."""
+    return '>' in rest or re.search(r'(?<!<)<(?!<)', rest) or _seg_env_scope(seg) or chr(1) in shape or _SETS_RE.search(shape)
+
+
+_GH_CREATE_FILE_FLAGS = ('--body-file', '--template', '--recover', '--attach')
+
+
+def _create_reads_file(argv, heredoc):
+    """True iff the create reads a file, which may be a FIFO that holds it back past the check
+    (#1525): -F/--body-file, -T/--template, --recover, --attach. `-F -` reads a heredoc only."""
+    it = iter(argv)
+    for t in it:
+        if t == '--':
+            return False
+        name, eq, val = t.partition('=')
+        if name in _GH_CREATE_FILE_FLAGS:
+            v = val if eq else next(it, '')
+            if not _reads_heredoc(name, v, heredoc):
+                return True
+        elif t[:2] == '--':
+            if not eq and name in _GH_CREATE_VALUE_FLAGS:
+                next(it, '')
+        elif t[:1] == '-' and len(t) > 1:
+            if _cluster_reads_file(t, it, heredoc):
+                return True
+    return False
+
+
+def _cluster_reads_file(t, it, heredoc):
+    """_create_reads_file for the short flags of `t`, whose value, if none is glued on, is next in `it`."""
+    for i, ch in enumerate(t[1:], 1):
+        if ch in _GH_CREATE_VALUE_SHORTHANDS:
+            v = t[i + 1:].removeprefix('=') or next(it, '')     # pflag reads `-F=-` as `-F -`
+            return ch in 'FT' and not _reads_heredoc(ch, v, heredoc)
+    return False
+
+
+def _reads_heredoc(flag, v, heredoc):
+    """Whether -F/--body-file `v` is `-` beside a heredoc, which reads no file."""
+    return v == '-' and heredoc and flag in ('--body-file', 'F')
+
+
+def gh_pr_create_has_company(cmd):
+    """True iff `cmd` runs anything beside a `gh pr create` that could move the branch or the
+    repository a gate asked GitHub about (#1525): _has_companion_command's rule for a merge, with
+    the commands that only print let through, as `--body "$(cat b.md)"` and `| tail -1` are common.
+    ACCEPTED OVER-BLOCK, as there: what the shell runs after the create blocks too. To tell the order
+    from the text takes a shell: each try at it let another `git push` through."""
+    return _has_company(_BODY_TEXT_RE.sub(lambda m: m[1] + '""', cmd, count=1) if _BODY_TEXT_RE.match(cmd) else cmd)
+
+
+@_past_comments(lambda got, other: got or other())
+def _has_company(cmd):
+    for mode in [False] + _decodings(cmd):
+        chunks = _all_chunks(cmd, _decode=mode)
+        # An escaped backtick inside backticks opens a command, which no chunk shows.
+        if any('\\`' in chunk for chunk in chunks[1:]) or any(map(_pipeline_has_company, chunks)):
+            return True
+    return False
+
+
+def _pipeline_has_company(chunk):
+    """_is_company over each pipeline of `chunk`: a command that reads a file holds back only what
+    runs after it, so it may stand in the create's own pipeline, as `| tail -1` does."""
+    pipelines = []
+    for whole, _segs, op in _commands(chunk):
+        if op != '|' or not pipelines:
+            pipelines.append([])
+        pipelines[-1].append(whole)
+    for wholes in pipelines:
+        piped = any(_gh_pr_argv(w, 'create') is not None for w in wholes)
+        if any(_is_company(w, piped) for w in wholes):
+            return True
+    return False
 
 
 @_past_comments(lambda got, other: got or other())

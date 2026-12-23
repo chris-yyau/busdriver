@@ -3374,7 +3374,49 @@ def _heredoc_line_end(cmd, i):
     return -1
 
 
-def _consume_heredoc(cmd, i, m, line_start):
+def _opener_in_closed_span(cmd, line_start, i, stop):
+    """Whether the here-document opener at cmd[i] is inside a `$(`, `<(`, `>(`, `${…}` or backticks that
+    close before `stop`, its terminator line (#1547). zsh and bash 3.2 end the here-document where the
+    span closes and run the lines after it as commands: `x=$(cat <<'E')` on its line, or a backtick in
+    the text that ends the backticks around it. The line is walked as _heredoc_line_end walks it, and
+    nothing past `stop` is read, so every text is read once. A span its reader gives up on counts."""
+    import shell_lex
+    s, i = cmd[line_start:stop], i - line_start
+    j, dq, opened = 0, False, 0
+    while j < i:
+        c = s[j]
+        if c == '\\':
+            j += 2
+            continue
+        if c == '`' or c in ('$' if dq else '$<>') and s[j + 1:j + 2] == '(' or c == '$' and s[j + 1:j + 2] == '{':
+            if c == '`':
+                end = (shell_lex._backtick_span(s, j) or 0) - 1
+            elif s[j + 1] == '{':
+                end = (shell_lex._param_span(s, j, dq) or 0) - 1
+            else:
+                end = _paren_end(s, j)
+            if end > i or end == -2:
+                return True             # around the opener, and closed before its terminator
+            if j < end:
+                j = end + 1             # closed before the opener
+            elif opened == 4:
+                return True             # ACCEPTED OVER-BLOCK: each open one is read to the end
+            else:
+                j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
+            continue
+        if c == '"':
+            dq = not dq
+        elif c == "'" and not dq:
+            end = shell_lex._ansi_c_span(s, j - 1) if _is_ansi_c_dollar(s, j) else s.find("'", j + 1) + 1
+            if not end:
+                return True             # a quote the scan did not see: read the text as commands
+            j = end
+            continue
+        j += 1
+    return False
+
+
+def _consume_heredoc(cmd, i, m, line_start, room=True):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
     Returns (chunks, payload, next_i): `chunks` are text pieces to append to the
@@ -3409,6 +3451,14 @@ def _consume_heredoc(cmd, i, m, line_start):
     # an UNQUOTED opener earlier on the line both made the scanner discard a
     # body bash really executes (fail-OPEN, verified). An over-fire only
     # blocks; discarding live text is a bypass.
+    if _opener_in_closed_span(cmd, line_start, i, nl):
+        # zsh and bash 3.2 end it on its line, with no text (#1547): read on from its end, for another
+        # opener on the line while there is `room`. ACCEPTED OVER-BLOCK: past eight ended so on a line,
+        # each a read of the whole line, the rest of it and the lines after are read as commands.
+        if room:
+            return chunks, None, m.end()
+        chunks.append(cmd[m.end():nl])
+        return chunks, None, nl         # its newline starts the next line
     chunks.append(cmd[m.end():nl + 1])
     body_start = nl + 1
     end = None
@@ -3435,6 +3485,12 @@ def _consume_heredoc(cmd, i, m, line_start):
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd)
+    if _opener_in_closed_span(cmd, line_start, i, end):
+        # Backticks that close in its text: zsh and bash 3.2 run the rest as commands (#1547).
+        # ACCEPTED OVER-BLOCK: all of it is taken as one piece, so a here-document opened in it is
+        # read as commands too. Read line by line, a search for a terminator from every line was
+        # quadratic.
+        return chunks + [cmd[body_start:term_end]], None, term_end
     # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
     # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
     payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
@@ -3582,7 +3638,7 @@ def _split_inert_heredocs(cmd):
     n = len(cmd)
     quote = None
     ansi_c = False
-    line_start = 0
+    line_start = ended = 0             # ended: openers on the line _consume_heredoc ended there (#1547)
     while i < n:
         c = cmd[i]
         if quote is not None:
@@ -3611,7 +3667,7 @@ def _split_inert_heredocs(cmd):
         if c == '\n':
             out.append(c)
             i += 1
-            line_start = i
+            line_start, ended = i, 0
             continue
         if c == '#' and (i == 0 or cmd[i - 1] in ' \t\n;|&('):
             # A shell COMMENT runs to end of line and opens no heredoc. Without
@@ -3640,7 +3696,8 @@ def _split_inert_heredocs(cmd):
             out.append(c)
             i += 1
             continue
-        chunks, payload, i = _consume_heredoc(cmd, i, m, line_start)
+        chunks, payload, i = _consume_heredoc(cmd, i, m, line_start, ended < 8)
+        ended += i == m.end()
         out.extend(chunks)
         if payload is not None:
             payloads.append(payload)

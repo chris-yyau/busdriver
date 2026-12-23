@@ -3374,28 +3374,49 @@ def _heredoc_line_end(cmd, i):
     return -1
 
 
+_WALK_BUDGET = 500000      # characters _split_inert_heredocs walks from one `top`, over every opener (#1547)
+
+
+def _command_word_at(cmd, i):
+    """Whether a word at cmd[i] is where a command word goes: first on its line, or after an operator,
+    `(`, `{`, `!`, `then`, `else` or `do` (#1547: `case` there opens patterns whose `)` closes nothing)."""
+    k = i - 1
+    while k >= 0 and cmd[k] in ' \t':
+        k -= 1
+    return k < 0 or cmd[k] in '\n;|&({!' or any(cmd.endswith(w, 0, k + 1) and (k + 1 == len(w) or not (
+        cmd[k - len(w)].isalnum() or cmd[k - len(w)] == '_')) for w in ('then', 'else', 'do'))
+
+
 def _delim_line(delim, strip_tabs, end):
     """A line that is the terminator `delim`, followed by `end`."""
     return re.compile('^' + (r'\t*' if strip_tabs else '') + re.escape(delim) + end, re.M)
 
 
-def _opener_in_closed_span(cmd, line_start, i, stop):
+def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     """Whether the here-document opener at cmd[i] is inside a `$(`, `<(`, `>(`, `${…}` or backticks that
     close before `stop`, its terminator line (#1547). zsh and bash 3.2 end the here-document where the
     span closes and run the lines after it as commands: `x=$(cat <<'E')` on its line, or a backtick in
     the text that ends the backticks around it. The line is walked as _heredoc_line_end walks it, and
-    nothing past `stop` is read, so every text is read once. A span its reader gives up on counts."""
+    nothing past `stop` is read; the callers bound how often. A span its reader gives up on counts.
+    `skips`: the (start, end) of each here-document's text set aside since `line_start`, passed over."""
     import shell_lex
     s, i = cmd[line_start:stop], i - line_start
     j, dq, opened = 0, False, 0
+    sk = [(a - line_start, b - line_start) for a, b in skips]
+    k = 0
     while j < i:
+        while k < len(sk) and sk[k][1] <= j:
+            k += 1
+        if k < len(sk) and sk[k][0] <= j:
+            j = sk[k][1]
+            continue
         c = s[j]
         if c == '\\':
             j += 2
             continue
         two = s[j:j + 2]
         if c == '`' or two in ('$(', '${') or not dq and (two in ('<(', '>(') or two == '=(' and (
-                not j or s[j - 1] in ' \t\n;|&(=')):      # zsh's =(…) starts a word, or a value
+                not j or s[j - 1] in ' \t\n;|&(=<>')):    # zsh's =(…) starts a word, a value or a redirection's
             if c == '`':
                 end = (shell_lex._backtick_span(s, j) or 0) - 1
             elif s[j + 1] == '{':
@@ -3411,6 +3432,11 @@ def _opener_in_closed_span(cmd, line_start, i, stop):
             else:
                 j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
             continue
+        if c == '#' and not dq and (not j or s[j - 1] in ' \t\n;|&('):
+            j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
+            if j < 0:
+                return False
+            continue
         if c == '"':
             dq = not dq
         elif c == "'" and not dq:
@@ -3423,7 +3449,7 @@ def _opener_in_closed_span(cmd, line_start, i, stop):
     return False
 
 
-def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fence=None):
+def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fence=None, skips=None):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
     Returns (chunks, payload, next_i): `chunks` are text pieces to append to the
@@ -3460,17 +3486,17 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fen
     # blocks; discarding live text is a bypass.
     top = line_start if top is None else top
     if not room:
-        # ACCEPTED OVER-BLOCK (#1547): past eight openers read from one `top`, each a read of all the
-        # text from it, the rest is read as commands.
+        # ACCEPTED OVER-BLOCK (#1547): past _WALK_BUDGET of text walked from one `top`, the rest is read
+        # as commands, for each opener is a walk from there.
         chunks.append(cmd[m.end():])
         return chunks, None, len(cmd)
-    if _opener_in_closed_span(cmd, top, i, nl):
+    if _opener_in_closed_span(cmd, top, i, nl, skips or ()):
         # zsh and bash 3.2 end it on its line, with no text (#1547): read on from its end, for another
         # opener on the line. bash 5 takes the lines up to its terminator as its text instead, and an
         # opener there as text. Where a `<<` comes first, the two can part: the end of that terminator
         # is returned as an int, a `fence` for the caller, and the text of a later here-document that
-        # runs past it goes back from there as what bash 5 runs. Once (`first`): past that the rest is
-        # read as commands.
+        # runs past it goes back from there as what bash 5 runs. One fence at a time (`first`): another
+        # before the scan passes it reads the rest as commands.
         q = cmd.find('<<', nl)
         if q == -1 or _delim_line(delim, strip_tabs, r'\n').search(cmd, nl + 1, cmd.rfind('\n', 0, q) + 1):
             return chunks, None, m.end()
@@ -3478,7 +3504,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fen
             chunks.append(cmd[m.end():])
             return chunks, None, len(cmd)
         t = _delim_line(delim, strip_tabs, r'(?:\n|\Z)').search(cmd, nl + 1)
-        return chunks, t.end() if t else None, m.end()
+        return chunks, t.end() if t else len(cmd), m.end()      # none: bash 5 runs nothing after it
     chunks.append(cmd[m.end():nl + 1])
     body_start = nl + 1
     end = None
@@ -3505,7 +3531,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fen
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd)
-    if _opener_in_closed_span(cmd, line_start, i, end):
+    if _opener_in_closed_span(cmd, top, i, end, skips or ()):
         # Backticks that close in its text: zsh and bash 3.2 run the rest as commands (#1547).
         # ACCEPTED OVER-BLOCK: all of it is taken as one piece, so a here-document opened in it is
         # read as commands too. Read line by line, a search for a terminator from every line was
@@ -3523,6 +3549,8 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, first=True, fen
     # real invocation, a false-positive block. Quoted delimiters may legally
     # contain spaces.
     chunks.append(_GONE)
+    if skips is not None:
+        skips.append((m.end(), term_end))      # set aside: a later walk from `top` passes over it (#1547)
     return chunks, payload, term_end
 
 
@@ -3662,11 +3690,14 @@ def _split_inert_heredocs(cmd):
     quote = None
     ansi_c = False
     # top: where a line starts that no ( or backtick is open across, for _consume_heredoc to read from;
-    # checks: the openers read from it; first: no text handed back for bash 5 yet (#1547).
-    line_start = top = checks = depth = 0
-    tick, first, fence = False, True, None
+    # walked: the text walked from it; first: no fence for bash 5 is pending (#1547).
+    # cases: case words not yet closed by esac, where a pattern's ) closes nothing: depth and top wait.
+    line_start = top = walked = depth = cases = aside = 0      # aside: the length of `skips`
+    tick, first, fence, skips = False, True, None, []
     while i < n:
         c = cmd[i]
+        if fence is not None and i > fence:
+            first, fence = True, None   # past it: bash 5 reads on as zsh does
         if quote is not None:
             out.append(c)
             # ANSI-C $'...' honors \' as a literal quote — see split_segments.
@@ -3694,8 +3725,8 @@ def _split_inert_heredocs(cmd):
             out.append(c)
             i += 1
             line_start = i
-            if not depth and not tick:
-                top, checks = i, 0
+            if not depth and not tick and not cases:
+                top, walked, skips, aside = i, 0, [], 0
             continue
         if c == '#' and (i == 0 or cmd[i - 1] in ' \t\n;|&('):
             # A shell COMMENT runs to end of line and opens no heredoc. Without
@@ -3721,13 +3752,21 @@ def _split_inert_heredocs(cmd):
             # region in the scanned text instead.
             m = None
         if not m:
-            if c in '()`':
+            if c in 'ce' and re.match(r'(case|esac)(?=[\s;|&)]|$)', cmd[i:i + 5]) and _command_word_at(cmd, i):
+                cases = cases + 1 if c == 'c' else max(0, cases - 1)
+            elif c in '()`' and not cases:
                 depth, tick = max(0, depth + (c == '(') - (c == ')')), tick != (c == '`')
             out.append(c)
             i += 1
             continue
-        chunks, payload, i = _consume_heredoc(cmd, i, m, line_start, top, checks < 8, first, fence)
-        checks += 1
+        walked += i - top - aside + len(skips)          # what a walk from `top` reads, past `skips`
+        held = len(skips)
+        chunks, payload, i = _consume_heredoc(cmd, i, m, line_start, top, walked < _WALK_BUDGET, first, fence, skips)
+        if len(skips) > held:
+            aside += skips[-1][1] - skips[-1][0]
+        if i == m.end():                # read on along the line: the next opener reads the rest of it too
+            e = cmd.find('\n', i)
+            walked += (n if e < 0 else e) - i
         if i == m.end() and payload is not None:
             first, fence, payload = False, payload, None    # where bash 5 runs on from (#1547)
         out.extend(chunks)

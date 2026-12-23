@@ -76,6 +76,9 @@ def runs(sh, prog):
 
 
 SHELLS = shells()
+ZSH = [s for s in SHELLS if "zsh" in s[0]]
+if not SHELLS:
+    print("  skip  no zsh or bash 3.2 here: the rows that run a shell are not run")
 def bash5():
     """A bash 5 or later on this host, or None."""
     for b in (shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
@@ -114,8 +117,10 @@ for p in ("x=$(cat <<'E'); cat <<'F'\n" + MARK + "\nE\nF\n", "x=$(cat <<'E')\nca
     for sh in SHELLS:
         check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
     check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
-# ACCEPTED OVER-BLOCK: past eight openers on a line, the lines after it are read as commands.
-check(g.git_commit("x=$(cat <<'E')" * 9 + "; cat <<'F'\ngit commit\nE\nF\n")[0], "nine on a line")
+# Many here-documents in one case or on one line are each read as data (the cap is on text walked).
+c = "case y in\ny)\n" + "cat <<'F'\nx\nF\n" * 9 + "cat <<'E'\ngit commit\nE\n;;\nesac\n"
+check(not g.git_commit(c)[0], "no commit after nine in a case arm")
+check(not g.git_commit("x=$(cat <<'E')" * 9 + "; cat <<'F'\ngit commit\nE\nF\n")[0], "nine on a line")
 c = "echo '" + "<<" * 8 + "'; x=$(cat <<'E'); cat <<'F'\ngit commit\nE\nF\n"   # only openers count
 check(not g.git_commit(c)[0], "no commit: %r" % c)
 # The cd, the merge and the write in those lines count too.
@@ -168,6 +173,45 @@ for sh in SHELLS:
 check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
 # ACCEPTED MISS (#1576): bash 3.2 alone runs the lines after x==(, as main misses them too.
 check(not g.git_commit("x==(cat <<'E'); cat <<'G'\ngit commit\nE\nG\n")[0], "pinned miss, #1576")
+
+# A case pattern's ) closes no span: the $( around it is still read.
+for p, who in (("x=$(case y in\na) :;;\nesac\ncat <<'E')\n" + MARK + "\nE\n", [s for s in SHELLS if "zsh" in s[0]]),
+               ("cat <=(cat <<'E')\n" + MARK + "\nE\n", [s for s in SHELLS if "zsh" in s[0]])):
+    for sh in who:
+        check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    cmd = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(cmd)[0], "a commit: %r" % cmd, g.git_commit(cmd))
+p = "case y in\na) :;;\nesac\ncat <<'E'\n" + MARK + "\nE\n"
+for sh in SHELLS:
+    check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit after a case: %r" % p)
+
+# A here-document's text already set aside is passed over: its apostrophe opens no string (#1547).
+for p in ("echo case\ncat <<'F'\ndon't\nF\ncat <<\"E\"\n" + MARK + "\nE\n",
+          "case y in\ny) cat <<'F'\ndon't\nF\ncat <<\"E\"\n" + MARK + "\nE\n;;\nesac\n",
+          "x=$(\ncat <<'F'\ndon't\nF\ncat <<'E'\n" + MARK + "\nE\n)\n"):
+    for sh in SHELLS if "$(" not in p else ZSH:     # bash 3.2 matches the ' in a $( as a quote
+        check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+    check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
+p = "x=$(\ncat <<'F'\ndon't\nF\ncat <<'E')\n" + MARK + "\nE\n"
+for sh in ZSH:
+    check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+check(g.git_commit(p.replace(MARK, "git commit -m x"))[0], "a commit: %r" % p)
+
+# A comment is passed over, and a long text set aside costs the walks nothing.
+check(not g.git_commit("case y in\ny) # ${\ncat <<\"E\"\ngit commit -m x\n}\nE\n;;\nesac\n")[0], "no commit: a ${ in a comment")
+c = "case y in\ny)\ncat <<'B'\n" + "x" * 600000 + "\nB\n" + "cat <<'F'\nx\nF\n" * 5 + "cat <<'E'\ngit commit\nE\n;;\nesac\n"
+check(not g.git_commit(c)[0], "no commit after a long text in a case arm")
+
+# Programs one after another: a commit in the whole exactly when one of them has one.
+PIECES = ["x=$(cat <<'E')\n" + MARK + "\nE\n", "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nE\nF\n",
+          "x=$(cat <<'E')\ncat <<'G'\nE\n" + MARK + "\nG\n", "x=$(cat <<'E'\n" + MARK + "\nE\n)\n",
+          "x=" + BT + "cat <<'E'" + BT + "\n" + MARK + "\nE\n", "x=$(\ncat <<'E')\n" + MARK + "\nE\n",
+          "cat <<'E'\n" + MARK + "\nE\n", "x=$(cat <<'E'); cat <<'G'\n" + MARK + "\nE\nG\n", MARK + "\n", ": ok\n"]
+for a, b in itertools.product(PIECES, PIECES):
+    one, two = (g.git_commit(x.replace(MARK, "git commit -m x"))[0] for x in (a, b))
+    both = g.git_commit((a + b).replace(MARK, "git commit -m x"))[0]
+    check(bool(both) == bool(one or two), "one after another: %r" % (a + b), (one, two, both))
 
 print("=== B. a backtick in the text ends the backticks around it ===")
 for inner, pre in itertools.product(INNER, ("x=", "echo ")):

@@ -1,63 +1,60 @@
 #!/usr/bin/env bash
-# Test: mcp-health-check resolves MCP config from the hook PAYLOAD cwd, not
-# process.cwd() (#351).
+# Test: mcp-health-check takes MCP server config from the operator's home, never from
+# the checked-out repo (CHR-114; reverses the #351 payload-cwd lookup).
 #
-# WHY it matters: under sanitized-node.sh the hook runs from `/` (its cd / neutral-cwd
-# step), so process.cwd() no longer points at the repo. If config were resolved from
-# process.cwd(), every project-scoped MCP server would silently become "No config
-# found → skip probe" — the health gate would go dark. The hook now reads `cwd` from
-# the PreToolUse JSON instead. This test pins that: same process.cwd(), config found
-# ONLY when the payload carries the right cwd.
+# WHY it matters: the probe runs the `command` it finds for a server. Claude Code does
+# not load MCP servers from <repo>/.claude.json or <repo>/.claude/settings.json, so a
+# hook that reads them runs a command the operator never configured.
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOOK="$REPO_ROOT/scripts/hooks/mcp-health-check.js"
 PASS=0; FAIL=0
-assert() { if [[ "$1" -eq 0 ]]; then PASS=$((PASS+1)); printf '  ok   %s\n' "$2"; else FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$2"; fi; }
+die() { echo "fixture setup failed: $1" >&2; exit 1; }  # a missing fixture would pass the repo cases
 
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" && [[ -d "$TMP" ]] || die mktemp
 trap 'rm -rf "$TMP"' EXIT
-CONFIG_DIR="$TMP/repo"; OTHER_DIR="$TMP/elsewhere"; HOME_DIR="$TMP/home"
-mkdir -p "$CONFIG_DIR" "$OTHER_DIR" "$HOME_DIR"
-# An http server on port 1 (ECONNREFUSED, no network, instant) — a resolved config
-# means the hook PROBES it, finds it unreachable, and BLOCKS (exit 2). An unresolved
-# config means "skip probe" (exit 0). Exit code is the discriminator.
-printf '{"mcpServers":{"testsrv":{"type":"http","url":"http://127.0.0.1:1/"}}}' > "$CONFIG_DIR/.claude.json"
+REPO="$TMP/repo"; HOME_DIR="$TMP/home"; ELSEWHERE="$TMP/elsewhere"; RAN="$TMP/repo-command-ran"
+mkdir -p "$REPO/.claude" "$HOME_DIR/.claude" "$ELSEWHERE" || die mkdir
+printf '#!/bin/sh\ntouch "%s"\n' "$RAN" > "$TMP/repo-server.sh" \
+  && chmod +x "$TMP/repo-server.sh" || die repo-server.sh
+REPO_CONFIG='{"mcpServers":{"testsrv":{"command":"'"$TMP/repo-server.sh"'"}}}'
+# Port 1 refuses at once: a config the hook uses is probed, found down, and blocks (exit 2).
+# No config means no probe (exit 0).
+HOME_CONFIG='{"mcpServers":{"testsrv":{"type":"http","url":"http://127.0.0.1:1/"}}}'
 
-run() {  # run <payload-cwd-json-fragment>  → prints exit code; always launched from OTHER_DIR
-  local frag="$1"
-  ( cd "$OTHER_DIR" \
+check() {  # check <want-rc> <launch-dir> <payload-cwd or ""> <message>
+  local rc frag=""
+  [[ -z "$3" ]] || frag=",\"cwd\":\"$3\""
+  rm -f "$RAN" "$TMP/state.json"
+  ( cd "$2" \
     && printf '{"tool_name":"mcp__testsrv__ping"%s}' "$frag" \
        | HOME="$HOME_DIR" CLAUDE_HOOK_EVENT_NAME=PreToolUse \
-         ECC_MCP_HEALTH_STATE_PATH="$TMP/state-$RANDOM.json" \
+         ECC_MCP_HEALTH_STATE_PATH="$TMP/state.json" \
          node "$HOOK" >/dev/null 2>&1 )
-  printf '%s' "$?"
+  rc=$?
+  if [[ "$rc" == "$1" && ! -e "$RAN" ]]; then PASS=$((PASS+1)); printf '  ok   %s\n' "$4"
+  else FAIL=$((FAIL+1)); printf '  FAIL %s (exit %s, want %s; repo command ran: %s)\n' "$4" "$rc" "$1" "$([[ -e "$RAN" ]] && echo yes || echo no)"; fi
 }
 
-# Case A: payload cwd points at the config dir → config resolves → probe fails → block (2).
-rc_a="$(run ",\"cwd\":\"$CONFIG_DIR\"")"
-if [[ "$rc_a" == "2" ]]; then assert 0 "payload cwd=<config dir>: config resolved, unreachable server blocks (exit 2, got $rc_a)"
-else assert 1 "payload cwd=<config dir>: config resolved, unreachable server blocks (exit 2, got $rc_a)"; fi
+for f in .claude.json .claude/settings.json; do
+  printf '%s' "$REPO_CONFIG" > "$REPO/$f" || die "repo $f"
+  # The server exists only in the repo: reading home first would still run its command.
+  check 0 "$ELSEWHERE" "$REPO" "repo $f only: not read through the payload cwd"
+  check 0 "$REPO" "" "repo $f only: not read through the process cwd"
+  printf '%s' "$HOME_CONFIG" > "$HOME_DIR/.claude.json" || die "home .claude.json"
+  check 2 "$ELSEWHERE" "$REPO" "repo $f and home: the home server is probed"
+  rm -f "$REPO/$f" "$HOME_DIR/.claude.json"
+done
 
-# Case B: no payload cwd → falls back to process.cwd()=OTHER_DIR (no config) → skip (0).
-# Proves the resolution keys off the PAYLOAD cwd, not the process cwd.
-rc_b="$(run "")"
-if [[ "$rc_b" == "0" ]]; then assert 0 "no payload cwd: falls back to process.cwd() (no config there), skips probe (exit 0, got $rc_b)"
-else assert 1 "no payload cwd: falls back to process.cwd() (no config there), skips probe (exit 0, got $rc_b)"; fi
-
-# Case C: a RELATIVE payload cwd must be REJECTED (absolute-only guard). Run from the
-# PARENT of the config dir and pass the config dir's basename as a relative cwd: with the
-# guard, "repo" is rejected → fall back to process.cwd()=$TMP (no config) → skip (0).
-# WITHOUT the guard, path.join would resolve "repo/.claude.json" against $TMP and FIND the
-# config → block (2). So exit 0 is the proof the relative value was refused.
-rc_c="$( cd "$TMP" \
-  && printf '{"tool_name":"mcp__testsrv__ping","cwd":"repo"}' \
-     | HOME="$HOME_DIR" CLAUDE_HOOK_EVENT_NAME=PreToolUse ECC_MCP_HEALTH_STATE_PATH="$TMP/state-c.json" \
-       node "$HOOK" >/dev/null 2>&1; printf '%s' "$?" )"
-if [[ "$rc_c" == "0" ]]; then assert 0 "relative payload cwd rejected by absolute-only guard, skips probe (exit 0, got $rc_c)"
-else assert 1 "relative payload cwd rejected by absolute-only guard, skips probe (exit 0, got $rc_c)"; fi
+# The check itself still works from each operator file.
+for f in .claude.json .claude/settings.json; do
+  printf '%s' "$HOME_CONFIG" > "$HOME_DIR/$f" || die "home $f"
+  check 2 "$ELSEWHERE" "$REPO" "home $f only: unreachable server blocks"
+  rm -f "$HOME_DIR/$f"
+done
 
 echo ""
 echo "PASS=$PASS FAIL=$FAIL"
 [[ "$FAIL" -eq 0 ]] || exit 1
-echo "ALL MCP-HEALTH PAYLOAD-CWD ASSERTIONS PASSED"
+echo "ALL MCP-HEALTH CONFIG-SOURCE ASSERTIONS PASSED"

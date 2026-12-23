@@ -34,8 +34,8 @@ assert() {  # assert <rc:0/1> <message>
 
 # ── The authoritative classification (maintained by humans, verified below) ──
 # CONTAINED: exit-2 is a gate decision that must be wrapped in sanitized-node.sh.
-# mcp-health-check.js joined this set in #351: it reads MCP config from the hook
-# PAYLOAD cwd (not process.cwd()), so it no longer needs its env re-imported, and
+# mcp-health-check.js joined this set in #351: it reads MCP config only from the
+# operator's home (CHR-114), so it needs none of its env re-imported, and
 # `env -i` also wipes its ECC_MCP_RECONNECT_COMMAND shell-exec + ECC_MCP_HEALTH_FAIL_OPEN
 # injection channels. See docs/adr/0016-gate-env-containment.md.
 CONTAINED=(block-no-verify.js config-protection.js pre-bash-dev-server-block.js mcp-health-check.js)

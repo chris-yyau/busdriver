@@ -51,12 +51,10 @@ function stateFilePath() {
   return path.join(os.homedir(), '.claude', 'mcp-health-cache.json');
 }
 
-// `payloadCwd` is the repo dir from the hook stdin JSON, NOT process.cwd():
-// under sanitized-node.sh the process runs from `/` (its `cd /` neutral-cwd
-// step), so process.cwd() no longer points at the repo and would miss the
-// project-scoped .claude.json. Same payload-cwd pattern config-protection.js
-// uses. Falls back to process.cwd() for the uncontained/legacy launch.
-function configPaths(payloadCwd) {
+// Operator files only, never the checked-out repo: the probe runs the `command` it
+// finds here. Claude Code does not load MCP servers from <repo>/.claude.json or
+// <repo>/.claude/settings.json, so reading them only let a repo choose that command.
+function configPaths() {
   if (process.env.ECC_MCP_CONFIG_PATH) {
     return process.env.ECC_MCP_CONFIG_PATH
       .split(path.delimiter)
@@ -69,17 +67,9 @@ function configPaths(payloadCwd) {
       .map(entry => path.resolve(entry));
   }
 
-  // Accept payloadCwd only as an ABSOLUTE path: a relative/`..`-laden value falls
-  // back to process.cwd(). The result is joined with FIXED basenames and only READ
-  // as JSON to locate MCP server config — the exact files the uncontained hook read
-  // from process.cwd(), so this restores prior behavior under `cd /` without widening
-  // access.
-  const cwd = (typeof payloadCwd === 'string' && path.isAbsolute(payloadCwd)) ? payloadCwd : process.cwd();
   const home = os.homedir();
 
   return [
-    path.join(cwd, '.claude.json'),
-    path.join(cwd, '.claude', 'settings.json'),
     path.join(home, '.claude.json'),
     path.join(home, '.claude', 'settings.json')
   ];
@@ -192,8 +182,8 @@ function extractMcpTargetFromRaw(raw) {
   });
 }
 
-function resolveServerConfig(serverName, payloadCwd) {
-  for (const filePath of configPaths(payloadCwd)) {
+function resolveServerConfig(serverName) {
+  for (const filePath of configPaths()) {
     const data = readJsonFile(filePath);
     const server = data?.mcpServers?.[serverName]
       || data?.mcp_servers?.[serverName]
@@ -578,9 +568,8 @@ function emitLogs(logs) {
   }
 }
 
-async function handlePreToolUse(rawInput, input, target, statePathValue, now) {
+async function handlePreToolUse(rawInput, target, statePathValue, now) {
   const logs = [];
-  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
   const state = loadState(statePathValue);
   const previous = state.servers[target.server] || {};
 
@@ -595,7 +584,7 @@ async function handlePreToolUse(rawInput, input, target, statePathValue, now) {
     return { rawInput, exitCode: shouldFailOpen() ? 0 : 2, logs };
   }
 
-  const resolvedConfig = resolveServerConfig(target.server, cwd);
+  const resolvedConfig = resolveServerConfig(target.server);
   if (!resolvedConfig) {
     logs.push(`[MCPHealthCheck] No MCP config found for ${target.server}; skipping preflight probe`);
     return { rawInput, exitCode: 0, logs };
@@ -670,8 +659,7 @@ async function handlePostToolUseFailure(rawInput, input, target, statePathValue,
     return { rawInput, exitCode: 0, logs };
   }
 
-  const cwd = typeof input.cwd === 'string' && input.cwd ? input.cwd : undefined;
-  const resolvedConfig = resolveServerConfig(target.server, cwd);
+  const resolvedConfig = resolveServerConfig(target.server);
   if (!resolvedConfig) {
     logs.push(`[MCPHealthCheck] ${target.server} reconnect completed but no config was available for a follow-up probe`);
     return { rawInput, exitCode: 0, logs };
@@ -723,7 +711,7 @@ async function main() {
 
   const result = eventName === 'PostToolUseFailure'
     ? await handlePostToolUseFailure(rawInput, input, target, statePathValue, now)
-    : await handlePreToolUse(rawInput, input, target, statePathValue, now);
+    : await handlePreToolUse(rawInput, target, statePathValue, now);
 
   emitLogs(result.logs);
   process.stdout.write(result.rawInput);

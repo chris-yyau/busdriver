@@ -1,4 +1,4 @@
-8267dfcb95d690d03b2444c7a7aa4bd3b92bf36f8cf3201b209af0c70a677271  hooks/gate-scripts/careful-guard.sh
+4ad4cf0b948da3e08041a6d8b03fc68b96032d905c14361fd7bbb1430181b30a  hooks/gate-scripts/careful-guard.sh
 96b48d9c566d841e6f3ecf86c0af17d6a7ede51e8f6071711032664b688213da  hooks/gate-scripts/check-design-document.sh
 ef740d8a68033e0195211e9e4ae903ef062b118be66c26297341446ff739f60a  hooks/gate-scripts/codex-nudge-precreate.sh
 f1409302e706639772c3a3413af41d4e756bf531f6a98c1aab9caa6ebc7e25c4  hooks/gate-scripts/codex-nudge-premerge.sh
@@ -13,7 +13,7 @@ f44e785825a9df9573d4147a3da67e9008bb68c94ac31830224648856598504d  hooks/gate-scr
 15c85982e6bcb91863b93fe5810b4b4d8980a4ce58fb89a00f161da65688f773  hooks/gate-scripts/lib/design_cleanup.py
 398b0a1069ef9f488d8958fcf7074e6664ef8eab56eddada21aca61442d408e1  hooks/gate-scripts/lib/design_effect.py
 12953aa750864dfd5166c1656f7fcf81f4c5b31ae5d628db884f0f9d344729ec  hooks/gate-scripts/lib/exclude-state.sh
-0d33e3bd455bf0860e2c3184fbeea9923095417a81518a264bbfae922899891d  hooks/gate-scripts/lib/gitcmd_detect.py
+967437f9b1dea92303d49c5df5ffeadbe79a284a293d89d3628add425f2b0374  hooks/gate-scripts/lib/gitcmd_detect.py
 22bdcb96fc0b04b6691fdc0ad492c42351f99b6dc462fb63437ce1ef414ce688  hooks/gate-scripts/lib/head-commit-checks.sh
 8fc69144aede4ee5654874d739a3b83591d1bea6dd72213646954d4418a46cfb  hooks/gate-scripts/lib/lease_slot.py
 8f6d40987ae8679ade2597b0200ad499cf1e09065da8025e486e57118169e66e  hooks/gate-scripts/lib/load_instincts.py

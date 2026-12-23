@@ -1301,14 +1301,15 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             def hides():        # something, in any program that the last reading found, or may once decoded
                 if _dollar_quoted(cmd):
                     return True
-                was, _drop[0] = _drop[0], last
+                was, _drop[0], read_was = _drop[0], last, _b5[1]
                 try:
                     text = _uncommented(cmd) if last else cmd
-                    chunks = _walked[1] if _walked[0] == (text, last, _b5[0]) else _all_chunks(text)   # the walk top() made
+                    _b5[1] = text           # the reading top() made of it, from the cache or not
+                    chunks = _walked[1] if _walked[0] == (text, last, _b5_mode(text)) else _all_chunks(text)
                     _drop[0] = 3
                     return any(_HID in _masked(x) for x in chunks)
                 finally:
-                    _drop[0] = was
+                    _drop[0], _b5[1] = was, read_was
             commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
             again, last = commented, 0
             try:

@@ -1230,7 +1230,8 @@ _b5 = [None, None]
 def _b5_mode(text):
     """The reading _all_chunks takes of text's here-documents at its top level (see _b5)."""
     return _b5[0] if _b5[0] and text == _b5[1] else None
-# The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
+# The last walk that _memo_list did not cache, since it told whether it was cut short:
+# (text, _drop, the _b5 reading of its here-documents), chunks.
 _walked = [None, None]
 
 

@@ -70,8 +70,11 @@ def shells():
 
 def runs(sh, prog):
     """True if it ran the marker, False if it did not and exited 0, None if the shell failed."""
-    p = subprocess.run(sh + [prog], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                       timeout=10, env={"PATH": "/usr/bin:/bin"})
+    try:
+        p = subprocess.run(sh + [prog], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=10, env={"PATH": "/usr/bin:/bin"})
+    except subprocess.TimeoutExpired:
+        return None             # a hang fails its row, not the suite
     return True if "RAN" in p.stderr else False if p.returncode == 0 else None
 
 
@@ -103,6 +106,8 @@ def program(pre, o, c, inner, body, late, tail=""):
 
 print("=== A. the span closes on the opener's line: its lines are commands ===")
 for (o, c), inner, pre, tail in itertools.product(OPENS, INNER, ("x=", "echo ", "cat "), ("", " ; :")):
+    if pre == "cat " and o == ">(":
+        continue                # cat reads the pipe it writes to: on Linux it waits for ever
     p = program(pre, o, c, inner, MARK, False, tail)
     for sh in SHELLS:
         check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))

@@ -1,3 +1,10 @@
+## [6.5.42](https://github.com/chris-yyau/busdriver/compare/v6.5.41...v6.5.42) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gate:** read eight more launchers in the pre-implementation gate (CHR-106) ([#1575](https://github.com/chris-yyau/busdriver/issues/1575)) ([66ba332](https://github.com/chris-yyau/busdriver/commit/66ba332ea1263f96fc3e2888e855559af57a11aa))
+
 ## [6.5.41](https://github.com/chris-yyau/busdriver/compare/v6.5.40...v6.5.41) (2026-12-23)
 
 

@@ -290,6 +290,12 @@ for p in ("case x in\nx)# `\n`cat <<'E'`\n" + MARK + "\nE\n;;\nesac\n",
         check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
     c = p.replace(MARK, "git commit -m x")
     check(g.git_commit(c)[0], "a commit: %r" % c)
+# Two such `)#` before an opener: read as commands, whichever way each is (ACCEPTED OVER-BLOCK).
+p = "case x in\nx)# `\na=(x)# `\n`cat <<'E'`\n" + MARK + "\nE\n;;\nesac\n"
+for sh in ZSH:
+    check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+c = p.replace(MARK, "git commit -m x")
+check(g.git_commit(c)[0], "a commit: %r" % c)
 # A quote in a comment after a `)` hides nothing: the reading without comments reads past it.
 for p in ("case x in\nx)# it's\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",
           "case x in\nx)# say \"hi\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",

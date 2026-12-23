@@ -3450,17 +3450,19 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     A `#` right after a `)` starts a comment after a case pattern or a subshell, but not after
     `a=(x)`, extglob's `@(x)` or zsh's `foo(N)`, and the walk cannot tell them apart: where there is
     one, it walks both ways, and 1 if either finds the span (ACCEPTED OVER-BLOCK)."""
-    seen = []
+    seen = set()
     r = _span_walk(cmd, line_start, i, stop, skips, False, seen)
+    if r != 1 and len(seen) > 1:
+        return 1     # ACCEPTED OVER-BLOCK: two such, read one way each, are not both ways for each
     if r != 1 and seen:
         r2 = _span_walk(cmd, line_start, i, stop, skips, True, seen)
-        r = 1 if r2 == 1 else -1 if -1 in (r, r2) else 0
+        r = 1 if r2 == 1 or len(seen) > 1 else -1 if -1 in (r, r2) else 0   # as many as the second one met
     return r
 
 
 def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
     """_opener_in_closed_span's walk: with `paren`, a `#` right after a `)` starts a comment; `seen`
-    gets an item where there is one."""
+    gets the place of each."""
 
     import shell_lex
     s, i = cmd[line_start:stop], i - line_start
@@ -3495,8 +3497,8 @@ def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
             else:
                 j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
             continue
-        if c == '#' and not dq and j != after and j and s[j - 1] == ')' and not seen:
-            seen.append(j)
+        if c == '#' and not dq and j != after and j and s[j - 1] == ')':
+            seen.add(j)
         if c == '#' and not dq and j != after and (not j or s[j - 1] in (' \t\n;|&()' if paren else ' \t\n;|&(')):
             j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
             if j < 0:

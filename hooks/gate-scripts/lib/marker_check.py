@@ -511,7 +511,9 @@ def _expansion_readings(s):
 _WRAPPER_CMDS = ("sudo", "doas", "su", "runuser", "env", "nohup", "timeout", "nice",
                  "ionice", "setsid", "stdbuf", "unbuffer", "command", "builtin", "exec",
                  "xargs", "caffeinate", "chroot", "arch", "torify", "proxychains",
-                 "proxychains4", "watch", "flock", "script")
+                 "proxychains4", "watch", "flock", "script", "gtimeout", "chronic",
+                 "setpriv", "chpst", "eatmydata", "xvfb-run", "dbus-run-session",
+                 "systemd-run")
 # Reserved words that PRECEDE a command. Without these, `if touch <marker>; then :; fi`
 # and `{ touch <marker>; }` pick `if` / `{` as the command word and are allowed.
 _RESERVED_SH = ("if", "then", "else", "elif", "fi", "do", "done", "while", "until",
@@ -4322,7 +4324,8 @@ _CMDPOS_INTERP_RE = re.compile(
 # <typefile>`), so the walk's run must survive it exactly as it survives a value option's
 # operand. See cmdword._OPERAND_WRAPPERS for why the set is deliberately small.
 # KEEP IN STEP WITH cmdword._OPERAND_WRAPPERS.
-_OPERAND_WRAPPERS = ("flock", "chroot", "su", "runuser", "script", "timeout")
+_OPERAND_WRAPPERS = ("flock", "chroot", "su", "runuser", "script", "timeout",
+                     "gtimeout")
 
 
 # `env` under BOTH its spellings: Homebrew installs GNU coreutils with a `g` prefix, so

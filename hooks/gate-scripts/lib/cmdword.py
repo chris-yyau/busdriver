@@ -542,7 +542,7 @@ def _has_indirection(cmd):
 #
 # RESIDUAL, stated rather than half-chased: this is an enumeration, so a launcher nobody
 # has listed still resolves to itself and reads as read-only. The family does not close
-# (`chpst`, `setpriv`, `eatmydata`, `systemd-run`, `uv run`, `poetry run`, ...), and the
+# (`taskset`, `prlimit`, `uv run`, `poetry run`, ...), and the
 # fail-closed inversion -- treat an UNKNOWN command word as conservative -- is exactly
 # the all-token scan #519 removed, because it re-blocks `grep dd notes.txt`. The
 # containment is that a launcher only helps an actor who already has Bash, and every
@@ -552,7 +552,9 @@ _WRAPPERS = frozenset(("sudo", "doas", "su", "runuser", "env", "nohup", "timeout
                        "nice", "ionice", "setsid", "stdbuf", "unbuffer", "command",
                        "builtin", "exec", "xargs", "caffeinate", "chroot", "arch",
                        "torify", "proxychains", "proxychains4", "watch",
-                       "flock", "script"))
+                       "flock", "script",
+                       "gtimeout", "chronic", "setpriv", "chpst", "eatmydata",
+                       "xvfb-run", "dbus-run-session", "systemd-run"))
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 # A redirection operator, with or without a leading fd and with or without an attached
 # target: `<`, `>`, `2>`, `>>`, `&>`, `</dev/null`.
@@ -1232,7 +1234,7 @@ _CMDPOS_INTERP_RE = re.compile(
 # accepts `infinity`, `inf` and `1e9`, which are ordinary words to that test.
 # KEEP IN STEP WITH marker_check._OPERAND_WRAPPERS.
 _OPERAND_WRAPPERS = frozenset(("flock", "chroot", "su", "runuser", "script",
-                               "timeout"))
+                               "timeout", "gtimeout"))
 
 
 

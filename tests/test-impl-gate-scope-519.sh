@@ -253,6 +253,12 @@ _WR_CASES=(
     "chroot:chroot /jail" "arch:arch -arm64" "env:env" "env:env -u FOO" "torify:torify"
     "proxychains:proxychains" "proxychains4:proxychains4" "watch:watch -n1"
     "flock:flock /tmp/x.lock" "flock:flock -x .lock" "script:script -q /dev/null"
+    # CHR-106: launchers a scan found missing, and the siblings the same probe showed.
+    "setpriv:setpriv --no-new-privs" "setpriv:setpriv --reuid 1000 --clear-groups"
+    "xvfb-run:xvfb-run -a" "xvfb-run:xvfb-run -n 99 -s '-screen 0 640x480x8'"
+    "dbus-run-session:dbus-run-session" "dbus-run-session:dbus-run-session --"
+    "gtimeout:gtimeout 5" "gtimeout:gtimeout -s KILL 5" "chronic:chronic"
+    "chpst:chpst -u nobody" "eatmydata:eatmydata" "systemd-run:systemd-run --user --pipe"
 )
 for _e in "${_WR_CASES[@]}"; do
     _w="${_e#*:}"
@@ -277,6 +283,7 @@ for _e in "${_DC_CASES[@]}"; do
     _wr allow "$_c -c'npm test'"
 done
 _wr block "script -c 'rm -rf src' /dev/null"
+_wr block "setpriv --reuid 1000 sh -c 'rm -rf src'"
 _wr block "script -c'rm -rf src' /dev/null"
 # getopt_long takes any UNAMBIGUOUS ABBREVIATION, so every prefix of --command runs what
 # --command runs. Matching only the full spelling left the shorter ones unread.
@@ -421,6 +428,16 @@ for name, want in (("_WRAPPERS", cmdword._WRAPPERS),
         gaps.append("%s: %s" % (name, " ".join(missing)))
 print("; ".join(gaps))' "$REPO_ROOT" \
     "${_WR_CASES[@]%%:*}" "${_DC_CASES[@]%%:*}")"
+# ...and marker_check keeps its own copy, where a missing name hides a marker forge.
+_WR_TWIN="$(python3 -c '
+import sys
+sys.path.insert(0, sys.argv[1] + "/hooks/gate-scripts/lib")
+import cmdword as c, marker_check as m
+print(" ".join(sorted(c._WRAPPERS ^ set(m._WRAPPER_CMDS))
+               + sorted(c._OPERAND_WRAPPERS ^ set(m._OPERAND_WRAPPERS))) or "same")' \
+    "$REPO_ROOT" </dev/null | tail -1)"   # marker_check prints its own verdict on import
+if [[ "$_WR_TWIN" == same ]]; then ok "both launcher lists hold the same names"
+else no "launcher lists differ" "$_WR_TWIN"; fi
 if [[ -z "$_WR_UNCOVERED" ]]; then
     ok "every launcher the classifier knows has a case in this matrix"
 else

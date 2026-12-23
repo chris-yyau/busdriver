@@ -4120,10 +4120,6 @@ def _is_launcher_option(base, t):
     return bool(base) and _is_option_word(t)
 
 
-def _is_env_split(base, toks, i):
-    return base == 'env' and _env_S_payload(toks[i], toks, i) is not None
-
-
 def _listed_opt_takes(base, o):
     """_launcher_opt_takes, but None too for an option _listed_command refuses."""
     if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
@@ -4137,48 +4133,105 @@ def _listed_opt_takes(base, o):
     return _launcher_opt_takes(base, o)
 
 
+_BRACE_ATOM_RE = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|\$\{[^{}]*\}|.""", re.S)
+
+
+def _brace_range(body):
+    """The words of a `{1..9..2}` or `{a..e}`. Zeros that pad a number are dropped."""
+    lo, hi, *step = body.split('..')
+    number = bool(_INT_RE.fullmatch(lo))
+    a, b = (int(lo), int(hi)) if number else (ord(lo), ord(hi))
+    by = abs(int(step[0])) or 1 if step else 1
+    if abs(b - a) // by >= 100:
+        raise ValueError
+    return [str(n) if number else chr(n) for n in (range(a, b + 1, by) if a <= b else range(a, b - 1, -by))]
+
+
+def _brace_words(atoms):
+    """The words bash's brace expansion makes of one word, given and returned as spelled.
+    ValueError past 100 words: a hook that times out blocks nothing."""
+    for i, a in enumerate(atoms):
+        if a != '{':
+            continue
+        depth, cuts = 1, [i]
+        for j in range(i + 1, len(atoms)):
+            depth += (atoms[j] == '{') - (atoms[j] == '}')
+            if not depth or depth == 1 and atoms[j] == ',':
+                cuts.append(j)
+            if not depth:
+                break
+        inner = ''.join(atoms[i + 1:cuts[-1]])
+        if depth or len(cuts) == 2 and not _is_brace_sequence(inner):
+            continue                        # a literal brace
+        made = (_brace_range(inner) if len(cuts) == 2 else
+                [w for a, b in zip(cuts, cuts[1:]) for w in _brace_words(atoms[a + 1:b])])
+        after = _brace_words(atoms[cuts[-1] + 1:])
+        if len(made) * len(after) > 100:
+            raise ValueError
+        return [''.join(atoms[:i]) + m + w for m in made for w in after]
+    return [''.join(atoms)]
+
+
+def _unbraced(toks, words, i):
+    """(index, word, whether a brace made it) for toks[i] and on. Once braces make over 100
+    words, that word and the later ones count as one word each, as spelled: over-block kept."""
+    room = 100
+    for i in range(i, len(toks)):
+        made = None
+        if room and _brace_expands(_active_spelling(words[i])[0].replace('${', '$')):
+            atoms = _BRACE_ATOM_RE.findall(words[i])
+            try:
+                made = _brace_words(atoms) if len(atoms) < 1000 and atoms.count('{') < 50 else None
+            except ValueError:
+                pass
+            if made is None or len(made) > room:
+                made, room = None, 0
+            else:
+                room -= len(made)
+        if made is None:
+            yield i, toks[i], False
+            continue
+        for w in filter(None, made):        # an empty one is no word
+            yield i, ''.join(_tokenize(w)) if re.search(r'[\'"\\]', w) else w, True
+
+
 def _listed_command(toks, i, sets, words):
     """Index of the command that the launcher at toks[i], and every launcher it runs, ends up
     running, when a _LISTED_WRAPPERS one is among them. Each word counts as one, `$T` included.
-    None when there is no such command or launcher, at an option in no table, at a duration,
-    value or command that a brace makes several words (`gtimeout {5,echo} git commit` echoes),
-    and at a redirection that is no option's value (a quoted `'>x'` looks the same; real ones
+    None when there is no such command or launcher, at an option in no table, at a launcher
+    or command that a brace made (`gtimeout {5,echo} git commit` runs echo), and at a redirection that is no option's value (a quoted `'>x'` looks the same; real ones
     are dropped in another reading). `arch -d >log git commit` so counts as a commit, as `env -u
     >log git commit` always has: over-block kept, to see `arch -d '>x' git commit`. For `env -S`,
     whose string is the command, the index of env. `sets` collects the NAME=VALUE words the
     launchers put in the environment. `words`: `toks` as spelled."""
     base, at, seen, value, operand, ended = '', i, False, False, False, False
-    for i in range(i, len(toks)):
-        t = toks[i]
+    last = ''
+    for i, t, made in _unbraced(toks, words, i):
+        before, last = last, t
         if _REDIR_RE.match(t) and not value:
             return None
-        many = _brace_expands(_active_spelling(words[i])[0].replace('${', '$'))
         if value:
             value = False
-            if many:
-                return None
-            if base == 'arch' and toks[i - 1] == '-e':
+            if base == 'arch' and before == '-e':
                 sets.append(t)
         elif not ended and _is_launcher_option(base, t):
-            if seen and _is_env_split(base, toks, i):
-                return at
+            if base == 'env' and (seen or made) and _env_S_payload(t, toks, i) is not None:
+                return None if made else at
             ended = t in ('-', '--')
             value = not ended and _listed_opt_takes(base, t)
             if value is None:
                 return None
         elif operand:
             operand, ended = False, True    # the duration or the lock file
-            if many or toks[i + 1:i + 2] in (['-c'], ['--command']):
+            if toks[i + 1:i + 2] in (['-c'], ['--command']):
                 return None                 # flock runs a shell string
         elif base and _launcher_assignment(base, t, ended):
             sets.append(t)
             ended = ended or base == 'env'
         else:
             base = _wrapper_base(t, True)
-            if many:
-                return None
-            if not _is_launcher(base):
-                return i if seen else None
+            if made or not _is_launcher(base):
+                return i if seen and not made else None
             at, seen = i, seen or base in _LISTED_WRAPPERS
             base = 'timeout' if base == 'gtimeout' else base
             operand, ended = base in _OPERAND_WRAPPERS, False

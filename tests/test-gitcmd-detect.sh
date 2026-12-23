@@ -844,14 +844,33 @@ for w in ('arch -d', 'env -u', 'sudo -u'):      # accepted over-block, arch as t
 for c in ('X="git merge t"; exec chronic env env -S"$X" >"a b"', 'exec chronic env env -S"git $(echo merge) t" 2>&1',
           'sudo -n caffeinate -i env A=b env -S"$CMD" >"my log.txt"'):
     check(f"wrap1544= refused {c!r}", g.git_ref_op(c, True)[2], [g.REF_OP_UNRESOLVABLE])
-# A brace that makes several words of a duration or value: what runs is not the word after it.
+# A brace that makes several words of one: what runs may not be the word after it.
 for c in ('gtimeout {5,echo} git commit', 'gtimeout -k {5,echo} 5 git commit', 'arch -d {A,echo} git commit',
           'arch -e {A=1,echo} git commit', 'chronic flock /tmp/{a,echo} git commit',
-          'chronic /usr/{,local/}bin/git commit', 'chronic /x/{a,gtimeout} 5 git commit'):
+          'chronic /usr/{,local/}bin/git commit', 'chronic env -u{FOO,} git commit',
+          'gtimeout -{v,k} 5 git commit', 'chronic -{-,e} git commit',
+          'chronic env {X=1,echo} git commit', 'gtimeout -k {1..3} git commit', 'chronic {echo,x} git commit', 'chronic /x/{a,gtimeout} 5 git commit'):
     check(f"wrap1544- a brace makes more words {c!r}", g.git_commit(c)[0], False)
-for c in ('gtimeout ${T} git commit', 'env A={1,2} chronic git commit', 'gtimeout -k{5,6} 9 git commit', "arch -e 'A={1,2}' git commit", """env 'A={"a":1,"b":2}' gtimeout 5 git commit""",
+for c in ('gtimeout ${T} git commit', 'env A={1,2} chronic git commit',
+          'gtimeout -k{5,6} 9 git commit', 'chronic -{e,v} git commit',
+          'gtimeout -k{1,2,3,4,5,6,7,8,9} 10 git commit', 'gtimeout -k{1,2}{0,5} 30 git commit', 'gtimeout --kill-after={5,6} 9 git commit',
+          'gtimeout --{verbose,foreground} 5 git commit', 'chronic env -u{A,B}"{" git commit', 'gtimeout {-s,TERM} 5 git commit', 'gtimeout -k{1..3} 5 git commit', 'gtimeout {5..5} git commit',
+          'gtimeout -k{1..101} 9 git commit', 'gtimeout -k' + '{5,6}' * 9 + ' 9 git commit', 'gtimeout {1..101} git commit',     # past 100 words "arch -e 'A={1,2}' git commit", """env 'A={"a":1,"b":2}' gtimeout 5 git commit""",
           "chronic flock '/tmp/{a,b}' git commit", 'chronic flock /tmp/"{a,b}" git commit -m "a"b', 'arch -e A=${X:-a,b} git commit'):
     check(f"wrap1544+ no brace list {c!r}", g.git_commit(c)[0], True)
+# The words a brace makes, generated, against bash's own.
+import random, subprocess
+rnd = random.Random(1544)
+def brace_word(depth=0):
+    return ''.join(rnd.choice(('v', '-k', '5', 'A=', '"{"', "'a,b'", '\\}', '{z}', '{', '', '{1..3}', '{5..5}', '{c..a}')) if depth > 1 or rnd.random() < .5 else
+                   '{%s}' % ','.join(brace_word(depth + 1) for _ in range(rnd.randrange(2, 4))) for _ in range(rnd.randrange(1, 3)))
+words = [w for w in (brace_word() for _ in range(1500)) if w.count(',') < 12 and g._brace_expands(g._active_spelling(w)[0])]
+made = subprocess.run(['bash', '-c', 'p() { printf "<%s>" "$@"; echo; }\n' + '\n'.join('p ' + w for w in words)],
+                      capture_output=True, text=True, timeout=60).stdout.splitlines()
+check("wrap1544= a stepped range", (g._brace_range('c..a..2'), g._brace_range('1..9..4')), (['c', 'a'], ['1', '5', '9']))   # bash 4 and later
+got = [''.join(f'<{t}>' for _, t, _ in g._unbraced([w], [w], 0)) or '<>' for w in words]
+check("wrap1544= braces generated", len(made) == len(words) > 500, True)
+check("wrap1544= braces read as bash does", [x for x in zip(words, made, got) if x[1] != x[2] and x[1].count('><') < 60][:3], [])
 # Counted by main too, and unchanged here: a split string behind a `time` option.
 check("wrap1544= time -o before env -S", g.git_commit("time -o report chronic env -S 'git commit'")[0], True)
 # bash's own `time` reads one -p, then one --; any other option is the command it would run.

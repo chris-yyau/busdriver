@@ -1892,6 +1892,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, set
         base = t.rsplit('/', 1)[-1]
         wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
         is_target = _is_target_word(base.casefold() if fold in (True, _FOLD_NEXT) else base, targets)   # fold: APFS (#1247)
+        by_table = listed and tried != i
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,
@@ -2045,15 +2046,13 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, set
             ok_step = asg_seen = True
             i += 1
             prev_dash = False
-        elif listed and tried != i and (wbase in _ANY_WRAPPERS or wbase in _LISTED_WRAPPERS):
+        elif by_table and _is_launcher(wbase):
             # bash's own `time` may be followed by A=b, `!` or a group: one more try after it
             after = toks[i + 1] if t == 'time' and tried < 0 and i + 1 < len(toks) else ''
             listed, tried = bool(re.match(r'[!({]', after) or _ASSIGN_TOK_RE.match(after)), i
             put = []
             ran = _listed_command(toks, i, put)
-            cw = toks[ran].rsplit('/', 1)[-1] if ran is not None else ''
-            if ran is not None and (_is_target_word(cw.casefold() if fold is True else cw, targets)
-                                    or sets is not None and _wrapper_base(cw, True) == 'env'):
+            if ran is not None and _lands_on_target(toks[ran], targets, fold, sets is not None):
                 if sets is not None:
                     sets += put
                 i = ran
@@ -4026,6 +4025,37 @@ def _launched_at(toks, i, base):
     return j
 
 
+def _is_launcher(base):
+    return base in _ANY_WRAPPERS or base in _LISTED_WRAPPERS
+
+
+def _lands_on_target(word, targets, fold, env_too):
+    """True when `word`, the command a launcher chain runs, is a target, or env with `env_too`."""
+    cw = word.rsplit('/', 1)[-1]
+    if _is_target_word(cw.casefold() if fold is True else cw, targets):
+        return True
+    return env_too and _wrapper_base(cw, True) == 'env'
+
+
+def _is_launcher_option(base, t):
+    if t == '-':
+        return base == 'env'
+    return bool(base) and _is_option_word(t)
+
+
+def _listed_opt_takes(base, o):
+    """_launcher_opt_takes, but None too for an option _listed_command refuses."""
+    if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
+        return None
+    if o.startswith('--fd'):
+        return None
+    if o.startswith('--') and '=' in o:
+        known = _option_known(base, o) or _launcher_opt_takes(base, o.split('=', 1)[0])
+        if not known:
+            return None                 # a value on a flag (`--verbose=yes`)
+    return _launcher_opt_takes(base, o)
+
+
 def _listed_command(toks, i, sets):
     """Index of the command that the launcher at toks[i], and every launcher it runs, ends up
     running, when a _LISTED_WRAPPERS one is among them. Each word counts as one, `$T` included.
@@ -4043,17 +4073,13 @@ def _listed_command(toks, i, sets):
             value = False
             if base == 'arch' and toks[i - 1] == '-e':
                 sets.append(t)
-        elif base and not ended and (_is_option_word(t) or t == '-' and base == 'env'):
+        elif not ended and _is_launcher_option(base, t):
             if base == 'env' and seen and _env_S_payload(t, toks, i) is not None:
                 return at
             ended = t in ('-', '--')
-            value = not ended and _launcher_opt_takes(base, t)
-            if (value is None or t.startswith('--fd') or _runs_nothing(base, t)
-                    or _launcher_runs_nothing(base, t)):
+            value = not ended and _listed_opt_takes(base, t)
+            if value is None:
                 return None
-            if (t[:2] == '--' and '=' in t and not _option_known(base, t)
-                    and not _launcher_opt_takes(base, t.split('=', 1)[0])):
-                return None                 # a value on a flag (`--verbose=yes`): refused
         elif operand:
             operand, ended = False, True    # the duration or the lock file
             if toks[i + 1:i + 2] in (['-c'], ['--command']):
@@ -4063,7 +4089,7 @@ def _listed_command(toks, i, sets):
             ended = ended or base == 'env'
         else:
             base = _wrapper_base(t, True)
-            if base not in _ANY_WRAPPERS and base not in _LISTED_WRAPPERS:
+            if not _is_launcher(base):
                 return i if seen else None
             at, seen = i, seen or base in _LISTED_WRAPPERS
             base = 'timeout' if base == 'gtimeout' else base

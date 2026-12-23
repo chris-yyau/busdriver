@@ -216,9 +216,22 @@ c = ("x=$(cat <<'E')\ncat <<'F'\nx\nF\n") * 3000
 t0 = time.time()
 g.git_commit(c)
 check(time.time() - t0 < 10, "in time: fences with no terminator", time.time() - t0)
+# A walk from an earlier opener that misreads what lies between still has the line's own reading.
+for c in ("x=$(\ncat <<'A' <<'B'\nit's\nA\nB\ncat <<'E')\ngit commit\nE\n",
+          "x=$(\ncat <<'A' <<'B'\nit's\nA\n$(\nB\ny=$(cat <<'E')\ngit commit\nE\n)\n"):
+    check(g.git_commit(c)[0], "a commit: %r" % c)
+# With no terminator bash 5 reads the rest as its text: what zsh sets aside stays aside.
+p = "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nF\n"
+for sh in SHELLS + ([[BASH5, "-c"]] if BASH5 else []):
+    check(runs(sh, p) is not True, "%s does not run it: %r" % (sh[0], p))
+check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
 # Fences that overlap: each here-document after them still read as data.
 c = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nx\nF\nD\nE\ncat <<'G'\ngit commit\nG\n"
 check(not g.git_commit(c)[0], "no commit after two fences: %r" % c)
+p = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nD\n" + MARK + "\nF\nE\n"     # data to all three
+for sh in SHELLS + ([[BASH5, "-c"]] if BASH5 else []):     # zsh then runs E: not found
+    check(runs(sh, p) is not True, "%s does not run it: %r" % (sh[0], p))
+check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
 
 # Programs one after another: a commit in the whole exactly when one of them has one.
 PIECES = ["x=$(cat <<'E')\n" + MARK + "\nE\n", "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nE\nF\n",

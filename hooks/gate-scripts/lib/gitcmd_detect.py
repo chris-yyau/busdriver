@@ -3377,11 +3377,6 @@ def _heredoc_line_end(cmd, i):
 _WALK_BUDGET = 500000      # characters _split_inert_heredocs walks from one `top`, over every opener (#1547)
 
 
-def _delim_line(delim, strip_tabs, end):
-    """A line that is the terminator `delim`, followed by `end`."""
-    return re.compile('^' + (r'\t*' if strip_tabs else '') + re.escape(delim) + end, re.M)
-
-
 def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     """1 if the here-document opener at cmd[i] is inside a `$(`, `<(`, `>(`, `${…}` or backticks that
     close before `stop`, its terminator line (#1547). zsh and bash 3.2 end the here-document where the
@@ -3440,18 +3435,36 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     return 0 if not opened and not dq else -1
 
 
-def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, fences=(), skips=None, found=None):
+def _outside(cmd, start, end, spans):
+    """The pieces of cmd[start:end] outside the sorted, disjoint `spans` (#1547)."""
+    import bisect
+    k, pieces = max(0, bisect.bisect_right(spans, (start, len(cmd) + 1)) - 1), []
+    for k in range(k, len(spans)):
+        a, b = spans[k]
+        if a >= end:
+            break
+        if b > start:
+            if a > start:
+                pieces.append(cmd[start:a])
+            start = max(start, b)
+    if start < end:
+        pieces.append(cmd[start:end])
+    return pieces
+
+
+def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh=True, inert=None):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
-    Returns (chunks, payload, next_i, fence, settled): `chunks` are text pieces to append to the
+    Returns (chunks, payload, next_i, settled, ended): `chunks` are text pieces to append to the
     scanned output, `payload` is a live body to keep as an extra chunk (or None
     when the body is inert / no terminator), and `next_i` is where the caller
-    resumes.
-    `fence`: where bash 5 runs on from after this opener's terminator, or None; `settled`: no span
-    is open at the opener, so a later walk may start there (#1547).
-    Split out of _split_inert_heredocs purely to bound that function's
-    complexity; the behavior — including every fail-OPEN/CLOSED argument in the
-    inline comments — is unchanged."""
+    resumes. Split out of _split_inert_heredocs to bound that function's complexity.
+
+    #1547: with `zsh`, read as zsh and bash 3.2 do, which end a here-document where a span around
+    its opener closes before its terminator (`ended`); `settled`: no span is open at the opener,
+    so a later walk may start there. Without, read as bash 5 does, as this did before. `inert`: the
+    (start, end) of each text the bash 5 reading sets aside; of a text this one sets aside, what is
+    outside them stays as commands, so both readings are scanned."""
     chunks = []
     # Pick the group that MATCHED, not the first truthy one: `<<''` is a
     # valid empty delimiter (terminated by the first blank line), and
@@ -3468,7 +3481,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, fences=(), skip
         # The line never ends, so nothing after it is a body: keep it all as text, and scan it once,
         # not again from every later opener (quadratic, #1467).
         chunks.append(cmd[m.end():])
-        return chunks, None, len(cmd), None, False
+        return chunks, None, len(cmd), False, False
     # ACCEPTED OVER-FIRE: only the FIRST opener on a line is consumed, so a
     # second quoted heredoc's body (`cat <<'A' <<'B'`) is still scanned as
     # commands and can produce a false-positive block. Consuming the extra
@@ -3479,29 +3492,19 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, fences=(), skip
     # body bash really executes (fail-OPEN, verified). An over-fire only
     # blocks; discarding live text is a bypass.
     top = line_start if top is None else top
-    if not room:
+    if zsh and not room:
         # ACCEPTED OVER-BLOCK (#1547): past _WALK_BUDGET of text walked from one `top`, the rest is read
         # as commands, for each opener is a walk from there.
         chunks.append(cmd[m.end():])
-        return chunks, None, len(cmd), None, False
-    r = _opener_in_closed_span(cmd, top, i, nl, skips or ())
+        return chunks, None, len(cmd), False, False
+    r = _opener_in_closed_span(cmd, top, i, nl, skips or ()) if zsh else -1
+    if r == -1 and zsh and top < line_start:
+        # Open at the opener, as read from `top`: a misread there must not let the line's own span go.
+        r = 1 if _opener_in_closed_span(cmd, line_start, i, nl) == 1 else r
     if r == 1:
         # zsh and bash 3.2 end it on its line, with no text (#1547): read on from its end, for another
-        # opener on the line. bash 5 takes the lines up to its terminator as its text instead, and an
-        # opener there as text. Where a `<<` comes first, the two can part: the end of that terminator
-        # is returned as a `fence` for the caller, and the text of a later here-document that
-        # runs past it goes back from there as what bash 5 runs.
-        q = cmd.find('<<', nl)
-        if q == -1 or _delim_line(delim, strip_tabs, r'\n').search(cmd, nl + 1, cmd.rfind('\n', 0, q) + 1):
-            return chunks, None, m.end(), None, False
-        # `found`: per terminator, where a search started and the end it found, so each is searched once.
-        key, got = (delim, strip_tabs), (found or {}).get((delim, strip_tabs))
-        if got is None or got[0] > nl + 1 or got[1] <= nl + 1:
-            t = _delim_line(delim, strip_tabs, r'(?:\n|\Z)').search(cmd, nl + 1)
-            got = (nl + 1, t.end() if t else len(cmd))         # none: bash 5 runs nothing after it
-            if found is not None:
-                found[key] = got
-        return chunks, None, m.end(), got[1], False
+        # opener on the line. bash 5 reads on as before, and `inert` keeps what it runs.
+        return chunks, None, m.end(), False, True
     chunks.append(cmd[m.end():nl + 1])
     body_start = nl + 1
     end = None
@@ -3527,20 +3530,21 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, fences=(), skip
         # Emitting the text unchanged keeps it in the scanned string, so an
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
-        return chunks, None, len(cmd), None, False
-    if _opener_in_closed_span(cmd, top, i, end, skips or ()) == 1:
+        if not zsh and skips is not None:
+            skips.append((body_start, len(cmd)))   # bash 5 reads the rest as its text (#1547)
+        return chunks, None, len(cmd), False, False
+    if zsh and (_opener_in_closed_span(cmd, top, i, end, skips or ()) == 1
+                or r == -1 and top < line_start and _opener_in_closed_span(cmd, line_start, i, end) == 1):
         # Backticks that close in its text: zsh and bash 3.2 run the rest as commands (#1547).
         # ACCEPTED OVER-BLOCK: all of it is taken as one piece, so a here-document opened in it is
         # read as commands too. Read line by line, a search for a terminator from every line was
         # quadratic.
-        return chunks + [cmd[body_start:term_end]], None, term_end, None, False
+        return chunks + [cmd[body_start:term_end]], None, term_end, False, True
     # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
     # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
     payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
-    inside = [f for f in fences if body_start <= f < term_end]
-    if inside:
-        # This text holds the lines bash 5 runs after an earlier opener's terminator (#1547).
-        payload = cmd[min(inside):term_end] if payload is None else cmd[body_start:term_end]
+    if inert is not None:
+        chunks += _outside(cmd, body_start, term_end, inert)     # what bash 5 runs of it (#1547)
     # The terminator line is shell SYNTAX, not a command — dropping it (rather
     # than emitting it back into the scanned text) stops a delimiter that happens
     # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
@@ -3549,7 +3553,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, fences=(), skip
     chunks.append(_GONE)
     if skips is not None:
         skips.append((body_start, term_end))   # set aside: a later walk from `top` passes over it (#1547)
-    return chunks, payload, term_end, None, r == 0
+    return chunks, payload, term_end, r == 0, False
 
 
 def _reads_program(seg, word):
@@ -3681,6 +3685,20 @@ def _split_inert_heredocs(cmd):
     The `<<` opener is only honored outside quotes, so `echo "<<'EOF'"` cannot
     be used to make the scanner discard live text that follows.
     """
+    # #1547: read as zsh and bash 3.2 do; where they end a here-document at a span around its opener,
+    # bash 5 reads on as before, so what that reading runs of the texts set aside is kept as well.
+    text, payloads, _, ended = _heredoc_pass(cmd)
+    if ended:
+        bash5 = _heredoc_pass(cmd, zsh=False)
+        text, more = _heredoc_pass(cmd, inert=bash5[2])[:2]
+        have = set(more)
+        payloads = more + [x for x in bash5[1] if x not in have]
+    return text, payloads
+
+
+def _heredoc_pass(cmd, zsh=True, inert=None):
+    """One reading for _split_inert_heredocs: (text, payloads, the (start, end) of each text set aside,
+    whether an opener was ended at a span around it). See _consume_heredoc for `zsh` and `inert`."""
     out = []
     payloads = []
     i = 0
@@ -3688,11 +3706,10 @@ def _split_inert_heredocs(cmd):
     quote = None
     ansi_c = False
     # top: an opener no span was open at, where _consume_heredoc's walks start; walked: the text they
-    # read from it; skips: the texts set aside since, aside their length; fences: where bash 5 runs on
-    # from, not yet passed (#1547).
-    # seen: how far walks have read, so only a second reading of text costs `walked`.
+    # read again from it (seen: how far they have read); skips: the texts set aside since, aside their
+    # length; every: all the texts set aside; ended: an opener the zsh reading ended at its span (#1547).
     line_start = top = walked = aside = seen = 0
-    fences, skips, found = set(), [], {}
+    skips, every, ended = [], [], False
     while i < n:
         c = cmd[i]
         if quote is not None:
@@ -3754,8 +3771,10 @@ def _split_inert_heredocs(cmd):
         walked += max(0, min(i, seen) - top - aside) + len(skips) + aside // 64
         seen = max(seen, i)
         at, held = i, len(skips)
-        chunks, payload, i, fence, settled = _consume_heredoc(cmd, i, m, line_start, top, walked < _WALK_BUDGET,
-                                                              fences, skips, found)
+        chunks, payload, i, settled, end = _consume_heredoc(cmd, i, m, line_start, top, walked < _WALK_BUDGET,
+                                                            skips, zsh, inert)
+        ended = ended or end
+        every += skips[held:]
         if settled:                     # walks from here on start at this opener
             top, walked, skips, aside = at, 0, skips[held:], 0
         if len(skips) > held or settled and skips:
@@ -3763,14 +3782,10 @@ def _split_inert_heredocs(cmd):
         if i == m.end():                # read on along the line: the next opener reads the rest of it too
             e = cmd.find('\n', i)
             walked += (n if e < 0 else e) - i
-        if fence is not None:
-            fences.add(fence)
-        if fences and i > min(fences):
-            fences = {f for f in fences if f >= i}     # passed: bash 5 reads on as zsh does
         out.extend(chunks)
         if payload is not None:
             payloads.append(payload)
-    return ''.join(out), payloads
+    return ''.join(out), payloads, every, ended
 
 
 

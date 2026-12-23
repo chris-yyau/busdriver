@@ -31,8 +31,9 @@ Deliberately NOT handled (tracked as a scoped follow-up):
   * cwd of a command-substitution / interpreter payload after a preceding `cd`
     (`cd /other && echo "$(git commit)"`) — nested chunks report target_dir=''
     (the process cwd), missing the `/other` scope.
-  * Process substitution `<(...)` / `>(...)`, here-strings, and dispatchers like
-    `xargs` / `find -exec` are not traced.
+  * Process substitution `<(...)` / `>(...)`, here-strings, a command piped into a shell
+    (`echo '...' | bash`), and dispatchers like `xargs` / `find -exec` / `parallel` /
+    `watch` / `script` are not traced (#1544).
 These are fail-OPEN residuals accepted for the current threat model (stopping the
 agent from ROUTINE unreviewed commits). Revisit if the gate must resist a
 deliberate evader.
@@ -123,6 +124,15 @@ _SCOPED_WRAPPERS = frozenset(('ionice',))
 # Every launcher name the walks know. A re-cased one in a segment turns on the folded
 # reading (#1257); see _case_readings.
 _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
+
+
+# Launchers read only by their option tables, on the git/gh walk alone (#1544): Homebrew's
+# gtimeout, macOS caffeinate and arch, moreutils chronic, expect's unbuffer. Where the tables
+# do not lead to a target, the command keeps the reading it had without these names. One
+# over-block is accepted, a redirection where an option wants its value (see _listed_command).
+# Out of the sets above for that reason: other scans read those.
+_LISTED_WRAPPERS = frozenset(('gtimeout', 'caffeinate', 'chronic', 'unbuffer', 'arch'))
+_ALL_LAUNCHERS = _ANY_WRAPPERS | _LISTED_WRAPPERS
 
 
 # #1272: launcher options whose value is the NEXT word (short letters, long words). A
@@ -1643,7 +1653,7 @@ def _case_readings(seg, name):
         base = word.rsplit('/', 1)[-1]
         bexact = re.sub(r'[^A-Za-z]', '', base)
         found.update(({bexact.lower(), re.sub(r'[^a-z]', '', base.casefold())}
-                      - {bexact}) & _ANY_WRAPPERS)
+                      - {bexact}) & _ALL_LAUNCHERS)
     if found - {name}:
         return (False, _LAUNCHERS, True)
     return (False, True) if found else (False,)
@@ -1835,7 +1845,7 @@ def _strip_group_punct(toks, raw_toks, i):
     return toks, raw_toks
 
 
-def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=False, arity=True):
+def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=False, arity=True, sets=None):
     """_command_argv_walk, reading a target-shaped value of a known value-taking launcher
     option (`sudo -u git`, `env -u git`, #1272) as that value -- but only when every word
     from the launcher to the command word is an option or value _DETACHED_VALUE_OPTS and
@@ -1843,8 +1853,9 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     (_RUNS_NOTHING_OPTS). Anything else, or a walk that does not then land on a target, keeps
     the reading from before #1272: `env -u git commit` stays a commit (fail-closed), and no
     command reads differently from before unless that strict condition holds. `arity`
-    False keeps only the older reading."""
-    out, took, strict_bad = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity)
+    False keeps only the older reading. `sets` collects the NAME=VALUE words of a chain read by
+    _listed_command."""
+    out, took, strict_bad = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, sets)
     if took:
         argv = out[0] if with_raw else out
         cw = argv[0].rsplit('/', 1)[-1] if argv else ''
@@ -1854,7 +1865,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     return out
 
 
-def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
+def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, sets=None):
     """Return the argv beginning at the command word, after stripping a leading
     run of launcher tokens: env-assignments, wrapper words (basename-matched),
     wrapper dash-options, and a SINGLE option-argument after a dash-option — but
@@ -1913,6 +1924,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
     raw_tried = with_raw
     asg_seen = False                      # a NAME=VALUE the launcher took
     murky = False                         # see _murky_opt
+    listed = wrapper_operands             # the first launcher is still to be read by table
     while i < len(toks):
         t = toks[i]
         took_prev, ok_step, wrap_step, sw_prev = took, False, False, saw_wrap
@@ -2088,6 +2100,16 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             ok_step = asg_seen = True
             i += 1
             prev_dash = False
+        elif listed and _is_launcher(wbase):
+            listed, put = False, []
+            words = toks[:i] + _spellings(seg, toks[i:])
+            ran = None if _time_option(words, i) else _listed_command(toks, i, put, words)
+            if ran is not None and _lands_on_target(toks[ran], targets, fold, sets is not None):
+                if sets is not None:
+                    sets += put
+                i = ran
+                break
+            continue                      # read this word again, by the rules below
         elif (wbase in _WRAPPERS
                 or (wrapper_operands
                     and (wbase in _OPERAND_WRAPPERS or wbase in _SCOPED_WRAPPERS))):
@@ -3232,6 +3254,16 @@ def _text_substitutions(text):
     return _command_substitutions('"%s"' % (''.join(out) + text[at:].replace('"', "'")))
 
 
+def _exact_substitution_spans(cmd):
+    """_substitution_spans with what is in quotes taken from _comments, or None where it cannot say."""
+    quoted, psubs = [], []
+    try:
+        _comments(cmd, quoted=quoted, psubs=psubs)
+    except _CaseInside:
+        return None
+    return _substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs))
+
+
 @_memo_list
 def _both_readings(cmd):
     """The (start, inner text) of each substitution that a reading finds, in order."""
@@ -3241,12 +3273,9 @@ def _both_readings(cmd):
     # before, where a `<<` below an index may be a shift in it: `x[1<<true + y[0]]=1`.
     if _drop[0] in (3, 5) or "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
             re.search(r'[\w$]\[', line[:line.rfind('<<') + 1]) for line in cmd.split('\n')):
-        quoted, psubs = [], []
-        try:
-            _comments(cmd, quoted=quoted, psubs=psubs)
-        except _CaseInside:         # read once, as before
+        exact = _exact_substitution_spans(cmd)
+        if exact is None:           # read once, as before
             return sorted(subs.items())
-        exact = _substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs))
         subs = exact if _drop[0] in (3, 5) else {**subs, **exact}        # 3: the other one counted before
     return sorted(subs.items())
 
@@ -3907,11 +3936,12 @@ def _env_fallback_has_split(toks, e):
             return False
     return False
 
-def _env_lead(toks, raws=None):
+def _env_lead(toks, raws=None, listed=False):
     """Index of the env that leads `toks`, past assignments and launchers (`command env`,
     `timeout 5 env`, `sudo -u root env`). None when anything else comes first: the word a
     launcher runs is read past its options (#1372), so `timeout 5 env -i env -S …` is
-    followed and `timeout 5 printf env …` is not."""
+    followed and `timeout 5 printf env …` is not. `listed`: the env whose -S string a chain with a
+    _LISTED_WRAPPERS launcher runs (#1544), or None."""
     launcher, i = False, 0
     while i < len(toks):
         t = toks[i]
@@ -3928,6 +3958,9 @@ def _env_lead(toks, raws=None):
             i += 1
             continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
+        if listed:
+            ran = _listed_command(toks, i, [], raws or toks)
+            return ran if ran is not None and _wrapper_base(toks[ran], True) == 'env' else None
         if base == 'env':
             return i
         if base not in _ANY_WRAPPERS:
@@ -3954,6 +3987,16 @@ _LAUNCHER_OPTS = {
     'setsid': ('', 'cfw', (), ('--ctty', '--fork', '--wait')),
     'ionice': ('cn', 't', ('--class', '--classdata'), ('--ignore',)),
 }
+# The same for _LISTED_WRAPPERS, which reads gtimeout as timeout. From caffeinate(8), chronic(1),
+# unbuffer(1).
+_LISTED_OPTS = {
+    'caffeinate': ('tw', 'dimsu', (), ()),
+    'chronic': ('', 'ev', (), ()),
+    'unbuffer': ('', 'p', (), ()),
+}
+# arch(1), macOS: each option is one word (`-arm64` is no cluster). True: takes the next word.
+_ARCH_OPTS = dict.fromkeys(('-arch', '-d', '-e'), True)
+_ARCH_OPTS.update(dict.fromkeys(('-32', '-64', '-c', '-i386', '-x86_64', '-x86_64h', '-arm64', '-arm64e'), False))
 # ...and their options that run no command: `command -v` looks one up, `ionice -p` takes
 # process IDs, -h and -V print help or a version.
 _LAUNCHER_NO_RUN = {
@@ -3984,6 +4027,8 @@ def _launcher_opt_takes(base, o):
     """True when option word o of launcher base takes the next word as its value, False when
     it does not, None when the tables do not know it. A long name may be a unique prefix, as
     getopt_long reads it (#1372)."""
+    if base == 'arch':
+        return _ARCH_OPTS.get(o)
     if base in _DETACHED_VALUE_OPTS:
         spec, nov = _DETACHED_VALUE_OPTS[base], _NO_VALUE_OPTS.get(base, _NO_OPTS)
         vshort, fshort, vlong, flong = spec[0], nov[0], tuple(spec[1]), tuple(nov[1])
@@ -3993,7 +4038,7 @@ def _launcher_opt_takes(base, o):
             flong += ('--askpass', '--background', '--bell', '--login', '--shell', '--stdin',
                       '--preserve-groups', '--no-update')
     else:
-        vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
+        vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base) or _LISTED_OPTS.get(base, ('', '', (), ()))
     if o.startswith('--'):
         if base == 'nice' and o[2:].isdigit():
             return False                # `nice --5`: the old negative adjustment
@@ -4031,6 +4076,113 @@ def _launched_at(toks, i, base):
         if j < len(toks) and toks[j] in ('-c', '--command'):
             return _read_on_to_launcher(toks, j)    # flock runs a shell string
     return j
+
+
+_SPELLING_RE = re.compile(r"""(?:\\.|'[^']*'|"(?:\\.|[^"\\])*"|[^ \t\n'"\\])+""", re.S)
+
+
+def _spellings(seg, rest):
+    """`rest`, the last words of `seg` as _tokenize gives them, as spelled: with their quotes.
+    `rest` itself for a segment with an open quote."""
+    words = _SPELLING_RE.findall(seg)
+    return words[-len(rest):] if len(words) == len(_tokenize(seg)) else rest
+
+
+def _time_option(words, i):
+    """Whether bash's own `time` at words[i] would run an option as a command (`time -o f
+    chronic`): it reads one `-p`, then one `--`, then maybe another `time`. Quoted, or after A=b,
+    it is the program, which has options. `time` before A=b, `!` or a group stays a miss (#1544)."""
+    if i and _ASSIGN_TOK_RE.match(words[i - 1]):
+        return False
+    words, i = [words[i].lstrip('({')] + words[i + 1:], 0
+    while words[i:i + 1] == ['time']:
+        i += 1
+        for own in ('-p', '--'):
+            i += words[i:i + 1] == [own]
+    return ''.join(words[i:i + 1]).lstrip('\'"\\').startswith('-')
+
+
+def _is_launcher(base):
+    return base in _ALL_LAUNCHERS
+
+
+def _lands_on_target(word, targets, fold, env_too):
+    """True when `word`, the command a launcher chain runs, is a target, or env with `env_too`."""
+    cw = word.rsplit('/', 1)[-1]
+    if _is_target_word(cw.casefold() if fold is True else cw, targets):
+        return True
+    return env_too and _wrapper_base(cw, True) == 'env'
+
+
+def _is_launcher_option(base, t):
+    if t == '-':
+        return base == 'env'
+    return bool(base) and _is_option_word(t)
+
+
+def _is_env_split(base, toks, i):
+    return base == 'env' and _env_S_payload(toks[i], toks, i) is not None
+
+
+def _listed_opt_takes(base, o):
+    """_launcher_opt_takes, but None too for an option _listed_command refuses."""
+    if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
+        return None
+    if o.startswith('--fd'):
+        return None
+    if o.startswith('--') and '=' in o:
+        known = _option_known(base, o) or _launcher_opt_takes(base, o.split('=', 1)[0])
+        if not known:
+            return None                 # a value on a flag (`--verbose=yes`)
+    return _launcher_opt_takes(base, o)
+
+
+def _listed_command(toks, i, sets, words):
+    """Index of the command that the launcher at toks[i], and every launcher it runs, ends up
+    running, when a _LISTED_WRAPPERS one is among them. Each word counts as one, `$T` included.
+    None when there is no such command or launcher, at an option in no table, at a duration,
+    value or command that a brace makes several words (`gtimeout {5,echo} git commit` echoes),
+    and at a redirection that is no option's value (a quoted `'>x'` looks the same; real ones
+    are dropped in another reading). `arch -d >log git commit` so counts as a commit, as `env -u
+    >log git commit` always has: over-block kept, to see `arch -d '>x' git commit`. For `env -S`,
+    whose string is the command, the index of env. `sets` collects the NAME=VALUE words the
+    launchers put in the environment. `words`: `toks` as spelled."""
+    base, at, seen, value, operand, ended = '', i, False, False, False, False
+    for i in range(i, len(toks)):
+        t = toks[i]
+        if _REDIR_RE.match(t) and not value:
+            return None
+        many = _brace_expands(_active_spelling(words[i])[0].replace('${', '$'))
+        if value:
+            value = False
+            if many:
+                return None
+            if base == 'arch' and toks[i - 1] == '-e':
+                sets.append(t)
+        elif not ended and _is_launcher_option(base, t):
+            if seen and _is_env_split(base, toks, i):
+                return at
+            ended = t in ('-', '--')
+            value = not ended and _listed_opt_takes(base, t)
+            if value is None:
+                return None
+        elif operand:
+            operand, ended = False, True    # the duration or the lock file
+            if many or toks[i + 1:i + 2] in (['-c'], ['--command']):
+                return None                 # flock runs a shell string
+        elif base and _launcher_assignment(base, t, ended):
+            sets.append(t)
+            ended = ended or base == 'env'
+        else:
+            base = _wrapper_base(t, True)
+            if many:
+                return None
+            if not _is_launcher(base):
+                return i if seen else None
+            at, seen = i, seen or base in _LISTED_WRAPPERS
+            base = 'timeout' if base == 'gtimeout' else base
+            operand, ended = base in _OPERAND_WRAPPERS, False
+    return None
 
 
 def _is_option_word(w):
@@ -4163,6 +4315,11 @@ def _env_split_string_payloads(seg):
             launched = True
         if e is not None and _env_fallback_has_split(toks, e):
             out.extend(_env_commands_from_S_insertion(['git', 'merge', REF_OP_UNRESOLVABLE], 0))
+    for toks, raws in readings:         # after the refusal above, which #1544 must not lift
+        lead = _env_lead(toks, raws, True)
+        if lead is not None:
+            out += [c for c in _env_commands_from_opt_argv(toks, _depth=0, raws=raws, start=lead + 1,
+                                                           visited=set(), follow=True) if c not in out]
     return out
 
 
@@ -6861,7 +7018,8 @@ def _env_assignment_toks(seg):
 def _seg_env_scope(seg):
     """True when THIS segment's own command carries a scope/config assignment
     prefix (`GIT_DIR=… git merge x`, `env -i git merge x`)."""
-    return any(_GIT_SCOPE_ENV_RE.match(t) for t in _env_assignment_toks(seg))
+    return any(_GIT_SCOPE_ENV_RE.match(t) for t in
+               (*_env_assignment_toks(seg), *_listed_env(seg, toks_once(seg), 'git')))
 
 
 def _c_operand_may_ifs_split(raw):
@@ -7667,6 +7825,26 @@ def _has_git_scope_env(chunks):
     return False
 
 
+def _listed_shell_reads(chunks):
+    """(merges or pulls, aliases) as git_ref_op reads the strings that a _LISTED_WRAPPERS launcher
+    setting a scope or config variable has a shell or `env -S` run (#1544): `arch -e GIT_DIR=/x
+    bash -c 'git merge t'`. Not what is in a `$(…)` the outer shell expands, which runs before
+    the variable is set."""
+    merges = aliases = False
+    for chunk in chunks:
+        for _op, seg in split_segments(chunk):
+            if not any(_GIT_SCOPE_ENV_RE.match(w) for w in _listed_env(seg, toks_once(seg))):
+                continue
+            own, at = '', 0                 # `seg` with each such `$(…)` read as one word
+            for k, x in sorted((_exact_substitution_spans(seg) or {}).items()):
+                own += seg[at:k] + '_'
+                at = k + len(x) + (2 if seg[k] == '`' else 3)
+            for p in _shell_payloads(own + seg[at:]):
+                r = _git_ref_op_chunks(_all_chunks(p), True, False)     # `chunks` has any deeper one
+                merges, aliases = merges or bool(r[0]), aliases or bool(r[6])
+    return merges, aliases
+
+
 def _has_ref_op_candidate(chunks):
     """True when the command carries a git invocation that IS, or could be aliased
     to, a merge or a pull.
@@ -8165,7 +8343,7 @@ def _ref_torn(r, f, with_untrusted_cd):
             r[5] or f[5], sorted(set(r[6]) | set(f[6])))
 
 
-def _git_ref_op_chunks(chunks, with_untrusted_cd):
+def _git_ref_op_chunks(chunks, with_untrusted_cd, listed=True):
     # A git scope/config override in the environment makes every repo-derived
     # answer describe the wrong repository — and GIT_CONFIG_KEY_0=alias.m puts a
     # merge behind a name no parser can recognize, so the subcommand word cannot
@@ -8174,6 +8352,9 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
     # recognition is what the override defeats.
     if with_untrusted_cd and _has_git_scope_env(chunks) \
        and _has_ref_op_candidate(chunks):
+        return ('merge', '', [REF_OP_UNRESOLVABLE], '', 1, False, [])
+    merges, scoped = _listed_shell_reads(chunks) if with_untrusted_cd and listed else (False, False)
+    if merges:
         return ('merge', '', [REF_OP_UNRESOLVABLE], '', 1, False, [])
     r = _scan_ref_op(chunks[0], True)
     if r:
@@ -8209,6 +8390,8 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
     # what made `cd /repo && git worktree list` fabricate a merge (#838). Mid-
     # command and relative cds still return None — the lead helper rejects them.
     scope = _static_alias_scope(chunks, cd_poisons=False) if aliases else ''
+    if scoped:
+        scope = None
     if scope is None:
         # The gate resolves alias names against ONE repository, and this command
         # moves it somewhere the parser cannot follow. Keep refusing — but when
@@ -8470,6 +8653,15 @@ def _wrapper_after_noarg_flag(t, wrapper, opt, murky):
             and not _may_take_value(wrapper, opt))
 
 
+def _listed_env(seg, toks, *names):
+    """The NAME=VALUE words that a _LISTED_WRAPPERS launcher in `seg`, and the launchers
+    around it, put in the environment of the interpreter or `names` they run (#1544)."""
+    sets = []
+    if any(_wrapper_base(t.lstrip('({'), True) in _LISTED_WRAPPERS for t in toks):
+        _command_argv(seg, (*names, *_INTERPRETERS), wrapper_operands=True, fold=True, sets=sets)
+    return sets
+
+
 def _env_selector_in_prefix(seg):
     """True when `seg` carries a `GH_REPO=` / `GH_HOST=` assignment in its PREFIX,
     OR when an operand-taking wrapper makes that prefix unresolvable (fail-CLOSED;
@@ -8519,6 +8711,10 @@ def _env_selector_in_prefix(seg):
     cur_wrap = last_opt = ''        # #1562: the launcher and option a value would belong to
     toks = list(_tokenize(seg))
     j = 0
+    # Or the merge found there would pass as this repo's. These count as `env GH_REPO=o/r`
+    # does: for the whole command (see above), and whatever unsets them later.
+    if any(_GH_ENV_ASSIGN_RE.match(w) for w in _listed_env(seg, toks, 'gh')):
+        return True
     while j < len(toks):
         t = toks[j]
         # Strip subshell / brace-group punctuation, as _command_argv does, so

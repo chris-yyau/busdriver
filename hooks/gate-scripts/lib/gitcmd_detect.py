@@ -1239,7 +1239,9 @@ _b5 = [None, None]
 
 def _b5_mode(text):
     """The reading _all_chunks takes of text's here-documents at its top level (see _b5)."""
-    return _b5[0] if _b5[0] and text == _b5[1] else None
+    # Without a `<<` the readings agree, so one walk serves them all (#1408, #1508); with one that
+    # strip_continuations joins, None's reading holds both.
+    return _b5[0] if _b5[0] and text == _b5[1] and '<<' in text else None
 # The last walk that _memo_list did not cache, since it told whether it was cut short:
 # (text, _drop, the _b5 reading of its here-documents), chunks.
 _walked = [None, None]
@@ -3470,6 +3472,32 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     return r
 
 
+def _opens_span(s, j, dq):
+    """Whether a span _span_walk follows opens at s[j]: `$(`, `${` or backticks, and outside double
+    quotes `<(`, `>(` or zsh's `=(…)`, which starts a word, a value or a redirection's."""
+    two = s[j:j + 2]
+    if s[j] == '`' or two in ('$(', '${'):
+        return True
+    if dq:
+        return False
+    if two in ('<(', '>('):
+        return True
+    starts = not j or s[j - 1] in ' \t\n;|&(=<>'
+    return two == '=(' and starts
+
+
+def _span_comment_at(s, j, dq, after, paren, seen):
+    """Whether the `#` at s[j] starts a comment for _span_walk (see its `paren`); `seen` gets its place
+    when it is right after a `)`."""
+    if dq or j == after:
+        return False
+    if j and s[j - 1] == ')':
+        seen.add(j)
+    if not j:
+        return True
+    return s[j - 1] in (' \t\n;|&()' if paren else ' \t\n;|&(')
+
+
 def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
     """_opener_in_closed_span's walk: with `paren`, a `#` right after a `)` starts a comment; `seen`
     gets the place of each."""
@@ -3489,9 +3517,7 @@ def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
         if c == '\\':
             j = after = j + 2         # an escaped character is part of its word
             continue
-        two = s[j:j + 2]
-        if c == '`' or two in ('$(', '${') or not dq and (two in ('<(', '>(') or two == '=(' and (
-                not j or s[j - 1] in ' \t\n;|&(=<>')):    # zsh's =(…) starts a word, a value or a redirection's
+        if c in '`$<>=' and _opens_span(s, j, dq):
             if c == '`':
                 end = (shell_lex._backtick_span(s, j) or 0) - 1
             elif s[j + 1] == '{':
@@ -3507,9 +3533,7 @@ def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
             else:
                 j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
             continue
-        if c == '#' and not dq and j != after and j and s[j - 1] == ')':
-            seen.add(j)
-        if c == '#' and not dq and j != after and (not j or s[j - 1] in (' \t\n;|&()' if paren else ' \t\n;|&(')):
+        if c == '#' and _span_comment_at(s, j, dq, after, paren, seen):
             j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
             if j < 0:
                 return -1
@@ -3524,6 +3548,15 @@ def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
             continue
         j += 1
     return 0 if not opened and not dq else -1
+
+
+def _span_ends_it(cmd, top, line_start, i, stop, skips):
+    """_opener_in_closed_span read from `top`, and 1 too when read from the line's own start finds the
+    span: a misread from `top` must not let the line's own span go (#1547)."""
+    r = _opener_in_closed_span(cmd, top, i, stop, skips)
+    if r == 1 or top >= line_start:
+        return r
+    return 1 if _opener_in_closed_span(cmd, line_start, i, stop) == 1 else r
 
 
 def _outside(cmd, start, end, spans):
@@ -3589,10 +3622,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
         # as commands, for each opener is a walk from there.
         chunks.append(cmd[m.end():])
         return chunks, None, len(cmd), False, False
-    r = _opener_in_closed_span(cmd, top, i, nl, skips or ()) if zsh else -1
-    if r != 1 and zsh and top < line_start:
-        # As read from `top`: a misread there must not let the line's own span go.
-        r = 1 if _opener_in_closed_span(cmd, line_start, i, nl) == 1 else r
+    r = _span_ends_it(cmd, top, line_start, i, nl, skips or ()) if zsh else -1
     if r == 1:
         # zsh and bash 3.2 end it on its line, with no text (#1547): read on from its end, for another
         # opener on the line. bash 5 reads on as before, and `inert` keeps what it runs.
@@ -3623,8 +3653,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd), False, False
-    if zsh and (_opener_in_closed_span(cmd, top, i, end, skips or ()) == 1
-                or top < line_start and _opener_in_closed_span(cmd, line_start, i, end) == 1):
+    if zsh and _span_ends_it(cmd, top, line_start, i, end, skips or ()) == 1:
         # Backticks that close in its text: zsh and bash 3.2 run the rest as commands (#1547).
         # ACCEPTED OVER-BLOCK: all of it is taken as one piece, so a here-document opened in it is
         # read as commands too. Read line by line, a search for a terminator from every line was

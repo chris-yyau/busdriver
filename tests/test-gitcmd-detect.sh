@@ -917,7 +917,7 @@ for pre in ('setpriv --no-new-privs', 'setpriv --reuid 1000 --clear-groups', 'se
             'chpst -u nobody', 'chpst -vP -m 9 -r 9', 'chpst -012', 'eatmydata', 'eatmydata --', 'xvfb-run -a', 'xvfb-run -ae /l',
             'xvfb-run --auto-display -n 5', "xvfb-run --server-args='-screen 0' --", 'dbus-run-session', 'dbus-run-session --',
             'dbus-run-session --dbus-daemon=/d --config-file /f', 'systemd-run', 'systemd-run --user --scope',
-            'systemd-run --uni x -tG', 'systemd-run --unit=help --job-mode=fail -u help', 'systemd-run -p A=b --wait --', 'XVFB-RUN -a', '/usr/bin/Systemd-Run --user'):
+            'systemd-run --uni x -tG', 'systemd-run --unit=help --job-mode=fail -u help', 'systemd-run -p A=b --wait --', 'systemd-run -P', 'systemd-run -Pq', 'XVFB-RUN -a', '/usr/bin/Systemd-Run --user'):
     check(f"wrap1574+ {pre!r}", (g.git_commit(f'{pre} git -C /o commit -m x', True)[:2], g.gh_pr(f'{pre} gh pr merge 7', 'merge', True)[0],
           g.gh_pr(f'{pre} gh pr create', 'create', True)[0], g.git_ref_op(f'{pre} git merge topic', True)[0],
           g.git_commit(f"{pre} bash -c 'git commit'", True)[0], g.git_commit(f"{pre} env -S 'git commit'", True)[0]),

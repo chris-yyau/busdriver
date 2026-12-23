@@ -8284,7 +8284,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
         _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
-    # Folded only where no reading walks past the name (su, runuser, setpriv): a
+    # Folded only where the older readings do not walk past the name (su, runuser, setpriv): a
     # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
     put = []
     if argv and _is_exe(argv[0], 'git', fold) \

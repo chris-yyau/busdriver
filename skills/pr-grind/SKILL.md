@@ -55,7 +55,7 @@ paying ~25k tokens per round for dispatcher control flow it never executes; that
 was removed. Do not restore it — if the worker needs the dispatcher's side of a contract
 it emits into, it reads the *named section*.
 
-**This skill is three files.** The merge path — everything from `RESULT_STATUS=clean`
+**This skill is four files.** The merge path — everything from `RESULT_STATUS=clean`
 through the `pr-grind-clean.local` marker and `gh pr merge` — lives in
 `references/completion.md`, and is **mandatory reading before any merge-path
 action**. It is split out because it is ~48% of the document and is consulted
@@ -63,6 +63,7 @@ exactly once per grind, at the end; keeping it inline made every fix and wait
 round re-read ~23k tokens of merge machinery it never uses. Read it when the
 loop exits clean — not before, and never skip it. The manual push recovery lives in
 `references/push-bail-recovery.md`; read it only to help an operator recover a push bail.
+`references/out-of-scope-dismissals.md` is for the worker, not for you.
 
 ## Anti-Patterns (DO NOT)
 
@@ -89,6 +90,7 @@ loop exits clean — not before, and never skip it. The manual push recovery liv
   - The fix would require rewriting published git history (force-push, `git commit --amend` on a pushed SHA, `git filter-branch`, interactive rebase on pushed commits)
   - Max fix-rounds reached (dispatcher pushed `MAX_FIX` fix commits without converging clean)
   - Max wait-rounds reached (slow bot(s) never acked HEAD within `MAX_WAIT` polling rounds)
+  - Completion refused the same reviewed head twice (stale ack re-query, or the marker writer's `acks`/`head`), or refused it once with a round budget already spent → `env` (#1363; "Re-entry cap" in `references/completion.md`)
   - ADR 0064 waiver refused (`not-docs-only`/`incomplete`) → `policy`; waiver step error → `env`. Both remove any clean marker first; the merge decision is the operator's
   - External policy gap (branch protection requires `N >= 1` human APPROVED reviews the author cannot self-provide, org-level rule blocks merge, or similar non-resolvable structural blocker). Excluded from `MAX_FIX`/`MAX_WAIT` accounting — there is nothing to fix and nothing to wait for. Dispatcher emits `RESULT_BAIL_CATEGORY=policy`; the operator decides via the surfaced decision message (see "Approver-Gap Detection").
   - **On any bail:** if Step 0 created an ephemeral worktree, `cd "<original-worktree-path>"` and `git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true` before exiting. Skip when `NO_WORKTREE=1` — i.e. either `--no-worktree` was passed OR Step 0's auto-fallback engaged because the branch was already checked out. The `|| true` keeps cleanup idempotent if the worktree was already removed.
@@ -189,6 +191,11 @@ START
                    # never persisted across invocations or surfaced in
                    # PRIOR_ATTEMPTS — the worker doesn't need to see them.
                    PRIOR_REVIEWER_ACKS="kody-ai=none",
+                   COMPLETION_REENTRY_HEADS=[],
+                   # COMPLETION_REENTRY_HEADS lists every head Completion has sent
+                   # back into the loop (#1363). A second refusal of a listed head
+                   # BAILs `env`: see "Re-entry cap" in references/completion.md.
+                   # No round removes an entry.
                    PRIOR_CODEX_ACK="none"
                    # PRIOR_CODEX_ACK persists Codex's RESULT_CODEX_ACK across
                    # rounds (parallel to PRIOR_REVIEWER_ACKS), so the max-wait
@@ -460,7 +467,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        whose login is NOT in RESULT_REVIEWER_ACKS, this invariant
   │        does not apply — codescene and chatgpt-codex-connector are
   │        enumerated for content but their coverage is gated through the
-  │        worked-example "always include codescene and
+  │        default-ledger "always include codescene and
   │        chatgpt-codex-connector in the default ledger" rule, not through this
   │        invariant. The intersection rule keeps Invariant 3 strictly
   │        scoped to the registered ack-bots that the worker can
@@ -916,7 +923,9 @@ COMPLETION:
   │   was already condition-checked and logged by advisory-stale-downgrade.sh; a
   │   naive recompute would re-derive `stale` (the bot's posted state is
   │   unchanged) and falsely re-block. A bot NOT in DOWNGRADED_BOTS that is now
-  │   `stale` still blocks (it re-posted or was never released) → back to BAIL.
+  │   `stale` still blocks (it re-posted or was never released): back into the LOOP
+  │   once per reviewed head while a budget remains, else BAIL `env` (#1363,
+  │   "Re-entry cap" in references/completion.md).
   ├── ADR 0064 waiver step (only when kody-ai=skipped-unlicensed; scripts/kody-waiver.py):
   │   stdout `waived`/exit 0 → Kody did NOT review, documentation-only PR, continue;
   │   exit 10 (`not-docs-only`/`incomplete`) → rm both markers, BAIL policy; anything

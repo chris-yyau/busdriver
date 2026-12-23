@@ -169,22 +169,15 @@ COMMIT_YES = [
 CONTINUATION_ACCEPTED_FP = [
     # Process substitutions are scanned unconditionally, so a <()/>() body inside
     # double quotes — which bash/zsh keep literal — over-fires. Fail-CLOSED and
-    # deliberate: a double-quote state machine to suppress it instead fails OPEN
-    # on an unbalanced quote in a comment (verified). Pinned so the tradeoff shows.
+    # deliberate: a double-quote state machine alone would fail OPEN on an
+    # unbalanced quote in a comment (verified). Pinned so the tradeoff shows.
     'echo "<(git commit)"',
     'echo ">(git commit)"',
 ]
 
-# ── KNOWN PRE-EXISTING MISS (fail-OPEN, NOT introduced here). `_command_substitutions`
-# tracks single quotes only, so an apostrophe in an inner double-quoted value (or an
-# unbalanced quote in a comment/heredoc) can suppress a later $()/process sub. This
-# exists on main today for $() and is a substitution-parser limitation distinct from
-# process-sub coverage; left for its own change rather than a double-quote state
-# machine (which trades this fail-OPEN for a worse one). Pinned asserting the current
-# False so a real fix flips it loudly.
-COMMIT_KNOWN_MISS = [
-    'echo "$(echo "it\'s" ; $(git commit -m e))"',
-]
+# An apostrophe in a double-quoted value no longer hides a later $(): a second reading tracks
+# double quotes, and the first one stays (#1457; tests/test-gate-dquote-substitution-1457.sh).
+COMMIT_YES.append('echo "$(echo "it\'s" ; $(git commit -m e))"')
 
 # ── git commit: negatives (must NOT be recognized → gate allows) ──────
 COMMIT_NO = [
@@ -249,8 +242,6 @@ for c in COMMIT_ACCEPTED_FP:
     check(f"commit~ (accepted FP) {c!r}", g.git_commit(c)[0], True)
 for c in CONTINUATION_ACCEPTED_FP:
     check(f"commit~ (continuation FP) {c!r}", g.git_commit(c)[0], True)
-for c in COMMIT_KNOWN_MISS:
-    check(f"commit~ (known pre-existing miss) {c!r}", g.git_commit(c)[0], False)
 
 # ── OPERAND-TAKING WRAPPERS (#641) ───────────────────────────────────
 # `timeout`, `flock` and `ionice` were absent from _WRAPPERS, so a
@@ -440,12 +431,13 @@ check("wrap641= shaped-operand scope matches untorn",
 OPERAND_THEN_ANYTHING_MISS = [
     'flock /tmp/git nice -n 5 git commit -m x',    # wrapper between
     'flock /tmp/git env git commit -m x',          # another wrapper
-    'flock /tmp/git >/tmp/o git commit -m x',      # redirection between
-    'flock /tmp/git 2>/dev/null git commit -m x',  # fd redirection
     'timeout 5 /tmp/git nice -n 5 git commit -m x',
 ]
 for c in OPERAND_THEN_ANYTHING_MISS:
     check(f"wrap641~ (miss) operand-then-any {c!r}", g.git_commit(c)[0], False)
+# A redirection between them is read past since #1362.
+for c in ('flock /tmp/git >/tmp/o git commit -m x', 'flock /tmp/git 2>/dev/null git commit -m x'):
+    check(f"wrap641+ operand, redirection, command {c!r}", g.git_commit(c)[0], True)
 check("wrap641~ (miss) operand-then-any gh",
       g.gh_pr('flock /tmp/gh nice -n 5 gh pr merge 1', 'merge')[0], False)
 
@@ -1227,16 +1219,24 @@ CREATE_YES = [
     'gh \\\npr create --fill',           # line continuation before subcommand
     'gh pr \\\ncreate --fill',           # continuation before the verb
     'cat <(gh pr create --fill)',        # process substitution runs the create
+    'gh pr new --fill',                  # gh's own alias of create (#1544)
+    'GH -R o/r pr --foo new',
+    "sh -c 'gh pr new'",
 ]
 CREATE_NO = [
     'echo run gh pr create when ready',  # prose
     'gh pr list',
+    'gh pr list --label new',            # new is not the subcommand (#1544)
+    'gh pr view new',
+    'gh repo new',
+    'echo gh pr new',
     "printf 'x; gh pr create https://github.com/o/r/pull/1'",  # quoted ; bypass
 ]
 for c in CREATE_YES:
     check(f"create+ {c!r}", g.gh_pr(c, 'create')[0], True)
 for c in CREATE_NO:
     check(f"create- {c!r}", g.gh_pr(c, 'create')[0], False)
+check("merge has no 'new' alias", g.gh_pr('gh pr new 5', 'merge')[0], False)
 
 # ── gh pr merge (command-word; distinct from pre-merge's multi-merge count) ──
 MERGE_YES = ['gh pr merge 5', 'command gh pr merge 5', 'gh  pr  merge 5',

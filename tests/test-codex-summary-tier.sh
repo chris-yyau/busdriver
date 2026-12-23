@@ -36,9 +36,11 @@ FOOTER=$'\n\n<details> <summary>ℹ️ About Codex in GitHub</summary>\n<br/>\n\
 summary_body() {
   printf '%s' $'<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 '"$1"$' -->\n\n## Codex Review Summary\n\nThis comment shows the latest Codex review activity on this pull request.\n\n| Review | Status | Commit | Review trigger |\n| --- | --- | --- | --- |\n| 📝 **Code Review** | ✅ **Completed** | `11cec10` | New commits |'"$FOOTER"
 }
+# In a variable: inside "${4:-…}" bash 3.2 keeps the backslash of an escaped }.
+NO_SECURITY_REVIEW='{"commit_sha":null,"has_any_findings":null,"has_unresolved_findings":null,"status":null}'
 state() { # state <commit_sha> <status> <has_unresolved> [<security_review json>]
   printf '{"code_review":{"commit_sha":"%s","has_any_findings":true,"has_unresolved_findings":%s,"status":"%s"},"security_review":%s}' \
-    "$1" "$3" "$2" "${4:-{\"commit_sha\":null,\"has_any_findings\":null,\"has_unresolved_findings\":null,\"status\":null\}}"
+    "$1" "$3" "$2" "${4:-$NO_SECURITY_REVIEW}"
 }
 SUMMARY_984=$(summary_body "$(state "$FULL_HEAD" completed false)")
 
@@ -179,8 +181,8 @@ expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY
 expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$AFTER_PUSH" "$(receipt "Chef's kiss." "${FULL_HEAD:0:10}")")")" \
   "the real receipt body naming HEAD still acks through the receipt form"
 # Every quip seen on busdriver's 35 clean receipts (2026-11-13) passes the pattern.
-# :rocket: first seen on #1118 (2026-11-15, #1129).
-for quip in ':+1:' ':tada:' 'Already looking forward to the next diff.' 'Bravo.' 'Breezy!' 'Delightful!' \
+# :rocket: first seen on #1118 (2026-11-15, #1129), "Can't wait for the next one!" there too (2026-11-17, #1483).
+for quip in ':+1:' ':tada:' 'Already looking forward to the next diff.' 'Bravo.' 'Breezy!' "Can't wait for the next one!" 'Delightful!' \
   ':rocket:' 'Hooray!' 'Keep it up!' 'Keep them coming!' 'More of your lovely PRs please.' 'Nice work!' 'Swish!' \
   'What shall we delve into next?' "You're on a roll."; do
   expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY_984" "$RECEIPT_AT" "$(receipt "$quip" 6770282b01)")" "" "" "[]" "" "" "")" \

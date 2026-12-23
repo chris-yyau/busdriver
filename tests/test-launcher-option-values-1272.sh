@@ -58,7 +58,12 @@ for cmd in ("sudo -u git git commit", "env -u git -i git commit", "sudo -n -u gi
             "env -u git -i -- git commit", "sudo -u git A=1 git commit", "env -u git A=1 git commit",
             "env -u git -i A=1 git commit", "env -u git A-B=/tmp/sudo C-D=1 git commit",
             "sudo --login-class staff -u git git commit", "sudo --auth-type x -u git git commit",
-            "sudo -u git A=1 -E git commit", "sudo -u git A=/x/env -u git git commit"):
+            "sudo -u git A=1 -E git commit", "sudo -u git A=/x/env -u git git commit",
+            # #1376: a launcher after a flag that takes no value, an assignment-shaped value,
+            # env's `-X=1` after `--`, a quoted file with a space, and sudo's `-h HOST`
+            "env -u git -i env git commit", "sudo -u git -p A=B git commit",
+            "env -u git -- -X=1 git commit", "env -u git >\"a b\" git commit",
+            "sudo -h host -u git git commit", "sudo -h git git commit"):
     check("commit: " + cmd, commit(cmd), True)
 for cmd in ("sudo -u gh gh pr merge 1", "env -u gh gh pr merge 1"):
     check("merge: " + cmd, bool(g.gh_pr(cmd, "merge")[0]), True)
@@ -71,8 +76,9 @@ check("anchor kept: env -u tee git git -C /r clean -fd",
       "/r" in anchors("env -u tee git git -C /r clean -fd")[0], True)
 
 # Anything the option tables cannot vouch for between the launcher and the command keeps
-# the old reading, which here is no commit: nested launchers, unknown or attached options,
-# `--`, assignments, and modes that run no command (litmus findings on #1272).
+# the old reading, which here is no commit: unknown or attached options, a launcher or an
+# assignment where they cannot say what it is, and modes that run no command (litmus
+# findings on #1272).
 for cmd in ("doas -L -u git git commit", "env -u git nice -n git git commit",
             "env -i echo -u git git commit", "sudo -l -u git git commit", "sudo -lu git git commit",
             "env -u git -S echo git commit", "env -Su git git commit", "env -S git git commit",
@@ -81,19 +87,26 @@ for cmd in ("doas -L -u git git commit", "env -u git nice -n git git commit",
             "env -0 -u git git commit", "doas -C git git commit", "doas -u git -Cconf git commit",
             "env -u git flock /tmp/git commit -m hi", "env -u git -uFOO echo git commit",
             "env -u git env --ignore-environment=yes git commit", "sudo -u git -p A=B echo git commit",
-            "env -u git X=1 -i git commit", "doas -u git A=1 git commit", "sudo -h git git commit",
+            "env -u git X=1 -i git commit", "doas -u git A=1 git commit",
             "env -u git -u -u echo git commit", "env -u git --preserve-env=PATH git commit",
             "env -i echo env -u git git commit", "env -u git '>x' git commit",
             "env -u '>x' git git commit", "env -u git - -i git commit",
             "builtin env -u git git commit", "doas -s -u git git commit",
-            "env -u git <<< git commit", "sudo -U git git commit", "sudo --other-user git git commit",
-            "env -u git >out< git commit", "sudo -i -s -u git git commit", "sudo -is -u git git commit",
+            "sudo -U git git commit", "sudo --other-user git git commit",
+            "sudo -i -s -u git git commit", "sudo -is -u git git commit",
             "env -u git '-Sprintf %s /tmp/env' git commit", "env -u git A-B=/tmp/env -u FOO git commit",
             "sudo --login -s -u git git commit", "sudo -A -S -u git git commit",
-            "env -u git > out< git commit", "env -u git -u A=1 git commit",            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit", "sudo -C git git commit",
+            "env -u git -i -- -i git commit", "env -u git --unknown=/tmp/env git commit", "sudo -C git git commit",
             "sudo -T git git commit", "sudo --close-from git git commit",
             "sudo -u git -- A=1 git commit", "sudo -u git =value git commit", "env -u git =value git commit"):
     check("not a commit: " + cmd, commit(cmd), False)
+# The shell runs `commit` here, with `git` as a file or a here-string. Read without the redirection
+# (#1362) it is `env -u git commit`, which stays a commit (fail-closed).
+# ACCEPTED OVER-BLOCK (#1376): env refuses to unset `A=1` and runs nothing, but a value is
+# read as a value whatever its shape, so the commit after it is reported.
+check("over-block, fail-closed: env -u git -u A=1 git commit", commit("env -u git -u A=1 git commit"), True)
+for cmd in ("env -u git <<< git commit", "env -u git >out< git commit", "env -u git > out< git commit"):
+    check("a commit, fail-closed: " + cmd, commit(cmd), True)
 
 # A target-shaped value reads like an ordinary one when only known options follow.
 for w, o in (("env", "-u"), ("env", "-C"), ("sudo", "-u"), ("sudo", "--user"), ("sudo", "-g"), ("doas", "-u")):

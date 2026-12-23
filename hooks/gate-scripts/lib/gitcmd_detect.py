@@ -176,8 +176,10 @@ def _launcher_assignment(wrapper, word, opts_done=False):
     name = word.split('=', 1)[0]
     if '=' not in word or not name:
         return False
-    if wrapper == 'doas' or word[:1] == '-':
+    if wrapper == 'doas':
         return False
+    if word[:1] == '-':                     # env reads `-X=1` after `--` as one (#1376)
+        return wrapper == 'env' and opts_done
     if wrapper == 'env':
         return True
     return wrapper == 'sudo' and not opts_done and '/' not in name   # sudo: `--` ends them
@@ -304,6 +306,8 @@ def _ansi_c_text(body, v3=False):
             tail = tail[:-1]                             # 3.2 drops the c of a final, unpaired \c
         out += tail.encode('utf-8', 'surrogateescape')
     text = bytes(out).decode('utf-8', 'surrogateescape')
+    if _drop[0]:
+        return _hold(text)
     if '\\\n' in text:
         # Re-quoted, a backslash-newline would be joined away by the readers downstream
         # (strip_continuations), naming a different path than the one bash passes on.
@@ -321,6 +325,13 @@ def _utf8_long(cp):
         tail.insert(0, 0x80 | cp & 0x3f)
         cp >>= 6
     return bytes([(0xff << (8 - n)) & 0xff | cp] + tail)
+
+
+@functools.lru_cache(maxsize=64)
+def _body_end(s, at):
+    """shell_lex._subst_body_end(s, at), kept: every walk of a command asks for the same few."""
+    import shell_lex
+    return shell_lex._subst_body_end(s, at)
 
 
 def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False, bodies=None):
@@ -376,7 +387,7 @@ def _ansi_c_decoded(s, nested=False, v3=False, amb=None, shifts=False, bodies=No
             i += 1
             continue
         elif c == '$' and s.startswith('(', i + 1):
-            e = shell_lex._subst_body_end(s, i + 1) + 1 or None
+            e = _body_end(s, i + 1) + 1 or None
         elif c == '$' and s.startswith('{', i + 1):
             e = shell_lex._param_span(s, i, dq)
         elif c == '`':
@@ -465,6 +476,842 @@ def _merge_decoded(exact, decoded, third):
     return (True, exact[1], third, _TORN_SCOPE)
 
 
+_NL = r'(?:\\\n)*'              # line continuations, which join what is around them
+# The word `case` and the start of another one.
+_CASE_RE = re.compile(_NL.join('case') + _NL + r'[ \t](?:[ \t]|\\\n)*(?![\s#;&|()]|\\\n)')
+_IN_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*' + _NL.join('in') + _NL + r'(?=[\s(])')
+_ESAC_RE = re.compile(r'(?<=[\s;&)])' + _NL.join('esac') + _NL + r'(?=[\s;&|()<>`\\]|$)')
+# An array index or `$[...]`, where `<<` shifts. Short: each word start looks for one.
+_INDEX_RE = re.compile(r'''(?:\$\[|(?:[A-Za-z_]\w*)?\[(?=[^]]{0,99}\]\+?=))(?:[^]\n"'`#]|\$\{#){0,99}\]''')
+# `"${x%'"'}"`: after a pattern operator single quotes quote; `"${x:-it's}"` has none.
+_PATTERN_RE = re.compile(r'\{!?(?:\w+|[*@])(?:\[[^]\n]{0,99}\])?[#%/^,]')
+_FLAGS_RE = re.compile(r'''\(#[^\s()'"`]*\)''')
+_BACKSLASHES_RE = re.compile(r'\\+')
+# To the end of a comment; inside backticks, whose lines a shell joins first; in other text where
+# one has; and there outside a substitution, where a `$(` or a backtick in it runs all the same.
+_COMMENT_RE = [re.compile(p) for p in (r'[^\n]*', r'(?:[^`\\\n]|\\[\s\S]?)*', r'(?:[^\\\n]|\\[\s\S]?)*',
+                                       r'(?:[^`$\\\n]|\\[\s\S]?|\$(?!(?:\\\n)*\())*')]
+_JOINED_RE = re.compile(_NL)
+# A redirection's operator but a here-document's, at the start of a word (with a descriptor) and in
+# one; and what runs a command in a target.
+_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:>~>|>~\||>~&|<~>|<~<~<|<~&|>|<(?!~<))|&~>(?:~>)?)'
+                            r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
+                for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
+# What zsh may take for a redirection as well as what bash does (#1479), for _drop 4 and 5: `>!`,
+# `>>|`, `&>!`, `>&|`, `>>&` and the like, where bash takes the `!` for the target or refuses the
+# line; and an `&` and a `>` split by a line continuation, which zsh reads as two operators.
+# ACCEPTED MISS (#1541): zsh takes no descriptor of two digits, or one split by a line continuation,
+# so `git -C 12>>| f commit` runs in `12`; this reading takes the digits, as bash's does.
+_ZSH_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:(?:>~>~&|>~>|>~&|>)(?:~[|!])?|<~>|<~<~<|<~&|<(?!~<))|&>(?:~>)?(?:~[|!])?)'
+                                r'(?!~\()(?:[ \t]|\\\n)*').replace('~', _NL))
+                    for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
+_PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
+_CLOSE_RE = re.compile(r'\s*\)')
+_NESTED_RE = re.compile(r'\$[({\\]|`')
+_OPERATOR_RE = re.compile(r'[<>]|\\(?:x3[ce]|0?7[46]|u0*3[ce])', re.I)     # or as `$'…'` spells one
+
+
+class _CaseInside(Exception):
+    """A `case WORD in` in a substitution or a subshell, with an `esac` after it. The `)` of its
+    pattern would be taken for the end of those, and telling the statement from three arguments
+    takes the whole grammar (#1133)."""
+
+
+def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), last=None):
+    """What _comments finds in the here-documents that start at `i`, and where they end. With
+    `last`, where each line is last, one without an end is a shift in an index, not text."""
+    import shell_lex
+    found, quoted = [], []
+    for n, (delim, own) in enumerate(texts):        # its last line may look like a comment: `<<'#E'`
+        if data and cmd.startswith(_GONE, i):       # its text was taken out, and its last line
+            i = min(i + len(_GONE) + 1, len(cmd))
+            continue
+        if last is not None and last.get(delim, -1) < i:
+            continue
+        at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        if nested is not None:
+            nested.append((at, end, own, by[n]))
+        if data:
+            quoted += [(at + 1, i - 1)] if own == 'quoted' else []
+            continue
+        held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
+        found += [(at + a, at + b, at + left if isinstance(left, int) else left)     # a target moved out (#1479)
+                  for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
+        if of == 'quoted':
+            quoted += [(at + a, at + b, *how) for a, b, *how in held]
+    return found, quoted, i
+
+
+def _delim_at(cmd, i):
+    # As bash reads it: `<\<nl><E` too. With whether its text is `quoted` or `bare`.
+    import shell_lex
+    was, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True
+    try:
+        got = shell_lex._heredoc_delim(cmd, i)
+    finally:
+        shell_lex._cmdword_on[0] = was
+    raw = got and cmd[i:got[1]].replace('\\\n', '')
+    return got and ((got[0], 'quoted' if re.search(r'[\'"\\]', raw) else 'bare'), got[1])
+
+
+# A single-quoted string but its last quote, without and with the `$`; then inside backticks,
+# where the next one ends it too.
+_SQ_RE = [re.compile(p, re.S) for p in (r"'[^']*", r"'(?:[^'\\]|\\.)*",
+                                        r"'(?:[^'\\`]|\\[\\`$]|\\)*", r"'(?:[^'\\`]|\\.)*")]
+
+
+def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, nested=None, ends=None):
+    """The (start, end, what to leave for it) of each comment, and of each _HELD; of each redirection
+    too while _drop is 2 or 3. One pass with a
+    stack of what is open: `"`, a backtick, `}` for `${` (`}"` in a string), `)` for `$(`, `<(`
+    and `>(`, `(` for a plain one. A closing backtick ends a comment. A here-document's text is
+    read by itself, as commands, since a shell it is fed to does, three deep. `text_of` is that
+    text's delimiter: if `bare`, not `quoted`, a shell has joined the lines first, as it has in
+    backticks (`joined`). `quoted` collects the (start, end, `$'` or not, in backticks or not)
+    of what is in single quotes. With `psubs`, for _both_readings, so is a quoted delimiter, and
+    what _split_inert_heredocs left of the text of a quoted here-document: it is data; and
+    `psubs` collects where a `<(`, `>(` or `=(` is live. `nested` collects, for _masked, the
+    (start, end, '', None) of what is in backticks and each substitution in a string, and of the text
+    of each here-document the (start, end, `quoted` or `bare`, (where the command that opens it
+    starts, how many of `ends` are before its end)). `ends`: where each command ends, and if it is at a `|`.
+    In a program `handed` on, a \\` or \\$ is read as live, since the text of `bash <<E` loses the
+    backslash; one it keeps is _HELD."""
+    found, stack, texts = [], [], []
+    texts_at = 0                        # how deep in `stack` the open here-documents' `<<` are
+    outer = []                          # (texts, by, texts_at) of ones whose line goes on in a `$(` with its own
+    subs = []                           # how deep in `stack` each open `$(` is
+    tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
+    cases = []                          # how deep in `stack` a `case` is, and the words ended since
+    targets = []                        # where an open redirection and its target start, and how deep in `stack`
+    i, word, n = 0, False, len(cmd)
+    if '#' not in cmd and _drop[0] < 2 and psubs is None and (quoted is None or '\\' not in cmd and _HELD not in cmd):
+        return []
+    esac = max((m.end() for m in _ESAC_RE.finditer(cmd)), default=0)
+    dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
+    joined = text_of in ('bare', 'joined')
+    starts, was, by = {0: 0}, 0, []     # where the command at each depth of `stack` starts, and the ones that open `texts`
+    last = None
+    inner = None                # where a substitution in a string, or backticks, start, and how deep in `stack`
+    while i < n:
+        c, top = cmd[i], stack[-1] if stack else ''
+        if inner and len(stack) <= inner[1]:
+            nested.append((inner[0], i - 1, '', None))
+            inner = None
+        if nested is not None and not inner and (stack[-2:-1] == ['"'] or top == '`'):
+            inner = (i, len(stack) - 1)
+        if len(stack) > was:
+            starts[len(stack)] = i
+        elif texts and len(stack) < texts_at:      # what opens after this is on their line too (#1467)
+            texts_at = len(stack)
+        was = len(stack)
+        if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
+            found += _redirection(cmd, targets.pop(), i, text_of, top)
+            word = False
+        if c == '\\':                       # a line continuation neither starts nor ends a word
+            end = _BACKSLASHES_RE.match(cmd, i).end()
+            k, live = end - i, cmd[end:end + 1] in ('`', '$')
+            if tick is not None and cmd[end:end + 1] != '`':       # in pairs: what is left is read again
+                k = k // 2 + (k % 2 and not live)
+            elif joined:                    # in pairs, and what an even run leaves live runs first
+                k = 0 if live and k % 2 == 0 else k // 2 + (k % 2 and not live)
+            elif handed:
+                k -= live
+            word = word or k > 1 or k == 1 and cmd[end:end + 1] != '\n'
+            i = end + k % 2
+            dollar = end if live and i == end else dollar
+            continue
+        if cmd.startswith(_HELD, i):        # a shell that joined this text's lines drops it
+            end = i + len(_HELD) + 1
+            found.append((i, end, '\\' + ('$' if cmd[end - 1] == 'd' else '`')))
+            i, word = end, True
+            continue
+        if top == '#' or c == '#' and not word and top not in ('"', '}', '}"'):
+            if top == '#':                  # the rest of one, after a substitution in it
+                stack.pop()
+            runs = text_of == 'bare' and tick is None and subst is None
+            end = _COMMENT_RE[3 if runs else 1 if tick is not None else 2 * joined].match(cmd, i).end()
+            found.append((i, end, _NOTE if text_of else ''))
+            if runs and cmd[end:end + 1] in ('`', '$'):
+                stack.append('#')
+            i = end
+            if i == n or cmd[i] == '\n' or not runs:
+                continue
+            c, top = cmd[i], '#'
+        after, before = i + 1, i
+        if c in '$<':
+            after = _JOINED_RE.match(cmd, after).end()
+        while c in '\'(&|' and cmd[before - 2:before] == '\\\n':
+            before -= 2
+        if c == '`':
+            word = tick is not None
+            if word:
+                del stack[tick:]
+                while subs and subs[-1] >= tick:
+                    subs.pop()
+                tick = None
+                while cases and cases[-1][0] > len(stack):
+                    cases.pop()
+                shift = shift if shift is not None and shift < len(stack) else None
+                subst = subst if subst is not None and subst < len(stack) else None
+            else:
+                tick = len(stack)
+                stack.append(c)
+        elif c == '$' and cmd[after:after + 1] in ('(', '{'):
+            i = after
+            word = cmd[i] == '{'
+            subst = len(stack) if subst is None and not word else subst
+            subs += [] if word else [len(stack)]
+            stack.append(')' if not word else '}"' if top in ('"', '}"') and not _PATTERN_RE.match(cmd, i) else '}')
+        elif c == '"':
+            word = True
+            if top == c:
+                stack.pop()
+            else:
+                stack.append(c)
+        elif top == '"':
+            pass
+        elif c == "'" and top != '}"':      # literal in "${x:-it's}"
+            word = True
+            ansi = _is_ansi_c_dollar(cmd, before) or cmd[before - 1] == '$' and dollar == before - 1
+            at, i = i + 1, _SQ_RE[ansi + 2 * (tick is not None)].match(cmd, i).end()
+            if quoted is not None:
+                quoted.append((at, i, ansi, tick is not None))
+            i -= cmd[i:i + 1] == '`' and tick is not None
+        elif top[:1] == '}':
+            if c == '}':
+                stack.pop()
+        elif c == ')':
+            word = top == c
+            if top in ('(', ')'):
+                stack.pop()
+                if subs and subs[-1] == len(stack):
+                    subs.pop()
+                while cases and cases[-1][0] > len(stack):
+                    cases.pop()
+                shift = None if shift == len(stack) else shift
+                subst = None if subst == len(stack) else subst
+        else:
+            at_case = cases and cases[-1][0] == len(stack)
+            if at_case and word and c in ' \t\n':
+                cases[-1][1] += 1
+                if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
+                    if _drop[0] >= 2 and psubs is None:       # what comes before it is read without its redirections
+                        return found + [(i, n, _released(cmd[i:]))]
+                    raise _CaseInside
+                if cases[-1][1] == 2:
+                    cases.pop()
+            redirect = _drop[0] >= 2 and c in '&<>{0123456789' and (_ZSH_REDIRECT_RE if _drop[0] in (4, 5) else _REDIRECT_RE)[word].match(cmd, i)
+            if redirect and not (c == '&' and oper == before - 1):     # `&&>f` is `&&` and `>f`
+                targets.append((i, redirect.end(), len(stack)))
+                i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
+                continue
+            if ends is not None and c in ';&|\n' and cmd[before - 1:before] not in ('|', '<', '>'):    # not `2>&1`
+                ends.append((i, c == '|' and cmd[i + 1:i + 2] != c, len(stack)))
+                starts[len(stack)] = i + 1
+            if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
+                oper = -2 if oper == before - 1 else i
+            if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
+                if cmd[before - 1:before] == c and shift is None:
+                    shift = len(stack)
+                if psubs is not None and before:
+                    psubs.append(before - 1)
+                word = word and cmd[before - 1:before] != '=' and bool(_FLAGS_RE.match(cmd, i))
+                stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word
+            elif c == '<' and cmd[after:after + 1] == c:
+                text = _delim_at(cmd, i) if shift is None and depth < 3 else None
+                if text and psubs is not None and text[0][1] == 'quoted':
+                    quoted.append((i + 1, text[1] - 1))
+                if text:
+                    if texts and not _texts_start(texts, subs, tick, texts_at):
+                        outer.append((texts, by, texts_at))     # one in a `$(` on their line: its text comes first
+                        texts, by = [], []
+                    texts_at = texts_at if texts else len(stack)
+                    texts.append(text[0])
+                    fd = i
+                    while fd and cmd[fd - 1] in '0123456789':
+                        fd -= 1
+                    fd = cmd[fd:i].strip('0') and cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')')
+                    by.append(None if fd else (starts[len(stack)], len(ends or ()), len(stack)))     # `3<<E` is not its input
+                    i, word = text[1], True
+                    continue
+                i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
+                i -= cmd[i:i + 1] != c
+            elif c == '\n' and _texts_start(texts, subs, tick, texts_at):     # not in a `$(` on its line (#1467)
+                i, word = i + 1, False
+                if _drop[0] in (3, 5) and psubs is not None and last is None:
+                    last, k = {}, 0
+                    for own in cmd.split('\n'):
+                        last[own, False] = last[own.lstrip('\t'), True] = k
+                        k += len(own) + 1
+                while True:     # then the texts of the line's own ones, if their line ends here too
+                    cuts, held, i = _comment_texts(
+                        cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
+                        psubs is not None, None if inner else nested, by, last)
+                    starts[len(stack)] = i
+                    found += cuts
+                    if quoted is not None:
+                        quoted += held
+                    texts, by = [], []
+                    if not outer:
+                        break
+                    texts, by, at = outer.pop()
+                    texts_at = min(at, texts_at)    # the lowest the stack has been since it was put aside
+                    if not _texts_start(texts, subs, tick, texts_at):
+                        break
+                continue
+            elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
+                if not at_case:
+                    cases.append([len(stack), 0])
+            elif c in ';&|' and at_case:
+                cases.pop()
+            elif c in '$[' or not word:
+                index = _INDEX_RE.match(cmd, i)
+                if index:
+                    i, word = index.end(), True
+                    continue
+            word = c not in ' \t\n;&|<>' and (word or c != '(')
+        i += 1
+    if targets and targets[-1][2] == len(stack):
+        found += _redirection(cmd, targets[-1], n, text_of, '')
+    return found
+
+
+def _target_ends(cmd, i, targets, depth, tick):
+    """Whether the operator or blank at `i` ends the target of the last open redirection. One whose
+    substitution a backtick closed early is no longer open."""
+    while targets and targets[-1][2] > depth:
+        targets.pop()
+    if not targets or targets[-1][2] < depth or cmd[i] == '`' and tick is None:
+        return False
+    if cmd[i] == '(':                       # `> >(tee f)`, `>f>(x)` and `>@(f)` have one target
+        return i == targets[-1][1]
+    return not _PSUB_RE.match(cmd, i)
+
+
+def _redirection(cmd, target, end, text_of, top):
+    """What _comments finds for a redirection: where its target starts, when that runs a command.
+    In the text of an unquoted here-document a command in the target runs whoever reads the text,
+    since the shell expands `$(…)` before handing it on, so it moves out there too (#1479)."""
+    start, to, _depth = target
+    runs = _RUNS_RE.search(cmd, to, end)
+    if end == to:
+        return []
+    kept = runs and text_of != 'bare'       # only the text of an unquoted here-document moves a command out
+    if text_of and (kept or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
+        return []
+    # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
+    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ')]
+
+
+# In a command read without its comments, random so that no input holds either:
+# - the backslash and newline that single quotes hold: strip_continuations would join the lines
+#   there too, and a program in the quotes may have a comment that ends with one;
+# - the backslash they hold before a `$` (with `d`) or a backtick (`t`), which double quotes drop;
+# - what a comment in a here-document leaves, or its line could become the delimiter.
+_KEPT, _HELD, _NOTE = os.urandom(8).hex(), os.urandom(8).hex(), '#' + os.urandom(8).hex()
+# The line _consume_heredoc leaves for a text it takes out: random too, but blanks, which no reader minds.
+_GONE = format(int(os.urandom(8).hex(), 16), '064b').replace('0', ' ').replace('1', '\t')
+
+
+def _hold(text):
+    return text.replace('\\\n', _KEPT).replace('\\$', _HELD + 'd').replace('\\`', _HELD + 't')
+
+
+def _released(text):
+    return text.replace(_KEPT, '\\\n').replace(_HELD + 'd', '\\$').replace(_HELD + 't', '\\`')
+
+
+# Before what _masked hid, in hex and with its kind after it, one word for every reader. The text of
+# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `b`. `x`: the others.
+_HID = os.urandom(8).hex()
+_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqbx])')
+_FED_RE = re.compile(r'\\[\\$`]|\$\(|`')
+_QUOTE_RE = re.compile(r'''\\[\s\S]?|\$?'|"''')
+
+
+def _quote_at_end(text):
+    """The quote that is open after `text` for split_segments and the other readers that know one
+    level of quotes."""
+    at, quote = 0, None
+    while at >= 0:
+        if quote == "'":
+            at = text.find("'", at) + 1
+            if not at:
+                break
+            quote = None
+        m = _QUOTE_RE.search(text, at)
+        if not m:
+            break
+        at, new = m.end(), m.group()
+        if new[0] != '\\':
+            quote = new if quote is None else None if new[-1] == quote[-1] else quote
+    return quote
+
+
+def _as_fed(text):
+    r"""The text of an unquoted here-document as the shell that reads it gets it: the one that opened
+    it drops the backslash of `\$`, `\\` and a backtick's, but not in a substitution it runs (#1532).
+    A line continuation stays: every reader joins it.
+    ACCEPTED OVER-BLOCK: the text stays where it is, and in a here-document `'` quotes nothing, so
+    `echo '\$(git commit)'` in one for a shell counts.
+    ACCEPTED MISS: a reader _runs_text does not see (`{ bash; } <<E`, #1529), and, as before, one in a
+    `case` inside `$(…)` (_CaseInside)."""
+    import shell_lex
+    out, at, odd = [], 0, False         # an odd run of backslashes that `\\` pairs left ends `out`
+    for m in iter(lambda: _FED_RE.search(text, at), None):
+        out.append(text[at:m.start()])
+        odd = odd and m.start() == at
+        at, c = m.end(), m.group()
+        if c[0] == '\\':
+            out.append(c[1])
+            odd = c[1] == '\\' and not odd
+            continue
+        out.append('\\' * odd)          # `\\$(…)`: a live one still reads as live
+        odd = False
+        end = shell_lex._backtick_span(text, m.start()) if c == '`' else _body_end(text, at - 1) + 1
+        at = end or len(text)               # one that never closes: the rest as written
+        out.append(text[m.start():at])
+    return ''.join(out) + text[at:]
+
+
+@functools.lru_cache(maxsize=64)
+def _masked(cmd, inner=False, fed=0):
+    """`cmd` with what is nested in it as one word for those readers: backticks or a substitution in
+    a string with quotes of their own (`"$(echo "it's")"`, #1498), and the text of here-documents,
+    where one of these or a text that leaves a string open (`it's`, #1456) would mislead them.
+    `inner`: `cmd` is the text of a substitution, where `\\$(` is taken as live, since backticks
+    drop the backslash. `fed`: hide nothing, but put the text of each unquoted here-document that a
+    shell may run as that shell gets it (_as_fed), and so for one in it: `fed` counts how deep, and
+    past six, as _all_chunks, every escaped substitution is read as live, which only finds more."""
+    import bisect
+    nested, ends = [], []
+    if '<<' in cmd or '"' in cmd:
+        try:
+            _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
+        except _CaseInside:
+            return cmd
+    ends.append((len(cmd), False, 0))
+    after, below, le, lt = [len(ends) - 1] * len(ends), [len(ends) - 1] * len(ends), [], []
+    for j in range(len(ends) - 1, -1, -1):      # the next end as deep or less, and the next one less deep
+        while le and ends[le[-1]][2] > ends[j][2]:
+            le.pop()
+        while lt and ends[lt[-1]][2] >= ends[j][2]:
+            lt.pop()
+        after[j], below[j] = le[-1] if le else after[j], lt[-1] if lt else below[j]
+        le.append(j)
+        lt.append(j)
+
+    def end_of(k, d):                   # the first end from `k` on of a command `d` deep: not one in a later `$(…)`
+        while k < len(ends) - 1 and ends[k][2] > d:
+            k = below[k]
+        return k
+    strings = [x[:2] for x in nested if not x[2]]
+
+    budget = [3 * len(cmd)]
+
+    @functools.lru_cache(maxsize=None)
+    def runs(start, k):                 # whether the command there runs the text, without what is hidden in it
+        parts, end = [], ends[k][0]
+        budget[0] -= end - start
+        if budget[0] < 0:               # shortcut: `a $(b <<E) a $(b <<F)…` reads one tail per opener; past three lengths a text counts as run, which only finds more; cut each at its `)` if a real command gets there
+            return True
+        at = bisect.bisect_left(strings, (start,))
+        while at < len(strings) and strings[at][0] < end:
+            parts.append(cmd[start:strings[at][0]])
+            start, at = strings[at][1], at + 1
+        return _runs_text(''.join(parts) + cmd[start:end], False)     # with a `$(… | sh)` in it: an accepted over-block
+
+    piped = {}                          # whether one that gets it from the one at `ends`[k] does
+
+    def piped_at(j):                    # only along a here-document's own pipeline, not every pipe in it
+        chain = []
+        while j < len(ends) - 1 and ends[j][1] and j not in piped:
+            chain.append(j)
+            j = after[j]
+        for c in reversed(chain):
+            piped[c] = piped.get(after[c], False) or runs(ends[c][0] + 1, after[c])
+        return piped.get(j, False) if not chain else piped[chain[0]]
+
+    hide, misled = [], False
+    if fed:
+        out, at = [], 0
+        spans = _both_readings(cmd) if nested else []       # each is read, and so put, by itself
+        starts, reach = [k for k, _ in spans], [0]
+        for k, x in spans:
+            reach.append(max(reach[-1], k + len(x)))
+        for a, b, own, by in nested:
+            if own == 'bare' and by and reach[bisect.bisect_left(starts, a)] < a and _NESTED_RE.search(cmd, a, b) and (
+                    runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))):
+                out += [cmd[at:a], _masked(_as_fed(cmd[a:b]), fed=fed + 1) if fed <= 6 else re.sub(
+                    r'\\+(\$\(|`)?', lambda slashes: slashes[1] or slashes[0], cmd[a:b])]
+                at = b
+        return ''.join(out) + cmd[at:]
+    for a, b, own, by in nested:
+        if own:
+            hide.append((a, b - 1, 'r' if by and (runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            misled = misled or _quote_at_end(cmd[a:b])
+        elif "'" in cmd[a:b] or '"' in cmd[a:b]:
+            hide.append((a, b, 'x'))
+            misled = True
+    if not misled:
+        return cmd
+    out, at = [], 0
+    for a, b, kind in hide:
+        if b > a:
+            out += [cmd[at:a], _HID, cmd[a:b].encode('utf-8', 'surrogatepass').hex(), kind]
+            at = b
+    return ''.join(out) + cmd[at:]
+
+
+def _shown(found):
+    """`found`, a text or what a reader returns, with what _masked hid in it."""
+    if isinstance(found, str):
+        return _HID_RE.sub(lambda m: bytes.fromhex(m.group(1)).decode('utf-8', 'surrogatepass'), found)
+    return type(found)(map(_shown, found)) if isinstance(found, (tuple, list)) else found
+
+
+def _as_before(new, got):
+    """`new`, what a reader returns with something hidden, but with the scope of `got` where both
+    are a directory that only the shell knows: the readers spell `"$(dirname "$0")"` without its
+    inner quotes, or cut it at a `;`. Were they of two commands, `new` would be torn or ambiguous
+    by itself, since it has read both."""
+    if isinstance(new, tuple) and len(new) > 3 and all(
+            any(_NESTED_RE.search(x) or x == AMBIGUOUS_CD and r is got for x in r[1:4:2]) for r in (new, got)) \
+            and not any(x[:1] in ('-', '?') for x in new[1:4:2]):
+        return (new[0], got[1], new[2], got[3], *new[4:])
+    return new
+
+
+def _held(result):
+    return _KEPT in str(result) or _HELD in str(result)
+
+
+def _uncommented(cmd, handed=False):
+    """`cmd` without its comments (and redirections, while _drop is 2 or 3), and with _KEPT and _HELD.
+    Backticks that held nothing else are left as
+    two in a row, which _shell_payloads takes for a command word that runs nothing. A target that
+    runs a command, as in `>$(git commit)`, goes to the end: for a command in a substitution every
+    `cd` counts, before it or after (_nested_cds), so its place changes no reading."""
+    cmd = _shown(cmd).replace(_KEPT, '\\\n')
+    out, at, quoted, moved, runs = [], 0, [], [], []
+    try:
+        cuts = _comments(cmd, quoted=quoted, handed=handed)
+    except _CaseInside:         # read as written, as before: `# it's` still hides the next line there
+        cmd = _released(cmd)
+        return _unsubstituted(cmd) if _drop[0] == 6 else cmd
+    for a, b, ansi, tick in quoted:     # in `$'…'` as the escape for it: _ansi_c_text holds what it decodes
+        for m in _BACKSLASHES_RE.finditer(cmd, a, b):
+            end = m.end()
+            odd, c = (end - m.start()) % 2, cmd[end:end + 1] if end < b else ''
+            if c == '\n' and (not tick if odd else not ansi) or c and c in '`$' and not ansi:
+                cuts.append((end - 1, end + 1, r'\\\x0a' if ansi else _hold('\\' + c)))
+    for a, b, new in sorted(cuts, key=lambda cut: (cut[0], -cut[1])) + [(len(cmd), len(cmd), '')]:
+        while runs and runs[-1][0] <= a:        # the end of a target that runs a command
+            end, before = runs.pop()
+            moved.append('\n: ' + ''.join(out) + cmd[at:end])
+            out, at = before, end
+        if a < at:
+            continue
+        out.append(cmd[at:a])
+        if isinstance(new, int):
+            out.append(' ' * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
+            runs.append((b, out))
+            out, at = [], new
+            continue
+        at = b
+        if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':
+            out[-1] = out[-1].rstrip(' \t\n')
+        out.append(new)
+    cmd = ''.join(out + moved)
+    if _drop[0] == 6:
+        cmd = _unsubstituted(cmd)
+    return _masked(cmd) if _drop[0] in (3, 5) else cmd
+
+
+_SUBST_OPEN_RE = re.compile(r'\$\((?!\()|`')
+_ASSIGN_NAME_RE = re.compile(r'\w+(?:\[[^]]*\])?\+?=')
+
+def _prefix_word(words, k):
+    """Whether words[k] may come before a command word: a keyword, a launcher, an assignment, an
+    option, or the word after one (`env -u HOME`)."""
+    w = re.sub(r'''['"\\]''', '', words[k])
+    n = w.rsplit('/', 1)[-1].casefold()
+    return (n in _SHELL_KEYWORDS or n in _ANY_WRAPPERS or n in ('!', '{') or '=' in w or w[:1] in ('', '-')
+            or k > 0 and re.sub(r'''['"\\]''', '', words[k - 1])[:1] == '-')
+
+
+def _subst_word_hides(cmd):
+    """Whether _past_comments reads `cmd` again without its unquoted substitutions (#1524).
+    Not for every one: another full reading of a long command with many of them took a 60 KB one
+    to 2.7 times as long. See _unsubstituted."""
+    return ('$(' in cmd or '`' in cmd or "$'" in cmd) and _unsubstituted(cmd, probe=True)
+
+
+def _unsubstituted(s, probe=False):
+    r"""`s` without each unquoted `$(…)` or backtick substitution, as bash has it once that
+    expands to nothing: `$( a ) git commit`, `git \`# n\` commit`, `gh $(true) pr merge 1` and
+    `git $(true)commit` run the command (#1524). The readers split a body with an operator or a
+    blank at its start apart, so the command after it was never in command position, and a word
+    with one in it is not the word it leaves. Each word goes to the end as a command of its own (`: $(…)`), so what it runs is
+    still read (where, changes no reading: for a command in a substitution every `cd` counts,
+    before it or after, _nested_cds), and counted once: `echo $(gh pr merge 1); gh $(true) pr
+    merge 2` is two merges. Where a quote or expansion never closes, the rest is kept as written,
+    and the words moved after it are text there: the reading as written reads them. The text of a
+    here-document is kept as written, as data (`gh issue comment 1 --body-file - <<'EOF'` with
+    \`git commit\` in it).
+    `probe`: only whether there is one where it may hide a command: in a word after nothing in
+    its simple command but words that may come before a command word (_prefix_word), or after a
+    git or gh word, or one in a quoted string, where a program handed on may hold it (`bash -c
+    '$( a ) git commit'`). The same one pass, so it stays linear.
+    ACCEPTED MISS: such a word inside another substitution, or in the text of a here-document a
+    shell reads (`bash <<EOF`).
+    ACCEPTED OVER-BLOCK: what a substitution prints is not known here, so `git $(echo log)
+    commit` reads as a commit too, in no directory a gate resolves, as `$(echo echo) git
+    commit` and `$X git commit` already did before this."""
+    import shell_lex
+    s = strip_continuations(s)      # `git $( a )\<newline>commit`: joined, as the readers join it
+    out, runs, pend, words = [], [], [], []
+    i, n, dq, sep, start = 0, len(s), False, True, None
+    named, lead = False, True       # a git or gh word, and only _prefix_word words, so far
+    redir = False                   # a redirection operator before the next word: its target
+    op = ''                         # the unquoted, unescaped `<` or `>` just before, if any
+    spare = 0                       # operands the last launcher may still take (`timeout 5`)
+    aw, asg = None, False           # the word the assignment check last read, and its answer
+    dec = []                        # the probe's decoded ANSI-C spans in this word: (start, end, text)
+    while i < n:
+        c, e = s[i], i + 1
+        if sep and start is None and c not in ' \t\n;&|()<>':
+            start = i                   # a word starts
+        if c == '\\':
+            e = i + 2
+        elif c == "'" and not dq:
+            e = s.find("'", i + 1) + 1 or None
+            if probe and e and _SUBST_OPEN_RE.search(s, i, e):
+                return True
+        elif c == '$' and not dq and s.startswith("'", i + 1):
+            e = shell_lex._ansi_c_span(s, i)
+            if probe and e:
+                dec.append((i, e, shell_lex._bash_ansi_c(s[i + 2:e - 1])))
+                if _SUBST_OPEN_RE.search(dec[-1][2]):
+                    return True     # a program handed on, as bash decodes it: `\x24(` spells `$(`
+        elif c == '$' and s.startswith('(', i + 1):
+            e = _body_end(s, i + 1) + 1 or None
+        elif c == '$' and s.startswith('{', i + 1):
+            e = shell_lex._param_span(s, i, dq)
+        elif c == '`':
+            e = shell_lex._backtick_span(s, i)
+        elif c == '"':
+            dq = not dq
+        elif dq:
+            pass
+        elif c == '#' and start == i:   # a comment, to the end of its line
+            e, start = (s.find('\n', i) + 1 or n + 1) - 1, None
+        elif s.startswith('<<<', i):
+            e, redir = i + 3, True      # a here-string: its word is no command word either
+        elif s.startswith('<<', i):
+            hd = shell_lex._heredoc_delim(s, i)
+            e = hd[1] if hd else i + 2
+            pend += [hd[0]] if hd else []
+        elif c == '\n' and pend:
+            for hd in pend:         # the text of each here-document opened on this line, as written
+                e = shell_lex._heredoc_terminator(s, e, hd)[1]
+            pend = []
+        if e is None:
+            if probe:           # a quote or expansion that never closes: read again if one may follow
+                return bool(_SUBST_OPEN_RE.search(s, i))
+            break
+        word = c == '`' or s.startswith('$(', i) and not s.startswith('$((', i)   # not arithmetic
+        live = word and not dq          # expanding to nothing, it leaves the rest of its word
+        if live and start is not None:
+            if aw != start:             # once a word, so many substitutions in one stay linear
+                aw, asg = start, bool(_ASSIGN_NAME_RE.match(s, start, i))
+            live = not asg              # an assignment's value: emptied, GIT_COMMON_DIR=$(…) reads as an override
+        if probe and (word and dq or live and (named or lead)):
+            return True
+        if live and not probe:
+            runs.append('\n: ' + s[i:e])
+        elif not probe:
+            out.append(s[i:e])
+        sep = not dq and (c == '\n' or (e == i + 1 and c in ' \t;&|()<>'))
+        if sep and start is not None:
+            p, parts = start, []    # its ANSI-C spans decoded, as bash runs `$'git'` (#1524)
+            for a, b, d in dec:
+                parts += [s[p:a], d]
+                p = b
+            words.append(''.join(parts) + s[p:i])
+            dec = []
+            start = None
+            if probe:
+                w = re.sub(r'''['"\\]''', '', words[-1])
+                named = named or w.rsplit('/', 1)[-1].casefold() in ('git', 'gh')
+                fd = c in '<>' and re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', w)   # `2>f`, `{fd}>f`
+                ok = redir or fd or _prefix_word(words, len(words) - 1)
+                if not ok and spare:    # the one operand a launcher takes: `timeout 5`, `flock /tmp/l`
+                    ok, spare = True, spare - 1
+                lead = lead and ok
+                spare = 1 if w.rsplit('/', 1)[-1].casefold() in _ANY_WRAPPERS else spare
+            redir = False
+        if not dq and e == i + 1 and c in '<>':
+            redir = True
+        if not dq and (c == '\n' or e == i + 1 and c in ';&|()' and not (
+                c in '&|' and op or c == '&' and s[i + 1:i + 2] == '>')):
+            words, named, lead, redir, spare = [], False, True, False, 0    # a new simple command
+        op = c if not dq and e == i + 1 and c in '<>' else ''
+        i = e
+    if probe:
+        return False
+    return ''.join(out) + s[i:] + ''.join(runs)
+
+
+# Set while _past_comments reads a command again: _all_chunks then drops the comments of each
+# program it finds, as `bash -c "# it's\ngit commit"` hands one over with its own. 2: its
+# redirections as well. 3: what _masked hides too. 6: as 2, and without each unquoted substitution
+# outside an assignment's value (_unsubstituted, #1524). 7: as 2, and with what a shell or `env -S`
+# hands on as the next one gets it, without the backslash dropped on the way (#1532).
+_drop = [0]
+# The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
+_walked = [None, None]
+
+
+def _ref_found(r):
+    """Whether a git_ref_op reading names an operation, a directory change or an operand."""
+    return r[0] or r[2] or any(r[6:])
+
+
+def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, torn=None):
+    """Decorator: read a command with a redirection again without it: the readers cut
+    `env 2>&1 git commit` at its `&`, and take the `2>f` in `git 2>f commit` for the subcommand (#1362).
+    And read a command with a comment again without it. The readers take a quote in
+    one for the start of a string, so `# it's` hid the next line's command and a respelled
+    `g""it commit # it's`, a backslash that ends it for a line continuation (#1428, #1252), and
+    a `)` for the end of a `$(`. Where zsh's `>!`, `&>|` and the like may be, without redirections as
+    zsh may take for one too (_drop 4, and 5 with what _masked hides; #1479): `>!`, `&>|` and the like. `pick` gets the result as written and a function for the other
+    one. It only adds: what the first reading finds stays, since a `#` can be misread too.
+    Last, where a quote in the text of a here-document or in a string in a substitution in a
+    string would mislead the readers, read it again with those hidden (_masked, #1456, #1498).
+    The target is the ordinary comment, not evasion (see THREAT MODEL below); a shape misread here
+    is left as the first reading has it.
+    ACCEPTED MISS, as before this: with a `case … in … esac` inside `$(…)`, backticks or `(…)`, or
+    arguments there that look like one, it is read as written only (_CaseInside, #1133), so
+    `# it's` still hides the next command, and a redirection after the `case` the one it is in.
+    ACCEPTED OVER-BLOCK, as without the quote: `git commit` on a line of an unquoted
+    here-document for `cat` counts below `# it's` as well.
+    A first reading that raises, as `cd /r # it's` does when the string runs on into the
+    `cd` target (#1461), is replaced by the one without comments only when that one reads, finds
+    the command (`found`) and holds nothing _hold took out; otherwise the error stands.
+    And last, read it without each unquoted substitution, a whole word or part of one, which may
+    expand to nothing (_unsubstituted, #1524). Where that reading finds something, `torn`, when given, takes
+    both instead of `pick`: what only it finds names no directory, since the word may as well
+    expand to `-C /x` or `env GIT_DIR=/x`."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def reader(cmd, *rest, **kw):
+            def read(drop):
+                was, _drop[0] = _drop[0], drop
+                try:
+                    text = _uncommented(cmd)
+                    new = fn(_masked(text, fed=1) if drop == 7 else text, *rest, **kw)
+                    return _as_before(_shown(new), got) if drop in (3, 5) else new
+                finally:
+                    _drop[0] = was
+
+            def hides():        # something, in any program that the last reading found, or may once decoded
+                if _dollar_quoted(cmd):
+                    return True
+                was, _drop[0] = _drop[0], last
+                try:
+                    text = _uncommented(cmd) if last else cmd
+                    chunks = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
+                    _drop[0] = 3
+                    return any(_HID in _masked(x) for x in chunks)
+                finally:
+                    _drop[0] = was
+            commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
+            again, last = commented, 0
+            try:
+                got = fn(cmd, *rest, **kw)
+            except ValueError as err:
+                if not commented:
+                    raise
+                try:
+                    got = read(1)
+                except ValueError:
+                    raise err from None
+                if _held(got) or not found(got):
+                    raise err from None
+                again, last = False, 1  # `got` is already the reading without comments
+            # Not in one: a `>$(git commit)` that is dropped is seen only once `# it's` alone is gone.
+            redirects, masks = _OPERATOR_RE.search(cmd), '<<' in cmd or '"' in cmd and _NESTED_RE.search(cmd)
+            # zsh's operators too wherever there is one: quotes can spell `>!` in a program handed on
+            handed = ('\\$' in cmd or '\\`' in cmd) and (       # `e"n"v` and `$'\x65nv'` are env too
+                '<<' in cmd or _dollar_quoted(cmd) or 'env' in re.sub(r'''['"\\\n]''', '', cmd).casefold())
+            for drop, has in ((1, again), (2, redirects), (4, redirects), (3, masks), (5, redirects and masks), (7, handed)):
+                if has and (drop not in (3, 5) or hides()):
+                    got, last = pick(got, functools.partial(read, drop)), drop
+            if not _subst_word_hides(cmd):
+                return got
+            if torn:
+                new = read(6)
+                return torn(got, new) if found(new) else pick(got, lambda: new)
+            return pick(got, functools.partial(read, 6))    # as lazily as `pick` asks for it
+            return got
+        return reader
+    return wrap
+
+
+def _agreed(got, other):
+    """The reading that found something; where both did and differ, the unresolvable scope every
+    gate blocks on: `git commit # it's` before `git -C /b commit`, `gh pr merge 1""2 # it's 3`.
+    So too a name with a backslash _hold took out. Not a directory that only one of them has, or
+    trusts: as an untrusted `cd`, the gates let it be the session's repository only."""
+    new = other()
+    if _held(new):
+        if not new[3:]:         # for the hooks that run after the command
+            return got if got[0] else tuple(_released(x) if isinstance(x, str) else x for x in new)
+    else:
+        if not got[0] or not new[0] or got == new:
+            return got if got[0] else new
+        if isinstance(got[2], bool):    # an `--amend` in a comment is no other repository
+            got, new = [(*x[:2], got[2] or new[2], *x[3:]) for x in (got, new)]
+        places = {x for r in (got, new) for x in r[1::2] if x}
+        if got == new or new[3:] and got[2] == new[2] and len(places) == 1:
+            return new if got == new else (True, '', new[2], *places)
+    return new[:3] + (_TORN_SCOPE,) if new[3:] else new
+
+
+def _torn_scope(got, new):
+    """_past_comments' `torn` for git_commit and gh_pr: what only the reading without substitution
+    words finds has the scope no gate resolves."""
+    if got[0]:
+        return _agreed(got, lambda: new)
+    return (new[0], '', new[2], _TORN_SCOPE) if new[3:] else new
+
+
+def _ref_op_torn(got, new):
+    """_torn_scope for git_ref_op."""
+    if got[0] or not new[0]:
+        return _agreed_ref_op(got, lambda: new)
+    return _ref_torn(got, new, len(got) > 3)
+
+
+def _agreed_ref_op(got, other):
+    """_agreed for git_ref_op. Two readings that name different repositories or operands are
+    _ref_torn: refused for a merge, and for an alias once the gate knows the word is no builtin."""
+    new = other()
+    if _held(new):
+        return _ref_torn(got, new, len(got) > 3)
+    if got == new or not _ref_found(new):
+        return got
+    if not _ref_found(got):
+        return new
+    if got[1::2][:2] != new[1::2][:2] or (
+            (got[0], got[2]) != (new[0], new[2]) and (got[0] and new[0] or got[2] and new[2])):
+        return _ref_torn(got, new, len(got) > 3)
+    both = (got[0] or new[0], got[1], got[2] or new[2])
+    return both if len(got) == 3 else (*both, got[3], max(got[4], new[4]), got[5] or new[5],
+                                       sorted(set(got[6]) | set(new[6])))
+
+
 _V3 = '3.2'
 
 
@@ -510,13 +1357,17 @@ def _ansi_c_unreadable(cmd):
     return False
 
 
-def _decoded_chunks(cmd, chunks):
+def _decoded_chunks(cmd, chunks, truncated=None):
     """(chunks, chunks_3_2): cmd read as bash decodes its `$'…'` words (#1400), and as bash 3.2
-    does when that differs (else None); (None, None) when both are the exact reading."""
-    d = [_all_chunks(cmd, _decode=x) for x in _decodings(cmd)] + [None, None]
+    does when that differs (else None); (None, None) when both are the exact reading.
+    `truncated`, when a list, gets a marker if any of these readings, the exact one included,
+    stopped at the depth bound with more left to read: a command may be below it (#1508)."""
+    if truncated is not None and _all_chunks.walk(cmd)[1]:
+        truncated.append(True)
+    d = [_all_chunks(cmd, 0, truncated, x) for x in _decodings(cmd)] + [None, None]
     kept = d[0] is not None and _ansi_c_continuation(cmd)
     if kept:
-        d[1] = _all_chunks(kept, _decode=_V3)
+        d[1] = _all_chunks(kept, 0, truncated, _V3)
     if d[1] == d[0]:
         d[1] = None
     if d[0] is not None and '\\' in cmd and _ansi_c_unreadable(kept or cmd):   # a kept pair is read above
@@ -534,6 +1385,7 @@ def _versions(f, g):
 
 
 
+@functools.lru_cache(maxsize=64)
 def strip_continuations(cmd):
     r"""Remove backslash-newline line continuations, as bash does when lexing.
 
@@ -576,6 +1428,41 @@ def strip_continuations(cmd):
     return ''.join(out)
 
 
+def _memo_list(fn):
+    """Cache a pure text -> list (or None) reader: the passes over one command re-read
+    the same few strings many times, which on a long command used up the hook's 10 s
+    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
+    text is not cached."""
+    cached = functools.lru_cache(maxsize=64)(lambda text, _mode: fn(text))
+
+    @functools.wraps(fn)
+    def reader(*args, **kw):
+        if len(args) != 1 or kw:
+            return fn(*args, **kw)
+        got = cached(args[0], _drop[0])
+        return None if got is None else list(got)
+    return reader
+
+
+def _memo_walk(fn):
+    """_memo_list for _all_chunks that keeps, as well, whether the walk stopped at its depth
+    bound with more left to read. A gate learns that from the walk its detector already made,
+    not from a second one: a slow hook is a killed one (#1508). reader.walk(text) gives both."""
+    @functools.lru_cache(maxsize=64)
+    def walk(text, _mode):
+        flag = []
+        return tuple(fn(text, 0, flag)), bool(flag)
+
+    @functools.wraps(fn)
+    def reader(*args, **kw):
+        if len(args) != 1 or kw:
+            return fn(*args, **kw)
+        return list(walk(args[0], _drop[0])[0])
+    reader.walk = lambda text: walk(text, _drop[0])
+    return reader
+
+
+@_memo_list
 def split_segments(cmd):
     """Split a command line into (operator_before, segment) pairs. Splits on
     top-level &&, ||, ;, |, &, and newline, honoring quotes/escapes so an
@@ -651,22 +1538,6 @@ def split_segments(cmd):
     return out
 
 
-def _memo_list(fn):
-    """Cache a pure text -> list (or None) reader: the passes over one command re-read
-    the same few strings many times, which on a long command used up the hook's 10 s
-    timeout (#1408). Each caller gets its own copy. A call with more arguments than the
-    text is not cached."""
-    cached = functools.lru_cache(maxsize=64)(fn)
-
-    @functools.wraps(fn)
-    def reader(text, *rest, **kw):
-        if rest or kw:
-            return fn(text, *rest, **kw)
-        got = cached(text)
-        return None if got is None else list(got)
-    return reader
-
-
 @_memo_list
 def _tokenize(seg):
     """Tokenize a segment honoring quotes, with surrounding quotes stripped from
@@ -699,6 +1570,7 @@ def _tokenize(seg):
 # The launcher-only reading (#1257): launcher names fold, target names stay exact, so a
 # username spelled GIT stays sudo's value in `SUDO -u GIT git commit`.
 _LAUNCHERS = 'launchers'
+_FOLD_NEXT = 'next'   # a folded reading whose #641 successor folds too: `flock EVAL BASH -c` (#1306)
 
 
 def _is_exe(tok, name, fold=False):
@@ -739,11 +1611,13 @@ def _case_readings(seg, name):
 def _next_is_target(toks, i, targets, fold):
     # #641: the token after toks[i] names a target too. Folded only on the git/gh reading
     # (#1284); the #1247 interpreter reading keeps main's exact successor, so it adds no
-    # payload main does not (`timeout 5 BASH EVAL -c` keeps BASH as main does; #1306).
+    # payload main does not (`timeout 5 BASH EVAL -c` keeps BASH as main does); _FOLD_NEXT is
+    # the added reading that folds it as well, for `flock EVAL BASH -c` (#1306).
     if i + 1 >= len(toks):
         return False
     word = toks[i + 1].rsplit('/', 1)[-1]
-    if fold is True and set(targets) <= {'git', 'gh'}:
+    git_fold = fold is True and set(targets) <= {'git', 'gh'}
+    if git_fold or fold == _FOLD_NEXT:
         word = word.casefold()
     return _is_target_word(word, targets)
 
@@ -934,7 +1808,7 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
         argv = out[0] if with_raw else out
         cw = argv[0].rsplit('/', 1)[-1] if argv else ''
         targets = (target,) if isinstance(target, str) else tuple(target)
-        if strict_bad or not _is_target_word(cw.casefold() if fold is True else cw, targets):
+        if strict_bad or not _is_target_word(cw.casefold() if fold in (True, _FOLD_NEXT) else cw, targets):
             out = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, False)[0]
     return out
 
@@ -1006,7 +1880,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
               and _option_known(cur_wrap, last_opt) and not _takes_detached_value(cur_wrap, last_opt))
         base = t.rsplit('/', 1)[-1]
         wbase = _wrapper_base(t, True) if fold else base   # wbase: `SUDO` is sudo (#1257)
-        is_target = _is_target_word(base.casefold() if fold is True else base, targets)   # fold: APFS (#1247)
+        is_target = _is_target_word(base.casefold() if fold in (True, _FOLD_NEXT) else base, targets)   # fold: APFS (#1247)
         # Covers the APPEND (`A+=1`) and INDEXED (`A[0]=1`, `A[0]+=1`) forms as well
         # as plain `A=1`. Bash runs `A+=1 git commit` and `A[0]+=1 git commit` exactly
         # like `A=1 git commit`; with the old `^\w+=` the assignment stayed in argv,
@@ -1026,10 +1900,12 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # notices the walk may be lost, and two scans that need no span at
             # all pick it up: `_shell_payloads` for a payload an interpreter runs,
             # `_torn_direct_hits` for a `git`/`gh` the walk lost outright (#593).
-            # #1272: env and sudo take NAME=VALUE before their command; vouched unless a value
-            # was due (`env -u A=1`), and no option may follow one (`env X=1 -i` runs `-i`).
-            ok_step = asg_seen = (arity and sw_prev and _launcher_assignment(cur_wrap, t, opts_done)
-                                  and not (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
+            # #1272: env and sudo take NAME=VALUE before their command, and no option may follow
+            # one (`env X=1 -i` runs `-i`). Where a value is due it is that value
+            # (`sudo -p A=B`, #1376), vouched as one, not as an assignment.
+            due = prev_dash and _takes_detached_value(cur_wrap, last_opt)
+            asg_seen = arity and sw_prev and _launcher_assignment(cur_wrap, t, opts_done) and not due
+            ok_step = asg_seen or (arity and sw_prev and due)
             i += 1
             prev_dash = False
         elif t == '!':
@@ -1102,7 +1978,13 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             held = prev_dash = ok_step and prev_dash and _takes_detached_value(cur_wrap, last_opt)
         elif (saw_wrap and prev_dash and not dd
                 and (not is_target or (arity and _takes_detached_value(cur_wrap, last_opt)))
-                and (t == '--' or not t.startswith('-'))):
+                and (t == '--' or not t.startswith('-'))
+                # #1376: a launcher after a flag the tables know takes no value (`env -i env`),
+                # and an operand wrapper there too (`sudo -n flock x bash -c`, #1562)
+                and not (arity and (wbase in _DETACHED_VALUE_OPTS
+                                    or wrapper_operands and wbase in _OPERAND_WRAPPERS)
+                         and _option_known(cur_wrap, last_opt)
+                         and not _takes_detached_value(cur_wrap, last_opt))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
             # preceding wrapper option, whatever it is named. Letting the
             # wrapper branch claim it first cleared `saw_env`, so
@@ -1206,7 +2088,9 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # continues, so a `name=value` after `--` is still an assignment.
             # ...and a dash-shaped word where a value is due (`env -u -u echo`) is that value
             # to the launcher; the tables cannot say which, so main's reading.
-            strict_bad = (strict_bad or _runs_nothing(cur_wrap, t)
+            # sudo reads `-h WORD` as --host WORD, and a bare `-h` as help (#1376)
+            host = cur_wrap == 'sudo' and t == '-h' and i < len(toks) and toks[i][:1] != '-'
+            strict_bad = (strict_bad or (_runs_nothing(cur_wrap, t) and not host)
                           or (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
             strict_bad = strict_bad or (asg_seen and cur_wrap == 'env')   # sudo reads on; env runs it
             ok_step = t == '--' or _option_known(cur_wrap, t)   # `--` ends options: the command follows
@@ -2167,22 +3051,11 @@ def _scan_balanced_sub(cmd, i, n):
     return inner, j
 
 
-def _command_substitutions(cmd):
-    """Return the inner command strings of every EXECUTING substitution —
-    $(...), backticks, and process substitutions <(...) / >(...) / =(...) —
-    including nested ones. Process substitutions run their body just like $(...)
-    (verified: `cat <(git commit)` commits, `cat <(rm -rf x)` deletes, and zsh
-    `cat =(git commit)` commits), so a body-scanning gate must see them or they
-    read as inert.
-
-    Single quotes suppress every substitution (their contents are skipped).
-    Process substitutions are detected UNCONDITIONALLY inside double quotes: the
-    shells suppress them there, so over-scanning inert double-quoted text only
-    ever fails CLOSED, whereas a double-quote state machine gets poisoned by an
-    unbalanced quote in a comment and fails OPEN (verified). `name=(...)` is an
-    array assignment, not a process substitution, so =( counts only at a word
-    boundary."""
-    subs = []
+def _substitution_spans(cmd, skip=None, psubs=()):
+    """One reading for _command_substitutions: {where a substitution starts: its inner text}.
+    With `skip`, {start: end} of each single-quoted string and the like, any other `'` is plain text,
+    and only the process substitutions at `psubs` count."""
+    subs = {}
     i = 0
     n = len(cmd)
     sq = False   # inside single quotes: all substitution suppressed
@@ -2204,7 +3077,10 @@ def _command_substitutions(cmd):
                 sq_ansi = False
             i += 1
             continue
-        if c == "'":
+        if skip and i in skip:
+            i = skip[i]
+            continue
+        if c == "'" and skip is None:
             sq = True
             sq_ansi = _is_ansi_c_dollar(cmd, i)
             i += 1
@@ -2212,9 +3088,8 @@ def _command_substitutions(cmd):
         if c == '\\' and i + 1 < n:
             i += 2
             continue
-        if _is_sub_opener(cmd, i, n):
-            inner, i = _scan_balanced_sub(cmd, i, n)
-            subs.append(inner)
+        start = i
+        if (c == '$' or skip is None or i in psubs) and _is_sub_opener(cmd, i, n):
             # NOTE: deliberately NOT recursing here. `_all_chunks` — the sole
             # caller — already re-extracts each returned chunk, so recursing too
             # yielded every nested substitution TWICE. That made
@@ -2223,23 +3098,106 @@ def _command_substitutions(cmd):
             # plain de-dupe would be WRONG in the other direction: two sibling
             # `$(gh pr merge 1)` substitutions are two REAL merges with
             # identical text and must still count 2.
+            subs[start], i = _scan_balanced_sub(cmd, i, n)
             continue
         if c == '`':
             j = i + 1
-            start = j
             while j < n and cmd[j] != '`':
                 if cmd[j] == '\\' and j + 1 < n:
                     j += 2
                     continue
                 j += 1
-            subs.append(cmd[start:j])
+            subs[start] = cmd[start + 1:j]
             i = j + 1
             continue
         i += 1
     return subs
 
 
+def _command_substitutions(cmd, skip=()):
+    """Return the inner command strings of every EXECUTING substitution —
+    $(...), backticks, and process substitutions <(...) / >(...) / =(...) —
+    including nested ones. Process substitutions run their body just like $(...)
+    (verified: `cat <(git commit)` commits, `cat <(rm -rf x)` deletes, and zsh
+    `cat =(git commit)` commits), so a body-scanning gate must see them or they
+    read as inert.
+
+    Single quotes suppress every substitution (their contents are skipped).
+    The text is read twice and nothing either reading finds is dropped. One reading
+    ignores double quotes, so a stray one cannot poison it; but there the apostrophe
+    in `echo "it's"; x=$(gh pr create)` opens a string and hides the substitution
+    after it (fail-OPEN, #1457). The other takes from _comments what is in single quotes.
+    ACCEPTED OVER-BLOCK: below a shape that either reading misreads, a literal
+    `'$(git commit)'` counts though the shell runs none; for the first, `echo "it's"`
+    is enough. A misread can only add a find here, never drop one.
+    The first reading detects process substitutions inside double quotes too: the shells
+    suppress them there, so over-scanning inert text only ever fails CLOSED. The other
+    does not, so `echo "don't use <(git commit)"` stays allowed. `name=(...)` is an
+    array assignment, not a process substitution, so =( counts only at a word boundary.
+    Each comes with the `skip` for its own text: what is returned here and found there again."""
+    subs, skip = dict(_both_readings(cmd)), collections.Counter(skip)
+    # Where one reading finds a substitution and the other only one inside it, both are returned,
+    # and the inner one is skipped in the outer one's text: read in both it was twice the work at
+    # each level, and one merge read as two. Read there only, it was a level deeper than the one
+    # reading had it, and past the depth bound of `_all_chunks` (fail-OPEN, #1502).
+    found, end = [], 0
+    for at in subs:
+        text, inside, twice = subs[at], [], False
+        if at >= end:
+            outer, again, held = text, None, inside
+            start = at + (1 if cmd[at] == '`' else 2)
+            end = start + len(outer)
+            gone = skip[outer]
+        else:
+            again = dict(_both_readings(outer)) if again is None else again
+            twice = again.get(at - start) == text
+        if twice and gone:          # the caller reads `outer`, and this in it
+            continue
+        if twice:
+            held.append(text)
+        if skip[text]:
+            skip[text] -= 1
+            continue
+        if cmd[at] == '`' and '\\' in text:
+            # In backticks bash drops the backslash before a backslash, `$` or backtick first,
+            # so `echo \`git commit\`` there runs git commit (#1524): read the text it runs.
+            text = re.sub(r'\\([\\$`])', r'\1', text)
+        found.append((text, inside))
+    return found
+
+
+def _text_substitutions(text):
+    """_command_substitutions for the text of a here-document: as in a string, but a `"` is text too,
+    outside of a substitution."""
+    out, at = [], 0
+    for start, inner in _substitution_spans(text, {}).items():
+        end = start + len(inner) + 2
+        out += [text[at:start].replace('"', "'"), text[start:end]]
+        at = end
+    return _command_substitutions('"%s"' % (''.join(out) + text[at:].replace('"', "'")))
+
+
+@_memo_list
+def _both_readings(cmd):
+    """The (start, inner text) of each substitution that a reading finds, in order."""
+    subs = _substitution_spans(cmd)
+    # Without a `'` in a string or a here-document the two differ in `"<(x)"` only. With a `#`, _past_comments
+    # reads the command again without its comments, so that no quote in one counts. Read once, as
+    # before, where a `<<` below an index may be a shift in it: `x[1<<true + y[0]]=1`.
+    if _drop[0] in (3, 5) or "'" in cmd and ('"' in cmd or '<<' in cmd) and ('#' not in cmd or _drop[0]) and not any(
+            re.search(r'[\w$]\[', line[:line.rfind('<<') + 1]) for line in cmd.split('\n')):
+        quoted, psubs = [], []
+        try:
+            _comments(cmd, quoted=quoted, psubs=psubs)
+        except _CaseInside:         # read once, as before
+            return sorted(subs.items())
+        exact = _substitution_spans(cmd, {at - 1: end + 1 for at, end, *_ in quoted}, set(psubs))
+        subs = exact if _drop[0] in (3, 5) else {**subs, **exact}        # 3: the other one counted before
+    return sorted(subs.items())
+
+
 _INTERPRETERS = frozenset(('sh', 'bash', 'zsh', 'dash', 'ksh', 'ash'))
+_INTERPRETER_ORDER = sorted(_INTERPRETERS, key=lambda s: (s != 'sh', s))
 
 # Commands that EXECUTE a heredoc body rather than consuming it as data. The
 # `source` / `.` builtins run `/dev/stdin`, so `source /dev/stdin <<'EOF'` really
@@ -2266,6 +3224,101 @@ _HEREDOC_QUOTED = re.compile(
     r'(?<!<)<<-?[ \t]*(?:\'([^\']*)\'|"([^"]*)"|\\(\w+))(?=[\s;|&<>)]|$)')
 
 
+def _texts_start(texts, subs, tick, texts_at):
+    """Whether a newline here starts the open here-documents' texts: there are some, and no `$(`
+    or backtick opened on their line is still open (#1467)."""
+    return bool(texts) and all(at < texts_at for at in subs[-1:] + [tick] if at is not None)
+
+
+def _paren_end(cmd, j, depth=0):
+    """The `)` closing the `$(`, `<(` or `>(` at cmd[j], or below 0. Arithmetic is read first: the
+    command reader fails on `$((1))` only at the end of the line, and asking it at every `$((`
+    was quadratic on a long one. -2 past shell_lex's nesting bound: no reader is asked again."""
+    import shell_lex
+    if depth > shell_lex._SPAN_MAX_DEPTH:
+        return -2
+    end = _arith_paren_end(cmd, j, depth) if cmd.startswith('$((', j) else -1
+    return end if end != -1 else shell_lex._subst_body_end(cmd, j + 1, depth)
+
+
+def _arith_paren_end(cmd, j, depth):
+    """The last `)` of the `$((…))` at cmd[j], read past quotes and expansions, or -1 when its
+    parens do not close as one `))`: then bash reads a `$(` holding a subshell, which the
+    command reader takes."""
+    import shell_lex
+    k, n, dq, parens, inner = j + 1, len(cmd), False, 0, -1
+    while k < n:
+        c = cmd[k]
+        if c == '\\':
+            k += 2
+            continue
+        if c == '$' and cmd[k + 1:k + 2] == '(':
+            k = _paren_end(cmd, k, depth + 1)
+            if k == -2:
+                return -2
+        elif c == '$' and cmd[k + 1:k + 2] == '{':
+            k = (shell_lex._param_span(cmd, k, dq, depth + 1) or 0) - 1
+        elif c == '`':
+            k = (shell_lex._backtick_span(cmd, k) or 0) - 1
+        elif c == '"':
+            dq = not dq
+        elif dq:
+            pass
+        elif c == "'":
+            k = -1 if cmd[k - 1] == '$' else cmd.find("'", k + 1)     # `$'…'`: left to the command reader
+        elif c in '()':
+            parens += 1 if c == '(' else -1
+            inner = k if parens == 1 and c == ')' else inner
+            if parens == 0:
+                return k if inner == k - 1 else -1
+        if k < 0:
+            return -1
+        k += 1
+    return -1
+
+
+def _heredoc_line_end(cmd, i):
+    """The newline that ends the line a here-document's opener is on, from `i`: the first one
+    outside a quote, a substitution, backticks or `${…}`, as bash starts the text there (#1467):
+    `cat <<'E' "$(printf x<newline>)" | (` has one inside its substitution first. -1 if there is
+    none, or a quote or span never closes: then nothing is taken for the text, and the rest is
+    read as commands."""
+    import shell_lex
+    j, n, dq, word = i, len(cmd), False, True      # word: a `#` here would be in one, not start a comment
+    while j < n:
+        c = cmd[j]
+        if c == '\\':
+            word = word or cmd[j + 1:j + 2] != '\n'       # a line continuation leaves it as it was
+            j += 2
+            continue
+        if cmd[j + 1:j + 2] == '(' and c in ('$' if dq else '$<>'):
+            end = _paren_end(cmd, j)
+            j = end + 1 if end >= 0 else -1
+        elif c == '$' and cmd[j + 1:j + 2] == '{':
+            j = shell_lex._param_span(cmd, j, dq) or -1
+        elif c == '`':
+            j = shell_lex._backtick_span(cmd, j) or -1
+        elif c == '"':
+            dq, j = not dq, j + 1
+        elif dq:
+            j += 1
+        elif c == "'":
+            end = shell_lex._ansi_c_span(cmd, j - 1) if _is_ansi_c_dollar(cmd, j) else cmd.find("'", j + 1) + 1
+            j = end or -1
+        elif c == '#' and not word:
+            return cmd.find('\n', j)
+        elif c == '\n':
+            return j
+        else:
+            word = c not in ' \t;|&()<>'
+            j += 1
+            continue
+        word = True
+        if j < 0:
+            return -1
+    return -1
+
+
 def _consume_heredoc(cmd, i, m, line_start):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
@@ -2286,9 +3339,12 @@ def _consume_heredoc(cmd, i, m, line_start):
     chunks.append(m.group(0))
     # Body starts after the rest of the current line; the line's remainder
     # (other redirections, further args) stays in the scanned text.
-    nl = cmd.find('\n', m.end())
+    nl = _heredoc_line_end(cmd, m.end())
     if nl == -1:
-        return chunks, None, m.end()
+        # The line never ends, so nothing after it is a body: keep it all as text, and scan it once,
+        # not again from every later opener (quadratic, #1467).
+        chunks.append(cmd[m.end():])
+        return chunks, None, len(cmd)
     # ACCEPTED OVER-FIRE: only the FIRST opener on a line is consumed, so a
     # second quoted heredoc's body (`cat <<'A' <<'B'`) is still scanned as
     # commands and can produce a false-positive block. Consuming the extra
@@ -2324,7 +3380,56 @@ def _consume_heredoc(cmd, i, m, line_start):
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
         return chunks, None, len(cmd)
-    body = cmd[body_start:end]
+    # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
+    # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
+    payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
+    # The terminator line is shell SYNTAX, not a command — dropping it (rather
+    # than emitting it back into the scanned text) stops a delimiter that happens
+    # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
+    # real invocation, a false-positive block. Quoted delimiters may legally
+    # contain spaces.
+    chunks.append(_GONE)
+    return chunks, payload, term_end
+
+
+def _reads_program(seg, word):
+    """Whether the shell `word` in `seg` runs what it reads, since it is given no program and only
+    options that change how it runs: not `bash x.sh`, `bash -c …` or `bash --pretty-print`.
+    `| sh </dev/null` does: zsh reads the pipe and the file (MULTIOS), and as many here-documents
+    as there are."""
+    spelled, raw = _tokenize(seg), _raw_tokens(seg)
+    words = [w.strip('(){}') for w in spelled]
+    if raw is None:                     # as spelled: `'>x.sh'` is a script
+        return False
+    raw = [w.strip('(){}') for w in raw]
+    given, reads, done = iter(zip(raw, words, spelled) if word in words else ()), False, False
+    for _ in range(words.index(word) + 1 if word in words else 0):
+        next(given)
+    for arg, plain, whole in given:
+        if re.fullmatch(r'\d*[<>]+[&|]?|&>>?', arg):
+            next(given, None)           # takes the next word
+            continue
+        if re.match(r'\d*[<>]|&>', arg):
+            continue
+        arg = whole if re.search(r'[\'"\\]', arg) else plain    # as bash reads it: `"-s"` is `-s`, `"(-s)"` and `'>x.sh'` scripts
+        if done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
+            return reads or bool(re.fullmatch(r'/dev/(stdin|fd/0)|/proc/self/fd/0', arg))
+        if arg in ('-', '--'):
+            done = True
+        elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
+            reads = reads or arg[0] == '-' and 's' in arg[1:-1]     # `-so pipefail`
+            if next(given, (None, None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
+                return False
+        elif re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
+            reads = reads or arg[:2] != '--' and arg[0] == '-' and 's' in arg
+        else:                           # one that is not only how it runs: `-c`, `-n`, `--pretty-print`
+            return False
+    return True
+
+
+def _runs_text(line_text, loose=True):
+    """Whether something on the line that opens a here-document may run its text. Not `loose`: a
+    command does, and no argument that is only named like one (`| grep bash`)."""
     # A body an interpreter will run is NOT inert — keep it as a live chunk.
     # Test EVERY command on the logical line, not just the one owning the
     # redirection: the consumer can sit before it (`true; bash <<'EOF'`) or
@@ -2341,7 +3446,6 @@ def _consume_heredoc(cmd, i, m, line_start):
     # Over-matching (a mere FILENAME called `bash`) only keeps an inert body
     # as an extra chunk — an over-fire, the safe direction. Note this reads
     # the OPENER line only, never the body, so heredoc PROSE is unaffected.
-    line_text = cmd[line_start:nl]
     words = re.split(r'[\s;|&()`$=<>]+', line_text)
     # Strip shell quoting from each word before matching: `'bash'`,
     # `"bash"`, `\bash` and `/bin/"bash"` are all the bash executable, and a
@@ -2386,24 +3490,21 @@ def _consume_heredoc(cmd, i, m, line_start):
         argv = _command_argv(seg, '')   # B: wrapper option treated as arg-taking
         if argv:
             words.append(argv[0])
-        return words
+        # C: a shell behind a launcher's operand, `timeout 5 bash <<E` (#1532). ACCEPTED OVER-BLOCK:
+        # which words are its operands is not known, so `timeout 5 grep bash <<E` counts too.
+        return words + _command_argv(seg, tuple(_BODY_EXECUTORS), wrapper_operands=True)[:1]
 
-    dynamic = any('$' in w or '`' in w
-                  for _op, seg in split_segments(line_text)
-                  for w in _consumer_words(seg))
-    payload = None
-    if dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
-                      .rsplit('/', 1)[-1] in _BODY_EXECUTORS
-                      for w in words if w):
-        payload = body
-    # The terminator line is shell SYNTAX, not a command — dropping it (rather
-    # than emitting it back into the scanned text) stops a delimiter that happens
-    # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
-    # real invocation, a false-positive block. Quoted delimiters may legally
-    # contain spaces.
-    return chunks, payload, term_end
+    commands = [w for _op, seg in split_segments(line_text) for w in _consumer_words(seg)
+                if loose or _reads_program(seg, w.strip('(){}'))]
+    dynamic = any('$' in w or '`' in w for w in commands)
+    if not loose:
+        words = [w.strip('(){}') for w in commands]
+    return dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
+                          .rsplit('/', 1)[-1] in _BODY_EXECUTORS
+                          for w in words if w)
 
 
+@_memo_list
 def _split_inert_heredocs(cmd):
     r"""Separate QUOTED-delimiter heredoc bodies from the command text.
 
@@ -2752,28 +3853,141 @@ def _env_fallback_has_split(toks, e):
     return False
 
 def _env_lead(toks, raws=None):
-    """Index of the env that leads `toks`, past assignments and bare launcher names
-    (`command env`, `nohup env`). None when anything else comes first: a launcher's
-    options and operands need its arity, which the walk does not model (#1272)."""
-    launcher = False
-    for i, t in enumerate(toks):
+    """Index of the env that leads `toks`, past assignments and launchers (`command env`,
+    `timeout 5 env`, `sudo -u root env`). None when anything else comes first: the word a
+    launcher runs is read past its options (#1372), so `timeout 5 env -i env -S …` is
+    followed and `timeout 5 printf env …` is not."""
+    launcher, i = False, 0
+    while i < len(toks):
+        t = toks[i]
         # A value, even one naming env (`TOOL=/usr/bin/env`); after a launcher it is
         # that launcher's utility (`nohup X=1 env` runs `X=1`).
         if _ASSIGN_TOK_RE.match(t):
             if launcher:
                 return None
+            i += 1
             continue
         # A quoted `'if'` is a command name, not a keyword (told only when spelled).
         if not launcher and (raws is None or raws[i] == t) and (t in _CD_LEAD_WORDS or t == '{'
                              or (i and toks[i - 1] in ('time', '-p') and t in ('-p', '--'))):
+            i += 1
             continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
         if base == 'env':
             return i
         if base not in _ANY_WRAPPERS:
             return None
-        launcher = True
+        launcher, i = True, _launched_at(toks, i, base)
     return None
+
+
+# Options of the launchers _DETACHED_VALUE_OPTS leaves out, as the env lead walk reads them:
+# (value letters, flag letters, value long names, flag long names). From GNU coreutils
+# timeout/nice/stdbuf/time --help, util-linux flock/setsid/ionice(1), BSD/macOS time(1), bash.
+_LAUNCHER_OPTS = {
+    'timeout': ('sk', 'vfpq', ('--signal', '--kill-after'),
+                ('--verbose', '--foreground', '--preserve-status', '--quiet')),
+    'flock': ('wE', 'sxeunoF', ('--wait', '--timeout', '--conflict-exit-code', '--start', '--length', '--fd'),
+              ('--shared', '--exclusive', '--unlock', '--nb', '--nonblock', '--nonblocking', '--close',
+               '--no-fork', '--fcntl', '--verbose')),
+    'command': ('', 'p', (), ()),
+    'nice': ('n', '+0123456789', ('--adjustment',), ()),   # -N, -+N: the old adjustment
+    'stdbuf': ('ioe', '', ('--input', '--output', '--error'), ()),
+    # time: GNU, and BSD/macOS -h -l
+    'time': ('fo', 'apqvhl', ('--format', '--output'), ('--append', '--portability', '--quiet', '--verbose')),
+    'exec': ('a', 'cl', (), ()),
+    'setsid': ('', 'cfw', (), ('--ctty', '--fork', '--wait')),
+    'ionice': ('cn', 't', ('--class', '--classdata'), ('--ignore',)),
+}
+# ...and their options that run no command: `command -v` looks one up, `ionice -p` takes
+# process IDs, -h and -V print help or a version.
+_LAUNCHER_NO_RUN = {
+    'command': ('vV', ()),
+    'flock': ('hV', ()),
+    'setsid': ('hV', ()),
+    'ionice': ('hVpPu', ('--pid', '--pgid', '--uid')),
+    'time': ('V', ()),                      # GNU time -V
+}
+
+
+def _launcher_runs_nothing(base, o):
+    """True when option word o puts launcher base in a mode that runs no command."""
+    letters, longs = _LAUNCHER_NO_RUN.get(base, ('', ()))
+    if o.startswith('--'):
+        name = o.split('=', 1)[0]
+        return len(name) > 2 and any(n.startswith(name) for n in longs)
+    vshort = _LAUNCHER_OPTS.get(base, ('',))[0]
+    for ch in o[1:]:
+        if ch in letters:
+            return True
+        if ch in vshort:
+            return False                    # the rest of the word is a value
+    return False
+
+
+def _launcher_opt_takes(base, o):
+    """True when option word o of launcher base takes the next word as its value, False when
+    it does not, None when the tables do not know it. A long name may be a unique prefix, as
+    getopt_long reads it (#1372)."""
+    if base in _DETACHED_VALUE_OPTS:
+        spec, nov = _DETACHED_VALUE_OPTS[base], _NO_VALUE_OPTS.get(base, _NO_OPTS)
+        vshort, fshort, vlong, flong = spec[0], nov[0], tuple(spec[1]), tuple(nov[1])
+        if base == 'sudo':  # the rest of sudo's options, which the command walk leaves out
+            vshort, fshort = vshort | set('CTU'), fshort | set('ABbiNPSs')
+            vlong += ('--close-from', '--command-timeout', '--other-user')
+            flong += ('--askpass', '--background', '--bell', '--login', '--shell', '--stdin',
+                      '--preserve-groups', '--no-update')
+    else:
+        vshort, fshort, vlong, flong = _LAUNCHER_OPTS.get(base, ('', '', (), ()))
+    if o.startswith('--'):
+        if base == 'nice' and o[2:].isdigit():
+            return False                # `nice --5`: the old negative adjustment
+        name = o.split('=', 1)[0]
+        hits = [name] if name in vlong + flong else [n for n in vlong + flong if n.startswith(name)]
+        if not hits or len({n in vlong for n in hits}) != 1:
+            return None     # no match, or matches that disagree (aliases agree: --nonb)
+        return hits[0] in vlong and '=' not in o
+    for k, ch in enumerate(o[1:], 1):   # a cluster: its first value letter takes the rest
+        if ch in vshort:
+            return k == len(o) - 1
+        if ch not in fshort:
+            return None
+    return False
+
+
+def _launched_at(toks, i, base):
+    """Index of the word the launcher `base` at toks[i] runs: past its options, their
+    values, and timeout's or flock's operand (#1372). len(toks) when it runs nothing."""
+    j, fd = i + 1, False
+    while j < len(toks) and _is_option_word(toks[j]):
+        o = toks[j]
+        if o == '--':
+            j += 1
+            break
+        if _runs_nothing(base, o) or _launcher_runs_nothing(base, o):
+            return len(toks)    # `command -v env`, `sudo -l env`: env is looked up, not run
+        takes = _launcher_opt_takes(base, o)
+        if takes is None:
+            return _read_on_to_launcher(toks, j)
+        fd = fd or (base == 'flock' and o.split('=', 1)[0] == '--fd')
+        j += 2 if takes else 1
+    if base in _OPERAND_WRAPPERS and not fd:
+        j += 1                          # the duration or the lock file (none with flock --fd)
+        if j < len(toks) and toks[j] in ('-c', '--command'):
+            return _read_on_to_launcher(toks, j)    # flock runs a shell string
+    return j
+
+
+def _is_option_word(w):
+    return w.startswith('-') and w != '-'     # a lone `-` is an operand
+
+
+def _read_on_to_launcher(toks, j):
+    # shortcut: an option no table knows (`sudo --bogus 3`) leaves the word the launcher runs
+    # unknown, so the words are read on to the next launcher or env: the gate fails closed.
+    while j < len(toks) and _wrapper_base(toks[j], True) not in _ANY_WRAPPERS:
+        j += 1
+    return j
 
 
 def _env_split_string_payloads(seg):
@@ -3131,6 +4345,8 @@ def _env_S_tokenize(payload):
     Returns ``None`` when placeholders cannot be allocated without colliding
     with the payload — callers must fail closed (#838 exhausted-PUA HIGH).
     """
+    if _drop[0] == 7:           # env drops the backslash of a `\$` in double quotes too (#1532)
+        payload = _dollar_escapes_dropped(_released(payload))
     expanded, inserted = _env_S_expand_underscore_seps(payload)
     if expanded is None:
         return None
@@ -3800,6 +5016,8 @@ def _env_S_rejoin(toks, raws=None):
     bare space-join (drops `-c` script quotes); #838 cycle-E / PR / metachar
     / quote-char / glob-brace / quoted-dollar / ws-live.
     """
+    if _drop[0] == 7:           # env's words are literal: what the shell expands is read as written
+        return ' '.join(map(shlex.quote, toks))
     parts = []
     for i, t in enumerate(toks):
         raw = raws[i] if raws is not None and i < len(raws) else None
@@ -3904,8 +5122,9 @@ def _env_commands_from_opt_argv(toks, _depth=0, raws=None, start=0, visited=None
                 while scope and p < len(opts) and (
                         opts[p].startswith('-') or _wrapper_base(opts[p], True) == 'env'
                         or _ENV_ASSIGN_TOK_RE.match(opts[p])):
-                    if _ENV_ASSIGN_TOK_RE.match(opts[p]):
+                    if not opts[p].startswith('-') and _ENV_ASSIGN_TOK_RE.match(opts[p]):
                         # Assignments end the options; read on only into an env after them.
+                        # Options come first: `--unset=GIT_DIR` is one, not an assignment (#1372).
                         q = p
                         while q < len(opts) and _ENV_ASSIGN_TOK_RE.match(opts[q]):
                             q += 1
@@ -4094,9 +5313,18 @@ def _interpreter_name(tok):
     if name in _INTERPRETERS:
         return name
     if any(ch in name for ch in '*?['):
-        for i in _INTERPRETERS:
-            if fnmatch.fnmatchcase(i, name):
-                return i
+        # A `[` after the last `]` never closes, so it is literal and no interpreter
+        # matches. fnmatch would look for its `]` again from every `[` (#1493).
+        try:
+            # In a fixed order, as set order follows the hash seed (#1491); `sh` first, the
+            # stricter reading, when the glob can name it.
+            for i in _INTERPRETER_ORDER if name.rfind('[') <= name.rfind(']') else ():
+                if fnmatch.fnmatchcase(i, name):
+                    return i
+        except re.error:
+            # Python < 3.12 rejects a reversed range like `[i-5]`; it matches
+            # nothing, so fall through to the refusal below (#1512).
+            pass
         # fnmatch is not bash: it has no POSIX bracket CLASSES, so
         # `/bin/ba[[:alpha:]]h` expands to /bin/bash for the shell and to
         # nothing here. Teaching it the class grammar is the ladder one more
@@ -4393,13 +5621,24 @@ def _fallback_interpreter_name(tok, raw=None):
     return None
 
 
+def _dollar_escapes_dropped(seg):
+    r"""seg without the backslash bash drops before a `$` or a backtick in double quotes. shlex keeps
+    it, so the program of `bash -c "\$(git commit)"` read as text that runs nothing (#1523)."""
+    if '\\$' not in seg and '\\`' not in seg:
+        return seg
+    return _QUOTED_RE.sub(lambda quoted: quoted[0] if quoted[0][0] != '"' else re.sub(
+        r'\\(.)', lambda pair: pair[1] if pair[1] in '$`' else pair[0], quoted[0]), seg)
+
+
+@_memo_list
 def _shell_payloads(cmd):
     """Strings an interpreter/eval will itself execute — `bash -c '<s>'`,
     `sh -c '<s>'`, `eval '<s>' '<t>'`, etc. — for recursive scanning."""
     import shell_lex
     out = []
     for _op, seg in split_segments(cmd):
-        out.extend(_env_split_string_payloads(seg))
+        out.extend(_env_split_string_payloads(_dollar_escapes_dropped(seg) if _drop[0] == 7 else seg))
+        seg = _dollar_escapes_dropped(seg)
         # TWO readings of the launcher run, for the reason _consumer_words
         # spells out above: wrapper-option arity is genuinely ambiguous
         # statically. `env -i bash -c '<s>'` has a NO-ARG option, while
@@ -4443,8 +5682,10 @@ def _shell_payloads(cmd):
             # ADDED so the launcher walk does not consume them as operands (#1247).
             # The launcher-only one too: `SUDO -u BASH bash -c` (#1257), only when a
             # launcher is re-cased, since otherwise it is the exact walk.
-            for f in (True, _LAUNCHERS):
-                if f is True or _LAUNCHERS in _case_readings(seg, 'eval'):
+            # And one whose lockfile-shaped successor folds too, added beside the others so
+            # each payload they read is still read: `flock EVAL BASH -c` (#1306).
+            for f in (True, _LAUNCHERS, _FOLD_NEXT):
+                if f is not _LAUNCHERS or _LAUNCHERS in _case_readings(seg, 'eval'):
                     readings.append(_command_argv(seg, tuple(_INTERPRETERS) + ('eval',),
                                                   wrapper_operands=True, fold=f))
         # ...plus a GRAMMAR-FREE reading: every interpreter token, wherever it
@@ -4683,8 +5924,8 @@ def _shell_payloads(cmd):
     return out
 
 
-@_memo_list
-def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False):
+@_memo_walk
+def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _leaf=False, _skip=()):
     """cmd plus every string the shell will additionally execute — command
     substitutions and interpreter/eval payloads — recursively (depth-bounded).
 
@@ -4697,6 +5938,12 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     inside this traversal on purpose: a parallel re-implementation of the walk
     silently drifts from the real depth accounting, which is exactly how the
     first two attempts at this signal went wrong."""
+    # _handed is None for a substitution's text, which lost its comments with the text around it.
+    given = cmd
+    if _drop[0]:
+        cmd = _uncommented(cmd, _handed is True) if _handed is not None else _masked(cmd, True) if _drop[0] in (3, 5) else cmd
+    if _drop[0] == 7 and _depth:            # the command itself came so from _past_comments
+        cmd = _masked(cmd, _handed is None, 1)
     cmd = strip_continuations(cmd)
     cmd, heredoc_payloads = _split_inert_heredocs(cmd)
     texts, bodies = [cmd], []
@@ -4731,25 +5978,39 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # An over-count only BLOCKS; an under-count is a bypass. Keep the
         # over-count.
         for text, found in zip(texts, bodies_of):
-            subst, payloads = _command_substitutions(text), _shell_payloads(text)
+            subst, payloads, fed = _command_substitutions(text, _skip), _shell_payloads(text), []
+            if _HID in text:            # what is hidden outside those may hold more
+                hid = [collections.Counter(m.group() for m in _HID_RE.finditer(t))
+                       for t in (text, '\n'.join(x for x, _ in subst))]
+                for x in (hid[0] - hid[1]).elements():
+                    hidden = strip_continuations(_shown(x))
+                    if x[-1] == 'r':
+                        fed.append(hidden)
+                    elif x[-1] == 'x':
+                        subst += _command_substitutions('"${%s}"' % hidden)
+                    elif x[-1] == 'b':
+                        subst += _text_substitutions(hidden)
+                subst = _shown(subst)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a
-            # backslash its text keeps; a substitution body or a quoted here-document reaches
+            # backslash its text keeps (`dropped`: _shell_payloads took those before a `$` or a
+            # backtick out); a substitution body or a quoted here-document reaches
             # its shell as written. Over-block kept: a body fed to `cat` is read as a program
             # too, in the decoded reading only.
-            extras = ([] if _leaf else [(x, False, False) for x in subst]) + [(x, True, False) for x in payloads]
+            extras = [] if _leaf else [(x, None, False, skip) for x, skip in subst]
+            extras += [(x, 'dropped', False, ()) for x in payloads] + [(x, True, False, ()) for x in fed]
             if text is texts[0]:
-                extras += [(x, False, _leaf) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
+                extras += [(x, False, _leaf, ()) for x in heredoc_payloads if not _leaf or _dollar_quoted(x)]
             # A body without a dollar quote is read in this text already, as it was on main.
             # ACCEPTED OVER-COUNT, as above: a body with a dollar quote stays in this text too
             # (its substitutions are read here, as written), so a plain merge beside an
             # unrelated `$'x'` in it counts twice, as does a body both arithmetic readings find.
-            extras += [(x, True, _depth > 0) for x in found if _dollar_quoted(x)]
+            extras += [(x, True, _depth > 0, ()) for x in found if _dollar_quoted(x)]
             # Below the top level a body is read as a leaf: decoded, its own bodies read the
             # same way and its payloads in full (decoding can reveal them), but its
             # substitutions not extracted again, since they stay in the parent text and are
             # read there; reading them in full at every level doubled the work per level (a
             # slow hook is a killed one).
-            for extra, handed, leaf in extras:
+            for extra, handed, leaf, skip in extras:
                 if extra:
                     # The shell this program runs in may be another bash version than this
                     # one's (macOS /bin/bash 3.2 starting a newer bash): read it both ways.
@@ -4760,15 +6021,17 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         modes = [True, _V3]
                     subs = []
                     for mode in modes:
-                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed, leaf)
+                        sub = _all_chunks(extra, _depth + 1, _truncated, mode, handed, leaf, skip)
                         if sub not in subs:
                             subs.append(sub)
                             chunks.extend(sub)
-    elif _truncated is not None and (heredoc_payloads or any(bodies_of) or any(
-            _command_substitutions(t) or _shell_payloads(t) for t in texts)):
+    elif _truncated == [] and (heredoc_payloads or any(bodies_of) or any(
+            _command_substitutions(t, _skip) or _shell_payloads(t) for t in texts)):
         # Depth cap reached with more to expand — record it so counters can fail
         # closed rather than silently report "nothing here".
         _truncated.append(True)
+    if _truncated is not None and not _depth and _decode is False:
+        _walked[:] = (given, _drop[0]), chunks
     return chunks
 
 
@@ -4780,16 +6043,17 @@ def chunks_and_truncation(cmd):
 
     One walk, not two — but not free: passing the collector makes `_all_chunks`
     run its extractors at each depth-boundary node (to see whether anything was
-    left unexpanded), which the untracked path (`_truncated=None`) skips. The
+    left unexpanded), until the first one finds something. The
     common case is fast — `unsafe()` short-circuits the moment truncation is seen
     (measured 0.07s even at 30 levels). Only a payload crafted to sit JUST under
     the boundary pushes the probe into `_all_chunks`' exponential over-count
-    (#426's, not new here) — ~3s at 24 levels. That cost lands ONLY on this
-    advisory path, and careful-guard WALL-TIME-BOUNDS it with a 3s SIGALRM that
-    turns a slow scan into a warn (the safe direction) rather than a hung
-    PreToolUse hook. The fail-CLOSED gates pass no collector and pay nothing."""
-    flag = []
-    return _all_chunks(cmd, 0, flag), bool(flag)
+    (#426's, not new here) — ~3s at 24 levels, measured before the probe stopped at
+    the first find. Since #1508 every cached walk of a command is this one, so the
+    detectors pay the probe too, and a gate that asks after its detector ran pays
+    nothing more; careful-guard still WALL-TIME-BOUNDS its scan with a 3s SIGALRM that
+    turns a slow scan into a warn (the safe direction) rather than a hung PreToolUse hook."""
+    chunks, truncated = _all_chunks.walk(cmd)
+    return list(chunks), truncated
 
 
 def extraction_truncated(cmd):
@@ -4823,6 +6087,34 @@ def _git_subcommand(argv):
             continue
         return a, i
     return None, len(argv)
+
+
+def _lexed(text):
+    """`text` split as bash words (quotes removed), or None when it does not lex."""
+    try:
+        lex = shlex.shlex(text, posix=True)
+        lex.whitespace, lex.whitespace_split, lex.commenters = ' \t\n', True, ''
+        return list(lex)
+    except ValueError:
+        return None
+
+
+def _unparen(word, raw=None):
+    """`word` without the `)` that close a subshell around it: `(git commit) >log` keeps
+    them in the token (#1419). Only an unquoted, unescaped `)` goes, judged on the raw
+    spelling: `git 'commit)'` stays as typed. With no raw spelling (a torn or unaligned
+    segment, an alias name, which cannot hold `)`) every one goes, toward the gated name."""
+    if not word or not word.endswith(')'):
+        return word
+    n = len(word) - len(word.rstrip(')'))
+    if raw is not None and _lexed(raw) != [word]:
+        raw = None                  # paired by count only: not provably this word's spelling
+    if raw is not None:
+        t = raw.rstrip(')')
+        if _lexed(t) is None:       # the last `)` before the run is quoted or escaped
+            return word
+        n = min(n, len(raw) - len(t))
+    return word[:-n] if n else word
 
 
 def _resolve_c_operand(raw, base, authoritative, tilde_c):
@@ -4977,7 +6269,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _commit_starts = []
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        if _git_subcommand(_all[_k:_end])[0] == 'commit':
+        if _unparen(_git_subcommand(_all[_k:_end])[0]) == 'commit':
             _commit_starts.append(_k)
     if _commit_starts:
         # Amend-ness reads the OPTION portion only, matching the normal
@@ -5014,6 +6306,7 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub != 'commit':
         return None
     base = _trusted_cd(pending_cd, op) if allow_cd else ''
@@ -5132,7 +6425,8 @@ def _merge_readings(exact, folded, third):
     return (True, exact[1], third, _TORN_SCOPE)
 
 
-def git_commit(cmd, with_untrusted_cd=False):
+@_past_comments(_agreed, torn=_torn_scope)
+def git_commit(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a real `git commit` invocation via command-word analysis.
 
     Returns (is_commit: bool, target_dir: str, is_amend: bool), plus a 4th element
@@ -5144,10 +6438,11 @@ def git_commit(cmd, with_untrusted_cd=False):
     gates the commit — see _trusted_cd); is_amend is True only when --amend
     appears in the option portion (before any `--` pathspec separator). Command
     substitutions ($(...), backticks) are scanned too — they EXECUTE their inner
-    command — but their subshell cwd makes target_dir untrusted (returned '')."""
+    command — but their subshell cwd makes target_dir untrusted (returned '').
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_commit_chunks(chunks)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         # `$'git' commit` read again as bash decodes it (#1400).
         f = _git_commit_chunks(d)
@@ -5450,7 +6745,7 @@ def _alias_candidates(chunks):
     stable emission, and capped — see REF_OP_MAX_ALIAS_CANDIDATES."""
     out = set()
     for argv in _git_argvs(chunks):
-        sub = _git_subcommand(argv)[0]
+        sub = _unparen(_git_subcommand(argv)[0])     # an alias name cannot hold `)`
         if sub is None or sub in _REF_SAFE_SUBS or sub in _REF_OP_SUBS:
             continue
         if re.search(r'\s', sub):
@@ -6290,6 +7585,13 @@ def _alias_scope_exec_override(chunks):
     return False
 
 
+@_past_comments(lambda got, other: got or other())
+def git_words_unclear(cmd):
+    """Whether a prefix or an unquoted operand can change which git command runs, so that the
+    word the gate sees as a builtin proves nothing."""
+    return _alias_scope_exec_override(_all_chunks(cmd)) or _any_git_c_may_ifs_split(cmd)
+
+
 def _has_git_scope_env(chunks):
     """True when a scope/config assignment OUTLIVES its own segment.
 
@@ -6645,7 +7947,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     _starts = [_k for _t, _k in _hits]
     for _i, _k in enumerate(_starts):
         _end = _starts[_i + 1] if _i + 1 < len(_starts) else len(_all)
-        _sub = _git_subcommand(_all[_k:_end])[0]
+        _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
     # Folded only where no reading walks past the name (su, runuser, setpriv): a
@@ -6662,6 +7964,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
     sub, sub_idx = _git_subcommand(argv)
+    sub = _unparen(sub, raw_argv[sub_idx] if raw_argv and sub_idx < len(raw_argv) else None)
     if sub not in _REF_OP_SUBS:
         # Do NOT fabricate kind=merge here. `-c` / `--git-dir` on a
         # non-merge/pull word used to yield merge+UNRESOLVABLE so the gate
@@ -6749,7 +8052,8 @@ def _has_companion_command(chunks):
     return False
 
 
-def git_ref_op(cmd, with_untrusted_cd=False):
+@_past_comments(_agreed_ref_op, _ref_found, _ref_op_torn)
+def git_ref_op(cmd, with_untrusted_cd=False, truncated=None):
     """Detect a `git merge` / `git pull` that can FAST-FORWARD a branch ref (#779).
 
     Returns (kind, target_dir, operands), plus (untrusted_cd, n_ops, ref_writer)
@@ -6775,10 +8079,11 @@ def git_ref_op(cmd, with_untrusted_cd=False):
     case.
 
     A fast-forward creates no commit object, so no commit-oriented gate observes
-    it; this is what lets ref-ff-gate.sh see the ref move before it happens."""
+    it; this is what lets ref-ff-gate.sh see the ref move before it happens.
+    `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _git_ref_op_chunks(chunks, with_untrusted_cd)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if not d:
         return r
     # `$'git' merge t` read again as bash decodes it (#1400). A reading that finds nothing
@@ -6877,24 +8182,48 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd):
     return r + (_count_ref_ops(chunks), _has_companion_command(chunks), aliases)
 
 
-def _gh_find_pr_sub(rest, subcommand):
-    """Index in `rest` (argv after `gh`) of the `pr` token immediately followed by
-    `subcommand`, reached past gh global flags and their values, or None. Split out
-    of _iter_gh purely to reduce its complexity; behavior unchanged."""
-    j = 0
-    prev_flag = False
-    while j < len(rest):
-        a = rest[j]
-        if a == 'pr' and rest[j + 1:j + 2] == [subcommand]:
-            return j
-        if a.startswith('-'):
-            prev_flag = True
-            j += 1
-        elif prev_flag:
-            prev_flag = False
-            j += 1
-        else:
-            break
+def _gh_flag_pending(a):
+    """What a gh flag word leaves for the next word: None when it carries its own value
+    (`--repo=o/r`, `-Ro/r`), 'value' for -R/--repo, which always take one, and 'maybe'
+    for a flag this reader does not know."""
+    if '=' in a:
+        return None
+    if a.startswith('-R') and len(a) > 2:
+        return None
+    return 'value' if a in ('-R', '--repo') else 'maybe'
+
+
+# gh's own aliases of a `gh pr` subcommand (#1544). `gh pr merge` has none.
+_GH_PR_ALIASES = {'create': ('create', 'new')}
+
+
+def _gh_find_pr_sub(rest, subcommand, raws=None):
+    """Index in `rest` (argv after `gh`) of `subcommand` in a `gh pr <subcommand>`
+    invocation, or None. gh takes flags on both sides of `pr` (`gh pr -R o/r merge`, #1419),
+    and an unknown flag may or may not take the next word, so every reading is followed --
+    at most six states, so the walk stays linear -- and any reading that reaches the
+    subcommand is a hit: `gh -R pr pr merge` is a merge in a repository named pr. `raws`,
+    the raw spellings beside `rest`, keep a quoted `'merge)'` from reading as merge."""
+    names = _GH_PR_ALIASES.get(subcommand, (subcommand,))
+    states = {(False, None)}            # (seen `pr`, what the last flag leaves pending)
+    for j, a in enumerate(rest):
+        raw = raws[j] if j < len(raws or ()) else None
+        nxt = set()
+        for seen, pending in states:
+            if pending == 'value':
+                nxt.add((seen, None))
+                continue
+            if pending == 'maybe':
+                nxt.add((seen, None))   # the word was that flag's value
+            if seen and _unparen(a, raw) in names:
+                return j
+            if a.startswith('-'):
+                nxt.add((seen, _gh_flag_pending(a)))
+            elif a == 'pr' and not seen:
+                nxt.add((True, None))
+        if not nxt:
+            return None
+        states = nxt
     return None
 
 
@@ -6977,14 +8306,14 @@ def _gh_torn_recovery(seg, argv, subcommand, fold=False):
         _rest = _gh_all[_k + 1:_end]
         _j = _gh_find_pr_sub(_rest, subcommand)
         if _j is not None:
-            return _gh_pr_number(_rest[_j + 2:])
+            return _gh_pr_number(_rest[_j + 1:])
     return None
 
 
 def _gh_seg(seg, subcommand, fold):
     """One reading of `seg` for _iter_gh: ('torn', number), ('pr', rest, j) or None.
     `fold` matches the gh command word in any case, as APFS runs it (#1284)."""
-    argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+    argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
     # Recovery first, same as _scan_commit -- see _gh_torn_recovery for the
     # tear-detection and single-result rationale. Falling through to the
     # ordinary walk after recovering would yield the SAME invocation twice.
@@ -6994,7 +8323,7 @@ def _gh_seg(seg, subcommand, fold):
     if not argv or not _is_exe(argv[0], 'gh', fold):
         return None
     rest = argv[1:]
-    j = _gh_find_pr_sub(rest, subcommand)
+    j = _gh_find_pr_sub(rest, subcommand, raw[1:] if raw else None)
     return None if j is None else ('pr', rest, j)
 
 
@@ -7024,7 +8353,7 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
-        yield True, target_dir, _gh_pr_number(rest[j + 2:]), untrusted
+        yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
 
@@ -7074,6 +8403,15 @@ _READABLE_NAME = re.compile(r'^:$|^\[$|^\.$|^(?=.*\w)/?[\w.@:+-]+(?:/[\w.@:+-]+)
 # so the payload was never extracted -- the same fail-OPEN one layer down.
 _ENV_ASSIGN_TOK_RE = re.compile(r'^[^=]+=')
 
+
+def _wrapper_after_noarg_flag(t, wrapper, opt):
+    """True iff `t` is a launcher or operand wrapper and `wrapper`'s `opt` is known to take no value."""
+    nb = _wrapper_base(t, True)
+    if nb not in _DETACHED_VALUE_OPTS and nb not in _OPERAND_WRAPPERS:
+        return False
+    return _option_known(wrapper, opt) and not _takes_detached_value(wrapper, opt)
+
+
 def _env_selector_in_prefix(seg):
     """True when `seg` carries a `GH_REPO=` / `GH_HOST=` assignment in its PREFIX,
     OR when an operand-taking wrapper makes that prefix unresolvable (fail-CLOSED;
@@ -7120,6 +8458,7 @@ def _env_selector_in_prefix(seg):
     # stalls on a command it could have scoped), which is the direction this repo
     # chooses everywhere; the alternative is a silent wrong-repo validation.
     prev_dash = False
+    cur_wrap = last_opt = ''        # #1562: the launcher and option a value would belong to
     toks = list(_tokenize(seg))
     j = 0
     while j < len(toks):
@@ -7186,13 +8525,16 @@ def _env_selector_in_prefix(seg):
             # reporting NO override for a merge that really does retarget
             # `other/repo`, the exact mis-scope this function exists to
             # prevent (verified; Codex finding, PR #650).
-            prev_dash = t != '--'
+            prev_dash, last_opt = t != '--', t
             j += 1
             continue
         if prev_dash:
-            prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)
-            j += 1
-            continue
+            prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)...
+            # ...unless the flag takes none and a launcher or operand wrapper follows, which
+            # the command-word walk reads as one too (#1376, #1562): `sudo -n env -i timeout 5`.
+            if not _wrapper_after_noarg_flag(t, cur_wrap, last_opt):
+                j += 1
+                continue
         # `!` is pipeline negation — the command still runs, so it is not the
         # command word. _command_argv skips it too; diverging here fails OPEN.
         # Folded (#1257): `SUDO GH_REPO=o/r gh` runs as sudo does. A folded name can
@@ -7205,6 +8547,7 @@ def _env_selector_in_prefix(seg):
                 # failing closed. `ionice -c3 env GH_REPO=o/r gh pr merge 1` must
                 # still find the selector.
                 or wb in _SCOPED_WRAPPERS):
+            cur_wrap = wb
             j += 1
             continue
         if wb in _OPERAND_WRAPPERS:
@@ -7261,6 +8604,15 @@ def _exports_selector(seg):
 # attached value containing an R.
 _GH_VALUE_SHORTHANDS = frozenset('bFtA')
 
+# gh pr create's value-taking flags. Its argv is read with these, not merge's, or a
+# value such as `-BRelease` (base "Release") reads as -R (#1405).
+_GH_CREATE_VALUE_FLAGS = frozenset({
+    '-t', '--title', '-b', '--body', '-F', '--body-file', '-B', '--base', '-H', '--head',
+    '-l', '--label', '-a', '--assignee', '-r', '--reviewer', '-m', '--milestone',
+    '-p', '--project', '-T', '--template', '--recover',
+})
+_GH_CREATE_VALUE_SHORTHANDS = frozenset('tbFBHlarmpT')
+
 # A PR argument given as a URL rather than a number — it carries its own owner/repo.
 _GH_PR_URL_RE = re.compile(r'^(?:https?://|git@|ssh://)', re.I)
 
@@ -7285,7 +8637,7 @@ def _is_shorthand_cluster(tok):
     return tok.startswith('-') and not tok.startswith('--') and len(tok) >= 2
 
 
-def _cluster_scan(tok):
+def _cluster_scan(tok, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Classify a single-dash pflag shorthand cluster.
 
     Returns 'repo' if it really carries `-R`, 'value' if it ENDS in a value-taking
@@ -7304,13 +8656,13 @@ def _cluster_scan(tok):
     for idx, ch in enumerate(body):
         if ch == 'R':
             return 'repo'
-        if ch in _GH_VALUE_SHORTHANDS:
+        if ch in value_shorthands:
             # Last char => the value is the next TOKEN; otherwise it is attached here.
             return 'value' if idx == len(body) - 1 else None
     return None
 
 
-def _gh_scan_tokens(rest):
+def _gh_scan_tokens(rest, value_flags=_GH_VALUE_FLAGS, value_shorthands=_GH_VALUE_SHORTHANDS):
     """Yield each word of a `gh pr` argv that is NOT consumed as a preceding flag's
     VALUE.
 
@@ -7333,25 +8685,28 @@ def _gh_scan_tokens(rest):
             skip_value = False
             continue        # this token is the previous flag's VALUE
         yield tok
-        if tok in _GH_VALUE_FLAGS or _cluster_scan(tok) == 'value':
+        if tok in value_flags or _cluster_scan(tok, value_shorthands) == 'value':
             skip_value = True
 
 
-def _argv_selects_other_repo(rest):
+def _argv_selects_other_repo(rest, create=False):
     """True iff a `gh pr` argv (the words after `gh`) carries a repo/host selector.
 
     Split out of gh_pr_repo_override purely to reduce its complexity and nesting
-    depth (#513); behavior unchanged."""
-    for tok in _gh_scan_tokens(rest):
+    depth (#513); behavior unchanged. `create` reads the argv with gh pr create's
+    value flags and skips the URL test: create takes no positional (#1405)."""
+    shorts = _GH_CREATE_VALUE_SHORTHANDS if create else _GH_VALUE_SHORTHANDS
+    flags = _GH_CREATE_VALUE_FLAGS if create else _GH_VALUE_FLAGS
+    for tok in _gh_scan_tokens(rest, flags, shorts):
         if tok in ('-R', '--repo') or tok.startswith('--repo='):
             return True
-        if _GH_PR_URL_RE.match(tok):
+        if not create and _GH_PR_URL_RE.match(tok):
             # `gh pr merge https://github.com/other/repo/pull/31` selects the
             # repo positionally — same effect as -R, no flag involved. A URL
             # for THIS repo is over-blocked; that is fail-CLOSED and rare
             # (the normal form is a bare PR number).
             return True
-        if _cluster_scan(tok) == 'repo':
+        if _cluster_scan(tok, shorts) == 'repo':
             return True
     return False
 
@@ -7375,14 +8730,15 @@ def _gh_pr_argv(seg, subcommand):
     Split out of gh_pr_repo_override / gh_pr_auto_merge purely to reduce their branch
     count and nesting depth (#513); behavior unchanged."""
     for fold in _case_readings(seg, 'gh'):   # APFS runs GH as gh (#1284)
-        argv = _command_argv(seg, 'gh', wrapper_operands=True, fold=fold)
+        argv, raw = _command_argv(seg, 'gh', with_raw=True, wrapper_operands=True, fold=fold)
         if not argv or not _is_exe(argv[0], 'gh', fold):
             continue
-        if _gh_find_pr_sub(argv[1:], subcommand) is not None:
+        if _gh_find_pr_sub(argv[1:], subcommand, raw[1:] if raw else None) is not None:
             return argv[1:]
     return None
 
 
+@_past_comments(lambda got, other: got or other())
 def gh_pr_repo_override(cmd, subcommand, _decode=None):
     """True iff a command containing a real `gh pr <subcommand>` invocation steers it
     at another repo/host, in either reading of a `$'…'` spelling (#1400). The two
@@ -7415,7 +8771,7 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
     there would have failed OPEN.
     """
     if _decode is None:
-        return any(gh_pr_repo_override(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return any(gh_pr_repo_override.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     found = False
     env_selector = False
     for seg in _iter_segments(cmd, _decode):
@@ -7428,7 +8784,7 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
         if rest is None:
             continue
         found = True
-        if _argv_selects_other_repo(rest):
+        if _argv_selects_other_repo(rest, subcommand == 'create'):
             return True
     # Env form last, and only once we know there IS such an invocation to steer --
     # otherwise a bare `GH_REPO=o/r gh pr view 5` would report a merge override.
@@ -7461,6 +8817,7 @@ def _is_auto_flag(tok):
             and tok[len('--auto='):] not in _PFLAG_FALSE)
 
 
+@_past_comments(lambda got, other: got or other())
 def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     """True iff a real `gh pr <subcommand>` invocation carries `--auto`, in either
     reading of a `$'…'` spelling (#1400).
@@ -7491,7 +8848,7 @@ def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     never worse than the pre-existing behavior). See ADR 0030 Residual risk.
     """
     if _decode is None:
-        return any(gh_pr_auto_merge(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return any(gh_pr_auto_merge.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     for seg in _iter_segments(cmd, _decode):
         rest = _gh_pr_argv(seg, subcommand)
         if rest is None:
@@ -7510,6 +8867,7 @@ def gh_pr_auto_merge(cmd, subcommand, _decode=None):
     return False
 
 
+@_past_comments(lambda got, other: max(got, other()))
 def gh_pr_count(cmd, subcommand, _decode=None):
     """Count every `gh pr <subcommand>` COMMAND WORD the shell would run,
     across the command plus every substitution / interpreter payload.
@@ -7522,7 +8880,7 @@ def gh_pr_count(cmd, subcommand, _decode=None):
     catching `bash -c "gh pr merge 1 && gh pr merge 2"` (the payload is a
     scanned chunk, and its merges are real command words)."""
     if _decode is None:
-        return max(gh_pr_count(cmd, subcommand, x) for x in [False] + _decodings(cmd))
+        return max(gh_pr_count.__wrapped__(cmd, subcommand, x) for x in [False] + _decodings(cmd))
     truncated = []
     chunks = _all_chunks(cmd, 0, truncated, _decode)
     count = sum(len(list(_iter_gh(c, subcommand, False))) for c in chunks)
@@ -7596,7 +8954,8 @@ def _gh_reading(chunks, subcommand, fold):
     return _one_scope(_gh_matches(chunks, subcommand, fold))
 
 
-def gh_pr(cmd, subcommand, with_untrusted_cd=False):
+@_past_comments(_agreed, torn=_torn_scope)
+def gh_pr(cmd, subcommand, with_untrusted_cd=False, truncated=None):
     """Detect a real `gh pr <subcommand>` (create/merge) via command-word
     analysis. Returns (present: bool, target_dir: str, pr_num: str), plus a 4th
     element (untrusted_cd: str) when with_untrusted_cd=True — see _untrusted_cd and
@@ -7604,10 +8963,10 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
     flags before the subcommand (gh --repo owner/repo pr create, gh --hostname h
     pr merge 5) are skipped, including a single value token after each flag. cd
     trust is operator-aware; command substitutions ($(...), backticks) are
-    scanned (subshell cwd → target_dir '')."""
+    scanned (subshell cwd → target_dir ''). `truncated`: see _decoded_chunks."""
     chunks = _all_chunks(cmd)
     r = _gh_chunks(chunks, subcommand)
-    d, d3 = _decoded_chunks(cmd, chunks)
+    d, d3 = _decoded_chunks(cmd, chunks, truncated)
     if d:
         f = _gh_chunks(d, subcommand)      # as git_commit (#1400)
         if d3 is not None:
@@ -7615,6 +8974,8 @@ def gh_pr(cmd, subcommand, with_untrusted_cd=False):
         r = _merge_decoded(r, f, f[2] if f else '')
     if not r:
         r = (False, '', '', '')
+    if subcommand == 'create':      # no number yet: the one found is another argument's or a comment's
+        r = (*r[:2], '', r[3])
     return r if with_untrusted_cd else r[:3]
 
 

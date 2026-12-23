@@ -505,7 +505,7 @@ badargs 12 O R "$WT" "$SHA"
 [ ! -s "$CALLS" ] && ok "  ...and nothing was run for any of them" || no "  ...nothing run" "$(cat "$CALLS")"
 
 echo "── the writer's interpreter and the re-query's waiver line ──"
-# PATH bash, as Completion runs them: macOS /bin/bash is 3.2 and cannot parse the re-query.
+# PATH bash, as Completion runs them (macOS /bin/bash 3.2: test-bash32-parse-1565.sh).
 for s in completion-ack-requery.sh design-clear.sh; do
   if bash -n "$ROOT/scripts/$s" 2>/dev/null; then ok "PATH bash parses scripts/$s"; else no "PATH bash parses scripts/$s" ""; fi
 done

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for branch-scoped reviewed-commits tracking.
 # Validates: branch-scoped write, branch-scoped read, cross-branch rejection,
-# legacy bare SHA compat, rebase invalidation.
+# legacy bare SHA compat, a rebase or amend leaving the record in place.
 #
 # Usage: bash tests/test-reviewed-commits-tracking.sh
 # Exit: 0 if all pass, 1 if any fail.
@@ -29,8 +29,9 @@ assert() {
 
 # Save and clean up
 PREV_CONTENT=""
+SCRATCH=""
 [ -f "$REVIEWED_FILE" ] && PREV_CONTENT=$(cat "$REVIEWED_FILE")
-trap 'if [[ -n "$PREV_CONTENT" ]]; then echo "$PREV_CONTENT" > "$REVIEWED_FILE"; else rm -f "$REVIEWED_FILE"; fi' EXIT
+trap 'if [[ -n "$PREV_CONTENT" ]]; then echo "$PREV_CONTENT" > "$REVIEWED_FILE"; else rm -f "$REVIEWED_FILE"; fi; rm -rf ${SCRATCH:+"$SCRATCH"}' EXIT
 
 echo "── branch-scoped tracking ────────────────────────────────────"
 
@@ -70,41 +71,28 @@ got=$(grep -qxF "abc123def456789012345678901234567890abcd" "$REVIEWED_FILE" && e
 assert "branch-scoped entry not matched by bare SHA grep" "missing" "$got"
 
 echo ""
-echo "── rebase invalidation ────────────────────────────────────────"
+echo "── a rebase or amend leaves the record ───────────────────────"
 
-# 7. Simulate rebase detection — file should be cleared
-HOOK_DATA='{"tool_name":"Bash","tool_input":{"command":"git rebase main"},"tool_output":{"output":"Successfully rebased"}}'
-printf '%s' "$HOOK_DATA" | bash hooks/gate-scripts/post-commit-consume-marker.sh 2>/dev/null || true
-
-got=$( [ -f "$REVIEWED_FILE" ] && echo "exists" || echo "cleared" )
-assert "rebase clears reviewed-commits file" "cleared" "$got"
-
-# 8. Recreate and test amend detection
-mkdir -p .claude
-echo "feat/test:aaa111222333444555666777888999000aaabbb" > "$REVIEWED_FILE"
-HOOK_DATA='{"tool_name":"Bash","tool_input":{"command":"git commit --amend -m \"fix\""},"tool_output":{"output":"[main abc1234] fix"}}'
-printf '%s' "$HOOK_DATA" | bash hooks/gate-scripts/post-commit-consume-marker.sh 2>/dev/null || true
-
-got=$( [ -f "$REVIEWED_FILE" ] && echo "exists" || echo "cleared" )
-assert "amend clears reviewed-commits file" "cleared" "$got"
-
-# 9. Non-rebase command does NOT clear file
-mkdir -p .claude
-echo "feat/test:bbb222333444555666777888999000aaabbbccc" > "$REVIEWED_FILE"
-HOOK_DATA='{"tool_name":"Bash","tool_input":{"command":"git status"},"tool_output":{"output":"On branch main"}}'
-printf '%s' "$HOOK_DATA" | bash hooks/gate-scripts/post-commit-consume-marker.sh 2>/dev/null || true
-
-got=$( [ -f "$REVIEWED_FILE" ] && echo "exists" || echo "cleared" )
-assert "non-rebase command preserves file" "exists" "$got"
-
-# 10. Non-Bash tool with "git rebase" in content does NOT clear file
-mkdir -p .claude
-echo "feat/test:ccc333444555666777888999000aaabbbcccddd" > "$REVIEWED_FILE"
-HOOK_DATA='{"tool_name":"Write","tool_input":{"file_path":"docs/guide.md","content":"Run git rebase main to sync"}}'
-printf '%s' "$HOOK_DATA" | bash hooks/gate-scripts/post-commit-consume-marker.sh 2>/dev/null || true
-
-got=$( [ -f "$REVIEWED_FILE" ] && echo "exists" || echo "cleared" )
-assert "Write tool with 'git rebase' in content preserves file" "exists" "$got"
+# 7. The hook used to delete the file on any raw payload holding "git ... rebase" or
+# "git ... commit ... --amend" (#1399). A rewritten commit has a new SHA, so the old
+# lines are not stale: nothing is deleted, however the call spells or mentions it.
+# The payload's cwd is a scratch repo, so the hook logs nothing in this checkout.
+SCRATCH=$(mktemp -d)
+git -C "$SCRATCH" init -q
+mkdir -p "$SCRATCH/.claude"
+while IFS='|' read -r label command output; do
+    echo "feat/test:aaa111222333444555666777888999000aaabbb" > "$SCRATCH/.claude/reviewed-commits.local"
+    rc=0
+    printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"},"tool_output":{"output":"%s"}}' \
+        "$SCRATCH" "$command" "$output" \
+        | env -u BUSDRIVER_STATE_DIR bash hooks/gate-scripts/post-commit-consume-marker.sh 2>/dev/null || rc=$?
+    got="exit $rc, $(cat "$SCRATCH/.claude/reviewed-commits.local" 2>/dev/null || echo cleared)"
+    assert "$label keeps the record" "exit 0, feat/test:aaa111222333444555666777888999000aaabbb" "$got"
+done << 'EOF'
+git rebase|git rebase main|Successfully rebased
+git commit --amend|git commit --amend -m x|[main abc1234] x
+output that mentions a rebase|git log|docs: how to rebase
+EOF
 
 # ═══════════════════════════════════════════════════════════════════════
 # RESULTS

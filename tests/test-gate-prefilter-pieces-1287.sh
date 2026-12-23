@@ -105,7 +105,8 @@ GATES = {
                ["git commit -m x", "git -C . commit -m x", "cd {R} && git commit -m x",
                 "GIT commit -m x"], ("git", "GIT", "commit")),
     "create": ("pre-pr-gate.sh", "Code review required before creating a PR",
-               ["gh pr create --fill", "cd {R} && gh pr create --fill"], ("gh", "pr", "create")),
+               ["gh pr create --fill", "cd {R} && gh pr create --fill", "gh pr new --fill"],
+               ("gh", "pr", "create", "new")),
     "merge": ("pre-merge-gate.sh", "Pre-merge gate: pr-grind has not declared this PR clean",
               ["gh pr merge 1 --squash", "GH pr merge 1 --squash"], ("gh", "GH", "pr", "merge")),
 }
@@ -144,6 +145,10 @@ for gate, marker, cmd, out in (
         ("post-commit-consume-marker.sh", "litmus-passed.local", "gi\\\nt commit -m x",
          "[master abc1234] x"),
         ("post-pr-consume-marker.sh", "pr-review-passed.local", "g''h p\\r cr\"\"eate --fill",
+         "https://github.com/o/r/pull/7"),
+        ("post-pr-consume-marker.sh", "pr-review-passed.local", "gh pr new --fill",
+         "https://github.com/o/r/pull/7"),
+        ("post-pr-consume-marker.sh", "pr-review-passed.local", "gh pr n\"ew\" --fill",
          "https://github.com/o/r/pull/7")):
     path = os.path.join(CLAUDE, marker)
     with open(path, "w") as f:
@@ -152,19 +157,6 @@ for gate, marker, cmd, out in (
     check(r == "allow" and not os.path.exists(path), "%s consumes  %r" % (gate, cmd), r)
     if os.path.exists(path):
         os.remove(path)
-# The rebase/amend scan runs before the parser and reads what it read on main: the \u
-# arm of the pre-filter must not hand it a payload without a literal Bash tool name.
-stamp = os.path.join(CLAUDE, "reviewed-commits.local")
-for tool, want in (("Bash", False), ("Write", True), ("\\u0057rite", True)):
-    with open(stamp, "w") as f:
-        f.write("main:abc\n")
-    w = '{"tool_name": "%s", "cwd": %s, "tool_input": {"command": "git rebase x \\u0041"}}' % (
-        tool, json.dumps(REPO))
-    r = subprocess.run(["bash", "%s/hooks/gate-scripts/post-commit-consume-marker.sh" % ROOT],
-                       input=w, cwd=REPO, capture_output=True, text=True, timeout=60,
-                       env={k: v for k, v in os.environ.items() if k != "BUSDRIVER_STATE_DIR"})
-    check(r.returncode == 0 and os.path.exists(stamp) == want,
-          "tool %s: reviewed-commits.local %s" % (tool, "kept" if want else "removed"), r.returncode)
 
 print("=== C. other payloads still exit early, and in time ===")
 for gate in ("pre-commit-gate.sh", "pre-pr-gate.sh", "pre-merge-gate.sh"):

@@ -1,3 +1,318 @@
+## [6.5.38](https://github.com/chris-yyau/busdriver/compare/v6.5.37...v6.5.38) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read an operand wrapper after a launcher flag that takes no value ([#1562](https://github.com/chris-yyau/busdriver/issues/1562)) ([#1566](https://github.com/chris-yyau/busdriver/issues/1566)) ([ffab81a](https://github.com/chris-yyau/busdriver/commit/ffab81aaf06926ee032a013c278d5fa79eb37407)), closes [#1376](https://github.com/chris-yyau/busdriver/issues/1376)
+
+## [6.5.37](https://github.com/chris-yyau/busdriver/compare/v6.5.36...v6.5.37) (2026-12-22)
+
+
+### Bug Fixes
+
+* **pr-grind:** let bash 3.2 parse the ack re-query ([#1565](https://github.com/chris-yyau/busdriver/issues/1565)) ([#1568](https://github.com/chris-yyau/busdriver/issues/1568)) ([628f4e8](https://github.com/chris-yyau/busdriver/commit/628f4e833aa675bcf343e3ad4b0fb708e43bc649))
+
+## [6.5.36](https://github.com/chris-yyau/busdriver/compare/v6.5.35...v6.5.36) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a program past the backslash its shell drops ([#1532](https://github.com/chris-yyau/busdriver/issues/1532)) ([#1563](https://github.com/chris-yyau/busdriver/issues/1563)) ([49abac2](https://github.com/chris-yyau/busdriver/commit/49abac2465e296cf49ebc20ec3d56e82d4df9720))
+
+## [6.5.35](https://github.com/chris-yyau/busdriver/compare/v6.5.34...v6.5.35) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a re-cased interpreter after a lockfile named like one ([#1306](https://github.com/chris-yyau/busdriver/issues/1306)) ([#1561](https://github.com/chris-yyau/busdriver/issues/1561)) ([e042ce6](https://github.com/chris-yyau/busdriver/commit/e042ce652711b38e690e1355fa3bd0a00402d7a8)), closes [#641](https://github.com/chris-yyau/busdriver/issues/641)
+
+## [6.5.34](https://github.com/chris-yyau/busdriver/compare/v6.5.33...v6.5.34) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read a command in a redirection target in a here-document for a shell ([#1479](https://github.com/chris-yyau/busdriver/issues/1479)) ([#1560](https://github.com/chris-yyau/busdriver/issues/1560)) ([04d0faa](https://github.com/chris-yyau/busdriver/commit/04d0faa19784643092d2bca841dc664b53f92f47))
+
+## [6.5.33](https://github.com/chris-yyau/busdriver/compare/v6.5.32...v6.5.33) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** read past an unquoted substitution that may expand to nothing ([#1524](https://github.com/chris-yyau/busdriver/issues/1524)) ([#1556](https://github.com/chris-yyau/busdriver/issues/1556)) ([b5294a5](https://github.com/chris-yyau/busdriver/commit/b5294a541bf9294e27d80bb2b9fffeb7e12df50d)), closes [#1251](https://github.com/chris-yyau/busdriver/issues/1251) [#1251](https://github.com/chris-yyau/busdriver/issues/1251)
+
+## [6.5.32](https://github.com/chris-yyau/busdriver/compare/v6.5.31...v6.5.32) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** treat gh pr new as gh pr create ([#1544](https://github.com/chris-yyau/busdriver/issues/1544)) ([#1558](https://github.com/chris-yyau/busdriver/issues/1558)) ([4f01b7c](https://github.com/chris-yyau/busdriver/commit/4f01b7c8552d93534e775ae7cde01cf717aabebf))
+
+## [6.5.31](https://github.com/chris-yyau/busdriver/compare/v6.5.30...v6.5.31) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gates:** follow a nested env -S behind launcher options and operands ([#1372](https://github.com/chris-yyau/busdriver/issues/1372)) ([#1555](https://github.com/chris-yyau/busdriver/issues/1555)) ([1f84e9b](https://github.com/chris-yyau/busdriver/commit/1f84e9b3c5659241b70165880d8a46806dabe8df))
+
+## [6.5.30](https://github.com/chris-yyau/busdriver/compare/v6.5.29...v6.5.30) (2026-12-21)
+
+
+### Bug Fixes
+
+* **careful-guard:** read past a quote in here-document text ([#1530](https://github.com/chris-yyau/busdriver/issues/1530)) ([#1553](https://github.com/chris-yyau/busdriver/issues/1553)) ([4ca3237](https://github.com/chris-yyau/busdriver/commit/4ca3237b5bef77eb16a69d5e84c81f3823cc038d)), closes [#1456](https://github.com/chris-yyau/busdriver/issues/1456) [#1498](https://github.com/chris-yyau/busdriver/issues/1498)
+
+## [6.5.29](https://github.com/chris-yyau/busdriver/compare/v6.5.28...v6.5.29) (2026-12-21)
+
+
+### Bug Fixes
+
+* **gates:** end a here-document's opener line outside its substitutions ([#1467](https://github.com/chris-yyau/busdriver/issues/1467)) ([#1548](https://github.com/chris-yyau/busdriver/issues/1548)) ([3d58cd4](https://github.com/chris-yyau/busdriver/commit/3d58cd43872285513477c3523c69f47127c27a45))
+
+## [6.5.28](https://github.com/chris-yyau/busdriver/compare/v6.5.27...v6.5.28) (2026-12-21)
+
+
+### Bug Fixes
+
+* **council:** drop the Skeptic's zero-context claim ([#1539](https://github.com/chris-yyau/busdriver/issues/1539)) ([#1545](https://github.com/chris-yyau/busdriver/issues/1545)) ([48a96e1](https://github.com/chris-yyau/busdriver/commit/48a96e182e7418ac22d49208aca6b56a0d6fa5bc)), closes [#1364](https://github.com/chris-yyau/busdriver/issues/1364)
+
+## [6.5.27](https://github.com/chris-yyau/busdriver/compare/v6.5.26...v6.5.27) (2026-12-21)
+
+
+### Bug Fixes
+
+* **gates:** read zsh's >! and &>| redirections too ([#1479](https://github.com/chris-yyau/busdriver/issues/1479)) ([#1543](https://github.com/chris-yyau/busdriver/issues/1543)) ([7f8675f](https://github.com/chris-yyau/busdriver/commit/7f8675ffde503c7821f092269caade360243f627)), closes [#1362](https://github.com/chris-yyau/busdriver/issues/1362) [#1541](https://github.com/chris-yyau/busdriver/issues/1541)
+
+## [6.5.26](https://github.com/chris-yyau/busdriver/compare/v6.5.25...v6.5.26) (2026-12-21)
+
+
+### Bug Fixes
+
+* **sdd:** take the final review base from the live remote ([#1494](https://github.com/chris-yyau/busdriver/issues/1494)) ([#1542](https://github.com/chris-yyau/busdriver/issues/1542)) ([8b09284](https://github.com/chris-yyau/busdriver/commit/8b092849ecb535e139f336b2ccc128a16975a280))
+
+## [6.5.25](https://github.com/chris-yyau/busdriver/compare/v6.5.24...v6.5.25) (2026-12-20)
+
+
+### Bug Fixes
+
+* **blueprint-review:** tell the arbiter to ignore forwarded session messages ([#1364](https://github.com/chris-yyau/busdriver/issues/1364)) ([#1538](https://github.com/chris-yyau/busdriver/issues/1538)) ([c032dea](https://github.com/chris-yyau/busdriver/commit/c032dea026c4b6f1cc84a056622fed21453081aa))
+
+## [6.5.24](https://github.com/chris-yyau/busdriver/compare/v6.5.23...v6.5.24) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gates:** read the launcher spellings [#1272](https://github.com/chris-yyau/busdriver/issues/1272) left on the old reading ([#1376](https://github.com/chris-yyau/busdriver/issues/1376)) ([#1536](https://github.com/chris-yyau/busdriver/issues/1536)) ([7a74be0](https://github.com/chris-yyau/busdriver/commit/7a74be06e448823b53fc023341863809fcf65014))
+
+## [6.5.23](https://github.com/chris-yyau/busdriver/compare/v6.5.22...v6.5.23) (2026-12-20)
+
+
+### Bug Fixes
+
+* **pr-grind:** cap how often Completion re-enters the loop ([#1363](https://github.com/chris-yyau/busdriver/issues/1363)) ([#1537](https://github.com/chris-yyau/busdriver/issues/1537)) ([f4b2b5a](https://github.com/chris-yyau/busdriver/commit/f4b2b5a5310c1df41ca8885b92935b6e3cef267f))
+
+## [6.5.22](https://github.com/chris-yyau/busdriver/compare/v6.5.21...v6.5.22) (2026-12-20)
+
+
+### Bug Fixes
+
+* **litmus:** review a merge of main on what git did not merge by itself ([#1365](https://github.com/chris-yyau/busdriver/issues/1365)) ([#1505](https://github.com/chris-yyau/busdriver/issues/1505)) ([c1ade63](https://github.com/chris-yyau/busdriver/commit/c1ade638b4b5dd7afaa6cd30c69e75a0fa0817a2))
+
+## [6.5.21](https://github.com/chris-yyau/busdriver/compare/v6.5.20...v6.5.21) (2026-12-20)
+
+
+### Bug Fixes
+
+* **gates:** read a glob command word the same way under every hash seed ([#1491](https://github.com/chris-yyau/busdriver/issues/1491)) ([#1534](https://github.com/chris-yyau/busdriver/issues/1534)) ([7bbf6ac](https://github.com/chris-yyau/busdriver/commit/7bbf6ac233321306b1dae387e97fa41402b5db2e))
+
+## [6.5.20](https://github.com/chris-yyau/busdriver/compare/v6.5.19...v6.5.20) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** drop the backslash bash drops in double quotes ([#1523](https://github.com/chris-yyau/busdriver/issues/1523), [#1526](https://github.com/chris-yyau/busdriver/issues/1526)) ([#1533](https://github.com/chris-yyau/busdriver/issues/1533)) ([73fe885](https://github.com/chris-yyau/busdriver/commit/73fe885effde913ecb63942f993c0f6fb2848bd9))
+
+## [6.5.19](https://github.com/chris-yyau/busdriver/compare/v6.5.18...v6.5.19) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** read commands after a quote in here-document text ([#1456](https://github.com/chris-yyau/busdriver/issues/1456), [#1498](https://github.com/chris-yyau/busdriver/issues/1498)) ([#1520](https://github.com/chris-yyau/busdriver/issues/1520)) ([d3dff16](https://github.com/chris-yyau/busdriver/commit/d3dff16d394faceb687c439ec1cd1f785c44692a)), closes [#1524](https://github.com/chris-yyau/busdriver/issues/1524)
+
+## [6.5.18](https://github.com/chris-yyau/busdriver/compare/v6.5.17...v6.5.18) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** check for an unclear git word past comments and redirections ([#1475](https://github.com/chris-yyau/busdriver/issues/1475)) ([#1527](https://github.com/chris-yyau/busdriver/issues/1527)) ([1c2f194](https://github.com/chris-yyau/busdriver/commit/1c2f194c568449ea8e13c8904506237945cf5913))
+
+## [6.5.17](https://github.com/chris-yyau/busdriver/compare/v6.5.16...v6.5.17) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block gh pr create that names another repository ([#1405](https://github.com/chris-yyau/busdriver/issues/1405)) ([#1522](https://github.com/chris-yyau/busdriver/issues/1522)) ([3bf26b4](https://github.com/chris-yyau/busdriver/commit/3bf26b4749732f5c48bb4e0d31d40d3b7ee325b1)), closes [#641](https://github.com/chris-yyau/busdriver/issues/641)
+
+## [6.5.16](https://github.com/chris-yyau/busdriver/compare/v6.5.15...v6.5.16) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** read a command past a quote in a comment on its cd line ([#1461](https://github.com/chris-yyau/busdriver/issues/1461)) ([#1521](https://github.com/chris-yyau/busdriver/issues/1521)) ([919743b](https://github.com/chris-yyau/busdriver/commit/919743b5c84ae64d8ecde4191911d650fa1710ce))
+
+## [6.5.15](https://github.com/chris-yyau/busdriver/compare/v6.5.14...v6.5.15) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** refuse a reversed-range bracket word instead of crashing on Python 3.9 ([#1512](https://github.com/chris-yyau/busdriver/issues/1512)) ([#1519](https://github.com/chris-yyau/busdriver/issues/1519)) ([bd92438](https://github.com/chris-yyau/busdriver/commit/bd9243801c41008d8fe199cddf39a38db3291baf))
+
+## [6.5.14](https://github.com/chris-yyau/busdriver/compare/v6.5.13...v6.5.14) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** raise careful-guard and no-verify deadlines past parser fallbacks ([#1516](https://github.com/chris-yyau/busdriver/issues/1516)) ([#1518](https://github.com/chris-yyau/busdriver/issues/1518)) ([bfe6d2f](https://github.com/chris-yyau/busdriver/commit/bfe6d2f2aea285b40f82b96e1c8ec28b7bd517ad)), closes [#1513](https://github.com/chris-yyau/busdriver/issues/1513)
+
+## [6.5.13](https://github.com/chris-yyau/busdriver/compare/v6.5.12...v6.5.13) (2026-12-19)
+
+
+### Bug Fixes
+
+* **gates:** block a command whose parse outlives the hook timeout ([#1513](https://github.com/chris-yyau/busdriver/issues/1513)) ([#1517](https://github.com/chris-yyau/busdriver/issues/1517)) ([ea566ee](https://github.com/chris-yyau/busdriver/commit/ea566eecb29135b1197514e36c7039eea20c69cb))
+
+## [6.5.12](https://github.com/chris-yyau/busdriver/compare/v6.5.11...v6.5.12) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gates:** block a command nested past what the gates read ([#1508](https://github.com/chris-yyau/busdriver/issues/1508)) ([#1515](https://github.com/chris-yyau/busdriver/issues/1515)) ([c58f806](https://github.com/chris-yyau/busdriver/commit/c58f8065c579d8452b04f459b24381de1183b3fe))
+
+## [6.5.11](https://github.com/chris-yyau/busdriver/compare/v6.5.10...v6.5.11) (2026-12-18)
+
+
+### Bug Fixes
+
+* **gates:** read gh pr -R o/r merge and (git commit) as what they run ([#1419](https://github.com/chris-yyau/busdriver/issues/1419)) ([#1510](https://github.com/chris-yyau/busdriver/issues/1510)) ([ae9dfec](https://github.com/chris-yyau/busdriver/commit/ae9dfec393574a602b8937a5abf70781602c7554))
+
+## [6.5.10](https://github.com/chris-yyau/busdriver/compare/v6.5.9...v6.5.10) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** see a git or gh command five substitutions deep again ([#1502](https://github.com/chris-yyau/busdriver/issues/1502)) ([#1506](https://github.com/chris-yyau/busdriver/issues/1506)) ([1775a66](https://github.com/chris-yyau/busdriver/commit/1775a669d236af2e827f08733f3fe614c5645bb8))
+
+## [6.5.9](https://github.com/chris-yyau/busdriver/compare/v6.5.8...v6.5.9) (2026-12-17)
+
+
+### Bug Fixes
+
+* **pr-grind:** stop telling the worker it commits and pushes ([#1465](https://github.com/chris-yyau/busdriver/issues/1465)) ([#1499](https://github.com/chris-yyau/busdriver/issues/1499)) ([fd5a5af](https://github.com/chris-yyau/busdriver/commit/fd5a5af72b93a34db2153e7fc9b0b6418b213c96)), closes [#558](https://github.com/chris-yyau/busdriver/issues/558)
+
+## [6.5.8](https://github.com/chris-yyau/busdriver/compare/v6.5.7...v6.5.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a word of unclosed brackets in linear time ([#1493](https://github.com/chris-yyau/busdriver/issues/1493)) ([#1503](https://github.com/chris-yyau/busdriver/issues/1503)) ([aed3421](https://github.com/chris-yyau/busdriver/commit/aed342132834dbad498a27034ddd37ee1fc9836b))
+
+## [6.5.7](https://github.com/chris-yyau/busdriver/compare/v6.5.6...v6.5.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** see a substitution after an apostrophe in double quotes ([#1457](https://github.com/chris-yyau/busdriver/issues/1457)) ([#1500](https://github.com/chris-yyau/busdriver/issues/1500)) ([e85d24b](https://github.com/chris-yyau/busdriver/commit/e85d24bf9a4bf256f9be85476cec7b626f453414))
+
+## [6.5.6](https://github.com/chris-yyau/busdriver/compare/v6.5.5...v6.5.6) (2026-12-17)
+
+
+### Bug Fixes
+
+* **litmus:** give current timeout advice in review messages ([#1486](https://github.com/chris-yyau/busdriver/issues/1486)) ([#1497](https://github.com/chris-yyau/busdriver/issues/1497)) ([1bbb2e6](https://github.com/chris-yyau/busdriver/commit/1bbb2e6f5c2f1d13616b605af1174729a8c00409)), closes [#864](https://github.com/chris-yyau/busdriver/issues/864)
+
+## [6.5.5](https://github.com/chris-yyau/busdriver/compare/v6.5.4...v6.5.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **skills:** start new worktrees from the remote's default branch (CHR-59) ([#1495](https://github.com/chris-yyau/busdriver/issues/1495)) ([8cc36f1](https://github.com/chris-yyau/busdriver/commit/8cc36f18a118028532a25bba756cbd52ca32a7f4)), closes [#1492](https://github.com/chris-yyau/busdriver/issues/1492)
+
+## [6.5.4](https://github.com/chris-yyau/busdriver/compare/v6.5.3...v6.5.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ack-ledger:** accept one more Codex clean receipt phrase ([#1483](https://github.com/chris-yyau/busdriver/issues/1483)) ([#1488](https://github.com/chris-yyau/busdriver/issues/1488)) ([c37cffb](https://github.com/chris-yyau/busdriver/commit/c37cffb0c888a1bac9cbacb92854f9f089a0ea72)), closes [#1102](https://github.com/chris-yyau/busdriver/issues/1102)
+
+## [6.5.3](https://github.com/chris-yyau/busdriver/compare/v6.5.2...v6.5.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a command past its redirections ([#1362](https://github.com/chris-yyau/busdriver/issues/1362)) ([#1480](https://github.com/chris-yyau/busdriver/issues/1480)) ([3bfcfe8](https://github.com/chris-yyau/busdriver/commit/3bfcfe8738e1bf3f05fd74697a1bcf6154d0ca38)), closes [#1485](https://github.com/chris-yyau/busdriver/issues/1485) [#1485](https://github.com/chris-yyau/busdriver/issues/1485)
+
+## [6.5.2](https://github.com/chris-yyau/busdriver/compare/v6.5.1...v6.5.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **hooks:** judge the dev-server command word as the shell runs it ([#1436](https://github.com/chris-yyau/busdriver/issues/1436)) ([#1490](https://github.com/chris-yyau/busdriver/issues/1490)) ([fd2eaa2](https://github.com/chris-yyau/busdriver/commit/fd2eaa2e8b32720ca48fc3e4d6790516f3ece60f))
+
+## [6.5.1](https://github.com/chris-yyau/busdriver/compare/v6.5.0...v6.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **litmus:** drop the 10-minute timeout cap the skill still claimed ([#1473](https://github.com/chris-yyau/busdriver/issues/1473)) ([#1487](https://github.com/chris-yyau/busdriver/issues/1487)) ([722799c](https://github.com/chris-yyau/busdriver/commit/722799c1d0688a798af1581e2488957f694e9734)), closes [#864](https://github.com/chris-yyau/busdriver/issues/864) [#864](https://github.com/chris-yyau/busdriver/issues/864)
+
+# [6.5.0](https://github.com/chris-yyau/busdriver/compare/v6.4.67...v6.5.0) (2026-12-17)
+
+
+### Features
+
+* **gates:** check skipped git hooks on the shared command reader ([#1439](https://github.com/chris-yyau/busdriver/issues/1439), [#1435](https://github.com/chris-yyau/busdriver/issues/1435)) ([#1481](https://github.com/chris-yyau/busdriver/issues/1481)) ([8e324e9](https://github.com/chris-yyau/busdriver/commit/8e324e909d0e853418e69469b77329f61a7c7675))
+
+## [6.4.67](https://github.com/chris-yyau/busdriver/compare/v6.4.66...v6.4.67) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ultra-oracle:** claim the guard lock with an exclusive create, not mkdir ([#1470](https://github.com/chris-yyau/busdriver/issues/1470)) ([#1482](https://github.com/chris-yyau/busdriver/issues/1482)) ([2c6d327](https://github.com/chris-yyau/busdriver/commit/2c6d327bffcfa23b206cba4d5a8f2cd39976092b))
+
+## [6.4.66](https://github.com/chris-yyau/busdriver/compare/v6.4.65...v6.4.66) (2026-12-17)
+
+
+### Performance Improvements
+
+* **litmus:** load the cycle ledger text only when needed ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1472](https://github.com/chris-yyau/busdriver/issues/1472)) ([dc62132](https://github.com/chris-yyau/busdriver/commit/dc62132e70162b67892e3d809070a52686e9d7f2))
+
+## [6.4.65](https://github.com/chris-yyau/busdriver/compare/v6.4.64...v6.4.65) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** keep the reviewed-commit record on a rebase or amend ([#1399](https://github.com/chris-yyau/busdriver/issues/1399)) ([#1474](https://github.com/chris-yyau/busdriver/issues/1474)) ([99109c0](https://github.com/chris-yyau/busdriver/commit/99109c083d707580fca563386e0e97e9a90b9345))
+
+## [6.4.64](https://github.com/chris-yyau/busdriver/compare/v6.4.63...v6.4.64) (2026-12-17)
+
+
+### Bug Fixes
+
+* **gates:** read a command past its comments ([#1469](https://github.com/chris-yyau/busdriver/issues/1469)) ([36d03e4](https://github.com/chris-yyau/busdriver/commit/36d03e4bbf0c8b6e738004e3fd2d1ac45cf4eae7)), closes [#1133](https://github.com/chris-yyau/busdriver/issues/1133) [#1428](https://github.com/chris-yyau/busdriver/issues/1428) [#1252](https://github.com/chris-yyau/busdriver/issues/1252)
+
+## [6.4.63](https://github.com/chris-yyau/busdriver/compare/v6.4.62...v6.4.63) (2026-12-16)
+
+
+### Performance Improvements
+
+* **gates:** make the block-no-verify subcommand search linear ([#1442](https://github.com/chris-yyau/busdriver/issues/1442)) ([#1466](https://github.com/chris-yyau/busdriver/issues/1466)) ([9437a51](https://github.com/chris-yyau/busdriver/commit/9437a51abdd62ab8e81f18ef4700d0a355ebf63f))
+
+## [6.4.62](https://github.com/chris-yyau/busdriver/compare/v6.4.61...v6.4.62) (2026-12-16)
+
+
+### Performance Improvements
+
+* **pr-grinder:** load the dismissal commands only when needed ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1464](https://github.com/chris-yyau/busdriver/issues/1464)) ([92bc63d](https://github.com/chris-yyau/busdriver/commit/92bc63ddd78808316d31c8dcf5e7e0a3a79a25ac))
+
 ## [6.4.61](https://github.com/chris-yyau/busdriver/compare/v6.4.60...v6.4.61) (2026-12-16)
 
 

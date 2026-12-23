@@ -99,12 +99,13 @@ describe('block-no-verify: re-cased git words (#1415)', () => {
     expect([allowed.status, allowed.stdout]).toEqual([0, raw])
   })
 
-  // Today's check skips GIT, so only the plain-spelling check meets this slow input; without the
-  // deadline it runs for minutes and then allows.
-  // A child process, so a regressed deadline fails at the spawn timeout instead of blocking vitest.
+  // Today's check skips GIT, so only the plain-spelling check meets the stub that hangs it (see
+  // block-no-verify-deadline-1437.test.ts). A child process, so a regressed deadline fails at the
+  // spawn timeout instead of blocking vitest.
   it('the 5000 ms deadline (#1437) covers the plain-spelling check too', () => {
-    const input = JSON.stringify({ tool_input: { command: 'GIT status commit '.repeat(3000) } })
-    const r = spawnSync(process.execPath, [HOOK], { input, encoding: 'utf8', timeout: 15000 })
+    const hang = ['--import', 'data:text/javascript,Array.prototype.reverse=()=>{for(;;);}']
+    const input = JSON.stringify({ tool_input: { command: 'GIT -x status commit' } })
+    const r = spawnSync(process.execPath, [...hang, HOOK], { input, encoding: 'utf8', timeout: 15000 })
     expect([r.status, r.stderr.trim()]).toEqual([2, 'BLOCKED: block-no-verify could not classify this command within 5000 ms; simplify or split it'])
   }, 30000)
 

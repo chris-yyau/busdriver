@@ -189,9 +189,11 @@ final whole-branch review. When you fill a reviewer template:
   contradiction: present the finding and the plan text, ask which governs.
   Do not dismiss the finding because the plan mandates it, and do not
   dispatch a fix that contradicts the plan without asking.
-- The final whole-branch review gets a package too: run
-  `scripts/review-package MERGE_BASE HEAD` (MERGE_BASE = the commit the
-  branch started from, e.g. `git merge-base main HEAD`) and include the
+- The final whole-branch review gets a package too: record the tip once
+  (`TIP=$(git rev-parse HEAD)`), then, in the checkout under review, run this
+  skill's `scripts/branch-base --head "$TIP"` by its path (add `<that branch>`
+  for a branch built on another branch) and
+  `scripts/review-package <what it printed> "$TIP"`, and include the
   printed path in the final review dispatch, so the final reviewer reads
   one file instead of re-deriving the branch diff with git commands.
 - Every fix dispatch carries the implementer contract: the fix subagent

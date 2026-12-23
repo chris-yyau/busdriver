@@ -200,6 +200,9 @@ set -euo pipefail
 # all, and the explicit --no-replace-objects on the canonical hash stays as
 # documentation of the invariant.
 export GIT_NO_REPLACE_OBJECTS=1
+# It overrides --unified in every diff below. The gates never see it (contained-launch.sh re-execs
+# through `env -i`), so a marker hash computed with it would not match theirs either.
+unset GIT_DIFF_OPTS
 # #576: put the system directories FIRST so security-critical tools resolve to the real
 # binaries. Privileged mode stops exported FUNCTIONS from being imported, but it leaves
 # PATH alone — and PATH is repo-injectable the same way env is (#325 / ADR 0016). A
@@ -1900,7 +1903,8 @@ print(json.dumps(out))
     # A real TIMEOUT (124) is NOT transient: re-running the same review on the
     # same diff cannot succeed with LESS budget than the attempt that just ran
     # out, and retrying it is what multiplied the sequence past the harness cap
-    # (#823). Fail closed on the first one and let the operator split the diff.
+    # (#823). Fail closed on the first one; a larger budget is the first answer,
+    # splitting the diff the fallback (#864).
     # Mirrors the "timeout -> don't retry" posture in _run_review_with_retries.
     # 137 (128+SIGKILL) is the same event seen through the -k grace: the child
     # ignored or outlived TERM and the wrapper force-killed it. Terminal for the
@@ -1910,7 +1914,7 @@ print(json.dumps(out))
     if [[ "$RC" -eq 124 || "$RC" -eq 137 ]]; then
       _bs_how="timed out"
       if [[ "$RC" -eq 137 ]]; then _bs_how="timed out and had to be force-killed (SIGTERM ignored)"; fi
-      echo "❌ backstop: dispatch ${_bs_how} after ${TIMEOUT_S}s — not retried (split the PR, or raise LITMUS_PR_BACKSTOP_TIMEOUT and run the pass detached)" >&2
+      echo "❌ backstop: dispatch ${_bs_how} after ${TIMEOUT_S}s — not retried. Raise LITMUS_PR_BACKSTOP_TIMEOUT and the call's \`timeout\` together and re-run it blocking, never in the background; split the PR only if that still times out" >&2
       exit 1
     fi
 
@@ -2403,6 +2407,13 @@ if _HEAD_SHA=$(git rev-parse --verify HEAD 2>/dev/null); then
 else
   _HEAD_SHA=""
 fi
+# What the reviewer's diff is taken against. The same commit, except in a merge of the
+# remote's default branch, where it is git's own automatic merge (ADR 0067, set below).
+# The marker hash and the short-circuit's path list always use _HEAD_BASE.
+_REVIEW_BASE=(${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"})
+_MERGING=""
+_MERGE_VIEW=""
+_MERGE_CONTEXT=()
 
 # Source auto-generated file exclusion (hardcoded defaults + .claude/review-exclude)
 #
@@ -2831,6 +2842,28 @@ else
     exit 1
   fi
 
+  # ADR 0067 (#1365): a merge of main into a branch would otherwise be reviewed on main's own
+  # landed code. The helper answers NARROWED only when it proved every condition and logged it;
+  # anything else, its own failure included, keeps the review against HEAD.
+  if [ -n "$_HEAD_SHA" ] && [ -f "$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" ]; then
+    _MERGING=1
+    _merge_answer=$(/usr/bin/env python3 -I -B "$SCRIPT_DIR/lib/merge_review_base.py" "$_HEAD_SHA" "$STATE_DIR" \
+      ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}) || _merge_answer="FULL the merge check did not run"
+    _merge_form='^NARROWED ([0-9a-f]{40,64}) ([0-9a-f]{40,64}) ([0-9]{1,3}) ([^[:space:]]+)$'
+    if [[ "$_merge_answer" =~ $_merge_form ]]; then
+      _merge_tree=${BASH_REMATCH[1]} _merge_commit=${BASH_REMATCH[2]} _merge_default=${BASH_REMATCH[4]}
+      # Size and reviewer must see the same lines: a moved file whole, a "binary" one as text,
+      # a submodule as one changed line, whatever the diff.* settings say. The helper measures the
+      # diff with the same options (a test compares them).
+      _REVIEW_BASE=(--no-color --text --no-renames --ignore-submodules=none --submodule=short --inter-hunk-context=0 "$_merge_tree")
+      _MERGE_CONTEXT=("--unified=${BASH_REMATCH[3]}")
+      _MERGE_VIEW=1
+      echo "ℹ️  Reviewing what git did not merge by itself (${_merge_commit:0:12} from origin's $_merge_default)"
+    else
+      echo "ℹ️  Reviewing the whole merge: ${_merge_answer#FULL }"
+    fi
+  fi
+
   # THE CANONICAL MARKER-HASH FORM — byte-identical to pre-commit-gate.sh (which
   # documents why each flag is load-bearing) and to the three sites in
   # dispatcher-commit-block.sh. Asserted by tests/test-litmus-marker-binding.sh.
@@ -2840,7 +2873,7 @@ else
     write_terminal_status setup_error
     exit 1
   fi
-  if ! ALL_STAGED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"}); then
+  if ! ALL_STAGED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"}); then
     echo "❌ Could not list staged files from the index snapshot — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -2915,7 +2948,7 @@ else
   # Every step guarded: under `set -euo pipefail` an unwritable temp, a failed `head`,
   # or a failed read would abort the script without write_terminal_status. The temps are
   # also on the EXIT trap, so no exit path here can leak them.
-  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
+  if ! { if GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --no-color ${_MERGE_CONTEXT[@]+"${_MERGE_CONTEXT[@]}"} ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; then echo 0 > "$_diff_rc_file"; else echo $? > "$_diff_rc_file"; fi; } | head -c "$(( _staged_diff_max + 2 ))" > "$_diff_tmp"; then
     echo "❌ Could not capture the diff — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -2966,8 +2999,14 @@ else
     write_terminal_status setup_error
     exit 1
   fi
-  if ! FILTERED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}); then
+  if ! FILTERED_FILES=$(GIT_INDEX_FILE="$_INDEX_SNAPSHOT" git diff --cached --name-only ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"}); then
     echo "❌ Could not list reviewable files from the index snapshot — refusing to review" >&2
+    write_terminal_status setup_error
+    exit 1
+  fi
+  if [ -n "$_MERGE_VIEW" ] && [ -z "$STAGED_DIFF" ]; then
+    # The helper saw a difference, so this is a failed read, never "nothing to review".
+    echo "❌ The merge review came out empty — refusing to pass it unread" >&2
     write_terminal_status setup_error
     exit 1
   fi
@@ -3200,16 +3239,36 @@ STAGED_DIFF_LINES=$(echo "$STAGED_DIFF" | wc -l | tr -d ' ')
 # Weighted line count: additions cost 1x, deletions cost 0.25x
 # Rationale: deleted code needs minimal review ("is the delete correct?")
 # while new code needs deep analysis for bugs, security, and correctness.
+# A narrowed merge is counted from its hunk headers: --numstat ignores --text and prints "-" for a
+# file git calls binary, which the reviewer is shown as text.
+commit_numstat() {
+  if [ -z "$_MERGE_VIEW" ]; then
+    git diff --cached --numstat ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null
+    return
+  fi
+  git --no-replace-objects diff --cached --no-ext-diff --no-textconv --unified=0 "${_REVIEW_BASE[@]}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null \
+    | LC_ALL=C awk '
+      function lines(range,  part) { return split(range, part, ",") > 1 ? part[2] : 1 }
+      /^diff --git / { if (files++) print added "\t" removed "\t-"; added = removed = 0 }
+      /^@@ / { removed += lines($2); added += lines($3) }
+      END { if (files) print added "\t" removed "\t-" }'
+}
 # Use git diff --numstat for reliable counting (avoids grep -c exit code issues
 # and edge cases like lines starting with ++ or --)
+_numstat=$(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else commit_numstat; fi) || {
+  echo "❌ Could not count the lines of the diff — refusing to review" >&2
+  write_terminal_status setup_error
+  exit 1
+}
 ADDITION_LINES=0
 DELETION_LINES=0
 while IFS=$'\t' read -r added removed _file; do
+  [ -n "$added" ] || continue
   [ "$added" = "-" ] && added=0   # binary files
   [ "$removed" = "-" ] && removed=0
   ADDITION_LINES=$((ADDITION_LINES + added))
   DELETION_LINES=$((DELETION_LINES + removed))
-done < <(if [ "$REVIEW_MODE" = "pr" ]; then git diff --numstat "${_PR_BASE_REF}...${_PR_TIP}" -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; else git diff --cached --numstat ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null; fi)
+done <<<"$_numstat"
 WEIGHTED_LINES=$(( ADDITION_LINES + DELETION_LINES / 4 ))
 echo "   Staged files: $STAGED_FILE_COUNT"
 echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELETION_LINES, weighted: $WEIGHTED_LINES)"
@@ -3218,11 +3277,8 @@ echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELET
 # PR mode skips the size check — PR diffs are inherently larger (aggregate of
 # all commits) and blocking review on the largest diffs defeats the purpose of
 # the safety net. The REVIEW_TIMEOUT (default 540s — see LITMUS_TIMEOUT below)
-# handles runaway reviews. It is now UNDER the harness Bash cap of 600s (#368),
-# so a blocking caller normally outlives the review instead of being killed
-# mid-run — but the reviewer timer starts only after setup, so expensive
-# setup/cleanup can still eat the ~60s headroom and let the 600s harness cap
-# fire first.
+# handles runaway reviews. It bounds only the reviewer: the caller's Bash
+# `timeout` must also cover setup and cleanup, or the call ends first (#864).
 # Council decision 2026-03-21: per-commit and PR size checks serve different
 # purposes — fix independently. PR size check was structurally broken.
 #
@@ -3236,10 +3292,7 @@ echo "   Diff lines: $STAGED_DIFF_LINES (added: $ADDITION_LINES, removed: $DELET
 if [ "$REVIEW_MODE" = "pr" ]; then
   # PR mode: soft warning only — large PR diffs may be slow or hit context limits,
   # but blocking them defeats the safety net. The REVIEW_TIMEOUT (default 540s below)
-  # handles truly runaway reviews. Warn so the user knows to expect a longer wait —
-  # 540s is under the 600s harness Bash cap (#368), so a blocking caller normally
-  # won't be killed mid-review — but the reviewer timer starts only after setup,
-  # so expensive setup/cleanup can still eat the ~60s headroom on a very large diff.
+  # handles truly runaway reviews. Warn so the user knows to expect a longer wait.
   if [ "$WEIGHTED_LINES" -gt 2000 ]; then
     echo ""
     echo "⚠️  Large PR diff ($WEIGHTED_LINES weighted lines) — review may be slow or hit context limits"
@@ -3247,7 +3300,7 @@ if [ "$REVIEW_MODE" = "pr" ]; then
     # ~270 lines BEFORE that assignment, so REVIEW_TIMEOUT is still unset here — keep
     # this `:-540` fallback in lockstep with the REVIEW_TIMEOUT assignment below, or the
     # gate tells the operator the wrong number about its own timeout.
-    echo "   Consider splitting into smaller PRs if review times out (${LITMUS_TIMEOUT:-540}s limit)"
+    echo "   If it times out (${LITMUS_TIMEOUT:-540}s limit), raise LITMUS_TIMEOUT and the call's \`timeout\` together; split into smaller PRs only if that still times out"
   fi
 else
   # Commit mode: hard size gate with env var override
@@ -3300,7 +3353,7 @@ else
     while IFS=$'\t' read -r added _removed _file; do
       [ "$added" = "-" ] && added=0
       [ "$added" -gt 0 ] 2>/dev/null && FILES_WITH_ADDITIONS=$((FILES_WITH_ADDITIONS + 1))
-    done < <(git diff --cached --numstat ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null)
+    done <<<"$_numstat"
     if [ "$FILES_WITH_ADDITIONS" -gt "$MAX_STAGED_FILES" ]; then
       TOO_LARGE=true
       TOO_LARGE_REASON="files with additions ($FILES_WITH_ADDITIONS) > $MAX_STAGED_FILES (total: $STAGED_FILE_COUNT)"
@@ -3325,6 +3378,10 @@ else
     # the load-bearing part; the split advice is not.
     write_terminal_status too_large
     # Run suggest-split helper to show grouping advice (only useful for multi-file diffs)
+    if [ -n "$_MERGING" ]; then
+      echo "EXIT_CODE=2 (TOO_LARGE: a merge cannot be split; raise the limits above)"
+      exit 2
+    fi
     if [[ "$STAGED_FILE_COUNT" -gt 1 ]]; then
       /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" || true
       echo ""
@@ -3366,7 +3423,7 @@ else
   # before the exclusion checks and long before this point, so every `--cached` read in
   # this process resolves to the snapshot the reviewer and the marker were derived from.
   # An index mutation after the capture therefore cannot change what gets filtered.
-  if ! DIFF_FOR_FILTER=$(git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --unified=0 ${_HEAD_BASE[@]+"${_HEAD_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null); then
+  if ! DIFF_FOR_FILTER=$(git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --cached --no-ext-diff --no-textconv --text --ignore-submodules=none --unified=0 ${_REVIEW_BASE[@]+"${_REVIEW_BASE[@]}"} -- :/ ${REVIEW_EXCLUDE_ARGS[@]+"${REVIEW_EXCLUDE_ARGS[@]}"} 2>/dev/null); then
     echo "❌ Could not compute the diff used to scope findings — refusing to review" >&2
     write_terminal_status setup_error
     exit 1
@@ -3439,7 +3496,7 @@ MD_COUNT=$(echo "$MARKDOWN_FINDINGS" | python3 -c "import sys,json; print(len(js
 #   - No changed files match sensitive-path pattern
 # Fail-closed: ANY condition failing falls through to normal Codex review.
 # Disable entirely with LITMUS_SHORTCIRCUIT_DISABLED=1.
-if [ "$REVIEW_MODE" = "commit" ] && [ "${LITMUS_SHORTCIRCUIT_DISABLED:-0}" != "1" ]; then
+if [ "$REVIEW_MODE" = "commit" ] && [ -z "$_MERGE_VIEW" ] && [ "${LITMUS_SHORTCIRCUIT_DISABLED:-0}" != "1" ]; then
   SC_MAX_LINES="${LITMUS_SHORTCIRCUIT_MAX_LINES:-10}"
   case "$SC_MAX_LINES" in
     ''|*[!0-9]*) SC_MAX_LINES=10 ;;
@@ -3701,6 +3758,12 @@ if [ "$REVIEW_MODE" = "pr" ]; then
     HISTORY_CONTEXT_OUTPUT=$(git log --oneline --stat "${_HIST_MERGE_BASE}..HEAD" 2>/dev/null \
       | head -n "$MAX_ENRICHMENT_LINES" || true)
   fi
+fi
+# ADR 0067: the template says "staged changes (git diff --cached)", which is not this diff.
+if [ -n "$_MERGE_VIEW" ]; then
+  PROMPT="This commit merges $_merge_commit from origin's default branch '$_merge_default' into the branch. The diff below is NOT git diff --cached: it compares the staged files with git's own automatic merge of the two sides (tree $_merge_tree). It shows how the conflicts were resolved and anything else done by hand. What git merged by itself is not shown and is not part of this review. Removed lines that start with <<<<<<<, ======= or >>>>>>> are git's conflict markers and are expected; added ones are an unresolved conflict. A removed line between them, or anywhere else, may be a change lost from either side: check that it was dropped on purpose.
+
+${PROMPT/" (git diff --cached)"/}"
 fi
 # Splice every value into the template in one forward pass. Single pass (not
 # seven ${var/}/inject calls) so an injected value that itself contains a
@@ -4298,11 +4361,21 @@ if [ "$REVIEW_EXIT" -eq 3 ] && [ "$REVIEW_OUTPUT" = "BUILTIN_FALLBACK" ]; then
 elif [ "$REVIEW_EXIT" -eq 124 ]; then
   echo "❌ Error: $RESOLVED_CLI review timed out after ${REVIEW_TIMEOUT}s" >&2
   echo "" >&2
-  echo "   The review took too long. This usually means the diff is too complex." >&2
-  echo "   Try splitting into smaller commits." >&2
-  echo "" >&2
-  /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2
+  echo "   Raise LITMUS_TIMEOUT and the call's \`timeout\` together (e.g. LITMUS_TIMEOUT=1800 with" >&2
+  if [ -n "$_MERGING" ]; then
+    echo "   timeout=1900000) and re-run it blocking, never in the background. A merge cannot be split." >&2
+  else
+    echo "   timeout=1900000) and re-run it blocking, never in the background. Split the change" >&2
+    echo "   only if that still times out." >&2
+  fi
+  # Before the advisory helper, as in the TOO_LARGE path: its failure must not cost the status.
   write_terminal_status infra_failure
+  # The plan reads the staged index, which is not the reviewed diff in PR mode.
+  if [ "$REVIEW_MODE" != "pr" ] && [ -z "$_MERGING" ]; then
+    echo "   A suggested split for that case:" >&2
+    echo "" >&2
+    /bin/bash -p "$SCRIPT_DIR/suggest-split.sh" >&2 || true
+  fi
   exit 124
 elif [[ "$REVIEW_EXIT" -ne 0 ]]; then
   echo "❌ Error: $RESOLVED_CLI review failed (exit code $REVIEW_EXIT)" >&2
@@ -4430,7 +4503,7 @@ if [ -n "$CYCLE_ID" ]; then
 fi
 
 # Log metrics for persistent trend analysis
-log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT"
+log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$((ADDITION_LINES + DELETION_LINES))}"
 
 # Record the verdict against the commit it reviewed so the next PR-mode run can
 # start from it instead of cold (#811). Here rather than in the PASS/FAIL

@@ -9170,12 +9170,12 @@ def _create_reads_file(argv, heredoc):
         if t == '--':
             return False
         name, eq, val = t.partition('=')
-        if t[:2] == '--':
-            if name in _GH_CREATE_FILE_FLAGS:
-                v = val if eq else next(it, '')
-                if not _reads_heredoc(name, v, heredoc):
-                    return True
-            elif not eq and name in _GH_CREATE_VALUE_FLAGS:
+        if name in _GH_CREATE_FILE_FLAGS:
+            v = val if eq else next(it, '')
+            if not _reads_heredoc(name, v, heredoc):
+                return True
+        elif t[:2] == '--':
+            if not eq and name in _GH_CREATE_VALUE_FLAGS:
                 next(it, '')
         elif t[:1] == '-' and len(t) > 1:
             if _cluster_reads_file(t, it, heredoc):

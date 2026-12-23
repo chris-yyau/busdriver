@@ -3448,7 +3448,7 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     `skips`: the (start, end) of each here-document's text set aside since `line_start`, passed over."""
     import shell_lex
     s, i = cmd[line_start:stop], i - line_start
-    j, dq, opened, after, parens = 0, False, 0, -1, []
+    j, dq, opened, after, doubt, parens = 0, False, 0, -1, -1, []
     sk = [(a - line_start, b - line_start) for a, b in skips]
     k = 0
     while j < i:
@@ -3477,16 +3477,23 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
             elif opened == 4:
                 return 1             # ACCEPTED OVER-BLOCK: each open one is read to the end
             else:
-                parens += [] if c == '`' or two == '$' + '{' else [True]
+                parens += [] if c == '`' or two == '$' + '{' else ['?']
                 j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
             continue
         if not dq and c in '()':
             if c == '(':
-                # a=(…) and extglob's @(…) are in the word. ACCEPTED OVER-BLOCK: so is `!(…)`, a negated
-                # subshell where extglob is off; which one it is the shell's options decide.
-                parens.append(bool(j) and s[j - 1] in '=?*+@!')
-            elif parens.pop() if parens else False:
-                after = j + 1                                 # so a `#` after its `)` is in it too
+                # a=(…) and extglob's @(…) are in the word, a subshell or case pattern is not. `!(…)`
+                # is either, as the shell's options have it, and a span stepped into may end at a `)`.
+                p = s[j - 1] if j else ''
+                parens.append('w' if p and p in '=?*+@' else '?' if p == '!' else 'o')
+            else:
+                kind = parens.pop() if parens else '?' if opened else 'o'
+                if kind == 'w':
+                    after = j + 1                     # so a `#` after its `)` is in it too
+                elif kind == '?':
+                    doubt = j + 1
+        if c == '#' and not dq and j == doubt:
+            return 1                 # ACCEPTED OVER-BLOCK: a comment or not, read the text as commands
         if c == '#' and not dq and j != after and (not j or s[j - 1] in ' \t\n;|&()'):
             j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
             if j < 0:

@@ -280,6 +280,14 @@ for p, ran in (("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n", 
 # ACCEPTED OVER-BLOCK: `!(…)` is extglob's or a negated subshell, as the shell's options have it.
 c = "!(echo a)# `\ncat <<'E' # `\ngit commit -m x\nE\n:\n"
 check(g.git_commit(c)[0], "read as extglob's: %r" % c, "allowed: update this row")
+# A case pattern's `)` in a span stepped into may end it, as bash 3.2 has it: read as commands.
+for o in ("x=$(", "cat <(", "echo >("):
+    p = o + "\ncase y in\ny)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n)\n:\n"
+    for sh in SHELLS:
+        if "zsh" not in sh[0]:
+            check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    c = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(c)[0], "a commit: %r" % c)
 # A restored piece is a program of its own: its quotes reach nothing after it.
 for q in ("'", '"', BT, "$("):
     c = "x=$(cat <<'E')\ncat <<'G'\nE\necho " + q + "\nG\ngit commit\n"

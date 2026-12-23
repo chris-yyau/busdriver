@@ -127,9 +127,9 @@ _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
 
 # Launchers read only by their option tables, on the git/gh walk alone (#1544): Homebrew's
 # gtimeout, macOS caffeinate and arch, moreutils chronic, expect's unbuffer. Where the tables
-# do not lead to a target, the command keeps the reading it had without these names, so they
-# add detections and no over-block. Out of the sets above for that reason: other scans read
-# those.
+# do not lead to a target, the command keeps the reading it had without these names. One
+# over-block is accepted, a redirection where an option wants its value (see _listed_command).
+# Out of the sets above for that reason: other scans read those.
 _LISTED_WRAPPERS = frozenset(('gtimeout', 'caffeinate', 'chronic', 'unbuffer', 'arch'))
 
 

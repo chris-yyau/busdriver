@@ -837,7 +837,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 if ends is not None:
                     live = angle == before - 1      # `x=(<(bash))`
                     inert = opened and opened[-1][0] == len(stack) and opened[-1][2] and not live
-                    in_test = test and not live and (test[0] == len(stack) or opened and opened[-1][4] is test[3])
+                    in_test = test and not live and (test[0] == len(stack) or opened and opened[-1][0] == len(stack) and opened[-1][4] is test[3])
                     opened.append((len(stack) + 1, i + 1, bool(inert or _ARRAY_RE.match(cmd, max(before - 2, 0), before)), len(ends),
                                    test[3] if in_test else []))
                 stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word

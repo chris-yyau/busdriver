@@ -339,6 +339,9 @@ for blk, i, hk in rows():
 '
 
 # ── #1317: onFailure "block" on every fail-closed PreToolUse gate, and nowhere else ──
+# These pin the registration only. The block itself happens inside Claude Code after the hook
+# is already dead, so a crashing-gate test would need a real, logged-in `claude` session, which
+# CI does not have. It was measured by hand instead: see the #1317 addendum in ADR 0049.
 _must_block=$(python3 - "$HOOKS_JSON" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))

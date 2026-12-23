@@ -62,7 +62,8 @@ def shells():
     if shutil.which("zsh"):
         found.append([shutil.which("zsh"), "-fc"])
     if os.path.exists("/bin/bash"):
-        v = subprocess.run(["/bin/bash", "-c", "echo $BASH_VERSION"], capture_output=True, text=True)
+        v = subprocess.run(["/bin/bash", "-c", "echo $BASH_VERSION"], capture_output=True, text=True,
+                           timeout=10, env={"PATH": "/usr/bin:/bin"})
         if v.stdout.startswith("3."):
             found.append(["/bin/bash", "-c"])
     return found
@@ -86,7 +87,8 @@ def bash5():
     """A bash 5 or later on this host, or None."""
     for b in (shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
         if b and os.path.exists(b):
-            v = subprocess.run([b, "-c", "echo $BASH_VERSION"], capture_output=True, text=True).stdout
+            v = subprocess.run([b, "-c", "echo $BASH_VERSION"], capture_output=True, text=True,
+                               timeout=10, env={"PATH": "/usr/bin:/bin"}).stdout
             if v.split(".")[0].isdigit() and int(v.split(".")[0]) >= 5:
                 return b
     return None
@@ -280,6 +282,13 @@ for p, ran in (("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n", 
 # ACCEPTED OVER-BLOCK: `!(…)` is extglob's or a negated subshell, as the shell's options have it.
 c = "!(echo a)# `\ncat <<'E' # `\ngit commit -m x\nE\n:\n"
 check(g.git_commit(c)[0], "read as extglob's: %r" % c, "allowed: update this row")
+# A `#` that may or may not start a comment is walked both ways: only where one finds a span
+# around the opener is the text read as commands (ACCEPTED OVER-BLOCK, as for the rows below).
+c = "shopt -s extglob\necho !(foo)#bar\ncat <<'E'\ngit commit -m x\nE\n:\n"
+check(not g.git_commit(c)[0], "no commit: %r" % c)
+for c in ("[[ x =~ (x)# `\ncat <<'E' # `\ngit commit -m x\nE\n` ]]\n:\n",
+          "noglob echo foo(N)# `\ncat <<'E' # `\ngit commit -m x\nE\n`\n:\n"):
+    check(g.git_commit(c)[0], "read both ways: %r" % c, "allowed: update this row")
 # A case pattern's `)` in a span stepped into may end it, as bash 3.2 has it: read as commands.
 for o in ("x=$(", "cat <(", "echo >("):
     p = o + "\ncase y in\ny)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n)\n:\n"

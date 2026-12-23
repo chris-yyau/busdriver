@@ -3438,7 +3438,7 @@ def _heredoc_line_end(cmd, i):
 _WALK_BUDGET = 500000      # characters _split_inert_heredocs walks from one `top`, over every opener (#1547)
 
 
-def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
+def _opener_in_closed_span(cmd, line_start, i, stop, skips=(), _words=()):
     """1 if the here-document opener at cmd[i] is inside a `$(`, `<(`, `>(`, `${…}` or backticks that
     close before `stop`, its terminator line (#1547). zsh and bash 3.2 end the here-document where the
     span closes and run the lines after it as commands: `x=$(cat <<'E')` on its line, or a backtick in
@@ -3447,7 +3447,7 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     Else 0 when no span is open at cmd[i], so a later walk may start there, and -1 when one is.
     `skips`: the (start, end) of each here-document's text set aside since `line_start`, passed over."""
     import shell_lex
-    s, i = cmd[line_start:stop], i - line_start
+    at, s, i = i, cmd[line_start:stop], i - line_start
     j, dq, opened, after, doubt, parens = 0, False, 0, -1, -1, []
     sk = [(a - line_start, b - line_start) for a, b in skips]
     k = 0
@@ -3484,17 +3484,22 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
             if c == '(':
                 # a=(…) and extglob's @(…) are in the word, a subshell or case pattern is not. `!(…)`
                 # is either, as the shell's options have it, and a span stepped into may end at a `)`.
-                p = s[j - 1] if j else ''
-                parens.append('w' if p and p in '=?*+@' else '?' if p == '!' else 'o')
+                # Only a `(` where a command starts is surely a subshell's or case pattern's.
+                p, b = s[j - 1] if j else '', j - 1
+                while b >= 0 and s[b] in ' \t':
+                    b -= 1
+                parens.append('w' if p and p in '=?*+@' else 'o' if b < 0 or s[b] in '\n;|&(' else '?')
             else:
                 kind = parens.pop() if parens else '?' if opened else 'o'
                 if kind == 'w':
                     after = j + 1                     # so a `#` after its `)` is in it too
                 elif kind == '?':
                     doubt = j + 1
-        if c == '#' and not dq and j == doubt:
-            return 1                 # ACCEPTED OVER-BLOCK: a comment or not, read the text as commands
-        if c == '#' and not dq and j != after and (not j or s[j - 1] in ' \t\n;|&()'):
+        if c == '#' and not dq and j == doubt and j not in _words:
+            # A comment or not: walked both ways, 1 if either finds the span. ACCEPTED OVER-BLOCK past two.
+            if len(_words) == 2 or _opener_in_closed_span(cmd, line_start, at, stop, skips, _words + (j,)) == 1:
+                return 1
+        if c == '#' and not dq and j != after and j not in _words and (not j or s[j - 1] in ' \t\n;|&()'):
             j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
             if j < 0:
                 return -1

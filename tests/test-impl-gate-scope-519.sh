@@ -1875,6 +1875,14 @@ check "sudo in shell mode is a launcher" block \
     "$(bash_decision "printf 'rm -rf src' | sudo -n -s")"
 check "...and its login mode too" block \
     "$(bash_decision "printf 'rm -rf src' | sudo -i")"
+check "systemd-run -S reads the pipe as a program" block \
+    "$(bash_decision "printf 'rm -rf src' | systemd-run --user -S")"
+check "...and so does --shell" block \
+    "$(bash_decision "printf 'rm -rf src' | systemd-run --user --shell")"
+check "...and the helper guard agrees" block \
+    "$(bash_decision "printf 'python3 hooks/gate-scripts/lib/lease_slot.py x' | systemd-run --user -S")"
+check "a harmless pipe into systemd-run stays allowed" allow \
+    "$(bash_decision "printf 'npm test' | systemd-run --user --pipe cat")"
 check "...and doas likewise" block \
     "$(bash_decision "printf 'rm -rf src' | doas -n -s")"
 check "...including for the helper" block \

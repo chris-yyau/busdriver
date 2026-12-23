@@ -1464,12 +1464,12 @@ def _cmdpos_receiver_in_any_simple_command(text):
 # set cost 100 over-blocks. Tested in COMMAND POSITION only, which is the only position
 # where the launcher actually launches anything.
 _LAUNCHER_SHELLS = frozenset(("script", "su", "runuser", "chroot", "unshare",
-                              "nsenter", "newgrp", "sg"))
+                              "nsenter", "newgrp", "sg", "systemd-run"))
 # RESIDUAL, stated rather than pretended away, exactly as for `_STDIN_SHELLS`: this is
 # an ENUMERATION and the family does not close. `newgrp`/`sg` were added a round after
 # the first six, by a reviewer naming them rather than by any rule deriving them.
 # Adding a name is free and costs nothing outside command position, so add rather than
-# argue when one is found. Containment is the same as ADR 0006: an unlisted name only
+# argue when one is found (`systemd-run -S` starts `$SHELL`). Containment is the same as ADR 0006: an unlisted name only
 # helps an actor who already holds Bash, and every gated write still needs a logged lease.
 # Words that sit BEFORE the command without being it. An assignment prefix is any
 # `NAME=value` token; the rest are keyword prefixes bash allows ahead of a command. They are

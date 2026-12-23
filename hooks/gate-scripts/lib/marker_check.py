@@ -531,9 +531,11 @@ _TEST_OPEN_SH = ("[[", "[")
 # allowed a direct overwrite of the protected audit log. As verbs they block whenever a
 # marker is also an operand, which is exactly the condition that matters here — and they
 # are deliberately NOT in cmdword.py _MOD_VERBS, where there is no marker requirement and
-# `time npm test` would become a false positive.
+# `time npm test` would become a false positive. xvfb-run (`-e <log>`), chpst
+# (`-l <lock>`) and systemd-run (`-p StandardOutput=file:<log>`) are here for the same reason.
 _INDIRECT_CMDS = ("touch", "cp", "mv", "ln", "install", "truncate", "unlink",
-                  "rmdir", "dd", "time", "script", "flock")
+                  "rmdir", "dd", "time", "script", "flock", "xvfb-run", "chpst",
+                  "systemd-run")
 # Interpreter operands naming a DESCRIPTOR rather than a file on disk: `-` (the
 # documented stdin spelling) and the /dev and /proc descriptor directories. Matched as
 # a family, not as a list of spellings -- a list covered descriptor 0 only, and
@@ -788,7 +790,7 @@ _INTERP_RE = re.compile(r"(?:^|[\s;&|(])(?:python[0-9.]*|(?:ba|da|k|mk|z|a)?sh)\
 # omitted here, so the one shape this regex exists for -- the whole program inside a
 # single token -- let `env -S "script <log>"` through both checks.
 _INDIRECT_VERBS_RE = (r"(?:touch|cp|mv|ln|install|truncate|unlink|rmdir|dd|rm|tee"
-                      r"|time|script|flock)")
+                      r"|time|script|flock|xvfb-run|chpst|systemd-run)")
 # `=` is a separator too: env accepts the long form --split-string=<program>, which puts
 # the verb immediately after the equals sign rather than after whitespace.
 _INDIRECT_EMBEDDED = re.compile(r"(?:^|[\s;&|/=])" + _INDIRECT_VERBS_RE + r"(?:\s|$)")
@@ -4675,7 +4677,7 @@ def _sources_in_any_simple_command(text, _nest=0):
 # Matched in COMMAND POSITION only -- these are ordinary words, and the any-word test would
 # flip `grep script`. KEEP IN STEP WITH cmdword._LAUNCHER_SHELLS.
 _LAUNCHER_SHELLS = ("script", "su", "runuser", "chroot", "unshare", "nsenter",
-                    "newgrp", "sg")
+                    "newgrp", "sg", "systemd-run")
 # Words that sit BEFORE the command without being it -- an assignment prefix, or a keyword
 # bash allows ahead of a command. Skipped when looking for a launcher, because `FOO=1
 # unshare` and `time script` put one in command position just as a bare `unshare` does.

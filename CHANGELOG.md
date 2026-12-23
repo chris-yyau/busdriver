@@ -1,3 +1,10 @@
+## [6.5.44](https://github.com/chris-yyau/busdriver/compare/v6.5.43...v6.5.44) (2026-12-23)
+
+
+### Bug Fixes
+
+* **hooks:** read MCP probe config only from the operator's home (CHR-114) ([#1581](https://github.com/chris-yyau/busdriver/issues/1581)) ([e892fea](https://github.com/chris-yyau/busdriver/commit/e892feaed026e8d7347124390c4ac458994362cc)), closes [#351](https://github.com/chris-yyau/busdriver/issues/351)
+
 ## [6.5.43](https://github.com/chris-yyau/busdriver/compare/v6.5.42...v6.5.43) (2026-12-23)
 
 

@@ -8266,6 +8266,24 @@ def _iter_ref_op(chunk, allow_cd):
         pending_cd = None
 
 
+def _git_behind_identity_launcher(seg, argv, fold):
+    """True iff `seg` runs git behind su, runuser or setpriv. `argv` is _ref_op_seg's."""
+    if not argv:
+        return False
+    if _is_exe(argv[0], 'git', fold):
+        if not any(_wrapper_base(t.lstrip('({'), True) == 'setpriv' for t in toks_once(seg)):
+            return False
+        put = []
+        _command_argv(seg, 'git', wrapper_operands=True, fold=fold, sets=put)
+        return _ELSEWHERE_SETS['setpriv'][0] in put
+    # Folded only where the older readings do not walk past the name (su, runuser, setpriv): a
+    # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
+    if _bn_tok(argv[0]) not in _IDENTITY_WRAPPERS \
+       and _wrapper_base(argv[0], True) not in _IDENTITY_WRAPPERS - _ANY_WRAPPERS:
+        return False
+    return any(_is_exe(t, 'git', fold) for t in argv[1:])
+
+
 def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     """_iter_ref_op's reading of one segment: its result tuple, or None. `fold` reads
     the git and launcher words in any case, as APFS runs them (#1326)."""
@@ -8284,15 +8302,7 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
         _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
-    # Folded only where the older readings do not walk past the name (su, runuser, setpriv): a
-    # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
-    put = []
-    if argv and _is_exe(argv[0], 'git', fold) \
-       and any(_wrapper_base(t.lstrip('({'), True) == 'setpriv' for t in toks_once(seg)):
-        _command_argv(seg, 'git', wrapper_operands=True, fold=fold, sets=put)
-    if argv and (_bn_tok(argv[0]) in _IDENTITY_WRAPPERS
-                 or _wrapper_base(argv[0], True) in _IDENTITY_WRAPPERS - _ANY_WRAPPERS) \
-       and any(_is_exe(t, 'git', fold) for t in argv[1:]) or _ELSEWHERE_SETS['setpriv'][0] in put:
+    if _git_behind_identity_launcher(seg, argv, fold):
         # `_command_argv` walks past the wrappers IT knows; runuser and su are
         # not among them, so `runuser -u u git merge topic` never reached the
         # prefix check and produced NO operation at all — a fail-OPEN, not an
@@ -9101,6 +9111,14 @@ def _gh_pr_argv(seg, subcommand):
     return None
 
 
+def _gh_pr_elsewhere(seg, subcommand, rest):
+    """True iff `seg` runs its `gh pr <subcommand>` where the repository is unknown (#1574).
+    `rest` is _gh_pr_argv's."""
+    if _ELSEWHERE_SETS['chpst'][1] not in _listed_env(seg, toks_once(seg), 'gh'):
+        return False
+    return rest is not None or any(gh_pr(p, subcommand)[0] for p in _launched_payloads(seg))
+
+
 @_past_comments(lambda got, other: got or other())
 def gh_pr_repo_override(cmd, subcommand, _decode=None):
     """True iff a command containing a real `gh pr <subcommand>` invocation steers it
@@ -9144,9 +9162,8 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
         if _env_selector_in_prefix(seg) or _exports_selector(seg):
             env_selector = True
         rest = _gh_pr_argv(seg, subcommand)
-        if (_ELSEWHERE_SETS['chpst'][1] in _listed_env(seg, toks_once(seg), 'gh')
-                and (rest is not None or any(gh_pr(p, subcommand)[0] for p in _launched_payloads(seg)))):
-            return True         # this one runs where its repository is unknown (#1574)
+        if _gh_pr_elsewhere(seg, subcommand, rest):
+            return True
         if rest is None:
             continue
         found = True

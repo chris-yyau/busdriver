@@ -254,6 +254,18 @@ for inner in ('x=$(cat <<"E")\ncat <<"F"\nE\ngit merge t\nF\n:\n', 'x=$(cat <<"E
         check(g.git_ref_op(c)[0] == "merge", "a merge: %r" % c, g.git_ref_op(c))
         c = c.replace("git merge t", "git commit")
         check(g.git_commit(c)[0], "a commit: %r" % c)
+# A `#` after a case pattern's `)` starts a comment; after a `$(…)` it is in the word.
+for p, ran in (("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n", False),
+               ("echo $(echo a)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
+               ("echo foo\\)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
+               ("echo foo\\ # `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True)):
+    if not ran:
+        for sh in SHELLS:
+            check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+    elif BASH5:
+        check(runs([BASH5, "-c"], p) is True, "bash 5 runs it: %r" % p)
+    c = p.replace(MARK, "git commit -m x")
+    check(bool(g.git_commit(c)[0]) == ran, ("a commit: %r" if ran else "no commit: %r") % c)
 # A restored piece is a program of its own: its quotes reach nothing after it.
 for q in ("'", '"', BT, "$("):
     c = "x=$(cat <<'E')\ncat <<'G'\nE\necho " + q + "\nG\ngit commit\n"

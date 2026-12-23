@@ -3447,7 +3447,7 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
     `skips`: the (start, end) of each here-document's text set aside since `line_start`, passed over."""
     import shell_lex
     s, i = cmd[line_start:stop], i - line_start
-    j, dq, opened = 0, False, 0
+    j, dq, opened, after = 0, False, 0, -1
     sk = [(a - line_start, b - line_start) for a, b in skips]
     k = 0
     while j < i:
@@ -3458,7 +3458,7 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
             continue
         c = s[j]
         if c == '\\':
-            j += 2
+            j = after = j + 2         # an escaped character is part of its word
             continue
         two = s[j:j + 2]
         if c == '`' or two in ('$(', '${') or not dq and (two in ('<(', '>(') or two == '=(' and (
@@ -3472,13 +3472,13 @@ def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
             if end > i or end == -2:
                 return 1             # around the opener, and closed before its terminator
             if j < end:
-                j = end + 1             # closed before the opener
+                j = after = end + 1     # closed before the opener
             elif opened == 4:
                 return 1             # ACCEPTED OVER-BLOCK: each open one is read to the end
             else:
                 j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
             continue
-        if c == '#' and not dq and (not j or s[j - 1] in ' \t\n;|&('):
+        if c == '#' and not dq and j != after and (not j or s[j - 1] in ' \t\n;|&()'):
             j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
             if j < 0:
                 return -1

@@ -1,4 +1,4 @@
-8267dfcb95d690d03b2444c7a7aa4bd3b92bf36f8cf3201b209af0c70a677271  hooks/gate-scripts/careful-guard.sh
+4ad4cf0b948da3e08041a6d8b03fc68b96032d905c14361fd7bbb1430181b30a  hooks/gate-scripts/careful-guard.sh
 96b48d9c566d841e6f3ecf86c0af17d6a7ede51e8f6071711032664b688213da  hooks/gate-scripts/check-design-document.sh
 ef740d8a68033e0195211e9e4ae903ef062b118be66c26297341446ff739f60a  hooks/gate-scripts/codex-nudge-precreate.sh
 f1409302e706639772c3a3413af41d4e756bf531f6a98c1aab9caa6ebc7e25c4  hooks/gate-scripts/codex-nudge-premerge.sh

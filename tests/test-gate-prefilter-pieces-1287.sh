@@ -133,6 +133,12 @@ with ThreadPoolExecutor(max_workers=8) as ex:
     got = list(ex.map(lambda j: run(j[0], j[1]), jobs))
 for (gate, v, want), r in zip(jobs, got):
     check(r == want, "%s  %r" % (gate, v), "%s, plain %s" % (r, want))
+# A launcher in front (#1544) reaches each gate's block too.
+for gate, cmd in (("pre-commit-gate.sh", "git commit -m x"), ("pre-pr-gate.sh", "gh pr create --fill"),
+                  ("pre-merge-gate.sh", "gh pr merge 1 --squash")):
+    for pre in ("gtimeout 5", "caffeinate -i", "chronic", "unbuffer", "arch -arm64"):
+        r = run(gate, pre + " " + cmd)
+        check(r.startswith("block: "), "%s blocks  %r" % (gate, pre + " " + cmd), r)
 # A vacuous pass (the detector read nothing) proves nothing.
 check(len(jobs) >= 150, "corpus size %d" % len(jobs))
 print("  %d spellings across %d gates" % (len(jobs), len(GATES)))

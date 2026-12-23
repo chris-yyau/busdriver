@@ -537,6 +537,8 @@ check("wrap641= _OPERAND_WRAPPERS is a bare name set",
       sorted(g._OPERAND_WRAPPERS), ['flock', 'timeout'])
 check("wrap641= _SCOPED_WRAPPERS is a bare name set",
       sorted(g._SCOPED_WRAPPERS), ['ionice'])
+check("wrap1544= listed wrappers stay out of the sets other scans read",
+      sorted(g._LISTED_WRAPPERS & g._ANY_WRAPPERS), [])
 check("wrap641= the two wrapper sets are disjoint",
       sorted(g._OPERAND_WRAPPERS & g._SCOPED_WRAPPERS), [])
 
@@ -682,6 +684,202 @@ check("wrap641- subprocess wrapper manufactures no untrusted cd",
 check("wrap641- xargs manufactures no untrusted cd",
       g.git_commit('printf x | xargs -0 echo cd /other; git commit -m x',
                    with_untrusted_cd=True)[3], '')
+
+# ── gtimeout, caffeinate, chronic, unbuffer, arch (#1544) ────────────
+# gtimeout is timeout under Homebrew's name; the others take options only, like ionice.
+for pre in ('gtimeout 5', 'gtimeout -s TERM 5', '/opt/homebrew/bin/gtimeout 5', 'caffeinate',
+            'caffeinate -i', 'caffeinate -t 5', 'caffeinate -dims -w 12', 'chronic', 'chronic -ev',
+            'unbuffer', 'unbuffer -p', 'arch -arm64', 'arch -arch arm64',
+            'arch -arch arm64 -arch x86_64', 'arch -d FOO', 'sudo caffeinate -i'):
+    check(f"wrap1544+ commit {pre!r}", g.git_commit(f'{pre} git -C /o commit -m x'),
+          g.git_commit('git -C /o commit -m x'))
+    check(f"wrap1544+ commit in a shell {pre!r}",
+          g.git_commit(f'{pre} bash -c "git commit -m x"')[0], True)
+    for sub in ('create', 'merge'):
+        check(f"wrap1544+ gh pr {sub} {pre!r}", g.gh_pr(f'{pre} gh pr {sub} 7', sub),
+              g.gh_pr(f'gh pr {sub} 7', sub))
+    check(f"wrap1544+ merge count {pre!r}", g.gh_pr_count(f'{pre} gh pr merge 7', 'merge'), 1)
+    check(f"wrap1544+ ref op {pre!r}", g.git_ref_op(f'{pre} git merge topic')[0], 'merge')
+    check(f"wrap1544= override seen {pre!r}",
+          g.gh_pr_repo_override(f'{pre} env GH_REPO=o/r gh pr merge 1', 'merge'), True)
+    check(f"wrap1544= repo variables seen by a merge {pre!r}",
+          [g.git_ref_op(f'{pre} env {v} git {op}')[2] for v in ('GIT_DIR=/x', 'GIT_WORK_TREE=/x', 'HOME=/x')
+           for op in ('merge topic', 'pull')], [[g.REF_OP_UNRESOLVABLE]] * 6)
+    check(f"wrap1544- no cd from a subprocess {pre!r}",
+          g.git_commit(f'{pre} echo cd /other; git commit -m x', with_untrusted_cd=True)[3], '')
+# arch sets variables itself (`-e NAME=value`): a retargeted merge must not read as this repo's.
+for c in ('sudo -n gtimeout 5 env GH_REPO=o/r gh pr merge 1', 'arch -e GH_REPO=o/r gh pr merge 1', 'arch -arm64 -e GH_HOST=h gh pr merge 1'):
+    check(f"wrap1544= override seen {c!r}",
+          (g.gh_pr(c, 'merge')[0], g.gh_pr_repo_override(c, 'merge')), (True, True))
+for c in ('caffeinate -i gh pr merge 1', 'gh pr merge 1 --subject arch --body GH_REPO=o/r',
+          "caffeinate env '{GH_REPO=o/r' gh pr merge 1", 'echo arch GH_HOST=x; gh pr merge 1', 'echo caffeinate env GH_REPO=o/r gh pr merge 1; gh pr merge 2',
+          'caffeinate -i ionice -c GH_REPO=x gh pr merge 1', 'arch -d GH_REPO=x gh pr merge 1', 'chronic gh pr merge 1 --body GH_REPO=o/r'):
+    check(f"wrap1544= names no other repo {c!r}", g.gh_pr_repo_override(c, 'merge'), False)
+for c in ('case a in a) caffeinate env GH_REPO=o/r gh pr merge 1;; esac', 'f() { chronic env GH_HOST=h gh pr merge 1; }; f',
+          'function f { caffeinate env GH_REPO=o/r gh pr merge 1; }; f', 'coproc JOB { caffeinate env GH_REPO=o/r gh pr merge 1; }',
+          'case arch in arch) caffeinate env GH_REPO=o/r gh pr merge 1;; esac',
+          'case sudo in a) caffeinate env GH_REPO=o/r gh pr merge 1;; esac', 'caffeinate sudo GH_REPO=o/r gh pr merge 1',
+          '(caffeinate env GH_REPO=o/r gh pr merge 1)', 'if chronic env GH_REPO=o/r gh pr merge 1; then :; fi'):
+    check(f"wrap1544= override seen {c!r}", (g.gh_pr(c, 'merge')[0], g.gh_pr_repo_override(c, 'merge')), (True, True))
+# They reach as far as the same words behind `env` always have: the whole command, unset or not.
+for c in ('{} GH_REPO=o/r gh pr view 1; gh pr merge 2', '{} GH_REPO=o/r env -u GH_REPO gh pr merge 1',
+          '{} GH_REPO=o/r bash -c "ls"; gh pr merge 2'):
+    check(f"wrap1544= as behind env {c!r}",
+          [g.gh_pr_repo_override(c.format(w), 'merge') for w in ('env', 'arch -e', 'chronic env', 'caffeinate -i sudo')], [True] * 4)
+check("wrap1544= a selector outside the shell that merges",
+      g.gh_pr_repo_override("caffeinate -i env GH_REPO=o/r bash -c 'gh pr merge 1'", 'merge'), True)
+# The short form leaves out what reaches the merge from outside its own words, `export` included.
+check("wrap1544= short form", [g.git_ref_op(c)[2] for c in ("export GIT_DIR=/x; git merge topic",
+      "arch -e GIT_DIR=/x bash -c 'git merge topic'")], [['topic']] * 2)
+# A repo variable counts only for the git it is set on, and any other variable for none.
+for c, want in (('chronic env A=b git merge topic', ['topic']), ('gtimeout 5 git merge GIT_DIR=x', ['GIT_DIR=x']),
+                ('chronic env GIT_DIR=/x git status; git merge topic', ['topic']),
+                ('echo chronic env GIT_DIR=/x; git merge topic', ['topic'])):
+    check(f"wrap1544= ref operands {c!r}", g.git_ref_op(c)[2], want)
+# In a shell the launcher runs, it reaches the merge there and no other.
+for c, want in (("arch -e GIT_DIR=/x bash -c 'git merge topic'", True), ("chronic env GIT_DIR=/x bash -c 'cd a; git pull'", True),
+                ("true && gtimeout 5 sudo -n HOME=/x sh -c \"bash -c 'git merge topic'\"", True),
+                ("chronic env A=b bash -c 'git merge topic'", False), ("chronic env HOME=/x bash -c 'git status'; git merge topic", False),
+                ("chronic env GIT_DIR=/x git status \"$(git merge topic)\"", False),
+                ("chronic env GIT_DIR=/x R=\"$(git merge topic)\" bash -c 'echo ok'", False),
+                ('chronic env GIT_DIR=/x bash -c "echo $(git merge topic)"', False),
+                ('chronic env GIT_DIR=/x bash -c "echo $(echo $(git merge topic))"', False),
+                ("chronic env GIT_DIR=/x bash -c 'echo $(git merge topic)'", True),
+                ('chronic env GIT_DIR=/x bash -c "echo $(date); git merge topic"', True),
+                ("chronic env GIT_DIR=/x bash -c 'git merge topic' \"$(git merge topic)\"", True),
+                ('chronic env GIT_DIR=/x bash -c "echo $(date; git merge topic) `git merge topic`"', False),
+                ('chronic env GIT_DIR=/x bash -c "echo `date` $(date); git merge topic"', True),
+                ('chronic env HOME=/x bash -c "echo \\"it\'s $(git merge topic)\\""', False),
+                ('chronic env HOME=/x W="it\'s" bash -c \'echo $(git merge topic)\'', True),
+                # known miss, as behind env: a program on the shell's stdin
+                ("chronic env GIT_DIR=/x bash <<'E'\ngit merge topic\nE\n", False)):
+    check(f"wrap1544= repo variables in a shell {c!r}",
+          (g.git_ref_op(c, True)[0] != '', g.REF_OP_UNRESOLVABLE in g.git_ref_op(c, True)[2]), (True, want))
+# Any other git command there is answered as `HOME=/x git add .` is: the gate looks its name up, no merge is invented.
+for sub in ('branch --show-current', 'add .', 'commit -m ok', 'm topic', 'merge --abort', 'merge --quit', 'merge HEAD', 'pull', 'status'):
+    got, want = (g.git_ref_op(c, True) for c in (f"chronic env HOME=/x bash -c 'git {sub}'", f'HOME=/x git {sub}'))
+    check(f"wrap1544= in a shell as directly {sub!r}", (bool(got[0]), got[2], got[6]), (bool(want[0]), want[2], want[6]))
+for w in ('caffeinate', 'chronic', 'unbuffer', 'arch'):
+    check(f"wrap1544- {w} takes no operand", g.git_commit(f'{w} echo git commit')[0], False)
+# The word they run is found by their own options, so what only prints stays unread...
+for pre in ('caffeinate -i', 'caffeinate -t 5 -dw 9', 'chronic -v', 'unbuffer -p', 'arch -arm64',
+            'arch -arch arm64 -e A=b', 'gtimeout 5', 'gtimeout -s TERM 1.5m', 'gtimeout 5 caffeinate -i --'):
+    check(f"wrap1544- {pre!r} runs echo", (g.git_commit(f'{pre} echo git commit')[0],
+          g.gh_pr(f'{pre} echo gh pr merge 1', 'merge')[0]), (False, False))
+    check(f"wrap1544+ {pre!r} before another launcher",
+          (g.git_commit(f'{pre} timeout 5 git commit')[0], g.gh_pr(f'{pre} sudo -n gh pr merge 1', 'merge')[0]), (True, True))
+for d in ('.5', '1.', '1e1', '0', '2.5h', '+5', '0x10', '2>/dev/null 5', '5 2>/dev/null',
+          'inf', "' 5'", '-k 2>/dev/null 1 5', '--version 5', '--help'):
+    check(f"wrap1544- gtimeout duration {d!r}", g.git_commit(f'gtimeout {d} echo git commit')[0], False)
+# An older launcher behind one is read by its table too; alone it reads as it did.
+for old in ('env -i', 'env -', 'env -u FOO', 'env A=b', 'sudo -n', 'sudo -u root', 'nice -n5', 'stdbuf -oL', 'nohup',
+            'timeout 5', 'timeout -k 5 9', 'flock /tmp/l', 'flock -w 5 /tmp/l', 'ionice -c3', 'command -p'):
+    for new in ('caffeinate -i', 'gtimeout 5', 'arch -arm64'):
+        check(f"wrap1544- {new} {old} echo", (g.git_commit(f'{new} {old} echo git commit')[0],
+              g.gh_pr(f'{new} {old} echo gh pr merge 1', 'merge')[0]), (False, False))
+        check(f"wrap1544+ {new} {old}", (g.git_commit(f'{new} {old} git -C /o commit'),
+              g.gh_pr(f'{new} {old} gh pr merge 7', 'merge')),
+              (g.git_commit('git -C /o commit'), g.gh_pr('gh pr merge 7', 'merge')))
+check("wrap1544+ flock -c behind one", g.git_commit("caffeinate -i flock /l -c 'git commit'"), g.git_commit("flock /l -c 'git commit'"))
+# Linear, by ratio so the machine's speed does not matter: 4 times the words, not 16 times the time.
+import time
+def took(c):
+    runs = []
+    for _ in range(3):
+        t0 = time.process_time()
+        g.git_commit(c)
+        runs.append(time.process_time() - t0)
+    return min(runs)
+for tail in ('arch -zzz echo git commit', 'git commit'):
+    small, big = (took('timeout 5 ' + 'caffeinate -i ' * n + tail) for n in (2000, 8000))
+    check(f"wrap1544= a long launcher chain is read in linear time {tail!r}", big < 10 * small, True)
+# A `$T` among those words counts as one word.
+for c in ('gtimeout "$T" git commit', 'gtimeout -k $K 5 git commit', 'gtimeout 5 git commit 2>/dev/null',
+          'gtimeout 2>/dev/null 5 git commit', 'caffeinate -t >x 5 git commit', 'caffeinate -i 2>/dev/null git commit', 'gtimeout --verbose 5 git commit', 'gtimeout --signal=KILL 5 git commit',
+          'caffeinate -i sudo --preserve-env=PATH git commit',
+          'gtimeout -- 5 git commit', 'caffeinate -i env -u git git commit',
+          'sudo -n caffeinate -i git commit', 'sudo -u git gtimeout 5 git commit', 'timeout 5 caffeinate $F git commit',
+          "caffeinate -i env -S 'git commit'"):
+    check(f"wrap1544+ {c!r}", g.git_commit(c)[0], True)
+# An option in no table keeps the reading from before #1544, a miss: it adds no over-block.
+for c in ('caffeinate -Z git commit', 'arch -zzz git commit', 'gtimeout --bogus 5 git commit', 'gtimeout --verbose=yes 5 git commit', 'gtimeout $OPTS 5 git commit',
+          'gtimeout 5 env --ignore-signal=INT git commit'):
+    check(f"wrap1544~ (known miss) {c!r}", g.git_commit(c)[0], False)
+for c in ('gtimeout -s 2>/dev/null TERM 5 echo git commit', 'gtimeout 5 env --help echo git commit',
+          'caffeinate -i nice --version echo git commit', 'gtimeout 5 env --ignore-signal=INT echo git commit',
+          'gtimeout --bogus 5 echo git commit', 'gtimeout 2>/dev/null 5 echo git commit', 'caffeinate X=1 git commit',
+          "gtimeout 5 env -u '>x' echo git commit", 'env -i echo caffeinate git commit',
+          'sudo -n echo gtimeout 5 git commit'):
+    check(f"wrap1544- {c!r}", g.git_commit(c)[0], False)
+for pre in ('caffeinate -i', 'caffeinate -t 5', 'chronic -v', 'unbuffer -p', 'arch -arm64',
+            'arch -arch arm64', 'gtimeout -k 5 9'):
+    check(f"wrap1544- env -S in the arguments of what {pre!r} runs",
+          g._env_split_string_payloads(f"{pre} echo env -i env -S 'git merge t'"), [])
+for c in ("caffeinate -Z echo env -i env -S 'git merge t'", "gtimeout --bogus 5 echo env -i env -S 'git merge t'",
+          "gtimeout 5 timeout --bogus 5 echo env -i env -S 'git merge t'",
+          "env -i /usr/bin/arch -arm64 /bin/echo env -i env -S 'git merge t'"):
+    check(f"wrap1544- {c!r}", g.git_ref_op(c)[0], '')
+for c in ('arch', 'grep "caffeinate git commit" notes.txt', 'brew install coreutils gtimeout git commit'):
+    check(f"wrap1544- {c!r}", g.git_commit(c)[0], False)
+for c in ("gtimeout 5 env -u '>x' git commit", "arch -d '>x' git commit", 'caffeinate -t 2>/dev/null 5 git commit'):
+    check(f"wrap1544+ past a value like a redirection {c!r}", g.git_commit(c)[0], True)
+# `env -S`: the string is the command they run, with the variables they set.
+for pre in ('chronic', 'gtimeout 5', 'arch -arm64', 'caffeinate -t 5 nice -n 5', 'nohup unbuffer -p'):
+    for sp in ('env -S', 'env -i env -S', 'env -i -S'):
+        check(f"wrap1544+ {pre} {sp}", (g.git_commit(f'{pre} {sp} "git commit"')[0], g.gh_pr(f'{pre} {sp} "gh pr merge 1"', 'merge')[0],
+              g.gh_pr_repo_override(f'{pre} {sp} "gh pr merge 1"', 'merge')), (True, True, False))
+        if sp != 'env -i -S':
+            c = f'{pre} env GH_REPO=o/r {sp} "gh pr merge 1"'
+            check(f"wrap1544= override seen {c!r}", (g.gh_pr(c, 'merge')[0], g.gh_pr_repo_override(c, 'merge')), (True, True))
+            c = f'{pre} env GIT_DIR=/x {sp} "git merge topic"'
+            check(f"wrap1544= repo variables {c!r}", g.git_ref_op(c, True)[2], [g.REF_OP_UNRESOLVABLE])
+for c in ('arch -e GH_REPO=o/r env -S "gh pr merge 1"', 'env GH_REPO=o/r chronic env -S "gh pr merge 1"'):
+    check(f"wrap1544= override seen {c!r}", (g.gh_pr(c, 'merge')[0], g.gh_pr_repo_override(c, 'merge')), (True, True))
+for w in ('arch -d', 'env -u', 'sudo -u'):      # accepted over-block, arch as the others
+    check(f"wrap1544= a redirection where {w} wants a value", g.git_commit(f'{w} >log git commit')[0], True)
+# What main refuses beside a split string it cannot read stays refused.
+for c in ('X="git merge t"; exec chronic env env -S"$X" >"a b"', 'exec chronic env env -S"git $(echo merge) t" 2>&1',
+          'sudo -n caffeinate -i env A=b env -S"$CMD" >"my log.txt"'):
+    check(f"wrap1544= refused {c!r}", g.git_ref_op(c, True)[2], [g.REF_OP_UNRESOLVABLE])
+for c in ('time A=b chronic git commit', 'time ! chronic git commit', 'time { chronic git commit; }', 'time (chronic git commit)',
+          'time -p gtimeout 5 git commit', "time A=b chronic bash -c 'git commit'"):
+    check(f"wrap1544+ after time {c!r}", g.git_commit(c)[0], True)
+for c in ('/usr/bin/time A=b chronic git commit', 'time A=b chronic echo git commit', 'time -p echo chronic git commit',
+          'time A=b echo chronic git commit', 'time echo chronic git commit',
+          "(chronic env A=b env -S 'git commit')"):       # the last runs it: a known miss, as on main
+    check(f"wrap1544~ after time or in a group {c!r}", g.git_commit(c)[0], False)
+check("wrap1544= variables after time", g.git_ref_op('time HOME=/x chronic git merge t', True)[2], [g.REF_OP_UNRESOLVABLE])
+# Any chain of these, generated: what only prints is not read, what runs is, with its selector.
+import random, re
+rnd = random.Random(1544)
+LINKS = ('gtimeout 5', 'gtimeout -k 5 9', 'gtimeout -s TERM $T', 'caffeinate -i', 'caffeinate -t 5 -dw 9', 'chronic -ev', 'unbuffer -p',
+         'arch -arm64', 'arch -arch arm64 -d X', 'sudo -n', 'sudo -u git', 'env -i A=b', 'env -u gh', 'timeout -s TERM 5', 'nice -n 5',
+         'flock -w 5 /tmp/l', 'ionice -c 3', 'stdbuf -oL', 'nohup')
+SHELLS = ('%s', '(%s)', 'case arch in a) %s;; esac', 'f() { %s; }; f', 'if %s; then :; fi', 'coproc J { %s; }', 'true && %s | cat')
+SETS = ('env GH_REPO=o/r', 'arch -e GH_HOST=h', 'sudo -n GH_REPO=o/r', 'env -i A=b GH_REPO=o/r')
+bad = []
+for _ in range(1500):
+    links = [rnd.choice(LINKS) for _ in range(rnd.randrange(3))]
+    links.insert(rnd.randrange(len(links) + 1), rnd.choice(LINKS[:9]))
+    chain, sh, sel = ' '.join(links), rnd.choice(SHELLS), rnd.choice(SETS)
+    prints, runs = sh % (chain + ' echo git commit'), sh % (chain + ' git commit')
+    merge = sh % (chain + ' ' + sel + ' gh pr merge 1')
+    if links[0] in LINKS[:9] and g.git_commit(prints)[0]:
+        bad.append(prints)
+    if not g.git_commit(runs)[0]:
+        bad.append(runs)
+    if not (g.gh_pr(merge, 'merge')[0] and g.gh_pr_repo_override(merge, 'merge')):
+        bad.append(merge)
+    ref = sh % (chain + ' ' + re.sub(r'GH_\w+=\S+', 'GIT_DIR=/x', sel) + ' git merge topic')
+    if g.REF_OP_UNRESOLVABLE not in g.git_ref_op(ref)[2]:
+        bad.append(ref)
+check("wrap1544= generated launcher chains", bad[:3], [])
+# Known misses, pinned: these build or feed their command at run time.
+for c in ('watch gh pr merge 1',
+          'script -q /dev/null gh pr merge 1', 'parallel gh pr merge ::: 1',
+          "bash <<< 'gh pr merge 1'", "echo 'gh pr merge 1' | bash",
+          'find . -maxdepth 0 -exec gh pr merge 1 \\;'):
+    check(f"wrap1544~ (known miss) {c!r}", g.gh_pr(c, 'merge')[0], False)
 
 # ── THE REPO-OVERRIDE SELECTOR MUST KEEP UP WITH THE WALK ────────────
 # Detecting a merge the override scan cannot see is WORSE than not detecting it:

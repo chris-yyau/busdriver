@@ -59,7 +59,7 @@ def readings(c):
 print("=== A. detectors: a re-cased wrapper reads as the lowercase one ===")
 WRAPPERS = ["env", "env -i", "sudo", "sudo -n", "sudo -u u", "doas", "nohup", "nice -n 5",
             "command", "time", "stdbuf -o0", "setsid", "timeout 5", "flock /tmp/l",
-            "ionice -c3"]
+            "ionice -c3", "gtimeout 5", "caffeinate -i", "chronic", "unbuffer -p", "arch -arm64"]
 SHAPES = ["{W} git commit -m x", "{W} git -C /r commit --amend -m x", "{W} gh pr merge 1",
           "{W} gh pr create --fill", "{W} gh pr merge 1 -R o/r", "{W} gh pr merge 1 --auto",
           "{W} GH_REPO=o/r gh pr merge 1", "{W} tee /r/f", "{W} printf x > /r/f",
@@ -67,8 +67,10 @@ SHAPES = ["{W} git commit -m x", "{W} git -C /r commit --amend -m x", "{W} gh pr
           "sudo -u u {W} gh pr merge 1", "X=1 {W} git -C /r commit -m x"]
 for shape in SHAPES:
     for pre in WRAPPERS:
-        if pre.startswith("ionice") and shape in ("{W} tee /r/f", "{W} git -C /r push"):
-            continue    # the write-anchor walk does not know ionice in lowercase either
+        if (pre.startswith("ionice") or pre.split()[0] in g._LISTED_WRAPPERS) and shape in ("{W} tee /r/f", "{W} git -C /r push"):
+            continue    # the write-anchor walk does not know these in lowercase either
+        if pre.split()[0] in g._LISTED_WRAPPERS and "{W} GH_REPO=" in shape:
+            continue    # `caffeinate X=1 gh` runs a program named X=1
         low = shape.replace("{W}", pre)
         want = readings(low)
         # The lowercase oracle must itself see something, or two misses compare equal.

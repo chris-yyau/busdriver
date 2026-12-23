@@ -38,7 +38,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "careful-guard.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -56,7 +57,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-commit-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -74,7 +76,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-pr-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -93,7 +96,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-merge-gate.sh"
             ],
-            "timeout": 20
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
@@ -111,7 +115,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "ref-ff-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -129,7 +134,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "no-verify-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -157,7 +163,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-implementation-gate.sh"
             ],
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },
@@ -175,7 +182,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "check-design-document.sh"
             ],
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },
@@ -193,7 +201,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "freeze-guard.sh"
             ],
-            "timeout": 3
+            "timeout": 3,
+            "onFailure": "block"
           }
         ]
       },
@@ -212,7 +221,8 @@
               "pre:bash:block-no-verify",
               "scripts/hooks/block-no-verify.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       },
@@ -271,7 +281,8 @@
               "pre:bash:dev-server-block",
               "scripts/hooks/pre-bash-dev-server-block.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       },
@@ -300,7 +311,8 @@
               "scripts/hooks/config-protection.js",
               "standard,strict"
             ],
-            "timeout": 30
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
@@ -319,7 +331,8 @@
               "pre:mcp-health-check",
               "scripts/hooks/mcp-health-check.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       }

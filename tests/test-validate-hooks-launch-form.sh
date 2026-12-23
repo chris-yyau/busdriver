@@ -338,6 +338,39 @@ for blk, i, hk in rows():
         break
 '
 
+# ── #1317: onFailure "block" on every fail-closed PreToolUse gate, and nowhere else ──
+# These pin the registration only. The block itself happens inside Claude Code after the hook
+# is already dead, so a crashing-gate test would need a real, logged-in `claude` session, which
+# CI does not have. It was measured by hand instead: see the #1317 addendum in ADR 0049.
+_must_block=$(python3 - "$HOOKS_JSON" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+print(sum((h.get("args") or [""])[0] == "closed" for b in doc["hooks"]["PreToolUse"] for h in b["hooks"]))
+PY
+)
+_rc=0; [[ "${_must_block:-0}" -gt 0 ]] || _rc=1
+assert "$_rc" "there are fail-closed PreToolUse gates to check ($_must_block)"
+for ((n = 0; n < ${_must_block:-0}; n++)); do
+    mutate "fail-closed PreToolUse gate #$n without onFailure" '
+del [h for b in doc["hooks"]["PreToolUse"] for h in b["hooks"] if (h.get("args") or [""])[0] == "closed"]['"$n"']["onFailure"]
+'
+done
+mutate "a gate whose onFailure is \"continue\"" '
+next(hk for _, _, hk in rows() if is_gate(hk) and "onFailure" in hk)["onFailure"] = "continue"
+'
+mutate "onFailure on a fail-OPEN registration" '
+next(hk for _, _, hk in rows() if (hk.get("args") or [""])[0] == "open")["onFailure"] = "block"
+'
+mutate "onFailure on a PostToolUse registration (the call already ran)" '
+next(h for b in doc["hooks"]["PostToolUse"] for h in b["hooks"] if (h.get("args") or [""])[0] == "closed")["onFailure"] = "block"
+'
+mutate "onFailure on an advisory hook outside the launcher" '
+next(hk for _, _, hk in rows() if "pre-read-size-advisory" in hk.get("command", ""))["onFailure"] = "block"
+'
+mutate "onFailure on a non-gating Codex nudge" '
+next(hk for _, _, hk in rows() if is_nudge(hk))["onFailure"] = "block"
+'
+
 # ── Property sweep: EVERY single-element deletion and duplication ───────────────────
 # The cases above are hand-picked, so they can only catch holes someone already imagined.
 # This sweep is exhaustive over one registration's argv: for each index, delete that element

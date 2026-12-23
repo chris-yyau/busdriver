@@ -207,6 +207,24 @@ const WRAPPER_OPERANDS = {
   },
 };
 
+function isBlockingGate(hook, event) {
+  return event === 'PreToolUse' && hook.command === CONTAINED_LAUNCHER
+    && Array.isArray(hook.args) && hook.args[0] === 'closed';
+}
+
+// #1317: the launcher only converts failures it lives to see. A timeout, a kill, or a
+// launcher that is missing leaves no exit code of ours, and Claude Code then runs the call
+// unless the registration itself says `onFailure: "block"` (Claude Code 2.1.295 or later).
+// On any other hook the field would turn an advisory hook's failure into a refused call.
+function hasWrongOnFailure(hook, label, event) {
+  const blocking = isBlockingGate(hook, event);
+  if (blocking ? hook.onFailure === 'block' : !('onFailure' in hook)) return false;
+  console.error(`ERROR: ${label} ` + (blocking
+    ? 'a fail-closed PreToolUse gate must carry `onFailure: "block"`; without it a timed-out or killed gate lets the call run (#1317)'
+    : "only a fail-closed PreToolUse gate may carry 'onFailure' (#1317)"));
+  return true;
+}
+
 function validateContainedLaunch(hook, label, eventType, matcher) {
   const argv = [hook.command, ...(Array.isArray(hook.args) ? hook.args : [])];
   const names = argv.filter(a => typeof a === 'string');
@@ -363,7 +381,7 @@ function hasUnknownGroupKeys(group, label) {
  * @returns {boolean} true if errors were found
  */
 function validateHookEntry(hook, label, eventType, matcher) {
-  let hasErrors = false;
+  let hasErrors = hasWrongOnFailure(hook, label, eventType);
 
   if (!hook.type || typeof hook.type !== 'string') {
     console.error(`ERROR: ${label} missing or invalid 'type' field`);

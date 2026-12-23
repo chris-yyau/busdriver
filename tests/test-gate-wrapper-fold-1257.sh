@@ -59,7 +59,8 @@ def readings(c):
 print("=== A. detectors: a re-cased wrapper reads as the lowercase one ===")
 WRAPPERS = ["env", "env -i", "sudo", "sudo -n", "sudo -u u", "doas", "nohup", "nice -n 5",
             "command", "time", "stdbuf -o0", "setsid", "timeout 5", "flock /tmp/l",
-            "ionice -c3", "gtimeout 5", "caffeinate -i", "chronic", "unbuffer -p", "arch -arm64"]
+            "ionice -c3", "gtimeout 5", "caffeinate -i", "chronic", "unbuffer -p", "arch -arm64",
+            "setpriv --nnp", "chpst -v", "eatmydata", "xvfb-run -a", "dbus-run-session --", "systemd-run --user"]
 SHAPES = ["{W} git commit -m x", "{W} git -C /r commit --amend -m x", "{W} gh pr merge 1",
           "{W} gh pr create --fill", "{W} gh pr merge 1 -R o/r", "{W} gh pr merge 1 --auto",
           "{W} GH_REPO=o/r gh pr merge 1", "{W} tee /r/f", "{W} printf x > /r/f",

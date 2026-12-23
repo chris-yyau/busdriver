@@ -866,6 +866,12 @@ echo "--- other launchers in the command slot (must warn) ---"
 check "setsid"                           ask  'setsid truncate -s 0 audit.log'
 check "flock"                            ask  'flock /tmp/l truncate -s 0 audit.log'
 check "unshare"                          ask  'unshare -r truncate -s 0 audit.log'
+for _l in 'gtimeout 5' chronic unbuffer 'setpriv --no-new-privs' 'chpst -u nobody' eatmydata 'xvfb-run -a' \
+          'dbus-run-session --' 'systemd-run --user' 'XVFB-RUN -a'; do
+  check "$_l runs truncate (#1574)"      ask  "$_l truncate -s 0 audit.log"
+  check "$_l runs rm -rf (#1574)"        ask  "$_l rm -rf /etc"
+done
+check "xvfb-run runs something harmless" allow 'xvfb-run -a npm test'
 
 # A wrapper OPTION whose arity is ambiguous must not swallow the interpreter.
 # `env -i` takes NO argument while `env -u FOO` takes one, so a single reading

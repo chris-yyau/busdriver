@@ -977,6 +977,8 @@ WRAPPERS = {"builtin",
             "setsid",
             "chroot", "unshare", "flock", "script", "watch", "parallel",
             "caffeinate", "arch", "xcrun",
+            "gtimeout", "chronic", "unbuffer", "setpriv", "chpst", "eatmydata",
+            "xvfb-run", "dbus-run-session", "systemd-run",
             # Remote and container dispatchers: the command they run is an
             # operand, so without these the dispatcher name consumes the slot
             # and `ssh dbhost psql -c ...` reads as if psql were an argument.

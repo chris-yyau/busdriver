@@ -1,3 +1,10 @@
+## [6.5.45](https://github.com/chris-yyau/busdriver/compare/v6.5.44...v6.5.45) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gates:** read git and gh behind setpriv, xvfb-run and four more launchers ([#1574](https://github.com/chris-yyau/busdriver/issues/1574)) ([#1583](https://github.com/chris-yyau/busdriver/issues/1583)) ([0632cb0](https://github.com/chris-yyau/busdriver/commit/0632cb0d5464e741923c06bc4efbc50d1048dbc7)), closes [#1544](https://github.com/chris-yyau/busdriver/issues/1544)
+
 ## [6.5.44](https://github.com/chris-yyau/busdriver/compare/v6.5.43...v6.5.44) (2026-12-23)
 
 

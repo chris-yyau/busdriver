@@ -247,6 +247,13 @@ for body in ("# it's fine\ngit -C /tmp commit", "git 2>&1 -C /tmp commit", "# it
     c = pre + body + "\nF\n:\n"
     f = g.gh_pr(c, "merge") if "merge" in body else g.git_commit(c)
     check(f[:2] == (True, "/tmp"), "read past it: %r" % c, f)
+# A program handed on is read both ways, however the command around it is read.
+for inner in ('x=$(cat <<"E")\ncat <<"F"\nE\ngit merge t\nF\n:\n', 'x=$(cat <<"E")\ngit merge t\nE\n'):
+    for w in ("arch -e GIT_DIR=/x bash -c '%s'", "bash -c '%s'"):
+        c = w % inner
+        check(g.git_ref_op(c)[0] == "merge", "a merge: %r" % c, g.git_ref_op(c))
+        c = c.replace("git merge t", "git commit")
+        check(g.git_commit(c)[0], "a commit: %r" % c)
 # A restored piece is a program of its own: its quotes reach nothing after it.
 for q in ("'", '"', BT, "$("):
     c = "x=$(cat <<'E')\ncat <<'G'\nE\necho " + q + "\nG\ngit commit\n"

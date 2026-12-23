@@ -46,12 +46,15 @@ def sees(r):
 
 print("=== A. a re-cased git or launcher reads as the lowercase one ===")
 LAUNCHERS = ["env", "env -i", "sudo", "sudo -n", "doas", "nohup", "nice -n 5", "command",
-             "time", "stdbuf -o0", "setsid", "timeout 5", "flock /tmp/l", "ionice -c3"]
+             "time", "stdbuf -o0", "setsid", "timeout 5", "flock /tmp/l", "ionice -c3",
+             "gtimeout 5", "caffeinate -i", "chronic", "unbuffer -p", "arch -arm64"]
 SHAPES = ["{L} git merge --ff-only topic", "{L} git -C /r merge topic", "{L} git pull",
           "{L} git -C /r pull origin main", "cd /a && {L} git merge topic",
           "{L} git zz topic", "{L} GIT_DIR=/x git merge topic"]
 for shape in SHAPES:
     for pre in LAUNCHERS:
+        if pre.split()[0] in g._LISTED_WRAPPERS and "{L} GIT_DIR=" in shape:
+            continue    # `caffeinate X=1 git` runs a program named X=1
         low = shape.replace("{L}", pre)
         want = ref(low)
         check(sees(want), "oracle sees  " + low, want)

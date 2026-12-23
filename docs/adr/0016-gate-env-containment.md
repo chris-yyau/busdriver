@@ -270,10 +270,13 @@ on `ECC_MCP_HEALTH_FAIL_OPEN`, plus ≥4 other behavior-affecting vars), so `env
 thought to require re-importing those "legit" vars. #351 resolved this differently — and
 more securely — by removing the dependency instead of re-importing it:
 
-- The one env var the hook genuinely needed for correctness under `env -i` + `cd /` was
-  the repo cwd (to find project-scoped `.claude.json`). It now reads that from the hook
-  **payload** `cwd` (same pattern as `config-protection.js`), so `process.cwd()` being
-  `/` no longer blinds config resolution. `tests/test-mcp-health-payload-cwd.sh` pins it.
+- It needs no repo cwd. #351 read `.claude.json` and `.claude/settings.json` from the
+  payload `cwd` to find project-scoped servers, but Claude Code does not load MCP servers
+  from either file (project scope is `.mcp.json`, behind an approval prompt), and the probe
+  runs the `command` it finds, so the lookup only let a repo choose that command. **Amended
+  (CHR-114):** the hook reads the operator's home config only, and a server defined anywhere
+  else gets no preflight probe. `tests/test-mcp-health-payload-cwd.sh` pins it. Do not re-add
+  a repo-side lookup, `.mcp.json` included, without checking Claude Code's approval state.
 - The other `ECC_MCP_*` vars turned out to be pure attack surface on the sanitized
   production path: they are intentionally not re-imported there (the repo's own test
   harness sets `ECC_MCP_HEALTH_STATE_PATH`, and direct (non-sanitized) launches still
@@ -357,8 +360,8 @@ a solo repo whose hook set changes rarely.
   the command only under `bash -c`). The single way this reopens is an upstream change to
   invoke hooks via `bash -c` — recorded as a revisit trigger.
 - **FIVE `node` gate hooks are now CONTAINED** via `sanitized-node.sh` (amended #616): the
-  three pure-block hooks (Task 3, see Scope), `mcp-health-check` (#351 — it reads its repo
-  cwd from the hook payload instead of `process.cwd()`, so `env -i` no longer changes its
+  three pure-block hooks (Task 3, see Scope), `mcp-health-check` (#351 — it reads only
+  the operator's home config (CHR-114), so `env -i` does not change its
   behavior and also wipes its `ECC_MCP_RECONNECT_COMMAND` shell-exec +
   `ECC_MCP_HEALTH_FAIL_OPEN` channels), and **`gateguard-fact-force`** (#616, both
   registrations). The remaining `node` reminder/logger/telemetry hooks make no allow/block

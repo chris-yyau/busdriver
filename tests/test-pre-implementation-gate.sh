@@ -285,6 +285,23 @@ run_test "#290 allow read marker piped to grep cp" "allow" "$(bash_input "cat $M
 # by exactly this shape. A residual that is the EASIEST path is not a residual.
 run_test "#519 wrapper sudo touch is now BLOCKED (was an ADR 0006 residual)" "block" "$(bash_input "sudo touch $SKIPF")"
 run_test "#519 wrapper env touch is blocked" "block" "$(bash_input "env touch $SKIPF")"
+# CHR-106: launchers missing from the list hid the same forge.
+for _l in "setpriv --no-new-privs" "xvfb-run -a" "dbus-run-session --" "gtimeout 5" chronic \
+          "chpst -u nobody" eatmydata "systemd-run --user"; do
+    run_test "CHR-106 $_l touch is blocked" "block" "$(bash_input "$_l touch $SKIPF")"
+done
+for _l in "setpriv --no-new-privs" "dbus-run-session --" "gtimeout 5" chronic eatmydata; do
+    run_test "CHR-106 $_l ls of the same path is allowed" "allow" "$(bash_input "$_l ls $SKIPF")"
+done
+# These three write a file through their own options, so any marker operand blocks.
+for _c in "xvfb-run -e $SKIPF true" "xvfb-run -e$SKIPF true" "xvfb-run --error-file=$SKIPF true" \
+          "xvfb-run -f $SKIPF true" "chpst -l $SKIPF true" "chpst -L $SKIPF true" \
+          "systemd-run --user -p StandardOutput=append:$SKIPF true" \
+          "systemd-run --user -p StandardError=truncate:$SKIPF true" \
+          "env -S 'chpst -l $SKIPF true'"; do
+    run_test "CHR-106 $_c is blocked" "block" "$(bash_input "$_c")"
+done
+run_test "CHR-106 xvfb-run away from markers is allowed" "allow" "$(bash_input "xvfb-run -a -e /tmp/xvfb.log npm test")"
 run_test "#519 wrapper command touch is blocked" "block" "$(bash_input "command touch $SKIPF")"
 # The read-only contract above still holds under peeling: a wrapper name appearing as
 # an ARGUMENT to a read must not flip the decision.

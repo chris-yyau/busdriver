@@ -1,3 +1,24 @@
+## [6.5.44](https://github.com/chris-yyau/busdriver/compare/v6.5.43...v6.5.44) (2026-12-23)
+
+
+### Bug Fixes
+
+* **hooks:** read MCP probe config only from the operator's home (CHR-114) ([#1581](https://github.com/chris-yyau/busdriver/issues/1581)) ([e892fea](https://github.com/chris-yyau/busdriver/commit/e892feaed026e8d7347124390c4ac458994362cc)), closes [#351](https://github.com/chris-yyau/busdriver/issues/351)
+
+## [6.5.43](https://github.com/chris-yyau/busdriver/compare/v6.5.42...v6.5.43) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gates:** read git and gh behind gtimeout, caffeinate, chronic, unbuffer and arch ([#1544](https://github.com/chris-yyau/busdriver/issues/1544)) ([#1577](https://github.com/chris-yyau/busdriver/issues/1577)) ([2712a0e](https://github.com/chris-yyau/busdriver/commit/2712a0ef7b7377161939dd91e87352948d61e4bd))
+
+## [6.5.42](https://github.com/chris-yyau/busdriver/compare/v6.5.41...v6.5.42) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gate:** read eight more launchers in the pre-implementation gate (CHR-106) ([#1575](https://github.com/chris-yyau/busdriver/issues/1575)) ([66ba332](https://github.com/chris-yyau/busdriver/commit/66ba332ea1263f96fc3e2888e855559af57a11aa))
+
 ## [6.5.41](https://github.com/chris-yyau/busdriver/compare/v6.5.40...v6.5.41) (2026-12-23)
 
 

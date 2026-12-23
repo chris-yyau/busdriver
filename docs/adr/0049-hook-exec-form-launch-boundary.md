@@ -221,6 +221,12 @@ above and the residual list below; the revisit trigger for them is spent.
   decision, so it now resolves to the declared disposition. Pinned by an INVERTED assertion
   at `tests/test-gate-env-containment.sh`, with a control row proving raw bash without the
   launcher is still fail-open, so the row cannot pass vacuously.
+  *Addendum, 2026-12-17 (#1317):* the launcher converts only the failures it lives to see. When
+  the hook timed out, was killed, or the launcher itself was missing, the tool call still ran
+  (measured on Claude Code 2.1.348 with a throwaway plugin). Every `closed` PreToolUse gate now
+  carries `onFailure: "block"`, which Claude Code honours from 2.1.295, and the validator pins
+  the field to the disposition. Cost: a gate that times out on a busy machine now refuses a call
+  it used to let through. Revisit if that shows up in practice, or if the field changes meaning.
 - **R10 — the outer-shell channel still exists for the 33 shell-form registrations.**
   31 advisory hooks (never contained, out of scope for ADR 0016) plus the 2 nudge
   exemptions. `SHELLOPTS=xtrace` with a command-substituting `PS4` executes arbitrary

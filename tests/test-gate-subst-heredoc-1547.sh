@@ -283,6 +283,13 @@ for p in ("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n",
     check(g.git_commit(c)[0], "read as in a word: %r" % c, "allowed: update this row")
 c = "shopt -s extglob\necho !(foo)#bar\ncat <<'E'\ngit commit -m x\nE\n:\n"
 check(not g.git_commit(c)[0], "no commit: %r" % c)
+# The walk reads a `#` after a `)` both ways: a case pattern's comment hides the backtick there.
+for p in ("case x in\nx)# `\n`cat <<'E'`\n" + MARK + "\nE\n;;\nesac\n",
+          "x=$(case x in\nx)# `\n`cat <<'E'`\n" + MARK + "\nE\n;;\nesac\n)\n"):
+    for sh in ZSH:
+        check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    c = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(c)[0], "a commit: %r" % c)
 # A quote in a comment after a `)` hides nothing: the reading without comments reads past it.
 for p in ("case x in\nx)# it's\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",
           "case x in\nx)# say \"hi\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",

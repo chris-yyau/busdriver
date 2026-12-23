@@ -298,10 +298,16 @@ run_gate "...and one whose first word is on the next line" \
     block "git q feature" "is a git alias reaching"
 git -C "$REPO" config --unset alias.q
 
-# runuser/setpriv are not wrappers the shared parser walks, so a git command
-# behind one produced NO operation at all — a fail-open, not an over-block.
-run_gate "setpriv is not walked as a wrapper, so it is unresolvable" \
+# Behind runuser, which the shared parser does not walk, or setpriv, a git command
+# once produced NO operation at all — a fail-open, not an over-block.
+run_gate "a merge behind setpriv is unresolvable" \
     block "setpriv --no-new-privs git merge feature" "cannot be resolved statically"
+for _l in "xvfb-run -a" "dbus-run-session --" "chpst -u nobody" "systemd-run --user"; do
+    run_gate "a merge behind $_l is seen (#1574)" \
+        block "$_l git merge --ff-only feature" "cannot be resolved statically"
+done
+run_gate "...and one behind eatmydata, which has no options" \
+    block "eatmydata git merge --ff-only feature" "would FAST-FORWARD the protected branch"
 run_gate "...and runuser the same" \
     block "runuser -u alice -- git merge feature" "cannot be resolved statically"
 # shellcheck disable=SC2016  # the literal $1 IS the alias body under test

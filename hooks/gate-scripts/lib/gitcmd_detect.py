@@ -126,13 +126,23 @@ _SCOPED_WRAPPERS = frozenset(('ionice',))
 _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
 
 
-# Launchers read only by their option tables, on the git/gh walk alone (#1544): Homebrew's
-# gtimeout, macOS caffeinate and arch, moreutils chronic, expect's unbuffer. Where the tables
+# Launchers read only by their option tables, on the git/gh walk alone (#1544, #1574): Homebrew's
+# gtimeout, macOS caffeinate and arch, moreutils chronic, expect's unbuffer, util-linux setpriv,
+# runit's chpst, eatmydata, xvfb-run, dbus-run-session, systemd-run. Where the tables
 # do not lead to a target, the command keeps the reading it had without these names. One
 # over-block is accepted, a redirection where an option wants its value (see _listed_command).
 # Out of the sets above for that reason: other scans read those.
-_LISTED_WRAPPERS = frozenset(('gtimeout', 'caffeinate', 'chronic', 'unbuffer', 'arch'))
+_LISTED_WRAPPERS = frozenset(('gtimeout', 'caffeinate', 'chronic', 'unbuffer', 'arch', 'setpriv', 'chpst',
+                               'eatmydata', 'xvfb-run', 'dbus-run-session', 'systemd-run'))
+# Of these, the ones that may run the command in another directory or environment, by options
+# (`chpst -C /x -e dir`, `setpriv --reset-env`) or by default (systemd-run: the service manager's),
+# as the variables they then count as setting. By name: what the gate reads from the caller's
+# directory or git config is then never taken for the command's (#1574). No shell word holds a NUL,
+# so none of these is a word of the command.
+_ELSEWHERE_SETS = {'chpst': ('GIT_DIR=\0', 'GH_REPO=\0'), 'systemd-run': ('GIT_DIR=\0', 'GH_REPO=\0'),
+                   'setpriv': ('HOME=\0',)}
 _ALL_LAUNCHERS = _ANY_WRAPPERS | _LISTED_WRAPPERS
+_LAUNCHER_LETTERS = frozenset(w.replace('-', '') for w in _ALL_LAUNCHERS)     # for _case_readings
 
 
 # #1272: launcher options whose value is the NEXT word (short letters, long words). A
@@ -1686,7 +1696,7 @@ def _case_readings(seg, name):
         base = word.rsplit('/', 1)[-1]
         bexact = re.sub(r'[^A-Za-z]', '', base)
         found.update(({bexact.lower(), re.sub(r'[^a-z]', '', base.casefold())}
-                      - {bexact}) & _ALL_LAUNCHERS)
+                      - {bexact}) & _LAUNCHER_LETTERS)
     if found - {name}:
         return (False, _LAUNCHERS, True)
     return (False, True) if found else (False,)
@@ -4187,11 +4197,34 @@ _LAUNCHER_OPTS = {
     'ionice': ('cn', 't', ('--class', '--classdata'), ('--ignore',)),
 }
 # The same for _LISTED_WRAPPERS, which reads gtimeout as timeout. From caffeinate(8), chronic(1),
-# unbuffer(1).
+# unbuffer(1), dbus-run-session(1) and the getopt tables of setpriv, chpst, xvfb-run and systemd-run.
+# An option that runs no command (`setpriv --dump`, `systemd-run --shell`) is left out, as unknown.
+# eatmydata has none. A table holds the options of every version, so a prefix of several still
+# counts: `xvfb-run --auto git commit` is an error on Arch and a commit on Debian, whose only match
+# is --auto-servernum. What this version would refuse is an accepted over-block (it runs nothing);
+# reading it as no command would hide a commit from the gate on another version.
 _LISTED_OPTS = {
     'caffeinate': ('tw', 'dimsu', (), ()),
     'chronic': ('', 'ev', (), ()),
     'unbuffer': ('', 'p', (), ()),
+    'setpriv': ('', '', ('--inh-caps', '--ambient-caps', '--bounding-set', '--ruid', '--euid', '--reuid', '--rgid',
+                         '--egid', '--regid', '--groups', '--securebits', '--pdeathsig', '--ptracer', '--selinux-label',
+                         '--apparmor-profile', '--landlock-access', '--landlock-rule', '--seccomp-filter'),
+                ('--nnp', '--no-new-privs', '--clear-groups', '--keep-groups', '--init-groups', '--reset-env')),
+    'chpst': ('uUbemdopfcrt/CnlL', 'vVP012', (), ()),
+    'xvfb-run': ('efnpsw', 'adl', ('--error-file', '--auth-file', '--server-num', '--xauth-protocol', '--server-args',
+                                   '--wait'), ('--auto-servernum', '--auto-display', '--listen-tcp')),
+    'dbus-run-session': ('', '', ('--config-file', '--dbus-daemon'), ()),
+    'systemd-run': ('HMCupE', 'rdRtTPqvG',
+                    ('--host', '--machine', '--capsule', '--unit', '--property', '--description', '--slice',
+                     '--expand-environment', '--service-type', '--uid', '--gid', '--nice', '--working-directory',
+                     '--root-directory', '--setenv', '--output', '--json', '--job-mode', '--background',
+                     '--path-property', '--socket-property', '--timer-property', '--on-active', '--on-boot',
+                     '--on-startup', '--on-unit-active', '--on-unit-inactive', '--on-calendar'),
+                    ('--no-ask-password', '--user', '--system', '--scope', '--slice-inherit', '--no-block',
+                     '--remain-after-exit', '--wait', '--send-sighup', '--same-dir', '--same-root-dir', '--pty', '--tty',
+                     '--pty-late', '--pipe', '--quiet', '--verbose', '--collect', '--ignore-failure', '--no-pager',
+                     '--on-timezone-change', '--on-clock-change')),
 }
 # arch(1), macOS: each option is one word (`-arm64` is no cluster). True: takes the next word.
 _ARCH_OPTS = dict.fromkeys(('-arch', '-d', '-e'), True)
@@ -4394,6 +4427,12 @@ def _unbraced(toks, words, i):
             yield i, ''.join(_tokenize(w)) if re.search(r'[\'"\\]', w) else w, True
 
 
+def _asks_help(base, o, value):
+    """`systemd-run --job-mode=help` prints the modes and runs nothing. No other value is checked."""
+    return base == 'systemd-run' and value == 'help' and any(
+        n.startswith(o) for n in ('--job-mode', '--output', '--json'))
+
+
 def _listed_command(toks, i, sets, words):
     """Index of the command that the launcher at toks[i], and every launcher it runs, ends up
     running, when a _LISTED_WRAPPERS one is among them. Each word counts as one, `$T` included.
@@ -4411,6 +4450,8 @@ def _listed_command(toks, i, sets, words):
             return None
         if value:
             value = False
+            if _asks_help(base, before, t):
+                return None
             if base == 'arch' and before == '-e':
                 sets.append(t)
         elif not ended and _is_launcher_option(base, t):
@@ -4418,7 +4459,7 @@ def _listed_command(toks, i, sets, words):
                 return None if made else at
             ended = t in ('-', '--')
             value = not ended and _listed_opt_takes(base, t)
-            if value is None:
+            if value is None or _asks_help(base, *t.partition('=')[::2]):
                 return None
         elif operand:
             operand, ended = False, True    # the duration or the lock file
@@ -4432,6 +4473,7 @@ def _listed_command(toks, i, sets, words):
             if made or not _is_launcher(base):
                 return i if seen and not made else None
             at, seen = i, seen or base in _LISTED_WRAPPERS
+            sets += _ELSEWHERE_SETS.get(base, ())
             base = 'timeout' if base == 'gtimeout' else base
             operand, ended = base in _OPERAND_WRAPPERS, False
     return None
@@ -8082,6 +8124,16 @@ def _has_git_scope_env(chunks):
     return False
 
 
+def _launched_payloads(seg):
+    """The strings `seg` has a shell or `env -S` run, each `$(…)` the outer shell expands read as
+    one word."""
+    own, at = '', 0
+    for k, x in sorted((_exact_substitution_spans(seg) or {}).items()):
+        own += seg[at:k] + '_'
+        at = k + len(x) + (2 if seg[k] == '`' else 3)
+    return _shell_payloads(own + seg[at:])
+
+
 def _listed_shell_reads(chunks):
     """(merges or pulls, aliases) as git_ref_op reads the strings that a _LISTED_WRAPPERS launcher
     setting a scope or config variable has a shell or `env -S` run (#1544): `arch -e GIT_DIR=/x
@@ -8092,11 +8144,7 @@ def _listed_shell_reads(chunks):
         for _op, seg in split_segments(chunk):
             if not any(_GIT_SCOPE_ENV_RE.match(w) for w in _listed_env(seg, toks_once(seg))):
                 continue
-            own, at = '', 0                 # `seg` with each such `$(…)` read as one word
-            for k, x in sorted((_exact_substitution_spans(seg) or {}).items()):
-                own += seg[at:k] + '_'
-                at = k + len(x) + (2 if seg[k] == '`' else 3)
-            for p in _shell_payloads(own + seg[at:]):
+            for p in _launched_payloads(seg):
                 r = _git_ref_op_chunks(_all_chunks(p), True, False)     # `chunks` has any deeper one
                 merges, aliases = merges or bool(r[0]), aliases or bool(r[6])
     return merges, aliases
@@ -8422,6 +8470,24 @@ def _iter_ref_op(chunk, allow_cd):
         pending_cd = None
 
 
+def _git_behind_identity_launcher(seg, argv, fold):
+    """True iff `seg` runs git behind su, runuser or setpriv. `argv` is _ref_op_seg's."""
+    if not argv:
+        return False
+    if _is_exe(argv[0], 'git', fold):
+        if not any(_wrapper_base(t.lstrip('({'), True) == 'setpriv' for t in toks_once(seg)):
+            return False
+        put = []
+        _command_argv(seg, 'git', wrapper_operands=True, fold=fold, sets=put)
+        return _ELSEWHERE_SETS['setpriv'][0] in put
+    # Folded only where the older readings do not walk past the name (su, runuser, setpriv): a
+    # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
+    if _bn_tok(argv[0]) not in _IDENTITY_WRAPPERS \
+       and _wrapper_base(argv[0], True) not in _IDENTITY_WRAPPERS - _ANY_WRAPPERS:
+        return False
+    return any(_is_exe(t, 'git', fold) for t in argv[1:])
+
+
 def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     """_iter_ref_op's reading of one segment: its result tuple, or None. `fold` reads
     the git and launcher words in any case, as APFS runs them (#1326)."""
@@ -8440,16 +8506,13 @@ def _ref_op_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
         _sub = _unparen(_git_subcommand(_all[_k:_end])[0])
         if _sub in _REF_OP_SUBS:
             return (_sub, '', [REF_OP_UNRESOLVABLE], _TORN_SCOPE, False)
-    # Folded only where no reading walks past the name (su, runuser, setpriv): a
-    # re-cased SUDO is walked by the folded reading, which then sees its git (#1326).
-    if argv and (_bn_tok(argv[0]) in _IDENTITY_WRAPPERS
-                 or _wrapper_base(argv[0], True) in _IDENTITY_WRAPPERS - _ANY_WRAPPERS) \
-       and any(_is_exe(t, 'git', fold) for t in argv[1:]):
-        # `_command_argv` walks past the wrappers IT knows; runuser, setpriv
-        # and su are not among them, so `setpriv --no-new-privs git merge
-        # topic` never reached the prefix check and produced NO operation at
-        # all — a fail-OPEN, not an over-block. Their grammars are not
-        # re-implemented here, so a git command behind one is unresolvable.
+    if _git_behind_identity_launcher(seg, argv, fold):
+        # `_command_argv` walks past the wrappers IT knows; runuser and su are
+        # not among them, so `runuser -u u git merge topic` never reached the
+        # prefix check and produced NO operation at all — a fail-OPEN, not an
+        # over-block. Their grammars are not re-implemented here, so a git command
+        # behind one is unresolvable. So is one behind setpriv, whose options
+        # are read (#1574): git may run with another HOME, and so another config.
         return ('merge', '', [REF_OP_UNRESOLVABLE], '', False)
     if not argv or not _is_exe(argv[0], 'git', fold):
         return None
@@ -8970,7 +9033,8 @@ def _env_selector_in_prefix(seg):
     j = 0
     # Or the merge found there would pass as this repo's. These count as `env GH_REPO=o/r`
     # does: for the whole command (see above), and whatever unsets them later.
-    if any(_GH_ENV_ASSIGN_RE.match(w) for w in _listed_env(seg, toks, 'gh')):
+    # A marker of _ELSEWHERE_SETS reaches no other command: gh_pr_repo_override reads those.
+    if any(_GH_ENV_ASSIGN_RE.match(w) and '\0' not in w for w in _listed_env(seg, toks, 'gh')):
         return True
     while j < len(toks):
         t = toks[j]
@@ -9251,6 +9315,14 @@ def _gh_pr_argv(seg, subcommand):
     return None
 
 
+def _gh_pr_elsewhere(seg, subcommand, rest):
+    """True iff `seg` runs its `gh pr <subcommand>` where the repository is unknown (#1574).
+    `rest` is _gh_pr_argv's."""
+    if _ELSEWHERE_SETS['chpst'][1] not in _listed_env(seg, toks_once(seg), 'gh'):
+        return False
+    return rest is not None or any(gh_pr(p, subcommand)[0] for p in _launched_payloads(seg))
+
+
 @_past_comments(lambda got, other: got or other())
 def gh_pr_repo_override(cmd, subcommand, _decode=None):
     """True iff a command containing a real `gh pr <subcommand>` invocation steers it
@@ -9294,6 +9366,8 @@ def gh_pr_repo_override(cmd, subcommand, _decode=None):
         if _env_selector_in_prefix(seg) or _exports_selector(seg):
             env_selector = True
         rest = _gh_pr_argv(seg, subcommand)
+        if _gh_pr_elsewhere(seg, subcommand, rest):
+            return True
         if rest is None:
             continue
         found = True

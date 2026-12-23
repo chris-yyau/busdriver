@@ -220,17 +220,43 @@ check(time.time() - t0 < 10, "in time: fences with no terminator", time.time() -
 for c in ("x=$(\ncat <<'A' <<'B'\nit's\nA\nB\ncat <<'E')\ngit commit\nE\n",
           "x=$(\ncat <<'A' <<'B'\nit's\nA\n$(\nB\ny=$(cat <<'E')\ngit commit\nE\n)\n"):
     check(g.git_commit(c)[0], "a commit: %r" % c)
-# With no terminator bash 5 reads the rest as its text: what zsh sets aside stays aside.
-p = "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nF\n"
+# ACCEPTED OVER-BLOCK: with no terminator what bash 5 reads is not certain, so the rest is commands.
+p = "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nF\n:\n"
 for sh in SHELLS + ([[BASH5, "-c"]] if BASH5 else []):
-    check(runs(sh, p) is not True, "%s does not run it: %r" % (sh[0], p))
-check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
+    check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+check(g.git_commit(p.replace(MARK, "git commit -m x"))[0], "read as commands: %r" % p)
+# What bash 5 runs of a text the zsh reading hands an interpreter is read too. ACCEPTED OVER-COUNT:
+# a merge there is read in both.
+c = "x=$(cat <<'E')\nbash <<'F'\nE\ngh pr merge 1\nF\n"
+check(g.gh_pr_count(c, "merge") >= 1, "a merge: %r" % c, g.gh_pr_count(c, "merge"))
+p = "x=$(cat <<'E')\nbash <<'F'\ncat <<'G'\nE\n" + MARK + "\nG\nF\n:\n"
+if BASH5:
+    check(runs([BASH5, "-c"], p) is True, "bash 5 runs it: %r" % p)
+check(g.git_commit(p.replace(MARK, "git commit -m x"))[0], "a commit: %r" % p)
+# What only bash 5 runs keeps its directory: it is that reading's top level.
+pre = "x=$(cat <<'E')\ncat <<'F'\nE\n"
+for body, want in (("git -C /tmp commit", "/tmp"), ("cd /tmp && git commit", "/tmp")):
+    c = pre + body + "\nF\n:\n"
+    check(g.git_commit(c)[:2] == (True, want), "scoped %s: %r" % (want, c), g.git_commit(c))
+c = pre + "cd /tmp && gh pr merge 2\nF\n:\n"
+check(g.gh_pr(c, "merge")[:2] == (True, "/tmp"), "scoped merge: %r" % c, g.gh_pr(c, "merge"))
+c = "x=$(cat <<'E')\ngit -C /tmp commit\nE\n"
+check(g.git_commit(c)[:2] == (True, "/tmp"), "scoped as zsh reads it: %r" % c, g.git_commit(c))
+# Each other reading, as bash 5 has it too: past a comment with a quote, a redirection.
+for body in ("# it's fine\ngit -C /tmp commit", "git 2>&1 -C /tmp commit", "# it's\ncd /tmp && gh pr merge 2"):
+    c = pre + body + "\nF\n:\n"
+    f = g.gh_pr(c, "merge") if "merge" in body else g.git_commit(c)
+    check(f[:2] == (True, "/tmp"), "read past it: %r" % c, f)
+# A restored piece is a program of its own: its quotes reach nothing after it.
+for q in ("'", '"', BT, "$("):
+    c = "x=$(cat <<'E')\ncat <<'G'\nE\necho " + q + "\nG\ngit commit\n"
+    check(g.git_commit(c)[0], "a commit after %r: %r" % (q, c))
 # Fences that overlap: each here-document after them still read as data.
 c = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nx\nF\nD\nE\ncat <<'G'\ngit commit\nG\n"
 check(not g.git_commit(c)[0], "no commit after two fences: %r" % c)
-p = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nD\n" + MARK + "\nF\nE\n"     # data to all three
-for sh in SHELLS + ([[BASH5, "-c"]] if BASH5 else []):     # zsh then runs E: not found
-    check(runs(sh, p) is not True, "%s does not run it: %r" % (sh[0], p))
+p = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nD\n" + MARK + "\nF\nE\n:\n"     # data to all three
+for sh in SHELLS + ([[BASH5, "-c"]] if BASH5 else []):     # zsh runs E (not found), then :
+    check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
 check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
 
 # Programs one after another: a commit in the whole exactly when one of them has one.

@@ -1210,6 +1210,10 @@ def _unsubstituted(s, probe=False):
 # outside an assignment's value (_unsubstituted, #1524). 7: as 2, and with what a shell or `env -S`
 # hands on as the next one gets it, without the backslash dropped on the way (#1532).
 _drop = [0]
+# #1547: which reading of a here-document that zsh ends at a span around its opener _all_chunks
+# takes at the top level, where a command keeps its directory: 'z' zsh's and bash 3.2's, '5'
+# bash 5's. None (outside _past_comments): zsh's, with what only bash 5 runs as programs of its own.
+_b5 = [None]
 # The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
 _walked = [None, None]
 
@@ -1247,6 +1251,19 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
+            def bash5():        # #1547: a here-document zsh ends early, every reading as bash 5 has it
+                _b5[0] = '5'
+                return readings(cmd, *rest, **kw)
+            was, _b5[0] = _b5[0], 'z'
+            try:
+                got = readings(cmd, *rest, **kw)
+                if '<<' in cmd and any(_heredoc_readings(strip_continuations(x))[1] for x in {cmd, _uncommented(cmd)}):
+                    got = pick(got, bash5)
+                return got
+            finally:
+                _b5[0] = was
+
+        def readings(cmd, *rest, **kw):
             def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
@@ -1262,7 +1279,7 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
                 was, _drop[0] = _drop[0], last
                 try:
                     text = _uncommented(cmd) if last else cmd
-                    chunks = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
+                    chunks = _walked[1] if _walked[0] == (text, last, _b5[0]) else _all_chunks(text)
                     _drop[0] = 3
                     return any(_HID in _masked(x) for x in chunks)
                 finally:
@@ -1498,8 +1515,8 @@ def _memo_walk(fn):
     def reader(*args, **kw):
         if len(args) != 1 or kw:
             return fn(*args, **kw)
-        return list(walk(args[0], _drop[0])[0])
-    reader.walk = lambda text: walk(text, _drop[0])
+        return list(walk(args[0], (_drop[0], _b5[0]))[0])
+    reader.walk = lambda text: walk(text, (_drop[0], _b5[0]))
     return reader
 
 
@@ -3452,7 +3469,7 @@ def _outside(cmd, start, end, spans):
     return pieces
 
 
-def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh=True, inert=None):
+def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh=True, inert=None, runs5=None):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
     Returns (chunks, payload, next_i, settled, ended): `chunks` are text pieces to append to the
@@ -3463,8 +3480,9 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
     #1547: with `zsh`, read as zsh and bash 3.2 do, which end a here-document where a span around
     its opener closes before its terminator (`ended`); `settled`: no span is open at the opener,
     so a later walk may start there. Without, read as bash 5 does, as this did before. `inert`: the
-    (start, end) of each text the bash 5 reading sets aside; of a text this one sets aside, what is
-    outside them stays as commands, so both readings are scanned."""
+    (start, end) of each text the bash 5 reading sets aside; of a text this one sets aside, each piece
+    outside them goes to `runs5`, a program of its own, so both readings are scanned. ACCEPTED
+    OVER-COUNT: a piece of a text an interpreter here runs is read twice."""
     chunks = []
     # Pick the group that MATCHED, not the first truthy one: `<<''` is a
     # valid empty delimiter (terminated by the first blank line), and
@@ -3530,8 +3548,6 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
         # Emitting the text unchanged keeps it in the scanned string, so an
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
-        if not zsh and skips is not None:
-            skips.append((body_start, len(cmd)))   # bash 5 reads the rest as its text (#1547)
         return chunks, None, len(cmd), False, False
     if zsh and (_opener_in_closed_span(cmd, top, i, end, skips or ()) == 1
                 or r == -1 and top < line_start and _opener_in_closed_span(cmd, line_start, i, end) == 1):
@@ -3543,8 +3559,8 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
     # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
     # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
     payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
-    if inert is not None:
-        chunks += _outside(cmd, body_start, term_end, inert)     # what bash 5 runs of it (#1547)
+    if inert is not None and runs5 is not None:
+        runs5 += _outside(cmd, body_start, term_end, inert)     # what bash 5 runs of it (#1547)
     # The terminator line is shell SYNTAX, not a command — dropping it (rather
     # than emitting it back into the scanned text) stops a delimiter that happens
     # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
@@ -3687,13 +3703,20 @@ def _split_inert_heredocs(cmd):
     """
     # #1547: read as zsh and bash 3.2 do; where they end a here-document at a span around its opener,
     # bash 5 reads on as before, so what that reading runs of the texts set aside is kept as well.
-    text, payloads, _, ended = _heredoc_pass(cmd)
-    if ended:
-        bash5 = _heredoc_pass(cmd, zsh=False)
+    (text, payloads, _), bash5 = _heredoc_readings(cmd)
+    if bash5:
         text, more = _heredoc_pass(cmd, inert=bash5[2])[:2]
         have = set(more)
         payloads = more + [x for x in bash5[1] if x not in have]
-    return text, payloads
+    return text, list(payloads)
+
+
+@_memo_list
+def _heredoc_readings(cmd):
+    """#1547: [zsh's and bash 3.2's reading of cmd's here-documents, bash 5's where it differs or
+    else None], each (text, payloads, the (start, end) of each text set aside)."""
+    z = _heredoc_pass(cmd)
+    return [z[:3], _heredoc_pass(cmd, zsh=False)[:3] if z[3] else None]
 
 
 def _heredoc_pass(cmd, zsh=True, inert=None):
@@ -3772,7 +3795,7 @@ def _heredoc_pass(cmd, zsh=True, inert=None):
         seen = max(seen, i)
         at, held = i, len(skips)
         chunks, payload, i, settled, end = _consume_heredoc(cmd, i, m, line_start, top, walked < _WALK_BUDGET,
-                                                            skips, zsh, inert)
+                                                            skips, zsh, inert, payloads)
         ended = ended or end
         every += skips[held:]
         if settled:                     # walks from here on start at this opener
@@ -6141,7 +6164,11 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     if _drop[0] == 7 and _depth:            # the command itself came so from _past_comments
         cmd = _masked(cmd, _handed is None, 1)
     cmd = strip_continuations(cmd)
-    cmd, heredoc_payloads = _split_inert_heredocs(cmd)
+    if _depth or _b5[0] is None:
+        cmd, heredoc_payloads = _split_inert_heredocs(cmd)
+    else:
+        z, b5 = _heredoc_readings(cmd)
+        cmd, heredoc_payloads = (b5[0], list(b5[1])) if _b5[0] == '5' and b5 else (z[0], list(z[1]))
     texts, bodies = [cmd], []
     bodies_of = [bodies]          # the unquoted here-document bodies each reading found
     if _decode is not False:      # True: as bash 4.2+ decodes; _V3: as bash 3.2 does
@@ -6227,7 +6254,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # closed rather than silently report "nothing here".
         _truncated.append(True)
     if _truncated is not None and not _depth and _decode is False:
-        _walked[:] = (given, _drop[0]), chunks
+        _walked[:] = (given, _drop[0], _b5[0]), chunks
     return chunks
 
 

@@ -888,7 +888,9 @@ for c in ('time -o report chronic git commit', 'time time -o f chronic git commi
 # Any chain of these, generated: what only prints is not read, what runs is, with its selector.
 import random, re
 rnd = random.Random(1544)
-LINKS = ('gtimeout 5', 'gtimeout -k 5 9', 'gtimeout -s TERM $T', 'caffeinate -i', 'caffeinate -t 5 -dw 9', 'chronic -ev', 'unbuffer -p',
+LINKS = ('setpriv --nnp --reuid 1000', 'setpriv --inh-caps=-all', 'chpst -vu nobody -/ /r', 'eatmydata', 'eatmydata --',
+         'xvfb-run -a -s "-screen 0"', 'dbus-run-session --config-file /f --', 'systemd-run --user -qp A=b --uid 5', 'systemd-run --pipe -E A',
+         'gtimeout 5', 'gtimeout -k 5 9', 'gtimeout -s TERM $T', 'caffeinate -i', 'caffeinate -t 5 -dw 9', 'chronic -ev', 'unbuffer -p',
          'arch -arm64', 'arch -arch arm64 -d X', 'sudo -n', 'sudo -u git', 'env -i A=b', 'env -u gh', 'timeout -s TERM 5', 'nice -n 5',
          'flock -w 5 /tmp/l', 'ionice -c 3', 'stdbuf -oL', 'nohup')
 SHELLS = ('%s', '(%s)', 'case arch in a) %s;; esac', 'f() { %s; }; f', 'if %s; then :; fi', 'coproc J { %s; }', 'true && %s | cat')
@@ -896,11 +898,11 @@ SETS = ('env GH_REPO=o/r', 'arch -e GH_HOST=h', 'sudo -n GH_REPO=o/r', 'env -i A
 bad = []
 for _ in range(1500):
     links = [rnd.choice(LINKS) for _ in range(rnd.randrange(3))]
-    links.insert(rnd.randrange(len(links) + 1), rnd.choice(LINKS[:9]))
+    links.insert(rnd.randrange(len(links) + 1), rnd.choice(LINKS[:18]))
     chain, sh, sel = ' '.join(links), rnd.choice(SHELLS), rnd.choice(SETS)
     prints, runs = sh % (chain + ' echo git commit'), sh % (chain + ' git commit')
     merge = sh % (chain + ' ' + sel + ' gh pr merge 1')
-    if links[0] in LINKS[:9] and g.git_commit(prints)[0]:
+    if links[0] in LINKS[:18] and g.git_commit(prints)[0]:
         bad.append(prints)
     if not g.git_commit(runs)[0]:
         bad.append(runs)
@@ -910,6 +912,52 @@ for _ in range(1500):
     if g.REF_OP_UNRESOLVABLE not in g.git_ref_op(ref)[2]:
         bad.append(ref)
 check("wrap1544= generated launcher chains", bad[:3], [])
+# ── setpriv, chpst, eatmydata, xvfb-run, dbus-run-session, systemd-run (#1574) ────────────
+for pre in ('setpriv --no-new-privs', 'setpriv --reuid 1000 --clear-groups', 'setpriv --bounding-set -all --reset-env',
+            'chpst -u nobody', 'chpst -vP -m 9 -r 9', 'chpst -012', 'eatmydata', 'eatmydata --', 'xvfb-run -a', 'xvfb-run -ae /l',
+            'xvfb-run --auto-display -n 5', "xvfb-run --server-args='-screen 0' --", 'dbus-run-session', 'dbus-run-session --',
+            'dbus-run-session --dbus-daemon=/d --config-file /f', 'systemd-run', 'systemd-run --user --scope',
+            'systemd-run --uni x -tG', 'systemd-run --unit=help --job-mode=fail -u help', 'systemd-run -p A=b --wait --', 'XVFB-RUN -a', '/usr/bin/Systemd-Run --user'):
+    check(f"wrap1574+ {pre!r}", (g.git_commit(f'{pre} git -C /o commit -m x', True)[:2], g.gh_pr(f'{pre} gh pr merge 7', 'merge', True)[0],
+          g.gh_pr(f'{pre} gh pr create', 'create', True)[0], g.git_ref_op(f'{pre} git merge topic', True)[0],
+          g.git_commit(f"{pre} bash -c 'git commit'", True)[0], g.git_commit(f"{pre} env -S 'git commit'", True)[0]),
+          ((True, '/o'), True, True, 'merge', True, True))
+    check(f"wrap1574- {pre!r} runs echo", (g.git_commit(f'{pre} echo git commit', True)[0],
+          g.gh_pr(f'{pre} echo gh pr merge 1', 'merge', True)[0]), (False, False))
+# chpst and systemd-run may run it in another directory or environment: never this repository.
+for pre in ('chpst -C /o', 'chpst -e /d', 'chpst -u nobody', 'systemd-run', 'systemd-run --user -E GH_REPO=o/r', 'systemd-run -EGH_REPO=o/r',
+            'systemd-run --setenv=GH_REPO=o/r', 'systemd-run -M box', 'nohup systemd-run --working-directory=/o'):
+    check(f"wrap1574= another repository {pre!r}", (g.gh_pr_repo_override(f'{pre} gh pr merge 1', 'merge'),
+          g.git_ref_op(f'{pre} git merge topic', True)[2], g.git_ref_op(f"{pre} bash -c 'git merge topic'", True)[2]),
+          (True, [g.REF_OP_UNRESOLVABLE], [g.REF_OP_UNRESOLVABLE]))
+    check(f"wrap1574- {pre!r} git status", g.git_ref_op(f'{pre} git status', True)[0], '')
+for tail in ('gh --version', 'gh pr view 2 --json mergedAt', 'gh pr list --label new', 'git status', "bash -c 'echo gh pr merge 1'",
+             "bash -c 'gh pr view 2 --json merged'", 'bash -c "echo $(gh pr merge 2)"'):
+    check(f"wrap1574- a later command is not the merge {tail!r}",
+          g.gh_pr_repo_override(f'gh pr merge 1 && systemd-run --user {tail}', 'merge'), False)
+for tail in ("bash -c 'gh pr merge 1'", '''env -S 'gh pr me""rge 1' ''', 'gh pr m""erge 1', r'gh pr m\erge 1', "gh pr $'\\x6derge' 1"):
+    check(f"wrap1574= another repository {tail!r}", (g.gh_pr(f'systemd-run --user {tail}', 'merge')[0],
+          g.gh_pr_repo_override(f'systemd-run --user {tail}', 'merge')), (True, True))
+check("wrap1574= another repository for a create", g.gh_pr_repo_override('systemd-run gh pr new --fill', 'create'), True)
+for pre in ('setpriv --nnp', 'eatmydata', 'xvfb-run -a', 'dbus-run-session --'):
+    check(f"wrap1574- names no other repo {pre!r}", g.gh_pr_repo_override(f'{pre} gh pr merge 1', 'merge'), False)
+# The ref gate refuses any git behind setpriv by name, read past or not.
+for sub in ('status', 'push', 'commit -m x', 'zz', 'merge topic'):
+    for pre in ('setpriv --nnp', 'setpriv --bogus', 'SETPRIV --nnp', '(setpriv', '(SETPRIV --nnp'):
+        check(f"wrap1574= refused {pre} git {sub}", g.git_ref_op(f'{pre} git {sub}', True)[:3], ('merge', '', [g.REF_OP_UNRESOLVABLE]))
+for c in ("setpriv --nnp bash -c 'git merge topic'", "setpriv --nnp env -S 'git merge topic'", "$(SETPRIV env timeout ionice env -S 'git merge topic')"):
+    check(f"wrap1574= another HOME {c!r}", g.git_ref_op(c, True)[2], [g.REF_OP_UNRESOLVABLE])
+for c in ('env -u setpriv git status', 'sudo -u setpriv git status', 'git commit -m setpriv', 'chronic env -u setpriv git push', 'chronic env "HOME=?" git status',
+          "chronic setpriv --nnp sh -c 'echo $1' sh git", "sudo -u- -u git -n setpriv --groups git xvfb-run -- bash -c 'echo x'"):
+    check(f"wrap1574- setpriv is a value {c!r}", g.git_ref_op(c, True)[0], '')
+# A prefix of two options is one option in another version of the program: counted, over-block kept.
+for c in ('xvfb-run --auto git commit', 'systemd-run --same git commit', 'systemd-run --on-unit 5 git commit'):
+    check(f"wrap1574= a prefix of several {c!r}", g.git_commit(c)[0], True)
+# These run no command, and an option in no table keeps the older reading.
+for c in ('setpriv --dump git commit', 'setpriv --list-caps git commit', 'systemd-run --shell git commit', 'systemd-run --version git commit',
+          'systemd-run --job-mode=help git commit', 'systemd-run --output help git commit', 'systemd-run --user --js=help git commit',
+          'xvfb-run --help git commit', 'chpst -Z git commit', 'dbus-run-session --help git commit'):
+    check(f"wrap1574- {c!r}", g.git_commit(c)[0], False)
 # Known misses, pinned: these build or feed their command at run time.
 for c in ('watch gh pr merge 1',
           'script -q /dev/null gh pr merge 1', 'parallel gh pr merge ::: 1',

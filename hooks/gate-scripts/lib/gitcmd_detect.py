@@ -571,7 +571,7 @@ _CLOSE_RE = re.compile(r'\s*\)')
 _ARRAY_RE = re.compile(r'[\w+\]]=')
 _LEADS = r'[&|]?(?:\s|\\\n|(?:[{!]|if|then|elif|else|while|until|do|time|-p|coproc)(?=\s|\\\n))*'    # the rest of `&&`, and words that a command goes on after
 _LEADS_RE = re.compile(_LEADS)
-_BEFORE_RE = re.compile(r'\s*#[^\n]*|' + _LEADS + r'(case\s.{0,999}\sin\s*)?', re.S)
+_BEFORE_RE = re.compile(r'\s*#[^\n]*|' + _LEADS + r'(case\s.{0,999}\sin(?:\s|\\\n)*(?:(?<=\s)#[^\n]*)?)?', re.S)       # ACCEPTED OVER-BLOCK: a longer subject, as each `(` looks back
 _FIRST_RE = re.compile(r'[$<=]\(')      # ACCEPTED OVER-BLOCK, as before: `cat <<E $(true; sh)`, where one later in it counts
 _GROUP_RE = re.compile(r'(?:\s|\\\n)*\(')
 _JOINS_RE = re.compile(r'[|})]|\b(?:fi|done|esac)\b')      # what a command that goes on past its line has

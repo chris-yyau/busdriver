@@ -184,8 +184,9 @@ def _murky_opt(wrapper, opt, host=False):
     it are then no wrapper's (#1567)."""
     split = wrapper == 'env' and opt.startswith('--s')
     if wrapper == 'env' and opt[:2] != '--':
+        stops = frozenset('S') | _DETACHED_VALUE_OPTS['env'][0] | _OMITTED_VALUE_OPTS['env'][0]
         for ch in opt[1:]:                  # a letter of the option, not of a value (`-uSHELL`)
-            if ch == 'S' or ch in _DETACHED_VALUE_OPTS['env'][0] or ch in _OMITTED_VALUE_OPTS['env'][0]:
+            if ch in stops:
                 split = ch == 'S'
                 break
     return split or (_runs_nothing(wrapper, opt) and not host)
@@ -196,7 +197,9 @@ def _may_take_value(wrapper, opt):
     past cluster letters the tables do not know (`sudo -bp X`), and a long option by any
     abbreviation getopt_long accepts (`env --uns X`) (#1567)."""
     spec = _DETACHED_VALUE_OPTS.get(wrapper)
-    if spec is None or opt == '--' or opt[:1] != '-':
+    if spec is None or opt == '--':
+        return False
+    if not opt.startswith('-'):
         return False
     more = _OMITTED_VALUE_OPTS.get(wrapper, _NO_OPTS)
     if opt.startswith('--'):

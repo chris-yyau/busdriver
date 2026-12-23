@@ -1,3 +1,10 @@
+## [6.5.39](https://github.com/chris-yyau/busdriver/compare/v6.5.38...v6.5.39) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gates:** block the call when a fail-closed PreToolUse gate cannot answer ([#1468](https://github.com/chris-yyau/busdriver/issues/1468)) ([5c60e2a](https://github.com/chris-yyau/busdriver/commit/5c60e2a1737451e521de418a0b7fb87a25806e04)), closes [#1317](https://github.com/chris-yyau/busdriver/issues/1317)
+
 ## [6.5.38](https://github.com/chris-yyau/busdriver/compare/v6.5.37...v6.5.38) (2026-12-22)
 
 

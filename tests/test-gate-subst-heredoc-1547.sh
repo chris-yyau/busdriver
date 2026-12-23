@@ -261,34 +261,36 @@ for inner in ('x=$(cat <<"E")\ncat <<"F"\nE\ngit merge t\nF\n:\n', 'x=$(cat <<"E
         check(g.git_ref_op(c)[0] == "merge", "a merge: %r" % c, g.git_ref_op(c))
         c = c.replace("git merge t", "git commit")
         check(g.git_commit(c)[0], "a commit: %r" % c)
-# A `#` after a case pattern's `)` starts a comment; after a `$(…)` it is in the word.
-for p, ran in (("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n", False),
-               ("echo $(echo a)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
-               ("echo foo\\)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
-               ("echo foo\\ # `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
-               ("case x in\n(x)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n", False),
-               ("(echo a)# `\ncat <<'E' # `\n" + MARK + "\nE\n:\n", False),
-               ("a=(x)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
-               ("a+=(x)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True),
-               ("shopt -s extglob\necho @(a)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n", True)):
-    if not ran:
-        for sh in SHELLS:
-            if "(x)" not in p or "zsh" not in sh[0]:        # zsh does not parse `(x)#` there
-                check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
-    elif BASH5:
+# A `#` in a word is no comment: after an escaped character, a `$(…)`, `a=(…)` or extglob's `@(…)`.
+for p in ("echo $(echo a)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n",
+          "echo foo\\)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n",
+          "echo foo\\ # `\ncat <<'E' # `\n" + MARK + "\nE\n`\n",
+          "a=(x)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n",
+          "a+=(x)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n",
+          "shopt -s extglob\necho @(a)# `\ncat <<'E' # `\n" + MARK + "\nE\n`\n"):
+    if BASH5:
         check(runs([BASH5, "-c"], p) is True, "bash 5 runs it: %r" % p)
     c = p.replace(MARK, "git commit -m x")
-    check(bool(g.git_commit(c)[0]) == ran, ("a commit: %r" if ran else "no commit: %r") % c)
-# ACCEPTED OVER-BLOCK: `!(…)` is extglob's or a negated subshell, as the shell's options have it.
-c = "!(echo a)# `\ncat <<'E' # `\ngit commit -m x\nE\n:\n"
-check(g.git_commit(c)[0], "read as extglob's: %r" % c, "allowed: update this row")
-# A `#` that may or may not start a comment is walked both ways: only where one finds a span
-# around the opener is the text read as commands (ACCEPTED OVER-BLOCK, as for the rows below).
+    check(g.git_commit(c)[0], "a commit: %r" % c)
+# ACCEPTED OVER-BLOCK: after a case pattern's or a subshell's `)` a `#` starts a comment, but after
+# `a=(x)`, extglob's `@(x)` or zsh's `foo(N)` it does not, and the walk cannot tell them apart.
+for p in ("case x in\nx)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n",
+          "(echo a)# `\ncat <<'E' # `\n" + MARK + "\nE\n:\n",
+          "if (true)# `\nthen\ncat <<'E' # `\n" + MARK + "\nE\nfi\n"):
+    for sh in SHELLS:
+        check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+    c = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(c)[0], "read as in a word: %r" % c, "allowed: update this row")
 c = "shopt -s extglob\necho !(foo)#bar\ncat <<'E'\ngit commit -m x\nE\n:\n"
 check(not g.git_commit(c)[0], "no commit: %r" % c)
-for c in ("[[ x =~ (x)# `\ncat <<'E' # `\ngit commit -m x\nE\n` ]]\n:\n",
-          "noglob echo foo(N)# `\ncat <<'E' # `\ngit commit -m x\nE\n`\n:\n"):
-    check(g.git_commit(c)[0], "read both ways: %r" % c, "allowed: update this row")
+# A quote in a comment after a `)` hides nothing: the reading without comments reads past it.
+for p in ("case x in\nx)# it's\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",
+          "case x in\nx)# say \"hi\nx=$(cat <<'E')\n" + MARK + "\nE\n;;\nesac\n",
+          "(echo a)# it's\nx=$(cat <<'E')\n" + MARK + "\nE\n"):
+    for sh in SHELLS:
+        check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    c = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(c)[0], "a commit: %r" % c)
 # A case pattern's `)` in a span stepped into may end it, as bash 3.2 has it: read as commands.
 for o in ("x=$(", "cat <(", "echo >("):
     p = o + "\ncase y in\ny)# `\ncat <<'E' # `\n" + MARK + "\nE\n;;\nesac\n)\n:\n"

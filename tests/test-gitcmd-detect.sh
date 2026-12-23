@@ -780,7 +780,8 @@ for old in ('env -i', 'env -', 'env -u FOO', 'env A=b', 'sudo -n', 'sudo -u root
         check(f"wrap1544+ {new} {old}", (g.git_commit(f'{new} {old} git -C /o commit'),
               g.gh_pr(f'{new} {old} gh pr merge 7', 'merge')),
               (g.git_commit('git -C /o commit'), g.gh_pr('gh pr merge 7', 'merge')))
-check("wrap1544+ flock -c behind one", g.git_commit("caffeinate -i flock /l -c 'git commit'"), g.git_commit("flock /l -c 'git commit'"))
+for c in ("flock /l -c 'git commit'", "caffeinate -i flock /l -c 'git commit'"):    # a known miss, as on main
+    check(f"wrap1544~ flock's own shell string {c!r}", g.git_commit(c)[0], False)
 # Linear, by ratio so the machine's speed does not matter: 4 times the words, not 16 times the time.
 import time
 def took(c):

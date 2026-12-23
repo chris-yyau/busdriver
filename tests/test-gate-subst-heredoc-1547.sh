@@ -203,6 +203,23 @@ check(not g.git_commit("case y in\ny) # ${\ncat <<\"E\"\ngit commit -m x\n}\nE\n
 c = "case y in\ny)\ncat <<'B'\n" + "x" * 600000 + "\nB\n" + "cat <<'F'\nx\nF\n" * 5 + "cat <<'E'\ngit commit\nE\n;;\nesac\n"
 check(not g.git_commit(c)[0], "no commit after a long text in a case arm")
 
+# A case after if or while, or nested in an arm, is read by the span readers themselves.
+for p in ("x=$(if case y in\na) :;;\nesac; then :; fi\ncat <<'E')\n" + MARK + "\nE\n",
+          "x=$(while case y in\ny) false;;\nesac; do :; done\ncat <<'E')\n" + MARK + "\nE\n",
+          "x=$(case y in\ny) case z in\nz) :;;\nesac;;\nesac\ncat <<'E')\n" + MARK + "\nE\n"):
+    for sh in ZSH:
+        check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    check(g.git_commit(p.replace(MARK, "git commit -m x"))[0], "a commit: %r" % p)
+# A long script before the first here-document costs the walks nothing: they read it once.
+check(not g.git_commit("#" + "x" * 600000 + "\ncat <<'E'\ngit commit\nE\n")[0], "no commit after a long comment")
+c = ("x=$(cat <<'E')\ncat <<'F'\nx\nF\n") * 3000
+t0 = time.time()
+g.git_commit(c)
+check(time.time() - t0 < 10, "in time: fences with no terminator", time.time() - t0)
+# Fences that overlap: each here-document after them still read as data.
+c = "x=$(cat <<'E')\ny=$(cat <<'D')\ncat <<'F'\nx\nF\nD\nE\ncat <<'G'\ngit commit\nG\n"
+check(not g.git_commit(c)[0], "no commit after two fences: %r" % c)
+
 # Programs one after another: a commit in the whole exactly when one of them has one.
 PIECES = ["x=$(cat <<'E')\n" + MARK + "\nE\n", "x=$(cat <<'E')\ncat <<'F'\n" + MARK + "\nE\nF\n",
           "x=$(cat <<'E')\ncat <<'G'\nE\n" + MARK + "\nG\n", "x=$(cat <<'E'\n" + MARK + "\nE\n)\n",

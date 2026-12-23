@@ -170,6 +170,29 @@ def _takes_detached_value(wrapper, opt):
     return False
 
 
+# Value options _DETACHED_VALUE_OPTS leaves out on purpose (a number, or list mode only),
+# which still take the next word: _may_take_value reads them as main does (#1567).
+_OMITTED_VALUE_OPTS = {
+    'sudo': (frozenset('CTU'), frozenset(('--close-from', '--command-timeout', '--other-user'))),
+}
+
+
+def _may_take_value(wrapper, opt):
+    """True when option word `opt` of `wrapper` may take the next word as its value: read
+    past cluster letters the tables do not know (`sudo -bp X`), and a long option by any
+    abbreviation getopt_long accepts (`env --uns X`) (#1567)."""
+    spec = _DETACHED_VALUE_OPTS.get(wrapper)
+    if spec is None or opt == '--' or opt[:1] != '-':
+        return False
+    more = _OMITTED_VALUE_OPTS.get(wrapper, _NO_OPTS)
+    if opt.startswith('--'):
+        return '=' not in opt and any(f.startswith(opt) for f in spec[1] | more[1])
+    for k, ch in enumerate(opt[1:], 1):
+        if ch in spec[0] or ch in more[0]:
+            return k == len(opt) - 1
+    return False
+
+
 def _launcher_assignment(wrapper, word, opts_done=False):
     """True when launcher `wrapper` reads `word` as NAME=VALUE, not as its command: env any
     word with `=`, sudo one whose name has no `/` (`/opt/r=1/bin/env` is a path), doas none."""
@@ -1871,6 +1894,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
     held = False                          # a redirection sits between an option and its value
     raw_tried = with_raw
     asg_seen = False                      # a NAME=VALUE the launcher took
+    murky = False                         # a no-command option, or a dash word read as a value
     while i < len(toks):
         t = toks[i]
         took_prev, ok_step, wrap_step, sw_prev = took, False, False, saw_wrap
@@ -1980,11 +2004,21 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
                 and (not is_target or (arity and _takes_detached_value(cur_wrap, last_opt)))
                 and (t == '--' or not t.startswith('-'))
                 # #1376: a launcher after a flag the tables know takes no value (`env -i env`),
-                # and an operand wrapper there too (`sudo -n flock x bash -c`, #1562)
-                and not (arity and (wbase in _DETACHED_VALUE_OPTS
-                                    or wrapper_operands and wbase in _OPERAND_WRAPPERS)
-                         and _option_known(cur_wrap, last_opt)
-                         and not _takes_detached_value(cur_wrap, last_opt))):
+                # and an operand wrapper there too (`sudo -n flock x`, #1562) -- for every caller,
+                # so write anchors peel it as well (#1567)...
+                and not (arity and ((wbase in _DETACHED_VALUE_OPTS or wbase in _OPERAND_WRAPPERS
+                                     and (wrapper_operands or not murky))   # main's on the gates
+                                    and _option_known(cur_wrap, last_opt)
+                                    and not _takes_detached_value(cur_wrap, last_opt)
+                                    # ...and an operand wrapper after an env/sudo/doas flag the
+                                    # tables do not know (`sudo -b flock x`, #1567): none of theirs
+                                    # takes a duration or lockfile word. Only while every option
+                                    # read so far is plain (murky: no `sudo -l` mode, no dash word
+                                    # read as a value); else main's reading. Parity with the bare
+                                    # form, #641's accepted fail-closed over-block included
+                                    # (`timeout 5 echo git commit` reads as a commit, as bare).
+                                    or wbase in _OPERAND_WRAPPERS and cur_wrap in _DETACHED_VALUE_OPTS
+                                    and not murky and not _may_take_value(cur_wrap, last_opt)))):
             # BEFORE the wrapper branch: this token is the ARGUMENT of the
             # preceding wrapper option, whatever it is named. Letting the
             # wrapper branch claim it first cleared `saw_env`, so
@@ -2071,7 +2105,7 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # conservative. A nested wrapper restarts its own option parsing,
             # so a new wrapper OPENED INSIDE a scoped one (`ionice -c3 sudo
             # timeout 5 git commit`) must end the outer wrapper's option run.
-            opts_done = False   # a new wrapper restarts option parsing
+            opts_done = murky = False   # a new wrapper restarts option parsing
             i += 1
             prev_dash = False
         elif saw_wrap and not opts_done and t.startswith('-'):
@@ -2090,6 +2124,8 @@ def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity):
             # to the launcher; the tables cannot say which, so main's reading.
             # sudo reads `-h WORD` as --host WORD, and a bare `-h` as help (#1376)
             host = cur_wrap == 'sudo' and t == '-h' and i < len(toks) and toks[i][:1] != '-'
+            murky = (murky or (_runs_nothing(cur_wrap, t) and not host)
+                     or (prev_dash and _may_take_value(cur_wrap, last_opt)))
             strict_bad = (strict_bad or (_runs_nothing(cur_wrap, t) and not host)
                           or (prev_dash and _takes_detached_value(cur_wrap, last_opt)))
             strict_bad = strict_bad or (asg_seen and cur_wrap == 'env')   # sudo reads on; env runs it
@@ -8404,12 +8440,15 @@ _READABLE_NAME = re.compile(r'^:$|^\[$|^\.$|^(?=.*\w)/?[\w.@:+-]+(?:/[\w.@:+-]+)
 _ENV_ASSIGN_TOK_RE = re.compile(r'^[^=]+=')
 
 
-def _wrapper_after_noarg_flag(t, wrapper, opt):
-    """True iff `t` is a launcher or operand wrapper and `wrapper`'s `opt` is known to take no value."""
+def _wrapper_after_noarg_flag(t, wrapper, opt, murky):
+    """True iff `t` is a wrapper `wrapper` runs after `opt`, as _command_argv_walk reads it: a
+    launcher or operand wrapper when the tables know `opt` takes no value, and an operand
+    wrapper after an unknown flag too while the options are not murky (#1567)."""
     nb = _wrapper_base(t, True)
-    if nb not in _DETACHED_VALUE_OPTS and nb not in _OPERAND_WRAPPERS:
-        return False
-    return _option_known(wrapper, opt) and not _takes_detached_value(wrapper, opt)
+    if _option_known(wrapper, opt) and not _takes_detached_value(wrapper, opt):
+        return nb in _DETACHED_VALUE_OPTS or nb in _OPERAND_WRAPPERS
+    return (nb in _OPERAND_WRAPPERS and wrapper in _DETACHED_VALUE_OPTS and not murky
+            and not _may_take_value(wrapper, opt))
 
 
 def _env_selector_in_prefix(seg):
@@ -8457,7 +8496,7 @@ def _env_selector_in_prefix(seg):
     # So: unresolvable prefix -> fail CLOSED. Cost is an over-report (the gate
     # stalls on a command it could have scoped), which is the direction this repo
     # chooses everywhere; the alternative is a silent wrong-repo validation.
-    prev_dash = False
+    prev_dash = murky = False       # murky: as _command_argv_walk keeps it (#1567)
     cur_wrap = last_opt = ''        # #1562: the launcher and option a value would belong to
     toks = list(_tokenize(seg))
     j = 0
@@ -8525,6 +8564,9 @@ def _env_selector_in_prefix(seg):
             # reporting NO override for a merge that really does retarget
             # `other/repo`, the exact mis-scope this function exists to
             # prevent (verified; Codex finding, PR #650).
+            host = cur_wrap == 'sudo' and t == '-h' and j + 1 < len(toks) and toks[j + 1][:1] != '-'
+            murky = (murky or (_runs_nothing(cur_wrap, t) and not host)
+                     or (prev_dash and _may_take_value(cur_wrap, last_opt)))
             prev_dash, last_opt = t != '--', t
             j += 1
             continue
@@ -8532,7 +8574,7 @@ def _env_selector_in_prefix(seg):
             prev_dash = False       # a wrapper option's ARGUMENT (`env -u FOO …`)...
             # ...unless the flag takes none and a launcher or operand wrapper follows, which
             # the command-word walk reads as one too (#1376, #1562): `sudo -n env -i timeout 5`.
-            if not _wrapper_after_noarg_flag(t, cur_wrap, last_opt):
+            if not _wrapper_after_noarg_flag(t, cur_wrap, last_opt, murky):
                 j += 1
                 continue
         # `!` is pipeline negation — the command still runs, so it is not the
@@ -8547,7 +8589,7 @@ def _env_selector_in_prefix(seg):
                 # failing closed. `ionice -c3 env GH_REPO=o/r gh pr merge 1` must
                 # still find the selector.
                 or wb in _SCOPED_WRAPPERS):
-            cur_wrap = wb
+            cur_wrap, murky = wb, False
             j += 1
             continue
         if wb in _OPERAND_WRAPPERS:

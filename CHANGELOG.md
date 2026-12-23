@@ -1,3 +1,10 @@
+## [6.5.40](https://github.com/chris-yyau/busdriver/compare/v6.5.39...v6.5.40) (2026-12-23)
+
+
+### Bug Fixes
+
+* **gates:** check the branch gh pr create names with --head ([#1525](https://github.com/chris-yyau/busdriver/issues/1525)) ([#1554](https://github.com/chris-yyau/busdriver/issues/1554)) ([f304523](https://github.com/chris-yyau/busdriver/commit/f3045238afa73fccacde70d11a4bf1fd5b1fab39)), closes [#1551](https://github.com/chris-yyau/busdriver/issues/1551)
+
 ## [6.5.39](https://github.com/chris-yyau/busdriver/compare/v6.5.38...v6.5.39) (2026-12-23)
 
 

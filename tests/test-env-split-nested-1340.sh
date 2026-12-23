@@ -85,10 +85,17 @@ check(g._env_split_string_payloads("env -u0 env -S 'git merge t'") == ["git merg
 for c in ("env GIT_DIR=/o env -i -S 'git merge f'", "env GIT_DIR=/o env -u GIT_DIR -S 'git merge f'",
           "env GIT_DIR=/o env --unset=GIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --un GIT_DIR -S 'git merge f'",
           "env GIT_DIR=/o env -iuX -S 'git merge f'", "env GIT_DIR=/o env -uGIT_DIR -S 'git merge f'", "env GIT_DIR=/o env --ign -S 'git merge f'", "env GIT_DIR=/o env -S '-u GIT_DIR git merge f'",
-          "env GIT_DIR=/o env -S '-i git merge f'", "env GIT_DIR=/o env -iS 'git merge f'", "env GIT_DIR=/o env - -S 'git merge f'"):
+          "env GIT_DIR=/o env -S '-i git merge f'", "env GIT_DIR=/o env -iS 'git merge f'", "env GIT_DIR=/o env - -S 'git merge f'",
+          # an option before any assignment, not one itself (#1372)
+          "env GIT_DIR=/o env -S '--unset=GIT_DIR git merge f'", "env GIT_DIR=/o env -S '--un=GIT_DIR git merge f'",
+          "env GIT_DIR=/o env -S '--unset GIT_DIR git merge f'"):
     check(g._env_split_string_payloads(c) == ["git merge f"], "scope cleared  " + c, g._env_split_string_payloads(c))
 c = "env GIT_DIR=/o env -u X -S 'git merge f'"
 check(g._env_split_string_payloads(c) == ["GIT_DIR=/o git merge f"], "other -u keeps the scope", g._env_split_string_payloads(c))
+# After an assignment env sets `--unset=GIT_DIR` as one too: GIT_DIR stays.
+c = "env GIT_DIR=/o env -S 'A=1 --unset=GIT_DIR git merge f'"
+check(any(x.startswith("GIT_DIR=") for x in g._env_split_string_payloads(c)), "--unset= after an assignment",
+      g._env_split_string_payloads(c))
 # No raws, redirection on the env word itself: its target is not the utility.
 c = "env> \"build log\" -S 'git merge t' 2>\"error log\""
 check(g.REF_OP_UNRESOLVABLE in ref(c)[2] or g._env_split_string_payloads(c), "env> target is not the utility", ref(c))
@@ -130,11 +137,113 @@ for c in (" ".join(["env"] * 9) + " git status", " ".join(["env -i"] * 8) + " pr
           " ".join(["env -i"] * 8) + " env -u XS printf x"):
     check(g.REF_OP_UNRESOLVABLE not in ref(c)[2] and not g._env_split_string_payloads(c),
           "past the cap without an env -S nothing is refused  " + c[-24:], ref(c))
-# Behind a launcher's options or operands the env's position needs that launcher's
-# arity (#1272), so no nested env is followed there, as on main.
-for c in ("timeout --foreground 5 printf env env -S 'git merge t'", "sudo -u root env -i env -S 'git merge t'",
-          "timeout 5 printf x env env -S 'git merge t'"):
+# Behind a launcher's options or operands the nested env is followed too (#1372):
+# `timeout 5 env -i env -S …` hid its payload from every reader.
+for pre in ("timeout 5", "timeout -s KILL 5", "flock /tmp/l", "flock -w 5 /tmp/l", "sudo -u root", "nice -n 5"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"] and ref(c)[:3] == ("merge", "", ["t"]),
+          "followed  " + c, (g._env_split_string_payloads(c), ref(c)))
+    c = pre + " env X=1 env -S 'git commit -m x'"
+    check(g.git_commit(c, True)[0], "commit seen  " + c, g.git_commit(c, True))
+    c = pre + " env -i env -S 'gh pr merge 1'"
+    check(g.gh_pr(c, "merge", True)[0], "merge seen  " + c, g.gh_pr(c, "merge", True))
+# No raws: the walk follows it as well, rather than leaving it to the refusal.
+c = "timeout 5 env -i 2>\"a b\" env -S 'git merge t'"
+check(g._raw_tokens(c) is None and g._env_split_string_payloads(c) == ["git merge t"],
+      "no raws, followed  " + c, g._env_split_string_payloads(c))
+# The word a launcher runs ends the walk: an env that is only its argument is not followed.
+for c in ("nohup printf x env env -S 'git merge t'", "nice echo env env -S 'git merge t'",
+          "sudo printf env env -S 'git merge t'", "timeout --foreground 5 printf env env -S 'git merge t'",
+          "timeout 5 printf x env env -S 'git merge t'", "stdbuf -oL echo env env -S 'git merge t'",
+          "sudo -E echo env env -S 'git merge t'", "nice -5 echo env env -S 'git merge t'"):
     check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+# Launchers inside launchers, and option values the tables or the short form give.
+for c in ("timeout 5 nice -n 5 env -i env -S 'git merge t'", "stdbuf -o L env -i env -S 'git merge t'",
+          "sudo -u root -E timeout -s KILL 5 env -i env -S 'git merge t'", "nice --adjustment 5 env -i env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# A launcher's flags take no value: `command -p env` runs env.
+for pre in ("command -p", "time -p", "setsid -f", "exec -a x", "exec -la x", "exec -cl", "ionice -c 2", "stdbuf -oL", "nice -5", "nice -n5", "sudo -E"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# Any two launcher prefixes in a row keep the nested payload followed.
+pres = ("timeout 5", "timeout -s KILL 5", "flock -w 5 /tmp/l", "sudo -u root -E", "nice -n 5", "stdbuf -o L",
+        "command -p", "nohup", "time -p", "setsid -f", "exec -a x", "ionice -c 2", "env -i", "doas -u root")
+bad = [a + " " + b for a in pres for b in pres
+       if g._env_split_string_payloads(a + " " + b + " env -i env -S 'git merge t'") != ["git merge t"]]
+check(not bad, "every launcher pair followed", bad[:5])
+# Every spelling the tables allow, in random runs: a value detached, attached or after a
+# flag in a cluster, a long name whole, abbreviated or with =. The launcher still runs env,
+# and with printf in env's place the words after it stay data. The words come from the
+# tables, so this checks the reader against them; the tables come from the man pages.
+import random
+rnd = random.Random(1372)
+def spell(vs, fs, vl, fl):
+    pick = rnd.randrange(6)
+    if pick == 0 and vs: return "-%s 7" % rnd.choice(vs)
+    if pick == 1 and vs: return "-%s7" % rnd.choice(vs)
+    if pick == 2 and vs and fs: return "-%s%s 7" % (rnd.choice(fs), rnd.choice(vs))
+    if pick == 3 and vl:
+        n = rnd.choice(vl)
+        known = vl + fl + ("--help", "--version") + g._LAUNCHER_NO_RUN.get(base, ("", ()))[1]
+        n = next((n[:k] for k in range(3, len(n)) if [m for m in known if m.startswith(n[:k])] == [n]), n)
+        return rnd.choice(("%s 7", "%s=7")) % n
+    if pick == 4 and fl: return rnd.choice(fl)
+    if fs: return "-" + rnd.choice(fs)
+    return ""
+gen_bad = []
+for base, (vs, fs, vl, fl) in sorted(g._LAUNCHER_OPTS.items()):
+    fs = fs.replace("0123456789", "")
+    for _ in range(60):
+        opts = " ".join(o for o in (spell(vs, fs, vl, fl) for _ in range(rnd.randrange(1, 4))) if o)
+        oper = "" if base == "flock" and "--fd" in opts else " /tmp/l" if base == "flock" else " 3" if base == "timeout" else ""
+        pre = ("/usr/bin/time" if base == "time" else base) + (" " + opts if opts else "") + oper
+        if g._env_split_string_payloads(pre + " env -i env -S 'git merge t'") != ["git merge t"]:
+            gen_bad.append(pre + " env")
+        if g._env_split_string_payloads(pre + " printf x env env -S 'git merge t'"):
+            gen_bad.append(pre + " printf")
+check(not gen_bad, "generated launcher spellings keep the utility boundary", gen_bad[:5])
+# ...and with printf as the word they run, its arguments are data. (An env ahead of them is
+# read by the env chain walk, which over-reads this on main as well.)
+bad = [a + " " + b for a in pres for b in pres if "env" not in a + b
+       and g._env_split_string_payloads(a + " " + b + " printf x env env -S 'git merge t'")]
+check(not bad, "no launcher pair reads past printf", bad[:5])
+for c in ("timeout --kill-a 5 3 printf env env -S 'git merge t'", "nice --5 printf env env -S 'git merge t'",
+          "timeout --sig KILL 3 printf env env -S 'git merge t'", "flock --fcntl /tmp/l printf env env -S 'git merge t'",
+          "nice -+5 printf env env -S 'git merge t'", "flock --fd 3 printf env env -S 'git merge t'",
+          "ionice -p 5 env env -S 'git merge t'", "setsid -V env env -S 'git merge t'",
+          "flock --nonblocking /tmp/l printf env env -S 'git merge t'", "flock --nonb /tmp/l printf env env -S 'git merge t'",
+          "timeout -qk5 5 printf env env -S 'git merge t'", "timeout --qui 5 printf env env -S 'git merge t'",
+          "/usr/bin/time -pV printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+t = time.time()
+c = " ".join(["timeout 5"] * 20000) + " env -i env -S 'git merge t'"
+got = g._env_split_string_payloads(c)
+check(got == ["git merge t"] and time.time() - t < 2, "20000 timeout prefixes read in linear time", (got, time.time() - t))
+# A value joined to its option is one word; `command -v` runs nothing.
+for c in ("timeout -k5 3 printf env env -S 'git merge t'", "flock -w5 /tmp/l printf env env -S 'git merge t'",
+          "command -v env env -S 'git merge t'", "command -pV env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+c = "timeout -k5 3 env -i env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# A long option may be abbreviated; an option the tables do not know reads on to the env.
+for pre in ("nice --adj 5", "sudo --us root", "stdbuf --out L", "ionice --class 2", "ionice --classd 4",
+            "sudo -C 3", "sudo -T 5 -u root", "/usr/bin/time --form x"):
+    c = pre + " env -i env -S 'git merge t'"
+    check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+for c in ("nice --adj 5 printf env env -S 'git merge t'", "sudo -l env env -S 'git merge t'",
+          "/usr/bin/time -l printf env env -S 'git merge t'",
+          "sudo --us root printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+for c in ("sudo -C 3 printf env env -S 'git merge t'", "sudo -bT 5 printf env env -S 'git merge t'",
+          "timeout -vk5 3 printf env env -S 'git merge t'", "timeout -vk 5 3 printf env env -S 'git merge t'",
+          "flock -nw5 /l printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == [], "not followed  " + c, g._env_split_string_payloads(c))
+c = "timeout -vk 5 3 env -i env -S 'git merge t'"
+check(g._env_split_string_payloads(c) == ["git merge t"], "followed  " + c, g._env_split_string_payloads(c))
+# ACCEPTED OVER-READ: an option no table knows leaves the word the launcher runs unknown,
+# so the words are read on to an env and the gate fails closed.
+for c in ("timeout --bogus 3 printf env env -S 'git merge t'", "sudo --bogus 3 printf env env -S 'git merge t'"):
+    check(g._env_split_string_payloads(c) == ["git merge t"], "over-read  " + c, g._env_split_string_payloads(c))
 c = " ".join(["env -i"] * 8) + " env -- -S x"
 check(g.REF_OP_UNRESOLVABLE not in ref(c)[2], "past the cap, -- then -S is the utility", ref(c))
 for v in ("--version", "--help", "-0"):

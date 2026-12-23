@@ -38,7 +38,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "careful-guard.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -56,7 +57,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-commit-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -74,7 +76,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-pr-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -93,7 +96,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-merge-gate.sh"
             ],
-            "timeout": 20
+            "timeout": 20,
+            "onFailure": "block"
           }
         ]
       },
@@ -111,7 +115,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "ref-ff-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -129,7 +134,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "no-verify-gate.sh"
             ],
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -157,7 +163,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "pre-implementation-gate.sh"
             ],
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },
@@ -175,7 +182,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "check-design-document.sh"
             ],
-            "timeout": 5
+            "timeout": 5,
+            "onFailure": "block"
           }
         ]
       },
@@ -193,7 +201,8 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-gate.sh",
               "freeze-guard.sh"
             ],
-            "timeout": 3
+            "timeout": 3,
+            "onFailure": "block"
           }
         ]
       },
@@ -212,7 +221,8 @@
               "pre:bash:block-no-verify",
               "scripts/hooks/block-no-verify.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       },
@@ -271,7 +281,8 @@
               "pre:bash:dev-server-block",
               "scripts/hooks/pre-bash-dev-server-block.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       },
@@ -300,7 +311,8 @@
               "scripts/hooks/config-protection.js",
               "standard,strict"
             ],
-            "timeout": 30
+            "timeout": 30,
+            "onFailure": "block"
           }
         ]
       },
@@ -319,7 +331,8 @@
               "pre:mcp-health-check",
               "scripts/hooks/mcp-health-check.js",
               "standard,strict"
-            ]
+            ],
+            "onFailure": "block"
           }
         ]
       }
@@ -433,7 +446,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -x /usr/bin/perl ] || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; exec /usr/bin/env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB -u PERL5DB_THREADED -u PERLIO -u PERLIO_DEBUG -u PERL_UNICODE -u PERL_ENCODING -u PERL_HASH_SEED -u PERL_HASH_SEED_DEBUG -u PERL_PERTURB_KEYS -u PERL_RAND_SEED -u PERL_INTERNAL_RAND_SEED -u PERL_SIGNALS -u PERL_DESTRUCT_LEVEL -u PERL_DL_NONLAZY -u PERL_DEBUG_MSTATS -u PERL_MEM_LOG -u PERL_USE_UNSAFE_INC /usr/bin/perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); while ($r = sysread(STDIN, $c, 65536)) { $b .= $c if length($b) < 1048577 } defined $r or bail(\"could not read the event: $!\"); $b = substr($b, 0, 1048577); exit 0 unless ($ENV{ECC_DRY_RUN} // \"\") eq \"1\" or $b =~ /create|\\\\u00(?:6[135]|7[24])/; open(my $p, \"|-\", \"node\", \"$ENV{CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\", \"post:bash:pr-created\", \"scripts/hooks/post-bash-pr-created.js\", \"standard,strict\") or bail(\"could not start node: $!\"); binmode $p; local $SIG{PIPE} = \"IGNORE\"; my $w = print $p $b; my $ok = close $p; exit($? & 127 ? 1 : $? >> 8) if $?; ($w and $ok) or bail(\"could not hand the event to node: $!\")'"
+            "command": "[ -x /usr/bin/perl ] || exec node \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\" \"post:bash:pr-created\" \"scripts/hooks/post-bash-pr-created.js\" \"standard,strict\"; exec /usr/bin/env -u PERL5OPT -u PERL5LIB -u PERLLIB -u PERL5DB -u PERL5DB_THREADED -u PERLIO -u PERLIO_DEBUG -u PERL_UNICODE -u PERL_ENCODING -u PERL_HASH_SEED -u PERL_HASH_SEED_DEBUG -u PERL_PERTURB_KEYS -u PERL_RAND_SEED -u PERL_INTERNAL_RAND_SEED -u PERL_SIGNALS -u PERL_DESTRUCT_LEVEL -u PERL_DL_NONLAZY -u PERL_DEBUG_MSTATS -u PERL_MEM_LOG -u PERL_USE_UNSAFE_INC /usr/bin/perl -e 'sub bail { print STDERR \"post-bash-pr-created: $_[0]\\n\"; exit 1 } binmode STDIN; my ($b, $c, $r) = (\"\"); while ($r = sysread(STDIN, $c, 65536)) { $b .= $c if length($b) < 1048577 } defined $r or bail(\"could not read the event: $!\"); $b = substr($b, 0, 1048577); exit 0 unless ($ENV{ECC_DRY_RUN} // \"\") eq \"1\" or $b =~ /create|pr(?:\\s|\\\\[nrt])+new|\\\\u00(?:0[9adAD]|20|6[135eE]|7[0247])/; open(my $p, \"|-\", \"node\", \"$ENV{CLAUDE_PLUGIN_ROOT}/scripts/hooks/run-with-flags.js\", \"post:bash:pr-created\", \"scripts/hooks/post-bash-pr-created.js\", \"standard,strict\") or bail(\"could not start node: $!\"); binmode $p; local $SIG{PIPE} = \"IGNORE\"; my $w = print $p $b; my $ok = close $p; exit($? & 127 ? 1 : $? >> 8) if $?; ($w and $ok) or bail(\"could not hand the event to node: $!\")'"
           }
         ]
       },

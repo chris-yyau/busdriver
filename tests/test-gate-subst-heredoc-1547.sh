@@ -76,6 +76,17 @@ def runs(sh, prog):
 
 
 SHELLS = shells()
+def bash5():
+    """A bash 5 or later on this host, or None."""
+    for b in (shutil.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"):
+        if b and os.path.exists(b):
+            v = subprocess.run([b, "-c", "echo $BASH_VERSION"], capture_output=True, text=True).stdout
+            if v.split(".")[0].isdigit() and int(v.split(".")[0]) >= 5:
+                return b
+    return None
+
+
+BASH5 = bash5()
 OPENS = (("$(", ")"), ("<(", ")"), (">(", ")"), (BT, BT), ('"$(', ')"'), ("$(echo $(", "))"))
 INNER = ("cat <<'E'", 'cat <<"E"', "cat <<\\E", "cat <<-'E'", "true <<'E'", "cat <<'E' | cat")
 
@@ -116,6 +127,47 @@ c = "x=$(cat <<'E')\ngit merge topic\nE\n"
 check(g.git_ref_op(c, with_untrusted_cd=True)[:3] == ("merge", "", ["topic"]), "a ref merge: %r" % c)
 c = "x=$(cat <<'E')\ntee /r/f\nE\n"
 check(list(g.write_anchors(c)) == ["/r/f"], "a write: %r" % c, list(g.write_anchors(c)))
+
+# The span may open on an earlier line, or be zsh's =(…): zsh and bash 3.2 still end it there.
+for p, who in (("x=$(\ncat <<'E')\n" + MARK + "\nE\n", SHELLS), ("x=" + BT + "\ncat <<'E'" + BT + "\n" + MARK + "\nE\n", SHELLS),
+               ("cat <(\necho a\ncat <<'E')\n" + MARK + "\nE\n", SHELLS),
+               ("cat =(cat <<'E')\n" + MARK + "\nE\n", [s for s in SHELLS if "zsh" in s[0]]),
+               ("x==(\ncat <<'E')\n" + MARK + "\nE\n", [s for s in SHELLS if "zsh" in s[0]])):
+    for sh in who:
+        check(runs(sh, p) is True, "%s runs it: %r" % (sh[0], p))
+    cmd = p.replace(MARK, "git commit -m x")
+    check(g.git_commit(cmd)[0], "a commit: %r" % cmd, g.git_commit(cmd))
+check(g.gh_pr_count("x=$(\ncat <<'E')\ngh pr merge 3\nE\n", "merge") == 1, "a merge after an earlier line's $(")
+# bash 5 reads the lines up to E as its text instead, and the here-document opened in them as text: what
+# it runs after E is read too.
+p = "x=$(cat <<'E')\ncat <<'G'\nE\n" + MARK + "\nG\n"
+if BASH5:
+    check(runs([BASH5, "-c"], p) is True, "bash 5 runs it: %r" % p)
+for sh in SHELLS:
+    check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+check(g.git_commit(p.replace(MARK, "git commit -m x"))[0], "a commit: %r" % p)
+# Each merge counted once: bash 5 runs one between the terminators, every shell one after them.
+# Backticks are cut as text first in bash 5 too, so there it runs none between them.
+for (o, c), inner in itertools.product(OPENS, INNER):
+    t = TAB + "E" if "<<-" in inner else "E"
+    for p in (o + inner + c + "\ncat <<'G'\n" + t + "\ngh pr merge 1\nG\n",
+              o + inner + c + "\ncat <<'G'\n" + t + "\nG\ngh pr merge 1\n",
+              o + inner + c + "\ncat <<'G'\n" + t + "\ngh pr merge 1\nG\ngh pr merge 2\n"):
+        want = p.count("gh pr merge") - (o == BT or o == '"$(' and "\\E" in inner) * (t + "\ngh" in p)
+        if o == BT and "| cat" in inner:       # ACCEPTED OVER-COUNT, as on main: none runs between them
+            check(g.gh_pr_count("x=" + p, "merge") >= want, "at least %d merge(s): %r" % (want, "x=" + p))
+            continue
+        if o == '"$(' and "\\E" in inner and t + "\ngh" in p:     # ACCEPTED MISS (#1579), as on main
+            check(g.gh_pr_count("x=" + p, "merge") == want, "pinned miss, #1579: %r" % ("x=" + p))
+            continue
+        check(g.gh_pr_count("x=" + p, "merge") == want, "%d merge(s): %r" % (want, "x=" + p), g.gh_pr_count("x=" + p, "merge"))
+# A quoted <<- before another opener on the line is no unquoted one.
+p = "x=$(cat <<-'E'); cat <<'G'\n" + MARK + "\n\tE\nG\n"
+for sh in SHELLS:
+    check(runs(sh, p) is False, "%s does not run it: %r" % (sh[0], p))
+check(not g.git_commit(p.replace(MARK, "git commit -m x"))[0], "no commit: %r" % p)
+# ACCEPTED MISS (#1576): bash 3.2 alone runs the lines after x==(, as main misses them too.
+check(not g.git_commit("x==(cat <<'E'); cat <<'G'\ngit commit\nE\nG\n")[0], "pinned miss, #1576")
 
 print("=== B. a backtick in the text ends the backticks around it ===")
 for inner, pre in itertools.product(INNER, ("x=", "echo ")):

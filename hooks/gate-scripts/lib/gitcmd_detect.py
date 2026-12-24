@@ -1558,6 +1558,16 @@ def _memo_walk(fn):
     return reader
 
 
+def _trimmed(text):
+    r"""`text` without the blanks around it. A blank after a backslash is part of the word (`x\ `),
+    and the shell keeps a backslash that ends the text: spelled `\\` here. Either way a lone one
+    would end the segment, and no reader could split its words (#1598)."""
+    end = len(text.rstrip(' \t\n'))
+    if (end - len(text[:end].rstrip('\\'))) % 2:
+        return text[:end].lstrip(' \t\n') + (text[end:end + 1] or '\\')
+    return text[:end].lstrip(' \t\n')
+
+
 @_memo_list
 def split_segments(cmd):
     """Split a command line into (operator_before, segment) pairs. Splits on
@@ -1579,7 +1589,7 @@ def split_segments(cmd):
     n = len(cmd)
 
     def flush(next_op):
-        out.append((op, ''.join(buf).strip(' \t\n')))
+        out.append((op, _trimmed(''.join(buf))))
         return next_op
 
     while i < n:
@@ -1630,7 +1640,7 @@ def split_segments(cmd):
             continue
         buf.append(c)
         i += 1
-    out.append((op, ''.join(buf).strip(' \t\n')))
+    out.append((op, _trimmed(''.join(buf))))
     return out
 
 

@@ -979,7 +979,8 @@ for pre in MOVES:
     check(f"moved1381+ {pre!r}", moved(pre + ' %s'), (g._MOVED,) * 3)
     for form in ("%s bash -c '%%s'", "%s env -S '%%s'", "%s sh <<E\n%%s\nE", "%s sh <<'E'\n%%s\nE"):
         check(f"moved1381+ a shell it runs {form % pre!r}", all(x[:1] == '-' for x in moved(form % pre)), True)
-    check(f"moved1381+ a nested merge {pre!r}", g.git_ref_op(f"{pre} bash -c 'git merge t'", True)[2:4] != (['t'], ''), True)
+    ref = g.git_ref_op(f"{pre} bash -c 'git merge t'", True)
+    check(f"moved1381+ a nested merge {pre!r}", (ref[0], any(x[:1] == '-' for x in (*ref[2], ref[3]))), ('merge', True))
 for c in ("env -S '-C /r %s'", "env -S '-u X -C /r %s'", "env --split-string='--chdir=/r %s'", "bash -c 'env -C /r %s'", 'echo $(env -C /r %s)'):
     check(f"moved1381+ {c!r}", moved(c), (g._MOVED,) * 3)
 # An absolute `git -C` does not settle it: `sudo -R` gives that path another root. Fields 1-3 stay.

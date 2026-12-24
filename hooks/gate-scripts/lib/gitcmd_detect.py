@@ -6565,12 +6565,11 @@ def _may_move(seg, left):
     toks = toks_once(seg)
     if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
         return True
-    words = toks[:max(0, len(toks) - left)]
-    base, opt, seen, k = '', '', set(), 0
+    words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
+    base, opt, seen = '', '', set()
     room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
-    while k < len(words):
-        t = words[k].lstrip('({')
-        k += 1
+    while words:
+        t = words.pop().lstrip('({')
         if _takes_detached_value(base, opt):
             opt = ''                        # a value, whatever it spells: `env -u sudo`
             continue
@@ -6580,13 +6579,15 @@ def _may_move(seg, left):
         if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
             return True
         full = _env_canon_long(t)
-        split = _env_S_payload(full, words, k - 1) if 'env' in names else None
+        split = _env_S_payload(full, (full, *words[-1:]), 0) if 'env' in names else None
         if split is not None:               # its words take the place of the option
             room -= len(split) + 1
             inner = _env_S_tokenize(split) if room > 0 else None
             if inner is None:
                 return True                 # unreadable, or too much to read in the hook's time
-            words[k:k + (_env_S_payload(full, (), 0) is None)] = inner      # that, or the next word
+            if _env_S_payload(full, (), 0) is None:
+                words.pop()                 # the string was the next word
+            words += reversed(inner)
         name, opt = _wrapper_base(t, True), t
         if room < full_room and (name in ('git', 'gh') or name in _INTERPRETERS):
             return False                    # the command itself: what follows is its own

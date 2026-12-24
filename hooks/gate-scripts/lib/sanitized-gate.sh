@@ -205,6 +205,7 @@ _has() {
     esac
     # shellcheck disable=SC2053  # a glob on purpose
     [[ "$_in" == *$_glob* ]] && return 0
+    # shellcheck disable=SC2319  # the status of the match is what is wanted: 0, 1 or 2
     [[ "$_in" =~ $_re ]] || _rc=$?
     [[ "$_rc" -ne 1 ]]
 }

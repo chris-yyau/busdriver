@@ -151,6 +151,11 @@ loop = 'for _d in /usr/local/bin '
 if WRAPPER.count(loop) != 1:
     sys.exit('PATH loop not found')
 shipped = WRAPPER.replace(loop, f'for _d in {shlex.quote(TMP + "/stub")} /usr/local/bin ')
+# Each run gets an empty temporary directory of its own, at the same path.
+tmpdir = 'export TMPDIR="${TMPDIR:-/tmp}"'
+if shipped.count(tmpdir) != 1:
+    sys.exit('TMPDIR line not found')
+shipped = shipped.replace(tmpdir, f'export TMPDIR={shlex.quote(TMP + "/tmp")}')
 noskip = shipped[:shipped.index('# ── End here when')] + 'exec bash "$script"\n'
 regs = []
 for groups in json.load(open(REPO + '/hooks/hooks.json'))['hooks'].values():
@@ -184,6 +189,8 @@ def run(wrapper, data, seeds):
     """Every registration in turn, PostToolUse first, on a repository restored from the snapshot."""
     shutil.rmtree(WORK)
     shutil.copytree(SAVED, WORK, symlinks=True)
+    shutil.rmtree(TMP + '/tmp', ignore_errors=True)
+    os.mkdir(TMP + '/tmp')
     for name in seeds:
         write(f'{WORK}/.claude/{name}', 'PASS\n')
         os.utime(f'{WORK}/.claude/{name}', (START - 60, START - 60))

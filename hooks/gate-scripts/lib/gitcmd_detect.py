@@ -891,9 +891,9 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     texts_at = texts_at if texts else len(stack)
                     texts.append(text[0])
                     fd = i
-                    while fd and cmd[fd - 1] in '0123456789':
-                        fd -= 1
-                    fd = cmd[fd:i].lstrip('0') if cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')') else ''
+                    while fd and cmd[fd - 1] in '0123456789' or cmd[max(fd - 2, 0):fd] == '\\\n' and cmd[fd - 3:fd - 2] != '\\':
+                        fd -= 1 if cmd[fd - 1] != '\n' else 2
+                    fd = cmd[fd:i].replace('\\\n', '').lstrip('0') if cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')') else ''
                     by.append((len(ends or ()), len(stack), fd))     # `3<<E` is not its input
                     i, word = text[1], True
                     continue
@@ -1213,6 +1213,13 @@ class _Flow:
         return any(bisect.bisect_left(at, first) < bisect.bisect_right(at, last)
                    for at in (self.runs.get(fd, ()), self.runs.get('any', ())))
 
+    def _named(self, j, fd=''):
+        """Whether that one is `command -v bash`: ACCEPTED OVER-BLOCK, as before, when it is by itself and
+        not in a compound command, since `command` may be a function."""
+        import bisect
+        at = self.runs.get('names', ())
+        return not fd and bisect.bisect_left(at, j) < bisect.bisect_right(at, j)
+
     def _alone(self, j, fd):
         """The same of one command, without the words of it that a shell reads before it opens the
         here-document: `cat <<E "$(sh)"`."""
@@ -1246,7 +1253,7 @@ class _Flow:
         while j < len(self.ends) - 1 and self.ends[j][2] > depth:   # not the end of one in a later `$(…)`
             j = self.below[j]
         first = self.first[j]
-        runs = self._any(first, j, fd) if first < j else self._alone(j, fd)
+        runs = self._any(first, j, fd) if first < j else self._alone(j, fd) or self._named(j, fd)
         if runs or fd:                  # ACCEPTED MISS: a `3<<E` that is read by `<&3`, or printed, and a `{v}<<E`
             return runs
         passed, found = [], False       # each goes on to one other, so what holds for the last does for all
@@ -1256,7 +1263,7 @@ class _Flow:
             if self.ends[j][1]:         # what it is piped to; what that prints goes the same way
                 to = self.after[j]
                 j = to if self.opens[to] is None else self._end_of(self.opens[to])
-                found = self._any(to, j)
+                found = self._any(to, j) or to == j and self._named(j)
             elif self.holder[j] is not None and self._end_of(self.holder[j]) > j:
                 j = self._end_of(self.holder[j])
             else:
@@ -1267,7 +1274,7 @@ class _Flow:
 
 
 @functools.lru_cache(maxsize=64)
-def _texts(cmd, inner=False, ended=False):
+def _texts(cmd, _mode, inner=False, ended=False):
     """What _comments collects as `nested` in cmd, and for the here-documents there {where the text
     starts: what opens it} and _Flow.to_shell.
     `ended`: only of those whose text ends, as _drop 3 has it: no search to the end for each other one.
@@ -1288,7 +1295,7 @@ def _text_to_shell(cmd, at):
     """Whether a shell gets the text of the here-document that starts at `at`, when the line that opens
     it does not tell: `{<newline>bash<newline>} <<'E'` (#1529)."""
     try:
-        _nested, opened, to_shell = _texts(cmd, ended=True)
+        _nested, opened, to_shell = _texts(cmd, _drop[0], ended=True)
     except _CaseInside:                 # as before: the line alone tells
         return False
     return at in opened and to_shell(opened[at])
@@ -1305,7 +1312,7 @@ def _masked(cmd, inner=False, fed=0):
     past six, as _all_chunks, every escaped substitution is read as live, which only finds more."""
     import bisect
     try:
-        nested, _opened, to_shell = _texts(cmd, inner)
+        nested, _opened, to_shell = _texts(cmd, _drop[0], inner)
     except _CaseInside:
         return cmd
     if not nested:
@@ -4118,15 +4125,15 @@ def _program_runs(text, deep, _mode):
     try:
         found = _comments(text, quoted=[], psubs=[], nested=nested, ends=ends)
     except _CaseInside:
-        return _runs_text(text, False, deep)
+        return _runs_text(text, False, deep) - {'names'}
     flow = _Flow(text, nested, ends, found, deep)
-    return set().union(*map(flow.own, range(len(ends))))
+    return set().union(*map(flow.own, range(len(ends)))) - {'names'}
 
 
 def _runs_text(line_text, loose=True, deep=0):
     """Whether something on the line that opens a here-document may run its text. Not `loose`: a
     command does, and no argument that is only named like one (`| grep bash`): then the descriptors
-    that _reads_program tells. `deep`: in how many programs it is."""
+    that _reads_program tells. `deep`: in how many programs it is. And `names` for one that only names a shell."""
     # A body an interpreter will run is NOT inert — keep it as a live chunk.
     # Test EVERY command on the logical line, not just the one owning the
     # redirection: the consumer can sit before it (`true; bash <<'EOF'`) or
@@ -4193,8 +4200,8 @@ def _runs_text(line_text, loose=True, deep=0):
     if not loose:
         line_text = _GLUED_RE.sub(lambda m: m[0] if m[2] is None or re.fullmatch(r'(?:\d|\\\n)+|\{(?:\w|\\\n)+\}', m[1]) else m[1] + ' ', line_text)
         segs = [seg for _op, seg in split_segments(line_text)]
-        return set().union(*(_reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)
-                             for seg in segs if not _only_names(seg) for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)))
+        return {'names' if _only_names(seg) else on for seg in segs for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)
+                for on in _reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)}
     dynamic = any('$' in argv[0] or '`' in argv[0] for _op, seg in split_segments(line_text) for argv in _consumers(seg))
     return dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
                           .rsplit('/', 1)[-1] in _BODY_EXECUTORS

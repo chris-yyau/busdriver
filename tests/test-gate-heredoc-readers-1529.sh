@@ -61,12 +61,15 @@ def runs(cmd, valid=True):
 
 def spelled(form):
     """The command with a here-document at @, or 3@, whose text is after that line: with an escaped
-    substitution, in a quoted one below an apostrophe, and in a quoted one alone."""
-    fd = "3" if "3@" in form else ""
+    substitution, in a quoted one below an apostrophe, in a quoted one alone, and, where nothing is after
+    it, as the first without its end, which bash only warns of."""
+    fd = (re.search(r"\d(?:\d|\\\n)*(?=@)", form) or [""])[0]
     for opener, text in (("%s<<E", "\\$(git commit)\nE"), ("<<A %s<<'B'", "it's\nA\ngit commit\nB"), ("%s<<'E'", "git commit\nE")):
-        head, tail = form.replace(fd + "@", opener % fd).split("<<", 1)
+        head, _at, tail = form.partition(fd + "@")
         line, more, rest = tail.partition("\n")
-        yield head + "<<" + line + "\n" + text + more + rest
+        yield head + opener % fd + line + "\n" + text + more + rest
+    if not rest:
+        yield head + "%s<<E" % fd + line + "\n\\$(git commit)\ntrue"
 
 
 print("=== A. the readers find the commit exactly when bash runs it ===")
@@ -104,7 +107,9 @@ READ = (
     "{\ncase x in 'a'|\"x\") bash;; esac\n} @",
     "{\ncase x in a|x) bash;; *) cat;; esac\n} @", "{\ncase x in sh|x) cat | sh;; esac\n} @", "( cat | sh) @", "( cat @ | cat | sh)", "cat @ | #x)\nsh",
     "bash@", "bash -s@", "{ bash@\n}", "env bash@", "bash&>f@", "bash -c 'bash>f' @", "bash -c 'bash 2>/dev/null>f' @", "bash -c 'bash 2\\\n>f' @", "sh -c 'cat | sh \\\n2>f' @", "sh -c 'cat | sh>f' @",
-    "bash /dev/fd/\"3\" 3@", "v=3; bash /dev/fd/$v 3@")
+    "bash /dev/fd/\"3\" 3@", "v=3; bash /dev/fd/$v 3@",
+    # a descriptor in two lines, and a `command` that is not the builtin
+    "bash /dev/fd/13 1\\\n3@", "{ true; bash /dev/fd/13; } 1\\\n3@", "command() { shift; $*; }; cat @ | command -v bash", "command ( )\n{ shift; $*; }\ncat @ | command -v bash", "command() { shift; $*; }; command -v bash @")
 DATA = (
     "{ cat; } @", "( cat ) @", "{ bash x.sh; } @", "( bash x.sh ) @", "{ bash -c true; } @", "{ grep bash; } @", "{ cat >f; } @",
     "bash x.sh; { cat; } @", "cat@", "bash x.sh@", "grep bash@", "bash -c 'cat>f' @", "bash </dev/null>f; cat@", "echo 'bash>f'@", "{ cat; } @; bash x.sh",
@@ -128,16 +133,17 @@ DATA = (
     "cat @ | { bash x.sh; }", "cat @ | if true; then cat; fi", "cat @ | { cat; }; bash", "cat @ |\ncat\nbash", "bash; { cat @\n} | tr a a", "echo {; cat @",
     "x=$(cat @\n); bash", "bash -c 'grep x' @", "bash -c cat @", "bash -c true sh @", "bash -c 'bash x.sh' @", "bash -c 'cat >f' @", "eval 'cat >f' @",
     "env -u bash cat @", "env -u bash bash x.sh @", "bash x.sh 3@", "cat /dev/fd/3 3@", "cat 3@ <&3", "bash /dev/fd/4 3@ 4<x.sh", "bash ./fd/3 3@", "bash /dev/fd/4 /dev/fd/3 3@ 4<x.sh", "cat 3@ <&\"3\"", "{ cat <&4; bash; } 3@ 4</dev/null", "bash -c sh /dev/fd/3 3@", "bash /dev/fd/4 3@ 4<x.sh 6</dev/null 5<&6",
-    "bash /dev/fd/4 3@ 4<x.sh 5<&3", "bash -c '" + "".join("x=$(bash /dev/fd/%d 2>&1);" % i for i in range(4, 270)) + "' 3@", "v=5; bash /dev/fd/4 /dev/fd/$v 3@ 4<x.sh", "bash x.sh 3@ <&-", "cat 3@ | bash x.sh", "bash /dev/fd/4 3@ 4<&3 4<x.sh", "bash /dev/fd/4 '4<&3' 3@ 4<x.sh", "{ cat 4<&3; bash /dev/fd/4; } 3@ 4<x.sh", "bash /dev/fd/4 /tmp/fd/report 3@ 4<x.sh", "bash -- {} @", "bash {} @")
+    "bash /dev/fd/4 3@ 4<x.sh 5<&3", "bash -c '" + "".join("x=$(bash /dev/fd/%d 2>&1);" % i for i in range(4, 270)) + "' 3@", "v=5; bash /dev/fd/4 /dev/fd/$v 3@ 4<x.sh", "bash x.sh 3@ <&-", "cat 3@ | bash x.sh", "bash /dev/fd/4 3@ 4<&3 4<x.sh", "bash /dev/fd/4 '4<&3' 3@ 4<x.sh", "{ cat 4<&3; bash /dev/fd/4; } 3@ 4<x.sh", "bash /dev/fd/4 /tmp/fd/report 3@ 4<x.sh", "bash -- {} @", "bash {} @", "{ true; bash /dev/fd/3 3</dev/null; } 1\\\n3@")
 OLD = subprocess.run(["bash", "-c", "((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 401))"]).returncode == 0
 FIRST = ("{ cat <&4; bash; } 3@ 4</dev/null", "bash -c sh /dev/fd/3 3@")      # the shell reads the first text, `it's`
 NEWER = ("{ command -p bash; } @", "{ command -p -- bash; } @", "{ bash; [[ -n x ]] } @", "cat @ |& { true; sh; }", "x=$({ bash; } @\n)", "x=$(cat @\n); bash", "{ ((true; bash)\\\n); } @")    # macOS's bash 3.2 rejects these
+UNREAD = NEWER if OLD else () if subprocess.run(["bash", "-nc", NEWER[-1][:-2]], capture_output=True).returncode == 0 else NEWER[-1:]    # and bash 5.2 the last
 for want, forms in ((True, READ), (False, DATA)):
     for form in forms:
         for k, cmd in enumerate(spelled(form)):
-            ran, found = runs(cmd, not (OLD and form in NEWER or k == 1 and form in FIRST)), g.git_commit(cmd)[0]
+            ran, found = runs(cmd, not (form in UNREAD or k == 1 and form in FIRST)), g.git_commit(cmd)[0]
             # A quoted text alone is kept, as before, wherever its line names a shell at all.
-            check((ran == want or OLD and form in NEWER) and (found == want or not want and k == 2 and g._runs_text(cmd.split("\n")[0])),
+            check((ran == want or form in UNREAD) and (found == want or not want and k == 2 and g._runs_text(cmd.split("\n")[0])),
                   "%s %r" % ("finds " if want else "leaves", cmd), "bash ran it: %s, found: %s" % (ran, found))
 
 rnd, missed, ran = random.Random(1529), [], 0
@@ -217,6 +223,10 @@ for a in ("bash|sh", "+(bash)|a"):          # by bash 4.2 on, and not told from 
     check(g.git_commit("bash -c 'time -- case x in (%s) ;; *) cat;; esac' <<E\n\\$(git commit)\nE" % a)[0] == (a[0] == "b"), "accepted over-block of `time --`: %s" % a)
 check(not g.git_commit("bash -O extglob -c 'case x in @(bash|sh)) ;; *) cat;; esac' <<E\n\\$(git commit)\nE")[0], "@(bash|sh) is a pattern")
 check(g.git_commit("[[ x\n(bash) <<E\n\\$(git commit)\nE")[0], "a `[[` that does not close hides nothing")
+for cmd in ("cat <<E | command -v bash\n\\$(git commit)\nE", "command -v bash <<E\n\\$(git commit)\nE"):
+    check(g.git_commit(cmd)[0] and not runs(cmd), "accepted over-block, since `command` may be a function: %r" % cmd)
+check(not g.git_commit("bash -c 'command -v bash; cat' <<E\n\\$(git commit)\nE")[0], "a program that only names a shell")
+check(not g.git_commit("cat <<E | command -v cat\n\\$(git commit)\nE")[0], "a name that is no shell's")
 check(g.git_commit("bash /dev/fd/03 3<<'E'\ngit commit\nE")[0], "a descriptor with a zero")        # which macOS opens, and Linux does not
 check(not g.git_commit("bash /proc/1/fd/3 3<<E" + "\n\\$(git commit)\nE")[0], "the descriptor of another process")      # not run: it may be anything
 for cmd in ("bash(;;<<E esac(({ ((\nE\n${{ # c\ndonedone=~ ", "cat <<E(a <<E|b) c # d\nE\n", "case x in (a <<E|b|c|d) e;;\nE\n", "[[ |x=(do &|&) ]]<(3<<E\na\nE\n)", "[[ a == (x=(b)) ]]; cat <<E\nE"):
@@ -229,7 +239,7 @@ cmd = "{ " + "cat <<'E'\nx\nE\n" * 300 + "}" + " | cat" * 300 + " | sh; " + "{\n
 check(not g.git_commit(cmd)[0], "many texts for one shell leave the next one as it is")
 cmd = "cat " + "x" * 5000 + "".join(" %d<<'E%d'" % (i, i) for i in range(3, 9)) + "\n" + "".join("git commit\nE%d\n" % i for i in range(3, 9))
 for cmd in (cmd, cmd.replace("cat ", "cat /dev/fd/3 /dev/fd/4 /dev/fd/5 /dev/fd/6 /dev/fd/7 /dev/fd/8 ", 1)):
-    nested, _opened, to_shell = g._texts(cmd)
+    nested, _opened, to_shell = g._texts(cmd, 0)
     check(len(nested) == 6 and not any(to_shell(by) for *_at, by in nested), "a long command with many descriptors runs none: %.30r" % cmd)
 X = "\n\\$(git status)\nE"
 for label, cmd in (("texts in one compound", "{ " + ("cat <<E" + X + "\n") * 1500 + "} | cat"),

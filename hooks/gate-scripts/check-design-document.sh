@@ -64,6 +64,10 @@ sys.exit((d.get("tool_name", d.get("toolName")), d.get("hook_event_name")) != ("
   [[ -z "$_EFF_OUT" ]] || printf '%s\n' "$_EFF_OUT"
 fi
 
+# A design doc's name ends in .md, in any case: a payload with neither that nor an escape that
+# could spell it names none.
+case "$INPUT" in *.[Mm][Dd]* | *'\u'*) ;; *) exit 0 ;; esac
+
 # Extract file_path and tool_name from JSON input using Python (robust parsing)
 # For Write/Edit: uses file_path from tool input
 # For Bash: extracts file paths from redirect/tee targets matching design patterns

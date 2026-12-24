@@ -110,9 +110,42 @@ trap 'exit 0' ERR
 HOOK_DATA=$(cat 2>/dev/null || true)
 [ -z "$HOOK_DATA" ] && exit 0
 
-# Fast pre-filter: only process Bash tool calls
+# Fast pre-filter, the same one as in pre-merge-gate.sh: it over-matches; the parser decides.
+_pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
+# Not a merge: done, unless a claim waits at or above the payload's cwd (stale cleanup below).
+# A cwd that cannot be read here, or a second one, goes to the parser.
+_pf_done() {
+    local d re='"cwd": ?"(/[^"\\]*)"'
+    [[ "${HOOK_DATA:0:4096}" =~ $re ]] || return 0
+    d=${BASH_REMATCH[1]}
+    case "${HOOK_DATA#*'"cwd"'}" in *'"cwd"'*) return 0 ;; esac
+    d=$(cd -P -- "$d" 2>/dev/null && printf '%s.' "$PWD") || return 0
+    d=${d%.}
+    while [ ! -e "$d/$STATE_DIR/.merge-bypass-pending.local" ]; do
+        [ -n "$d" ] || exit 0
+        d=${d%/*}
+    done
+}
 case "$HOOK_DATA" in
-    *\"Bash\"*) ;;
+    # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
+    # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
+    *\\u00[0-7][0-9A-Fa-f]*) ;;
+    *\"Bash\"*)
+        _pf_all "$HOOK_DATA" '[Gg][Hh]' pr merge || case "$HOOK_DATA" in
+            # A $'…' or $"…" word can spell the command in escapes ($'\x67it' commit): the
+            # parser decodes it (#1400).
+            *\$[\'\\]*) ;;
+            *[\\\']*)
+                # The shell joins a word from pieces the parser reads (g''it, "g"it, g\it,
+                # a backslash-newline), so match again with quotes, backslashes and
+                # escaped newlines removed (#1287): over-match, never under-match. sed,
+                # because bash 3.2's ${var//pattern/} takes seconds on a 10 KB payload.
+                # A failed sed falls through to the parser.
+                if _PF=$(printf '%s' "$HOOK_DATA" | LC_ALL=C sed -e 's/\\\\\\n//g' -e "s/[\\\\\"']//g"); then
+                    _pf_all "$_PF" '[Gg][Hh]' pr merge || _pf_done
+                fi ;;
+            *) _pf_done ;;
+        esac ;;
     *) exit 0 ;;
 esac
 

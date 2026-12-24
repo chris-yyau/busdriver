@@ -1,3 +1,10 @@
+## [6.5.47](https://github.com/chris-yyau/busdriver/compare/v6.5.46...v6.5.47) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** read past a here-document that ends in a closed $(…) span ([#1547](https://github.com/chris-yyau/busdriver/issues/1547)) ([#1585](https://github.com/chris-yyau/busdriver/issues/1585)) ([e7d3408](https://github.com/chris-yyau/busdriver/commit/e7d34084c6c9c5a27ef75591a5e1925f3f952824)), closes [#1576](https://github.com/chris-yyau/busdriver/issues/1576) [#1576](https://github.com/chris-yyau/busdriver/issues/1576)
+
 ## [6.5.46](https://github.com/chris-yyau/busdriver/compare/v6.5.45...v6.5.46) (2026-12-23)
 
 

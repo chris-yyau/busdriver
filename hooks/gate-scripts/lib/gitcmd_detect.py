@@ -4176,7 +4176,7 @@ def _runs_text(line_text, loose=True, deep=0):
         return {len(argv): argv for argv in found if argv}.values()     # each is an end of `toks`
 
     if not loose:
-        line_text = _GLUED_RE.sub(lambda m: m[0] if m[2] is None or re.fullmatch(r'\d+|\{\w+\}', m[1]) else m[1] + ' ', line_text)
+        line_text = _GLUED_RE.sub(lambda m: m[0] if m[2] is None or re.fullmatch(r'(?:\d|\\\n)+|\{(?:\w|\\\n)+\}', m[1]) else m[1] + ' ', line_text)
         segs = [seg for _op, seg in split_segments(line_text)]
         return set().union(*(_reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)
                              for seg in segs if not _only_names(seg) for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)))

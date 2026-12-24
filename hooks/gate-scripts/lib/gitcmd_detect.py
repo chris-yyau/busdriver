@@ -2958,7 +2958,8 @@ def _record_cds(seg, cds):
         # Seen but never trusted -- _cd_target_loose. Only the last cd and whether any
         # other differs are ever read, so keep two: every match re-reads this list, and
         # 3,000 cds before 3,000 commits made that quadratic (#1305).
-        cds[:] = [c for c in cds if c != loose_cd][-1:] + [loose_cd]
+        rest = [c for c in cds if c != loose_cd]
+        cds[:] = ([_MOVED] if _MOVED in rest else rest[-1:]) + [loose_cd]
     elif '<<' in seg and re.search('(?<!<)<<(?!<)', _QUOTED_RE.sub('', seg)) and _moves_shell(seg):
         # The body of `env -C /r sh <<E` stays in this chunk, as the segments after it (#1381).
         # What follows the body cannot be told from it, so it blocks too: over-block accepted.
@@ -6535,6 +6536,8 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
 
     Split out of _scan_commit purely to reduce its complexity (#510); behavior
     unchanged."""
+    if _MOVED in cds:                       # another root, perhaps: an absolute path does not settle it
+        return _MOVED
     if authoritative:
         return ''
     if tilde_c:
@@ -8694,6 +8697,8 @@ def _gh_cd_fields(pending_cd, op, pending_cd_op, cds, allow_cd):
     if not allow_cd:
         return '', ''
     target_dir = _trusted_cd(pending_cd, op)
+    if _MOVED in cds:                       # as in _commit_untrusted
+        return target_dir, _MOVED
     if _cd_authoritative(target_dir, pending_cd_op, cds):
         return target_dir, ''
     return target_dir, _untrusted_cd(cds)

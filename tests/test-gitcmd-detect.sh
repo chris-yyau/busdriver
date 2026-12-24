@@ -984,6 +984,10 @@ for c in ("env -S '-C /r %s'", "env -S '-u X -C /r %s'", "env --split-string='--
     check(f"moved1381+ {c!r}", moved(c), (g._MOVED,) * 3)
 # An absolute `git -C` does not settle it: `sudo -R` gives that path another root. Fields 1-3 stay.
 check("moved1381+ git -C", g.git_commit('sudo -R /r git -C /abs commit --amend', True), (True, '/abs', True, g._MOVED))
+for body in ('cd /abs && %s', 'cd /a; cd /b; cd /abs && %s'):
+    check(f"moved1381+ another root {body!r}", moved('sudo -R /r sh <<E\n' + body + '\nE'), (g._MOVED,) * 3)
+check("moved1381+ another root, git -C", g.git_commit('sudo -R /r sh <<E\ngit -C /abs commit\nE', True)[3], g._MOVED)
+check("moved1381+ another root, a merge", g.git_ref_op('sudo -R /r sh <<E\ngit -C /abs merge t\nE', True)[3], g._MOVED)
 for pre in ('env', 'env -i', 'env --', 'env -u CLAUDECODE', 'env -uCLAUDECODE', 'env --unset=CI', "env GIT_SSH_COMMAND='ssh -C'", 'nice -n 5',
             'timeout -k 5 9', 'sudo', 'sudo -u bob', 'sudo -nEH', 'sudo -C 3', 'sudo -uDi', 'sudo --login-class=x', 'setpriv --nnp',
             'env -C /r make;', 'X=$(env -C /r make);', 'env -u chpst', 'sudo -u systemd-run', 'env -u sudo -i', 'sudo -u bob env -i',

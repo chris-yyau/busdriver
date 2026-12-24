@@ -1,3 +1,10 @@
+## [6.5.53](https://github.com/chris-yyau/busdriver/compare/v6.5.52...v6.5.53) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** read a command that ends in an escaped blank ([#1598](https://github.com/chris-yyau/busdriver/issues/1598)) ([#1599](https://github.com/chris-yyau/busdriver/issues/1599)) ([6e8344d](https://github.com/chris-yyau/busdriver/commit/6e8344dcc7e5a75e90dd711c21ad49c77d476f05))
+
 ## [6.5.52](https://github.com/chris-yyau/busdriver/compare/v6.5.51...v6.5.52) (2026-12-24)
 
 

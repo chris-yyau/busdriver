@@ -300,6 +300,34 @@ CONTAINED/RESIDUAL lists in the test are the authority, and the trip-wire covers
 common shapes. Full static proof would need an AST pass, deferred as not worth it for
 a solo repo whose hook set changes rarely.
 
+### Amendment (#1314, 2026-12-25): five shell gates may be proved to allow without starting
+
+`sanitized-gate.sh` started every gate it was asked for. For five of them it now ends with an
+allow when the gate would allow anyway: `pre-commit-gate`, `pre-pr-gate`, `pre-merge-gate`,
+`post-commit-consume-marker` and `post-pr-consume-marker`. Each of these allows without parsing
+when its own text filter misses a word (`git` and `commit`; `gh`, `pr` and `create` or `new`;
+`gh`, `pr` and `merge`).
+
+**The proof.** The wrapper skips only when it has read the whole payload (end of input within
+16,384 bytes, no NUL), finds no backslash-`u`, `$'` or `$\` that could spell a letter another way,
+and finds one of the needed words absent even with backslashes, quotes and `n` allowed between its
+letters. That is stricter than the gate's filter, so every skipped payload is one the gate allows.
+Design and measurements: `docs/specs/2026-12-25-shell-gate-text-skip-design.md`. Otherwise the gate
+gets the same bytes, and an allow counts only if every byte was delivered.
+
+**Blocks given up**, in the three review gates and only for a call without the words: a missing or
+corrupt library, or a syntax error in the gate script. Those blocked every Bash call and were never a
+finding about the command. **Blocks gained:** an empty or unreadable payload now blocks in all five.
+**Unchanged:** with no `python3`, the review gates block every call; with no gate script or no
+wrapper, all five do.
+
+**The cost is a second copy of each gate's words.** A PR that teaches one of these gates a new
+spelling must widen its row in the wrapper in the same PR.
+`tests/test-shell-gate-text-skip-1314.sh` pins the filters and everything the gates run before
+reading stdin, and `tests/test-shell-gate-text-skip-diff-1314.sh` compares wrapper and filters on
+generated payloads. The read and replay are a second inline copy of the code in
+`sanitized-node.sh`, so that the wrapper depends on no other file; the first test holds them equal.
+
 ## Alternatives considered
 
 1. **Per-script env scrub** (each gate re-derives its signal from a non-env source).

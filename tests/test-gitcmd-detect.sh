@@ -965,6 +965,53 @@ for c in ('watch gh pr merge 1',
           'find . -maxdepth 0 -exec gh pr merge 1 \\;'):
     check(f"wrap1544~ (known miss) {c!r}", g.gh_pr(c, 'merge')[0], False)
 
+# ── A launcher that may run the command in another directory (#1381) ──────────────────────
+# The gate cannot tell which repository that is, so the scope is one every gate refuses.
+def moved(c):
+    return (g.git_commit(c % 'git commit -m x', True)[3], g.gh_pr(c % 'gh pr merge 1', 'merge', True)[3],
+            g.gh_pr(c % 'gh pr create', 'create', True)[3])
+MOVES = ('env -C /r', 'env -C/r', 'env -iC /r', 'env -u FOO -C /r', 'env -u git -C /r', 'env -u sudo -C /r', 'env --chdir=/r',
+         'env --chd /r', 'ENV -C /r', '/usr/bin/env -C /r', 'env -C "$D"', 'env {-C,/r}', "env -S'-C /r'", "env -S'-i --chdir=/r'",
+         'env >log -C /r', 'A=1 env -C /r', '(env -C /r', 'if env -C /r', 'nice env -C /r', 'env -C /r timeout 5', 'cd /q && env -C /r',
+         'sudo -D /r', 'sudo -nD/r', 'sudo --chdir=/r', 'sudo -R /r', 'sudo --chroot /r', 'sudo -i', 'sudo --login', 'sudo -u bob -i',
+         'chpst -C /r', 'chpst -/ /r', 'systemd-run', 'systemd-run --working-directory=/r')
+for pre in MOVES:
+    check(f"moved1381+ {pre!r}", moved(pre + ' %s'), (g._MOVED,) * 3)
+    for form in ("%s bash -c '%%s'", "%s env -S '%%s'", "%s sh <<E\n%%s\nE", "%s sh <<'E'\n%%s\nE"):
+        check(f"moved1381+ a shell it runs {form % pre!r}", all(x[:1] == '-' for x in moved(form % pre)), True)
+    ref = g.git_ref_op(f"{pre} bash -c 'git merge t'", True)
+    check(f"moved1381+ a nested merge {pre!r}", (ref[0], any(x[:1] == '-' for x in (*ref[2], ref[3]))), ('merge', True))
+for c in ("env -S '-C /r %s'", "env -S '-u X -C /r %s'", "env --split-string='--chdir=/r %s'", "bash -c 'env -C /r %s'", 'echo $(env -C /r %s)'):
+    check(f"moved1381+ {c!r}", moved(c), (g._MOVED,) * 3)
+# An absolute `git -C` does not settle it: `sudo -R` gives that path another root. Fields 1-3 stay.
+check("moved1381+ git -C", g.git_commit('sudo -R /r git -C /abs commit --amend', True), (True, '/abs', True, g._MOVED))
+for body in ('cd /abs && %s', 'cd /a; cd /b; cd /abs && %s'):
+    check(f"moved1381+ another root {body!r}", moved('sudo -R /r sh <<E\n' + body + '\nE'), (g._MOVED,) * 3)
+check("moved1381+ another root, git -C", g.git_commit('sudo -R /r sh <<E\ngit -C /abs commit\nE', True)[3], g._MOVED)
+check("moved1381+ another root, a merge", g.git_ref_op('sudo -R /r sh <<E\ngit -C /abs merge t\nE', True)[3], g._MOVED)
+for pre in ('env', 'env -i', 'env --', 'env -u CLAUDECODE', 'env -uCLAUDECODE', 'env --unset=CI', "env GIT_SSH_COMMAND='ssh -C'", 'nice -n 5',
+            'timeout -k 5 9', 'sudo', 'sudo -u bob', 'sudo -nEH', 'sudo -C 3', 'sudo -uDi', 'sudo --login-class=x', 'setpriv --nnp',
+            'env -C /r make;', 'X=$(env -C /r make);', 'env -u chpst', 'sudo -u systemd-run', 'env -u sudo -i', 'sudo -u bob env -i',
+            "env -C /r true; bash -c 'true';", 'env -C /r cat <<E\nx\nE\n'):
+    check(f"moved1381- {pre!r}", moved(pre + ' %s'), ('',) * 3)
+for c in ("env -C /r true; bash -c '%s'", "env -C /r make && X=$(%s)", "env -u chpst bash -c '%s'"):
+    check(f"moved1381- {c!r}", moved(c), ('',) * 3)
+for c in ('env' + " -S'-i'" * 20 + ' %s', '''env -S'LABEL="use -C here"' %s''', "env -S 'A=\"x -C\" %s -C HEAD'", "env -S '-u CI' %s", "env -S '-i A=C' %s", "env -S 'CC=gcc %s'", "env -C /r bash -c true <<< x; %s",
+          "env -C /r bash -c 'echo \"<<\"'; %s"):
+    check(f"moved1381- {c!r}", moved(c), ('',) * 3)
+for c in ("env -C /r bash -c true; bash -c '%s'", 'env -C /r bash <<E\ntrue\nE\n%s'):
+    check(f"moved1381= accepted over-block {c!r}", moved(c), (g._MOVED,) * 3)
+for c in ("env -S'timeout 5' env -C /r %s", "env --split='-C /r' %s", "env -S'A=1 env -C /r' %s", '''env -S '"-C" /r %s' ''', "env -S'-S-C /r' %s", "env -S '-i -C/r %s'", "env -C /r BASH -c '%s'", "env -C /r /bin/bash -c '%s'", 'env -C /r $SHELL -c "%s"', "sudo -i env -i bash -c '%s'"):
+    check(f"moved1381+ {c!r}", moved(c), (g._MOVED,) * 3)
+for c in ('git commit -C HEAD', 'env A=1 git commit -C HEAD >log', 'sudo git commit -i f', "git commit -m 'env -C /r'"):
+    check(f"moved1381- {c!r}", g.git_commit(c, True)[3], '')
+# Every reading of a word stays linear: a killed hook lets the command through.
+import time
+_t0 = time.time()
+for c in ("env -S '-" + ' -' * 50000 + "' git commit", 'env -' + 'S' * 100000 + ' git commit', 'env ' + '-S' * 50000 + ' git commit', 'env -C /r true;' * 5000 + "bash -c 'git commit'"):
+    g.git_commit(c, True)
+check("moved1381= long words stay fast", time.time() - _t0 < 15, True)
+
 # ── THE REPO-OVERRIDE SELECTOR MUST KEEP UP WITH THE WALK ────────────
 # Detecting a merge the override scan cannot see is WORSE than not detecting it:
 # the gate then validates the CURRENT repo's marker while gh merges another.

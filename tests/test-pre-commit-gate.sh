@@ -516,6 +516,12 @@ run_marker_test "...and a marker for a DIFFERENT diff blocks" \
 run_marker_test "...including a well-formed marker minted for an empty diff" \
     block 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855' 1
 
+# #1381: a launcher that may run the commit in another directory blocks: the marker is this repo's.
+for _c in 'env -C /tmp git commit -m x' 'sudo -D /tmp git commit -m x' "env -C /tmp bash -c 'git commit -m x'"; do
+    run_marker_test "...and a matching marker does not cover: $_c (#1381)" block '@STAGED@' 1 "$_c"
+done
+run_marker_test "...while env -u keeps the commit here (#1381)" allow '@STAGED@' 1 'env -u FOO git commit -m x'
+
 # Same binding for the builtin-agent marker, which was previously accepted on
 # its prefix alone with no hash comparison at all.
 run_marker_test "builtin marker matching the staged diff allows" \

@@ -1214,8 +1214,8 @@ class _Flow:
                    for at in (self.runs.get(fd, ()), self.runs.get('any', ())))
 
     def _named(self, j, fd=''):
-        """Whether that one is `command -v bash`: ACCEPTED OVER-BLOCK, as before, when it is by itself and
-        not in a compound command, since `command` may be a function."""
+        """Whether that one is `command -v bash`: ACCEPTED OVER-BLOCK, as before, when it is by itself
+        or first after the pipe, since `command` may be a function."""
         import bisect
         at = self.runs.get('names', ())
         return not fd and bisect.bisect_left(at, j) < bisect.bisect_right(at, j)
@@ -1263,7 +1263,7 @@ class _Flow:
             if self.ends[j][1]:         # what it is piped to; what that prints goes the same way
                 to = self.after[j]
                 j = to if self.opens[to] is None else self._end_of(self.opens[to])
-                found = self._any(to, j) or to == j and self._named(j)
+                found = self._any(to, j) or self._named(to)
             elif self.holder[j] is not None and self._end_of(self.holder[j]) > j:
                 j = self._end_of(self.holder[j])
             else:

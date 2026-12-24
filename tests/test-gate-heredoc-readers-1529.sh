@@ -109,7 +109,7 @@ READ = (
     "bash@", "bash -s@", "{ bash@\n}", "env bash@", "bash&>f@", "bash -c 'bash>f' @", "bash -c 'bash 2>/dev/null>f' @", "bash -c 'bash 2\\\n>f' @", "sh -c 'cat | sh \\\n2>f' @", "sh -c 'cat | sh>f' @",
     "bash /dev/fd/\"3\" 3@", "v=3; bash /dev/fd/$v 3@",
     # a descriptor in two lines, and a `command` that is not the builtin
-    "bash /dev/fd/13 1\\\n3@", "{ true; bash /dev/fd/13; } 1\\\n3@", "command() { shift; $*; }; cat @ | command -v bash", "command ( )\n{ shift; $*; }\ncat @ | command -v bash", "command() { shift; $*; }; command -v bash @")
+    "bash /dev/fd/13 1\\\n3@", "{ true; bash /dev/fd/13; } 1\\\n3@", "command() { shift; $*; }; cat @ | command -v bash", "command ( )\n{ shift; $*; }\ncat @ | command -v bash", "command() { shift; $*; }; command -v bash @", "command() { shift; $*; }; cat @ | { command -v bash; }")
 DATA = (
     "{ cat; } @", "( cat ) @", "{ bash x.sh; } @", "( bash x.sh ) @", "{ bash -c true; } @", "{ grep bash; } @", "{ cat >f; } @",
     "bash x.sh; { cat; } @", "cat@", "bash x.sh@", "grep bash@", "bash -c 'cat>f' @", "bash </dev/null>f; cat@", "echo 'bash>f'@", "{ cat; } @; bash x.sh",

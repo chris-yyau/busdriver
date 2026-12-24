@@ -350,6 +350,27 @@ hook "$(payload PostToolUse "$ngcmd" "$NG" "$ngid" | jq -c 'del(.cwd)')"
 eq "payload without cwd, hook cwd unresolvable: the cd target is compared, arms" "$(tokens "$NG")" 1
 has "payload without cwd, hook cwd unresolvable: warns" "$NGERR" "hook cwd is unresolvable"
 
+# The parser that follows a `cd` is loaded only when may_cd says the command may hold one:
+# a False must mean the parser stays in the payload cwd, whatever the spelling.
+MAYCD="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin "$SYSPY" -I -c '
+import random, sys
+sys.path.insert(0, sys.argv[1])
+import design_effect, gitcmd_detect
+rnd = random.Random(1314)
+cd = ["cd", "c", "d", "\"cd\"", "c\"\"d", "c\\d", "c\\\nd", "\\cd", "c$\"\"d", "$\"cd\"", sys.argv[2] + "cd" + sys.argv[2],
+      "c" + sys.argv[2] * 2 + "d", "$" + sys.argv[2] + "\\143d" + sys.argv[2], "builtin cd", "command c\\d", "ls", "CD"]
+moved = missed = skipped = 0
+for _ in range(4000):
+    cmd = "".join([rnd.choice(["", "X=1 ", "\n", "# c\n", "true; "]), rnd.choice(cd), rnd.choice([" ", "  ", "\t", "\\\n", ""]),
+                   rnd.choice(["/", "/usr", "\"/usr\"", "\\/usr", "usr", ""]), rnd.choice([" && ls", "; ls", "\nls", " | ls", ""])])
+    went = gitcmd_detect.effective_cwd(cmd, "/payload")[0] != "/payload"
+    may = design_effect.may_cd(cmd)
+    moved += went
+    skipped += not may
+    missed += went and not may
+print(moved > 100, skipped > 100, missed)' "$LIB" "'" 2>&1)"
+eq "may_cd: False only where the parser stays in the payload cwd" "$MAYCD" "True True 0"
+
 # A post-call marker-dir lookup that eats the deadline (slow `rev-parse`) must not cost
 # the comparison: the snapshot carries the marker dir, so a newly created doc still arms.
 MD="$TMP/mdirsnap"; mkrepo "$MD"; commit_all "$MD"
@@ -372,7 +393,8 @@ sys.exit(design_effect.main([lib]))' "$LIB") >/dev/null 2>&1
 eq "post-call marker-dir lookup exhausting the deadline: a new doc still arms" "$(tokens "$MD")" 1
 
 # A snap-time marker-dir lookup that eats the deadline must not cost a later root's dirty
-# set: lookups run after every root is captured, so the cd target is still compared.
+# set: lookups run after every root is captured, so the cd target is still compared. The
+# one-call lookup fails here, so each fact is looked up on its own.
 MA="$TMP/mdslow/a"; MB="$TMP/mdslow/b"; mkrepo "$MA"; mkrepo "$MB"; commit_all "$MA"
 reviewed_doc >"$MB/DESIGN.md"; commit_all "$MB"
 N=$((N + 1)); msid="tu-$N"; mscmd="cd \"$MB\" && \"$PY\" \"$TOOLS/rw.py\" DESIGN.md Intro SlowSnap"
@@ -384,6 +406,8 @@ sys.path.insert(0, lib)
 import design_effect
 orig = design_effect.git
 def git(root, args, *a, **k):
+    if "--show-toplevel" in args and "--git-common-dir" in args:
+        raise design_effect.GitError("simulated")
     if "--git-common-dir" in args:
         design_effect._START -= design_effect.DEADLINE_S + 1
     return orig(root, args, *a, **k)
@@ -658,6 +682,29 @@ def git(root, args, *a, **k):
 design_effect.git = git
 print(" ".join(sorted(design_effect.dirty_set(sys.argv[2], ".claude"))))' "$LIB" "$Q" 2>/dev/null)"
 eq "nested ignored pass fails: top-anchored ignored doc still listed" "$IGN" ".claude/plans/p.md docs/specs/private/s.md"
+# With time to spare that pass runs alone; with little left the top-anchored one goes first,
+# so a nested pass that uses the rest up costs only the nested doc.
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+orig, late, n = de.git, False, 0
+def git(root, args, *a, **k):
+    global n
+    n += "ls-files" in args
+    if late and any(x.endswith("**/docs/**/plans/**/*.md") for x in args) and "ls-files" in args:
+        de._START -= de.DEADLINE_S
+        raise de.GitError("simulated timeout")
+    return orig(root, args, *a, **k)
+de.git = git
+docs = sorted(de.dirty_set(sys.argv[2], ".claude"))
+print(n, *docs)
+late = True
+de._START = time.monotonic() - 1.2
+print(*sorted(de.dirty_set(sys.argv[2], ".claude")))' "$LIB" "$Q" 2>/dev/null)"
+eq "ignored docs: one pass lists all of them; a late nested timeout keeps the anchored ones" "$IGN" \
+    "1 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
+.claude/plans/p.md docs/specs/private/s.md"
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"

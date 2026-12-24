@@ -139,5 +139,46 @@ printf '["Bash"]' | gate "$GATES" check-design-document.sh > /dev/null
 eq "...and so is one that is not an object, without a traceback" \
     "$(grep -c 'unparseable hook payload' "$T/err")|$(grep -c Traceback "$T/err")" "1|0"
 
+echo "-- git starts of the effect check"
+shim git "$(command -v git)"
+chmod +x "$T/shim/git"
+for r in "$T/repo" "$T/r2"; do
+    git init -q "$r"
+    git -C "$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+done
+rm -rf "$T/home/.claude"
+git init -q "$T/unborn"
+effect() { # <event> <command, as JSON text> <want>
+    payload "$1" Bash "{\"command\":\"$2\"}" | gate "$GATES" check-design-document.sh > /dev/null
+    eq "$1: $2" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $3"
+}
+effect PreToolUse "ls" "git=3 python3=1"
+effect PostToolUse "ls" "git=2 python3=1"
+# The directory moved into adds its own three and the filter-config check.
+effect PreToolUse "cd '$T/r2' && ls" "git=7 python3=1"
+# No commit yet: only HEAD is looked up again. No repository: nothing is.
+while read -r d want; do
+    payload PreToolUse Bash '{"command":"ls"}' | command sed "s|$T/repo|$T/$d|" | gate "$GATES" check-design-document.sh > /dev/null
+    eq "PreToolUse: ls in $d" "$(starts)" "$want python3=1"
+done <<'EOF'
+unborn git=4
+home git=1
+EOF
+
+echo "-- every spelling of cd still adds the directory it moves to"
+while IFS= read -r c; do
+    rm -rf "$T/home/.claude"
+    payload PreToolUse Bash "{\"command\":\"$c '$T/r2' && ls\"}" | gate "$GATES" check-design-document.sh > /dev/null
+    eq "$c" "$(cat "$T/home/.claude/busdriver/design-effect.d/"*.json | jq -r '.roots[-1].root')" "$T/r2"
+done <<'EOF'
+cd
+builtin cd
+'cd'
+c''d
+c\\d
+c\\\nd
+\u0063d
+EOF
+
 echo "RESULT: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 && "$PASS" -gt 0 ]]

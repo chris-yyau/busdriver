@@ -675,7 +675,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
     joined = text_of in ('bare', 'joined')
     starts, was, by = {0: 0}, 0, []     # where the command at each depth of `stack` starts, and the ones that open `texts`
-    leads = {0: 0}                      # for _blank_for
+    leads, led = {0: 0}, {}             # for _blank_for, and for _led
     last = None
     inner = None                # where a substitution in a string, or backticks, start, and how deep in `stack`
     while i < n:
@@ -835,7 +835,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             pair = _JOINED_RE.match(cmd, i + 1).end() if c in '[]' and not word and ends is not None else n
             if cmd.startswith(c, pair):
                 pair = _JOINED_RE.match(cmd, pair + 1).end()
-                if c == '[' and not (test and test[0] == len(stack)) and cmd[pair:pair + 1].isspace() and _LEADS_RE.fullmatch(cmd, starts.get(len(stack), 0), i):
+                if c == '[' and not (test and test[0] == len(stack)) and cmd[pair:pair + 1].isspace() and _led(cmd, starts.get(len(stack), 0), i, led):
                     test = len(stack), pair, starts.get(len(stack), 0), [], test
                 elif c == ']' and test and test[0] == len(stack) and not cmd[pair:pair + 1].strip(' \t\n;&|()<>' + '`' * (tick is not None)):
                     nested.append((test[1], i, None, None))
@@ -924,7 +924,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                         break
                 continue
             elif c == 'c' and not word and (stack or ends is not None) and i < esac and _CASE_RE.match(cmd, i):
-                if not at_case and (stack or _LEADS_RE.fullmatch(cmd, starts[0], i)):
+                if not at_case and (stack or _led(cmd, starts[0], i, led)):
                     cases.append([len(stack), 0])
             elif c in ';&|' and at_case:
                 cases.pop()
@@ -941,6 +941,13 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
         nested += [(group[1], n, None, None) for group in opened]
         ends += [(n, None if at else False, at, starts[at]) for at in range(len(stack), -1, -1) if at in starts]
     return found
+
+
+def _led(cmd, start, i, led):
+    """Whether only words like `then` are before i in the command that starts at `start`. `led`: for each
+    such start, how far they went, so that a word after them does not read them again."""
+    led[start] = _LEADS_RE.match(cmd, led.get(start, start), i).end()
+    return led[start] == i
 
 
 def _pattern_at(cmd, i):
@@ -3991,6 +3998,8 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
 
 # A word as written: `_raw_tokens` cannot tell those of `bash -c '>'"'"'a'"'"' x'`.
 _WORD_RE = re.compile(r'''(?s:[^ \t\n\\'"]|\\.|'[^']*'|"(?:\\.|[^"\\])*")+''')
+# A word, and whether a redirection is glued to it: _tokenize takes `bash<<E` for one word. The `3` of `3<<E` is its descriptor.
+_GLUED_RE = re.compile(r'''((?s:[^\s\\'"<>&|;()]|\\.|'[^']*'|"(?:\\.|[^"\\])*")+)((?=[<>]|&>))?''')
 # An option word of a shell that only changes how it runs, or its `-c`.
 _SHELL_FLAGS_RE = re.compile(r'[-+][abcefhiklmprstuvxBCEHPT]*')
 
@@ -4005,7 +4014,7 @@ def _read_by(program, dash, deep):
         except _CaseInside:
             pass
         other = _NOT_SH_RE.sub(lambda m: {'[': '.', '(': '( ', 'f': 'F', 't': 'T', 'eval': _DASH_EVAL}.get(m[0], m[0]), other)
-    return _program_runs(program, deep) | (_program_runs(other, deep) if other != program else set())
+    return _program_runs(program, deep, _drop[0]) | (_program_runs(other, deep, _drop[0]) if other != program else set())
 
 
 def _reads_program(argv, raw, deep=0):
@@ -4084,7 +4093,8 @@ def _only_names(seg):
     return False
 
 
-def _program_runs(text, deep):
+@functools.lru_cache(maxsize=64)        # `env -u eval eval …` is read two ways, and each program in it
+def _program_runs(text, deep, _mode):
     """What the commands of a program run, as _reads_program has it. `deep`: in how many programs
     it is; past six it counts as reading any."""
     if deep > 6:
@@ -4166,6 +4176,7 @@ def _runs_text(line_text, loose=True, deep=0):
         return {len(argv): argv for argv in found if argv}.values()     # each is an end of `toks`
 
     if not loose:
+        line_text = _GLUED_RE.sub(lambda m: m[0] if m[2] is None or re.fullmatch(r'\d+|\{\w+\}', m[1]) else m[1] + ' ', line_text)
         segs = [seg for _op, seg in split_segments(line_text)]
         return set().union(*(_reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)
                              for seg in segs if not _only_names(seg) for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)))

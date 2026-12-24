@@ -1059,8 +1059,8 @@ def _as_fed(text):
     return ''.join(out) + text[at:]
 
 
-# What may lead the words of a command: what closes a compound one, what opens one, or neither.
-_LEAD_RE = re.compile(r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?![^\s<>()}]))|(\{(?=[\s(]|$)|(?:if|while|until|for|select|case)(?=[\s(]|$))|(?:
+# What may lead the words of a command: what closes a compound one, what opens one, or neither. zsh closes two at `}}`.
+_LEAD_RE = re.compile(r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?=(?:\\\n)*(?:[\s<>()}]|$)))|(\{(?=(?:\\\n)*(?:[\s(]|$))|(?:if|while|until|case|(?:for|select)(?:(?:\\\n)*\s(?:\s|\\\n)*\w+)?)(?=(?:\\\n)*(?:[\s(]|$)))|(?:
     then|do|else|elif|!|time(?:\s+-p)?|coproc|function\s+[^\s()]+|\[\[\s.*?\s\]\]|\(?[^\s()'"]*\)|[^\s()'"]+\s*\(\s*\))(?=[\s({}]|$))''', re.X)
 
 

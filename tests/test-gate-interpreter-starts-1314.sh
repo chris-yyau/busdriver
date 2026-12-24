@@ -46,6 +46,57 @@ pre-implementation-gate.sh python3=2
 ref-ff-gate.sh python3=1
 EOF
 
+echo "-- starts after an ordinary call"
+BYPASS=post-merge-confirm-bypass.sh
+CLAIM=.claude/.merge-bypass-pending.local
+while IFS='|' read -r g tool input want; do
+    payload PostToolUse "$tool" "$input" | gate "$GATES" "$g" > /dev/null
+    eq "$g: $tool $input" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $want"
+done <<'EOF'
+check-design-document.sh|Bash|{"command":"ls -la"}|python3=1
+check-design-document.sh|Edit|{"file_path":"src/a.js","old_string":"x","new_string":"y"}|
+post-merge-confirm-bypass.sh|Bash|{"command":"ls -la"}|
+post-merge-confirm-bypass.sh|Bash|{"command":"echo 'a b'"}|sed=1
+EOF
+eq "...and no state directory is left behind" "$(ls -d "$T/repo/.claude" 2>/dev/null)" ""
+
+echo "-- every spelling of a merge still reaches the parser"
+while IFS= read -r c; do
+    payload PostToolUse Bash "{\"command\":\"$c\"}" | gate "$GATES" "$BYPASS" > /dev/null
+    eq "$c" "$(grep -c python3 "$T/log")" 1
+done <<'EOF'
+gh pr merge 5
+GH pr merge 5
+gh pr m''erge 5
+gh pr m\\erge 5
+gh pr \u006derge 5
+gh pr $'\\x6derge' 5
+EOF
+
+echo "-- a stale claim is still cleaned up, wherever the hook itself runs"
+mkdir -p "$T/repo/.claude" "$T/repo/sub"
+ln -s "$T/repo/sub" "$T/link"
+for d in "$T/repo" "$T/repo/sub" "$T/link"; do
+    echo merge_pr=5 > "$T/repo/$CLAIM"
+    touch -t 202001010000 "$T/repo/$CLAIM"
+    printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"}}' "$d" | (cd "$T/home" && bash "$GATES/$BYPASS")
+    eq "cwd ${d#"$T"/}" "$(ls "$T/repo/$CLAIM" 2>/dev/null)" ""
+done
+rm -rf "$T/repo/.claude" "$T/link"
+
+echo "-- every spelling of a design doc still arms its review"
+while IFS= read -r p; do
+    rm -rf "$T/repo/.git/busdriver"
+    payload PostToolUse Write "{\"file_path\":\"$T/repo/$p\",\"content\":\"x\"}" | gate "$GATES" check-design-document.sh > /dev/null
+    eq "$p" "$(tokens)" 1
+done <<'EOF'
+docs/plans/a.md
+PLAN.MD
+docs/plans/a\u002emd
+docs/plans/a.\u006dd
+EOF
+rm -rf "$T/repo/.git/busdriver"
+
 echo "-- a match early in a long command is not lost to the writer's SIGPIPE"
 TAIL="$(printf 'echo y\\n%.0s' {1..14000})"
 payload PreToolUse Bash "{\"command\":\"git push --force origin x\\n$TAIL\"}" | gate "$GATES" careful-guard.sh > "$T/out"

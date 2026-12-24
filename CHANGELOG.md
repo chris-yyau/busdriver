@@ -1,3 +1,17 @@
+## [6.5.51](https://github.com/chris-yyau/busdriver/compare/v6.5.50...v6.5.51) (2026-12-24)
+
+
+### Performance Improvements
+
+* **hooks:** ask git fewer questions around each Bash call ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1596](https://github.com/chris-yyau/busdriver/issues/1596)) ([6230549](https://github.com/chris-yyau/busdriver/commit/6230549ef2d7e9b02bfc4cfeb22b5ea8be78ace4))
+
+## [6.5.50](https://github.com/chris-yyau/busdriver/compare/v6.5.49...v6.5.50) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** stop refusing re-cased commands for their env word count ([#1358](https://github.com/chris-yyau/busdriver/issues/1358)) ([#1590](https://github.com/chris-yyau/busdriver/issues/1590)) ([80f9622](https://github.com/chris-yyau/busdriver/commit/80f962273f0abb2bb27db0988e66fc09dbd7ec99)), closes [#1351](https://github.com/chris-yyau/busdriver/issues/1351)
+
 ## [6.5.49](https://github.com/chris-yyau/busdriver/compare/v6.5.48...v6.5.49) (2026-12-24)
 
 

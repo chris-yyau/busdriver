@@ -8331,25 +8331,6 @@ def _env_split_packs_git(seg, fold=False):
     return False
 
 
-def _ifs_readings(chunk):
-    """(op, seg, fold) for each reading of each segment, or a (op, seg, None) refusal.
-
-    Each folded reading repeats _scope_env_may_ifs_split, so a re-cased segment with
-    many env words is refused instead of walked again. The walk has its own budget
-    since #1351; lifting this cap is #1358."""
-    for op, seg in split_segments(chunk):
-        readings = _case_readings(seg, 'git')
-        if (len(readings) > 1 and sum(_wrapper_base(t, True) == 'env'
-                                      for t in toks_once(seg)) > _IFS_FOLD_MAX_ENV):
-            yield op, seg, None
-            return
-        for fold in readings:
-            yield op, seg, fold
-
-
-_IFS_FOLD_MAX_ENV = 256   # no real command carries this many env words
-
-
 def _any_git_c_may_ifs_split(cmd, work=None):
     """True when any pre-subcommand valued git-global may IFS-split.
 
@@ -8365,9 +8346,8 @@ def _any_git_c_may_ifs_split(cmd, work=None):
     for chunk in _all_chunks(cmd):
         # Every reading the ref-op walk takes, so a re-cased git or launcher is
         # refused as its lowercase spelling is (#1326).
-        for _op, seg, fold in _ifs_readings(chunk):
-            if fold is None:
-                return True
+        for seg, fold in ((s, f) for _op, s in split_segments(chunk)
+                          for f in _case_readings(s, 'git')):
             argv, raw_argv = _command_argv(seg, 'git', with_raw=True,
                                            wrapper_operands=True, fold=fold)
             runs_git = bool(argv) and _is_exe(argv[0], 'git', fold)

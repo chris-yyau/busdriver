@@ -239,6 +239,34 @@ def lexical_design(rel, state_dir):
     return bool(_DESIGN_RE.search(rel) or _in_design_dir(rel, state_dir))
 
 
+def _ls_ignored(root, specs):
+    """Ignored files matching `specs`; None (warned) when they could not be listed."""
+    try:
+        out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                         "--"] + specs)
+    except (GitError, Deadline) as e:
+        warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
+        return None
+    return [_decode(x) for x in out.split(b"\0") if x]
+
+
+def ignored_docs(root, state_dir):
+    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
+    walks every ignored tree (node_modules). In the anchored pass a literal first component
+    lets git prune, so it is fast: it runs only when the `**/` pass fails, or first when a
+    timeout there would leave it no time."""
+    wide = _dir_pathspecs(state_dir)
+    anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
+                for d in ("docs", state_dir) for k in ("plans", "specs")]
+    ignored = []
+    for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
+        found = _ls_ignored(root, specs)
+        ignored += found or []
+        if specs is wide and found is not None:
+            break
+    return ignored
+
+
 def dirty_set(root, state_dir):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
@@ -263,25 +291,8 @@ def dirty_set(root, state_dir):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    # The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
-    # walks every ignored tree (node_modules). In the anchored pass a literal first component
-    # lets git prune, so it is fast: it runs only when the `**/` pass fails, or first when a
-    # timeout there would leave it no time.
-    wide = _dir_pathspecs(state_dir)
-    anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
-                for d in ("docs", state_dir) for k in ("plans", "specs")]
-    ignored = []
-    for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
-        try:
-            out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                             "--"] + specs)
-        except (GitError, Deadline) as e:
-            warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
-            continue
-        ignored += [_decode(x) for x in out.split(b"\0") if x]
-        if specs is wide:
-            break
-    rels += [r for r in dict.fromkeys(ignored) if _in_design_dir(r, state_dir)]
+    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir))
+             if _in_design_dir(r, state_dir)]
     result, late = {}, False
     for rel in rels:
         abspath = os.path.join(root, rel)
@@ -427,13 +438,13 @@ def repo_facts(path):
         out = e.out
     except Deadline:
         return None, None, None
-    lines = _decode(out).split("\n")
-    if len(lines) == 4 and lines[0] and not lines[3]:
-        common = os.path.realpath(lines[1])
-        if common == _fs_common_dir(lines[0]):
+    m = re.fullmatch("(.+)\n(.+)\n(.+)\n", _decode(out))
+    if m:
+        top, common, head = m[1], os.path.realpath(m[2]), m[3]
+        if common == _fs_common_dir(top):
             # Unresolved, it comes back as the text asked for (a file may have that name).
-            head = lines[2] if re.fullmatch("[0-9a-f]{40,64}", lines[2]) else None
-            return lines[0], head, _marker_dir(common)
+            head = head if re.fullmatch("[0-9a-f]{40,64}", head) else None
+            return top, head, _marker_dir(common)
     return toplevel(path), None, None
 
 
@@ -441,6 +452,19 @@ def may_cd(cmd):
     """False only when effective_cwd would return the payload cwd: it follows nothing but a
     `cd` to an absolute path, and quoting can only add the characters removed here."""
     return "/" in cmd and ("$'" in cmd or "cd" in re.sub(r"[\\'\"$\n]", "", cmd))
+
+
+def cd_target(cmd, cwd):
+    """The absolute directory `cmd` moves to, None when it stays in `cwd` or is unclear."""
+    if not may_cd(cmd):
+        return None
+    try:
+        from gitcmd_detect import effective_cwd
+        eff, ok = effective_cwd(cmd, cwd or ".")
+    except Exception:
+        return None
+    moved = ok and eff != cwd
+    return eff if moved and os.path.isabs(eff or "") else None
 
 
 def snap_roots(payload, cmd):
@@ -459,14 +483,8 @@ def snap_roots(payload, cmd):
         roots.append(facts)
     elif cwd:
         warn("payload cwd is not inside a repository; it is not compared")
-    if not may_cd(cmd):
-        return roots
-    try:
-        from gitcmd_detect import effective_cwd
-        eff, ok = effective_cwd(cmd, cwd or ".")
-    except Exception:
-        eff, ok = None, False
-    if ok and eff and os.path.isabs(eff) and eff != cwd:
+    eff = cd_target(cmd, cwd)
+    if eff:
         facts = repo_facts(eff)
         top = facts[0]
         if top and top not in [r[0] for r in roots]:
@@ -494,11 +512,7 @@ def names_filter_program(root):
     return r.returncode != 1
 
 
-def cmd_snap(payload, cmd, state_dir):
-    store, path, degraded = store_path(payload, cmd)
-    if degraded:
-        warn("no tool_use_id in payload; snapshot keyed by command text")
-    os.makedirs(store, mode=0o700, exist_ok=True)
+def prune_store(store):
     now = time.time()
     for name in os.listdir(store):
         p = os.path.join(store, name)
@@ -507,6 +521,14 @@ def cmd_snap(payload, cmd, state_dir):
                 os.unlink(p)
         except OSError:
             pass
+
+
+def cmd_snap(payload, cmd, state_dir):
+    store, path, degraded = store_path(payload, cmd)
+    if degraded:
+        warn("no tool_use_id in payload; snapshot keyed by command text")
+    os.makedirs(store, mode=0o700, exist_ok=True)
+    prune_store(store)
     recs, skipped = [], []
     for root, head, mdir in snap_roots(payload, cmd):
         rec = {"root": root, "head": head, "files": None, "mdir": mdir}

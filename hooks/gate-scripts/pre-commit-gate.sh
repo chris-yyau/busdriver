@@ -176,6 +176,8 @@ fi
 HOOK_DATA=$(cat 2>/dev/null || true)
 [ -z "$HOOK_DATA" ] && exit 0
 
+# On a payload without these words the wrapper ends before this script starts: change its row
+# in lib/sanitized-gate.sh together with this filter. No check above the stdin read runs then.
 # Fast pre-filter: skip if hook data doesn't look like it could contain a git commit.
 # NOTE: We require "Bash" tool_name to avoid false positives when prompt text piped
 # to other tools (agy, codex) contains "git commit" as prose.

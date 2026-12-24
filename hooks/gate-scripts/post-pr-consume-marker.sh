@@ -44,6 +44,8 @@ trap 'exit 0' ERR
 HOOK_DATA=$(cat 2>/dev/null || true)
 [ -z "$HOOK_DATA" ] && exit 0
 
+# On a payload without these words the wrapper ends before this script starts: change its row
+# in lib/sanitized-gate.sh together with this filter. No check above the stdin read runs then.
 # Fast pre-filter: skip if the hook data can't contain a Bash gh pr create call
 # One single-star glob per word, in any order: linear, where a glob with two stars backtracks
 # (26 s on 1 MB of tool output on bash 3.2, #1403). It over-matches; the parser decides.

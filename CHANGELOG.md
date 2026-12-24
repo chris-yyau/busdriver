@@ -1,3 +1,10 @@
+## [6.5.48](https://github.com/chris-yyau/busdriver/compare/v6.5.47...v6.5.48) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** refuse a commit or PR whose launcher may change directory ([#1381](https://github.com/chris-yyau/busdriver/issues/1381)) ([#1589](https://github.com/chris-yyau/busdriver/issues/1589)) ([3471056](https://github.com/chris-yyau/busdriver/commit/34710569863815183d839b5fe73532202262190a))
+
 ## [6.5.47](https://github.com/chris-yyau/busdriver/compare/v6.5.46...v6.5.47) (2026-12-24)
 
 

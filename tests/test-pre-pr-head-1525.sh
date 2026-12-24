@@ -212,7 +212,6 @@ EOF" \
     "gh pr create --fill --head topic 2>\"\$F\"" \
     "printf -vGH_REPO them/repo; gh pr create --fill --head topic" \
     "set -a; : \"\${GH_REPO:=them/repo}\"; gh pr create --fill --head topic" \
-    "env -C /tmp gh pr create --fill --head topic" \
     "gh pr create --head topic --title t --body \"\`echo \\\`git push -f\\\`\`\"" \
     "gh pr create --head topic --title t --body \"\$(cat <<'E'
 E
@@ -329,6 +328,7 @@ for c in \
     expect block:head "$R" "$c"
 done
 # A value with a substitution hides the create's words, and an older check blocks that.
+expect block:other "$R" "env -C /tmp gh pr create --fill --head topic"   # refused before its head is read (#1381)
 expect block:other "$R" "GH_TOKEN=\$(gh auth token) gh pr create --title t --body b --head other"
 
 echo "=== C. the repository gh repo set-default chose is the one asked ==="

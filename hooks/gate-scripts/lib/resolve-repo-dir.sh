@@ -154,6 +154,13 @@ gate_resolve_repo_dir() {
             return 0
             ;;
     esac
+    # The parser's word for a launcher that may run the command elsewhere (#1381).
+    if [ "$untrusted_cd" = "-launcher-chdir" ]; then
+        GATE_REPO_DIR=""
+        GATE_RESOLVE_STATUS="block-unresolvable"
+        GATE_RESOLVE_WHY="a launcher in front of the command may run it in another directory (env -C, sudo -D, -R or -i, chpst, systemd-run), so the gate cannot tell which repo it runs in. Run it without the launcher, or without that option, from the target repo: cd /repo && <command>. Blocking as precaution (fail-closed)."
+        return 0
+    fi
     kind=$(gate_classify_target "$target")
 
     # The parser reports an unconfirmed cd only when the resolved target is NOT

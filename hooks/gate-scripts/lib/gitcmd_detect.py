@@ -575,7 +575,11 @@ _LEADS = (r'(?:(?:\\\n)*[&|])?(?:\s|\\\n|' + _NL.join('function') + r'~[^\s;&|()
           r'|(?:\{|if|then|elif|else|while|until|do|(?:!|time(?:~-p)?)(?!~time))(?=~))*'     # `~` a blank, and not a line continuation alone
           ).replace('~', _NL + r'\s@').replace('@', r'(?:\s|\\\n)*')
 _LEADS_RE = re.compile(_LEADS)
-_KEYWORD_RE = re.compile(r'(?:[ \t]|\\\n)*(?=[^\s;&|\\])' + _LEADS + r'(?:case|\[\[)(?=[\s\\])')
+_KEYWORD_RE = re.compile(r'(?:[ \t]|\\\n)*(?=[^\s;&|\\])' + _LEADS + r'(?:case|\[\[|function)(?=[\s\\])')
+# What is before a redirection that starts a command: other ones, and words that a command goes on after.
+_FIRST_IN_RE = re.compile(r'(?:\A|(?<!\\)(?:[;|\n(]|&(?!>)))(?:[ \t]|\\\n)*(?:(?:[{!]|if|then|elif|else|while|until|do|time(?:(?:[ \t]|\\\n)+-p)?|\d*[<>]+&?[ \t]*(?:[^\s;&|()<>\\\'"]|\\.|\'[^\']*\'|"(?:\\.|[^"\\])*"|\$\([^()]*\))+)(?:[ \t]|\\\n)+)*')
+# What dash has not: `[[`, `function`, `time` and `((`; and quoted text, which may be a program for bash.
+_NOT_SH_RE = re.compile(r'(?s:\'[^\']*\'|"(?:\\.|[^"\\])*"|\\.)|\[(?=~\[)|(?<!\$)\((?=~\()|\bf(?=~u~n~c~t~i~o~n)|\bt(?=~i~m~e)|\beval(?=\s)'.replace('~', _NL))
 _PATTERN_AT_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*')       # what may be before the first pattern of a `case`, or the next
 _NO_PATTERN_RE = re.compile(_PATTERN_AT_RE.pattern + _NL.join('esac') + _NL + r'(?:[\s;&|)<>]|$)')
 _GLOBS = '@?*+!'
@@ -931,6 +935,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     if targets and targets[-1][2] == len(stack):
         found += _redirection(cmd, targets[-1], n, text_of, '')
     if ends is not None:
+        nested += [(group[1], n, None, None) for group in opened]
         ends += [(n, None if at else False, at, starts[at]) for at in range(len(stack), -1, -1) if at in starts]
     return found
 
@@ -952,10 +957,20 @@ def _target_ends(cmd, i, targets, depth, tick):
     return not _PSUB_RE.match(cmd, i)
 
 
-def _blank_for(cmd, end):
-    """What to leave for a redirection that ends there: a word too where a keyword is next, which is
-    none after one: `>f case x in`."""
-    return " '' " if _KEYWORD_RE.match(cmd, end) else ' '
+def _blank_for(cmd, start, end):
+    """What to leave for a redirection: a word too where it starts a command and a keyword is next,
+    which is none there: `>f case x in`. Not in `git -C >f case commit`, where it would be the operand."""
+    if not _KEYWORD_RE.match(cmd, end):
+        return ' '
+    import bisect
+    leads = _leads_of(cmd)              # it is in the last of them that starts before it, or behind a word
+    return " '' " if leads[bisect.bisect_left(leads, (start + 1,)) - 1][1] >= start else ' '
+
+
+@functools.lru_cache(maxsize=4)
+def _leads_of(cmd):
+    """The (start, end) of what leads each command: words that a command may follow, and redirections."""
+    return [m.span() for m in _FIRST_IN_RE.finditer(cmd)]
 
 
 def _redirection(cmd, target, end, text_of, top):
@@ -970,7 +985,7 @@ def _redirection(cmd, target, end, text_of, top):
     if text_of and (kept or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
         return []
     # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
-    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else _blank_for(cmd, end))]
+    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else _blank_for(cmd, start, end))]
 
 
 # In a command read without its comments, random so that no input holds either:
@@ -979,6 +994,7 @@ def _redirection(cmd, target, end, text_of, top):
 # - the backslash they hold before a `$` (with `d`) or a backtick (`t`), which double quotes drop;
 # - what a comment in a here-document leaves, or its line could become the delimiter.
 _KEPT, _HELD, _NOTE = os.urandom(8).hex(), os.urandom(8).hex(), '#' + os.urandom(8).hex()
+_DASH_EVAL = 'eval' + os.urandom(8).hex()       # the `eval` of a program for dash
 # The line _consume_heredoc leaves for a text it takes out: random too, but blanks, which no reader minds.
 _GONE = format(int(os.urandom(8).hex(), 16), '064b').replace('0', ' ').replace('1', '\t')
 
@@ -1143,9 +1159,10 @@ class _Flow:
             hidden = bisect.bisect_left(self.nested, (start,), hidden)
             if hidden == len(self.nested) or self.nested[hidden][0] >= end:
                 return _runs_text(''.join(parts) + self.cmd[start:end], False, self.deep)
-            if self.nested[hidden][1] < end or self.nested[hidden][2]:      # a comment, or not what holds it
-                parts.append(self.cmd[start:self.nested[hidden][0]])
-                start = self.nested[hidden][1]
+            at, to, comment = self.nested[hidden]
+            if to < end or comment or to == len(self.cmd) and at > self.ends[j][3]:     # not what holds it, nor a `(` left open
+                parts.append(self.cmd[start:at])
+                start = to
             hidden += 1
         return set()
 
@@ -1349,7 +1366,7 @@ def _uncommented(cmd, handed=False):
             continue
         out.append(cmd[at:a])
         if isinstance(new, int):
-            out.append(_blank_for(cmd, b) * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
+            out.append(_blank_for(cmd, a, b) * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
             runs.append((b, out))
             out, at = [], new
             continue
@@ -3954,8 +3971,23 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
     return chunks, payload, term_end, r == 0, False
 
 
+# A word as written: `_raw_tokens` cannot tell those of `bash -c '>'"'"'a'"'"' x'`.
+_WORD_RE = re.compile(r'''(?s:[^ \t\n\\'"]|\\.|'[^']*'|"(?:\\.|[^"\\])*")+''')
 # An option word of a shell that only changes how it runs, or its `-c`.
 _SHELL_FLAGS_RE = re.compile(r'[-+][abcefhiklmprstuvxBCEHPT]*')
+
+
+def _read_by(program, dash, deep):
+    """_program_runs of it, and where `dash` may read it, of it with what dash has not as plain words."""
+    program = other = program.replace(_KEPT, '\\\n')
+    if dash:
+        try:                            # without its comments, whose quotes are none
+            notes = sorted(x[:2] for x in _comments(program) if program[x[0]] == '#')
+            other = ''.join(program[b:a] for (_a, b), (a, _b) in zip([(0, 0)] + notes, notes + [(None, None)]))
+        except _CaseInside:
+            pass
+        other = _NOT_SH_RE.sub(lambda m: {'[': '.', '(': '( ', 'f': 'F', 't': 'T', 'eval': _DASH_EVAL}.get(m[0], m[0]), other)
+    return _program_runs(program, deep) | (_program_runs(other, deep) if other != program else set())
 
 
 def _reads_program(argv, raw, deep=0):
@@ -3975,6 +4007,8 @@ def _reads_program(argv, raw, deep=0):
     if '$' in name or '`' in name:
         name = 'sh'
     name = re.sub(r'[\\"\']', '', name).rsplit('/', 1)[-1]
+    dash = name in ('sh', 'dash', 'ash', _DASH_EVAL)
+    name = 'eval' if name == _DASH_EVAL else name
     if name != 'eval' and name not in _BODY_EXECUTORS:
         return set()
     words = [w.strip('(){}') for w in argv]
@@ -3988,10 +4022,10 @@ def _reads_program(argv, raw, deep=0):
             continue
         arg = whole if re.search(r'[\'"\\]', arg) else plain    # as bash reads it: `"-s"` is `-s`, `"(-s)"` and `'>x.sh'` scripts
         if name == 'eval':
-            return _program_runs(' '.join([arg] + [w for r, _plain, w in given if r or w.strip(')}')]), deep + 1)
+            return _read_by(' '.join([arg] + [w for r, _plain, w in given if r or w.strip(')}')]), dash, deep + 1)
         if done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
             if program:
-                return _program_runs(arg, deep + 1)
+                return _read_by(arg, dash, deep + 1)
             named = re.fullmatch(r'/(?:dev|proc/self)/fd/(.+)', arg)
             return {''} if reads or arg == '/dev/stdin' else {
                 named[1].lstrip('0') if named[1].isdigit() else 'any'} if named else set()
@@ -4115,8 +4149,8 @@ def _runs_text(line_text, loose=True, deep=0):
 
     if not loose:
         segs = [seg for _op, seg in split_segments(line_text)]
-        return set().union(*(_reads_program(argv, raw and raw[-len(argv):], deep)
-                             for seg in segs if not _only_names(seg) for raw in [_raw_tokens(seg)] for argv in _consumers(seg)))
+        return set().union(*(_reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)
+                             for seg in segs if not _only_names(seg) for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)))
     dynamic = any('$' in argv[0] or '`' in argv[0] for _op, seg in split_segments(line_text) for argv in _consumers(seg))
     return dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
                           .rsplit('/', 1)[-1] in _BODY_EXECUTORS

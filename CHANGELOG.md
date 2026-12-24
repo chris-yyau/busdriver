@@ -1,3 +1,10 @@
+## [6.5.52](https://github.com/chris-yyau/busdriver/compare/v6.5.51...v6.5.52) (2026-12-24)
+
+
+### Performance Improvements
+
+* **gates:** read each segment of a nested command once ([#1594](https://github.com/chris-yyau/busdriver/issues/1594)) ([#1597](https://github.com/chris-yyau/busdriver/issues/1597)) ([515d455](https://github.com/chris-yyau/busdriver/commit/515d455b32c9dcaef96342bb4267cef962bb8924)), closes [#1467](https://github.com/chris-yyau/busdriver/issues/1467)
+
 ## [6.5.51](https://github.com/chris-yyau/busdriver/compare/v6.5.50...v6.5.51) (2026-12-24)
 
 

@@ -113,11 +113,14 @@ HOOK_DATA=$(cat 2>/dev/null || true)
 # Fast pre-filter, the same one as in pre-merge-gate.sh: it over-matches; the parser decides.
 _pf_all() { local s=$1 p; shift; for p; do case "$s" in *$p*) ;; *) return 1 ;; esac; done; }
 # Not a merge: done, unless a claim waits at or above the payload's cwd (stale cleanup below).
-# A cwd that cannot be read here goes to the parser.
+# A cwd that cannot be read here, or a second one, goes to the parser.
 _pf_done() {
     local d re='"cwd": ?"(/[^"\\]*)"'
     [[ "${HOOK_DATA:0:4096}" =~ $re ]] || return 0
-    d=$(cd -P -- "${BASH_REMATCH[1]}" 2>/dev/null && pwd -P) || return 0
+    d=${BASH_REMATCH[1]}
+    case "${HOOK_DATA#*'"cwd"'}" in *'"cwd"'*) return 0 ;; esac
+    d=$(cd -P -- "$d" 2>/dev/null && printf '%s.' "$PWD") || return 0
+    d=${d%.}
     while [ ! -e "$d/$STATE_DIR/.merge-bypass-pending.local" ]; do
         [ -n "$d" ] || exit 0
         d=${d%/*}

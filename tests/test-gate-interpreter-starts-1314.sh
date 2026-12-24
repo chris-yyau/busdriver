@@ -74,15 +74,22 @@ gh pr $'\\x6derge' 5
 EOF
 
 echo "-- a stale claim is still cleaned up, wherever the hook itself runs"
-mkdir -p "$T/repo/.claude" "$T/repo/sub"
+cleaned() { # <label> <repo> <payload>
+    mkdir -p "$2/.claude"
+    echo merge_pr=5 > "$2/$CLAIM"
+    touch -t 202001010000 "$2/$CLAIM"
+    printf '%s' "$3" | (cd "$T/home" && bash "$GATES/$BYPASS")
+    eq "$1" "$(ls "$2/$CLAIM" 2>/dev/null)" ""
+    rm -rf "$2/.claude"
+}
+mkdir -p "$T/repo/sub"
 ln -s "$T/repo/sub" "$T/link"
-for d in "$T/repo" "$T/repo/sub" "$T/link"; do
-    echo merge_pr=5 > "$T/repo/$CLAIM"
-    touch -t 202001010000 "$T/repo/$CLAIM"
-    printf '{"cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"}}' "$d" | (cd "$T/home" && bash "$GATES/$BYPASS")
-    eq "cwd ${d#"$T"/}" "$(ls "$T/repo/$CLAIM" 2>/dev/null)" ""
-done
-rm -rf "$T/repo/.claude" "$T/link"
+LS=',"tool_name":"Bash","tool_input":{"command":"ls"}}'
+cleaned "from the repository" "$T/repo" "{\"cwd\":\"$T/repo\"$LS"
+cleaned "from a subdirectory" "$T/repo" "{\"cwd\": \"$T/repo/sub\"$LS"
+cleaned "from a link into it" "$T/repo" "{\"cwd\":\"$T/link\"$LS"
+cleaned "beside another field named cwd" "$T/repo" \
+    "{\"tool_input\":{\"cwd\":\"/tmp\",\"command\":\"ls\"},\"cwd\" : \"$T/repo\",\"tool_name\":\"Bash\"}"
 
 echo "-- every spelling of a design doc still arms its review"
 while IFS= read -r p; do

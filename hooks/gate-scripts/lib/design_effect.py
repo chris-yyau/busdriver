@@ -418,21 +418,22 @@ def toplevel(path):
 def repo_facts(path):
     """(root, head, marker dir) of the repository at `path` from one git call. cmd_snap looks
     up whatever is None: head when it did not resolve (no commit yet), both on odd output."""
-    ok = True
     try:
         out = git(path, ["rev-parse", "--show-toplevel", "--path-format=absolute",
                          "--git-common-dir", "HEAD^{commit}"])
     except GitError as e:  # the paths come first, so they are printed before HEAD fails
         if e.rc is not None and not e.out:
             return None, None, None  # not a repository
-        ok, out = False, e.out
+        out = e.out
     except Deadline:
         return None, None, None
     lines = _decode(out).split("\n")
     if len(lines) == 4 and lines[0] and not lines[3]:
         common = os.path.realpath(lines[1])
         if common == _fs_common_dir(lines[0]):
-            return lines[0], lines[2] if ok else None, _marker_dir(common)
+            # Unresolved, it comes back as the text asked for (a file may have that name).
+            head = lines[2] if re.fullmatch("[0-9a-f]{40,64}", lines[2]) else None
+            return lines[0], head, _marker_dir(common)
     return toplevel(path), None, None
 
 

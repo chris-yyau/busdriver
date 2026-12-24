@@ -148,6 +148,8 @@ for r in "$T/repo" "$T/r2"; do
 done
 rm -rf "$T/home/.claude"
 git init -q "$T/unborn"
+git init -q "$T/named"
+touch "$T/named/HEAD^{commit}"
 effect() { # <event> <command, as JSON text> <want>
     payload "$1" Bash "{\"command\":\"$2\"}" | gate "$GATES" check-design-document.sh > /dev/null
     eq "$1: $2" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $3"
@@ -162,6 +164,7 @@ while read -r d want; do
     eq "PreToolUse: ls in $d" "$(starts)" "$want python3=1"
 done <<'EOF'
 unborn git=4
+named git=4
 home git=1
 EOF
 

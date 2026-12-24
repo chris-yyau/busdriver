@@ -172,6 +172,20 @@ for unit in ("<<'E' x " + D + "((1)) ", "<<'E' x " + D + "((\"1\")) ", "<<'E' x 
     commit(c)
     t = time.process_time() - start
     check(t < 2, "%r x %d" % (unit, 20000 // len(unit)), "%.1fs cpu" % t)
+# each segment is read once per kind of reading, not again at every level of the walk (#1594)
+importlib.reload(g)
+walk, walks = g._command_argv_walk, []
+def counting(*a):
+    walks.append(1)
+    return walk(*a)
+g._command_argv_walk = counting
+ref("".join("<<'E%d' %s(\n" % (i, D) for i in range(200)) + "\ngit commit")
+g._command_argv_walk = walk
+check(0 < len(walks) < 30 * 200, "200 segments in nested substitutions are not read again at each level", len(walks))
+got = g._command_argv("sudo git commit", "git", with_raw=True)
+got[0].append("x"), got[1].append("x"), g._command_argv("git commit", "git").append("x")
+check(g._command_argv("sudo git commit", "git", with_raw=True) == (["git", "commit"],) * 2
+      and g._command_argv("git commit", "git") == ["git", "commit"], "a caller cannot change a cached reading")
 for unit in (D + "((", D + "((\""):      # nested past the bound: the strict reading, not a RecursionError
     c = "cat <<'E' x " + unit * 3000 + "\ngit commit"
     check(commit(c) == YES, "%r x 3000" % unit, commit(c))

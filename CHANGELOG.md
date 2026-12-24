@@ -1,3 +1,10 @@
+## [6.5.49](https://github.com/chris-yyau/busdriver/compare/v6.5.48...v6.5.49) (2026-12-24)
+
+
+### Performance Improvements
+
+* **hooks:** start no parser after calls that need none ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1593](https://github.com/chris-yyau/busdriver/issues/1593)) ([aa7a6d0](https://github.com/chris-yyau/busdriver/commit/aa7a6d0c7374f5205542d4d654e24521c87985c9))
+
 ## [6.5.48](https://github.com/chris-yyau/busdriver/compare/v6.5.47...v6.5.48) (2026-12-24)
 
 

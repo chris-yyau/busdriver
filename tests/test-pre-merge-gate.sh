@@ -1268,6 +1268,15 @@ write_marker 31
 run_gate_test "blocks unresolvable cd substitution target" "block" "$UNRESOLV_MERGE"
 rm -f "$CLEAN_MARKER"
 
+# 7h. #1381: a launcher that may run the merge in another directory blocks, marker or not.
+write_marker 31
+expect_reason "blocks a merge behind env -C, naming the launcher (#1381)" \
+    "$(jq -nc --arg c "$PWD" '{tool_name:"Bash",cwd:$c,tool_input:{command:"env -C /o gh pr merge 31 --squash"}}')" "a launcher in front of the command"
+write_marker 31
+run_gate_test "allows a merge behind env -u (#1381)" "allow" \
+    '{"tool_name":"Bash","toolName":"Bash","tool_input":{"command":"env -u FOO gh pr merge 31 --squash"}}'
+rm -f "$CLEAN_MARKER"
+
 # ═══════════════════════════════════════════════════════════════════════
 # POST-MERGE BYPASS CONFIRMATION HOOK TESTS (Bug B)
 # ═══════════════════════════════════════════════════════════════════════

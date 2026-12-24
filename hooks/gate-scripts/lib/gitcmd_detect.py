@@ -2959,6 +2959,10 @@ def _record_cds(seg, cds):
         # other differs are ever read, so keep two: every match re-reads this list, and
         # 3,000 cds before 3,000 commits made that quadratic (#1305).
         cds[:] = [c for c in cds if c != loose_cd][-1:] + [loose_cd]
+    elif '<<' in seg and re.search('(?<!<)<<(?!<)', _QUOTED_RE.sub('', seg)) and _moves_shell(seg):
+        # The body of `env -C /r sh <<E` stays in this chunk, as the segments after it (#1381).
+        # What follows the body cannot be told from it, so it blocks too: over-block accepted.
+        cds[:] = [c for c in cds if c != _MOVED][-1:] + [_MOVED]
     return _cd_target(seg)
 
 
@@ -6540,6 +6544,76 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
     return _untrusted_cd(cds) if allow_cd else ''
 
 
+# How env (-C) and sudo (-D, -R, -i) spell an option that may run the command in another directory
+# (#1381), clusters and abbreviations included. chpst and systemd-run count by name, as
+# _ELSEWHERE_SETS marks them.
+_MOVING_OPTS = {
+    'env': re.compile(r'-(?:[^uaPS-]*C|-c)'),
+    'sudo': re.compile(r'-(?:[^acghprtuCTU-]*[DRi]|-ch|-login$)'),
+}
+_MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
+
+
+def _may_move(seg, left):
+    """True when a launcher ahead of the last `left` words of `seg` may run them in another
+    directory. Where that is stays unread: a misread directory would have the gate check the
+    wrong repository, so every gate blocks instead, on an absolute `git -C` too (`sudo -R`
+    gives it another root)."""
+    toks = toks_once(seg)
+    if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
+        return True
+    words = toks[:max(0, len(toks) - left)]
+    base, opt, seen, k = '', '', set(), 0
+    room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
+    while k < len(words):
+        t = words[k].lstrip('({')
+        k += 1
+        if _takes_detached_value(base, opt):
+            opt = ''                        # a value, whatever it spells: `env -u sudo`
+            continue
+        # An option the tables know is its own launcher's (`sudo env -i`), any other may be
+        # that of every launcher so far.
+        names = (base,) if _option_known(base, t) else seen
+        if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
+            return True
+        full = _env_canon_long(t)
+        split = _env_S_payload(full, words, k - 1) if 'env' in names else None
+        if split is not None:               # its words take the place of the option
+            room -= len(split) + 1
+            inner = _env_S_tokenize(split) if room > 0 else None
+            if inner is None:
+                return True                 # unreadable, or too much to read in the hook's time
+            words[k:k + (_env_S_payload(full, (), 0) is None)] = inner      # that, or the next word
+        name, opt = _wrapper_base(t, True), t
+        if room < full_room and (name in ('git', 'gh') or name in _INTERPRETERS):
+            return False                    # the command itself: what follows is its own
+        if _is_launcher(name):
+            base = name
+            seen.add(name)
+    return False
+
+
+def _moves_shell(seg):
+    """True when `seg` runs a shell or an `env -S` string behind a launcher that may move it."""
+    if not any(_is_launcher(_wrapper_base(t.lstrip('({'), True)) for t in toks_once(seg)):
+        return False
+    argv = _command_argv(seg, tuple(_INTERPRETERS), wrapper_operands=True, fold=True)
+    if argv and _interpreter_name(argv[0].lower()):
+        return _may_move(seg, len(argv))
+    # An `env -S`, whose command is an option, or a word that may be anything: every word counts.
+    return bool(_shell_payloads(seg)) and _may_move(seg, 0)
+
+
+def _moved_shells(chunks):
+    """[_MOVED] when a launcher anywhere in the command may move a shell, else []. For a match in
+    a NESTED chunk, whose shell it may be (`env -C /r bash -c 'git commit'`).
+
+    ACCEPTED OVER-BLOCK: which shell runs which text is not modelled, for the reasons _nested_cds
+    gives, so `env -C /r bash -c true; bash -c 'git commit'` blocks. A wrong guess there would
+    check the wrong repository; no recorded command has the shape."""
+    return [_MOVED] if any(_moves_shell(seg) for chunk in chunks for _op, seg in split_segments(chunk)) else []
+
+
 def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
     """_scan_commit's reading of one segment: its result tuple, or None. `fold` matches
     the git command word in any case, as APFS runs it (#1284)."""
@@ -6621,6 +6695,8 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
         argv, raw_argv, sub_idx, base,
         _cd_authoritative(base, pending_cd_op, cds), allow_cd)
     opt_words = argv[:argv.index('--')] if '--' in argv else argv
+    if _may_move(seg, len(argv)):
+        return (True, base, '--amend' in opt_words, _MOVED, False)
     # `authoritative` is surfaced as a 5th element for git_commit's nested-payload
     # suppression, which must NOT re-derive it from target_dir (see there). This
     # scanner is private and both call sites re-pack a 4-tuple, so no caller sees it.
@@ -6711,7 +6787,7 @@ def _commit_matches(chunks, fold):
     for chunk in chunks[1:]:
         for r in _scan_commit(chunk, False, fold):
             if every_cd is None:
-                every_cd = _nested_cds(chunks)
+                every_cd = _nested_cds(chunks) + _moved_shells(chunks)
             # Every cd in the whole command, order-independent -- _nested_cds.
             # r[3] carries any blocking token the nested scan raised (an
             # unresolved `-C`); fold it in rather than overwrite it.
@@ -8484,7 +8560,7 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd, listed=True):
             r = _scan_ref_op(chunk, False)
             if r:
                 r = (r[0], r[1], r[2],
-                     _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks)))
+                     _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks) + _moved_shells(chunks)))
                 break
     if not r:
         r = ('', '', [], '')
@@ -8707,6 +8783,8 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
+        if _may_move(seg, len(rest) + 1):
+            untrusted = _MOVED
         yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
@@ -9726,7 +9804,7 @@ def _gh_scan_nested(chunks, subcommand, fold):
     for chunk in chunks[1:]:
         for r in _iter_gh(chunk, subcommand, False, fold):
             if every_cd is None:
-                every_cd = _nested_cds(chunks)
+                every_cd = _nested_cds(chunks) + _moved_shells(chunks)
             # Every cd in the whole command, order-independent -- _nested_cds.
             # `r[3]` is CARRIED, not discarded: rebuilding this field purely from
             # _nested_cds dropped the scanner's own verdict, which since #593 can

@@ -93,19 +93,23 @@ LINEAR = (
     ("interpreters in -S", "env -S '" + "bash " * 11000 + "'; git status"),
     ("env -S in -S", "env -S '" + "env -S " * 5000 + "'; git status"),
 )
+# A re-cased word adds readings of the same segment, and they share the budget (#1358).
+RECASED = tuple((name + ", re-cased", c.replace("env", "ENV").replace("git", "GIT"))
+                for name, c in SHAPES)
 g._env_argv_may_ifs_split = counting
 try:
-    for name, c in SHAPES:
+    for name, c in SHAPES + RECASED:
         del walked[:]
         got = split(c)
         # One call may overshoot by its own argv, never by more than the payload cap.
         check(sum(walked) <= g._ENV_WALK_MAX_CHARS + 2 * 65536, "bounded   " + name,
               sum(walked))
-        if name != "script words":    # no git runs in the segment that is cut short
+        if not name.startswith("script words"):    # no git runs in the segment that is cut short
             check(got is True, "refused   " + name, got)
 finally:
     g._env_argv_may_ifs_split = real
-check(split("printf x " + "env " * 15000) is False, "no git: not refused past the budget")
+for word in ("env ", "ENV "):
+    check(split("printf x " + word * 15000) is False, "no git: not refused past the budget  " + word)
 
 # The gate reads one command in three passes; they share one expansion (#1408).
 expand, calls = g._shell_payloads, []

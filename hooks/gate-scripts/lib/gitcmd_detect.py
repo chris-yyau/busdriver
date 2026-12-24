@@ -576,8 +576,6 @@ _LEADS = (r'(?:(?:\\\n)*[&|])?(?:\s|\\\n|' + _NL.join('function') + r'~[^\s;&|()
           ).replace('~', _NL + r'\s@').replace('@', r'(?:\s|\\\n)*')
 _LEADS_RE = re.compile(_LEADS)
 _KEYWORD_RE = re.compile(r'(?:[ \t]|\\\n)*(?=[^\s;&|\\])' + _LEADS + r'(?:case|\[\[|function)(?=[\s\\])')
-# What is before a redirection that starts a command: other ones, and words that a command goes on after.
-_FIRST_IN_RE = re.compile(r'(?:\A|(?<!\\)(?:[;|\n(]|&(?!>)))(?:[ \t]|\\\n)*(?:(?:[{!]|if|then|elif|else|while|until|do|time(?:(?:[ \t]|\\\n)+-p)?|\d*[<>]+&?[ \t]*(?:[^\s;&|()<>\\\'"]|\\.|\'[^\']*\'|"(?:\\.|[^"\\])*"|\$\([^()]*\))+)(?:[ \t]|\\\n)+)*')
 # What dash has not: `[[`, `function`, `time` and `((`; and quoted text, which may be a program for bash.
 _NOT_SH_RE = re.compile(r'(?s:\'[^\']*\'|"(?:\\.|[^"\\])*"|\\.)|\[(?=~\[)|(?<!\$)\((?=~\()|\bf(?=~u~n~c~t~i~o~n)|\bt(?=~i~m~e)|\beval(?=\s)'.replace('~', _NL))
 _PATTERN_AT_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*')       # what may be before the first pattern of a `case`, or the next
@@ -615,7 +613,7 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
-        found += [(at + a, at + b, at + left if isinstance(left, int) else left)     # a target moved out (#1479)
+        found += [(at + a, at + b, (at + left[0], left[1]) if isinstance(left, tuple) else left)     # a target moved out (#1479)
                   for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
@@ -677,6 +675,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
     joined = text_of in ('bare', 'joined')
     starts, was, by = {0: 0}, 0, []     # where the command at each depth of `stack` starts, and the ones that open `texts`
+    leads = {0: 0}                      # for _blank_for
     last = None
     inner = None                # where a substitution in a string, or backticks, start, and how deep in `stack`
     while i < n:
@@ -687,12 +686,12 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
         if nested is not None and not inner and (stack[-2:-1] == ['"'] or top == '`'):
             inner = (i, len(stack) - 1)
         if len(stack) > was:
-            starts[len(stack)] = i
+            starts[len(stack)] = leads[len(stack)] = i
         elif texts and len(stack) < texts_at:      # what opens after this is on their line too (#1467)
             texts_at = len(stack)
         was = len(stack)
         if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
-            found += _redirection(cmd, targets.pop(), i, text_of, top)
+            found += _redirection(cmd, targets.pop(), i, text_of, top, leads)
             word = False
         if c == '\\':                       # a line continuation neither starts nor ends a word
             end = _BACKSLASHES_RE.match(cmd, i).end()
@@ -777,6 +776,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 stack.pop()
         elif c == ')':
             word = top == c
+            if not stack:
+                leads[0] = i + 1                # the pattern of a `case`
             if ends is not None and not stack:
                 ends.append((i, '', 0, starts[0]))
                 starts[0], test, choice = i + 1, None, None     # the pattern `[[ )`
@@ -856,6 +857,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                         test = test[4] if c == ';' or c == '&' and c != cmd[before - 1:before] and not twice else test
                     ends.append((i, c == '|' and not twice, len(stack), starts.get(len(stack), 0)))
                 starts[len(stack)] = i + 1
+            if c in ';&|\n':
+                leads[len(stack)] = i + 1
             if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
                 oper = -2 if oper == before - 1 else i
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
@@ -907,7 +910,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     cuts, held, i = _comment_texts(
                         cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
                         psubs is not None, None if inner else nested, by, last)
-                    starts[len(stack)] = i
+                    starts[len(stack)] = leads[len(stack)] = i
                     choice = None if choice is None else _pattern_at(cmd, i)
                     found += cuts
                     if quoted is not None:
@@ -933,7 +936,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = c not in ' \t\n;&|<>' and (word or c != '(')
         i += 1
     if targets and targets[-1][2] == len(stack):
-        found += _redirection(cmd, targets[-1], n, text_of, '')
+        found += _redirection(cmd, targets[-1], n, text_of, '', leads)
     if ends is not None:
         nested += [(group[1], n, None, None) for group in opened]
         ends += [(n, None if at else False, at, starts[at]) for at in range(len(stack), -1, -1) if at in starts]
@@ -957,27 +960,23 @@ def _target_ends(cmd, i, targets, depth, tick):
     return not _PSUB_RE.match(cmd, i)
 
 
-def _blank_for(cmd, start, end):
+def _blank_for(cmd, start, end, depth, leads):
     """What to leave for a redirection: a word too where it starts a command and a keyword is next,
-    which is none there: `>f case x in`. Not in `git -C >f case commit`, where it would be the operand."""
-    if not _KEYWORD_RE.match(cmd, end):
-        return ' '
-    import bisect
-    leads = _leads_of(cmd)              # it is in the last of them that starts before it, or behind a word
-    return " '' " if leads[bisect.bisect_left(leads, (start + 1,)) - 1][1] >= start else ' '
+    which is none there: `>f case x in`. Not in `git -C >f case commit`, where it would be the operand.
+    `leads`: for each depth, up to where nothing but redirections and words like `then` lead the
+    command, or None behind another word."""
+    at = leads.get(depth)
+    first = at is not None and _LEADS_RE.fullmatch(cmd[at:start] + ' ')
+    leads[depth] = end if first else None
+    return " '' " if first and _KEYWORD_RE.match(cmd, end) else ' '
 
 
-@functools.lru_cache(maxsize=4)
-def _leads_of(cmd):
-    """The (start, end) of what leads each command: words that a command may follow, and redirections."""
-    return [m.span() for m in _FIRST_IN_RE.finditer(cmd)]
-
-
-def _redirection(cmd, target, end, text_of, top):
-    """What _comments finds for a redirection: where its target starts, when that runs a command.
+def _redirection(cmd, target, end, text_of, top, leads):
+    """What _comments finds for a redirection: where its target starts, when that runs a command, and _blank_for it.
     In the text of an unquoted here-document a command in the target runs whoever reads the text,
     since the shell expands `$(…)` before handing it on, so it moves out there too (#1479)."""
-    start, to, _depth = target
+    start, to, depth = target
+    blank = _blank_for(cmd, start, end, depth, leads)
     runs = _RUNS_RE.search(cmd, to, end)
     if end == to:
         return []
@@ -985,7 +984,7 @@ def _redirection(cmd, target, end, text_of, top):
     if text_of and (kept or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
         return []
     # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
-    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else _blank_for(cmd, start, end))]
+    return [(start, end, (to, blank) if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else blank)]
 
 
 # In a command read without its comments, random so that no input holds either:
@@ -1061,7 +1060,7 @@ def _as_fed(text):
 
 
 # What may lead the words of a command: what closes a compound one, what opens one, or neither.
-_LEAD_RE = re.compile(r'''(?:[\s&]|\\\n)*(?:(\}|(?:fi|done|esac)(?![^\s<>()}]))|(\{(?=[\s(]|$)|(?:if|while|until|for|select|case)(?=[\s(]|$))|(?:
+_LEAD_RE = re.compile(r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?![^\s<>()}]))|(\{(?=[\s(]|$)|(?:if|while|until|for|select|case)(?=[\s(]|$))|(?:
     then|do|else|elif|!|time(?:\s+-p)?|coproc|function\s+[^\s()]+|\[\[\s.*?\s\]\]|\(?[^\s()'"]*\)|[^\s()'"]+\s*\(\s*\))(?=[\s({}]|$))''', re.X)
 
 
@@ -1365,10 +1364,10 @@ def _uncommented(cmd, handed=False):
         if a < at:
             continue
         out.append(cmd[at:a])
-        if isinstance(new, int):
-            out.append(_blank_for(cmd, a, b) * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
+        if isinstance(new, tuple):
+            out.append(new[1] * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
             runs.append((b, out))
-            out, at = [], new
+            out, at = [], new[0]
             continue
         at = b
         if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':

@@ -112,6 +112,12 @@ for c in \
     expect block:selector "$R" "$c"
 done
 
+echo "=== B2. a launcher that may run the create in another directory blocks (#1381) ==="
+for c in "env -C /o gh pr create --fill" "sudo -D /o gh pr create --fill" "env -C /o bash -c 'gh pr create --fill'"; do
+    expect block:other "$R" "$c"
+done
+expect allow "$R" "env -u FOO gh pr create --fill"
+
 echo "=== C. outside every repository: a selector makes the create real, so it blocks ==="
 expect allow "$PLAIN" "gh pr create --fill"
 expect block:selector "$PLAIN" "gh --repo o/other pr create --fill --head o:topic"

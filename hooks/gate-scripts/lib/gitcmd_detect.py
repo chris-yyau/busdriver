@@ -1993,6 +1993,7 @@ def _is_exe(tok, name, fold=False):
     return tok == name or tok.endswith('/' + name)
 
 
+@functools.lru_cache(maxsize=32768)
 def _case_readings(seg, name):
     # (False,), (False, True) or (False, _LAUNCHERS, True): the folded readings of a
     # segment are tried only after the exact one finds nothing, and only when a word's
@@ -2216,6 +2217,15 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
     command reads differently from before unless that strict condition holds. `arity`
     False keeps only the older reading. `sets` collects the NAME=VALUE words of a chain read by
     _listed_command."""
+    if sets is not None:
+        return _command_argv_read(seg, target, with_raw, wrapper_operands, fold, arity, sets)
+    out = _command_argv_cached(_drop[0], seg, target, with_raw, wrapper_operands, fold, arity)
+    if with_raw:        # each caller gets its own lists
+        return list(out[0]), None if out[1] is None else list(out[1])
+    return list(out)
+
+
+def _command_argv_read(seg, target, with_raw, wrapper_operands, fold, arity, sets=None):
     out, took, strict_bad = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, sets)
     if took:
         argv = out[0] if with_raw else out
@@ -2224,6 +2234,11 @@ def _command_argv(seg, target, with_raw=False, wrapper_operands=False, fold=Fals
         if strict_bad or not _is_target_word(cw.casefold() if fold in (True, _FOLD_NEXT) else cw, targets):
             out = _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, False)[0]
     return out
+
+
+# The body of an unclosed `$(` is the rest of the command, so each level of the walk reads the
+# same segments again (#1594). Keyed by the reading too, as _memo_list is.
+_command_argv_cached = functools.lru_cache(maxsize=32768)(lambda _mode, *args: _command_argv_read(*args))
 
 
 def _command_argv_walk(seg, target, with_raw, wrapper_operands, fold, arity, sets=None):

@@ -2995,7 +2995,7 @@ def _record_cds(seg, cds):
         # 3,000 cds before 3,000 commits made that quadratic (#1305).
         rest = [c for c in cds if c != loose_cd]
         cds[:] = ([_MOVED] if _MOVED in rest else rest[-1:]) + [loose_cd]
-    elif '<<' in seg and re.search('(?<!<)<<(?!<)', _QUOTED_RE.sub('', seg)) and _moves_shell(seg):
+    elif _moves_heredoc_shell(seg):
         # The body of `env -C /r sh <<E` stays in this chunk, as the segments after it (#1381).
         # What follows the body cannot be told from it, so it blocks too: over-block accepted.
         cds[:] = [c for c in cds if c != _MOVED][-1:] + [_MOVED]
@@ -6788,6 +6788,7 @@ _MOVING_OPTS = {
     'sudo': re.compile(r'-(?:[^acghprtuCTU-]*[DRi]|-ch|-login$)'),
 }
 _MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
+_RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
 
 
 def _may_move(seg, left):
@@ -6822,7 +6823,7 @@ def _may_move(seg, left):
                 words.pop()                 # the string was the next word
             words += reversed(inner)
         name, opt = _wrapper_base(t, True), t
-        if room < full_room and (name in ('git', 'gh') or name in _INTERPRETERS):
+        if room < full_room and name in _RUN_BY_LAUNCHER:
             return False                    # the command itself: what follows is its own
         if _is_launcher(name):
             base = name
@@ -6839,6 +6840,12 @@ def _moves_shell(seg):
         return _may_move(seg, len(argv))
     # An `env -S`, whose command is an option, or a word that may be anything: every word counts.
     return bool(_shell_payloads(seg)) and _may_move(seg, 0)
+
+
+def _moves_heredoc_shell(seg):
+    """True when `seg` opens a here-document for a shell a launcher may move."""
+    return ('<<' in seg and bool(re.search('(?<!<)<<(?!<)', _QUOTED_RE.sub('', seg)))
+            and _moves_shell(seg))
 
 
 def _moved_shells(chunks):

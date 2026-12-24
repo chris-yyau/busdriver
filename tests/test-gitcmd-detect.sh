@@ -1007,10 +1007,10 @@ for c in ('git commit -C HEAD', 'env A=1 git commit -C HEAD >log', 'sudo git com
     check(f"moved1381- {c!r}", g.git_commit(c, True)[3], '')
 # Every reading of a word stays linear: a killed hook lets the command through.
 import time
-_t0 = time.time()
+_t0 = time.process_time()      # not wall clock: a loaded machine is not a slow walk
 for c in ("env -S '-" + ' -' * 50000 + "' git commit", 'env -' + 'S' * 100000 + ' git commit', 'env ' + '-S' * 50000 + ' git commit', 'env -C /r true;' * 5000 + "bash -c 'git commit'"):
     g.git_commit(c, True)
-check("moved1381= long words stay fast", time.time() - _t0 < 15, True)
+check("moved1381= long words stay fast", time.process_time() - _t0 < 15, True)
 
 # ── THE REPO-OVERRIDE SELECTOR MUST KEEP UP WITH THE WALK ────────────
 # Detecting a merge the override scan cannot see is WORSE than not detecting it:

@@ -1,3 +1,10 @@
+## [6.5.46](https://github.com/chris-yyau/busdriver/compare/v6.5.45...v6.5.46) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ack-ledger:** accept Codex clean receipts without the last footer line ([#1580](https://github.com/chris-yyau/busdriver/issues/1580)) ([#1582](https://github.com/chris-yyau/busdriver/issues/1582)) ([7697d76](https://github.com/chris-yyau/busdriver/commit/7697d76043759220fccc0e1bb3dbc2fa87791f83))
+
 ## [6.5.45](https://github.com/chris-yyau/busdriver/compare/v6.5.44...v6.5.45) (2026-12-23)
 
 

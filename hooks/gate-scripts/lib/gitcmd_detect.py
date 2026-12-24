@@ -1504,7 +1504,20 @@ def _unsubstituted(s, probe=False):
 # outside an assignment's value (_unsubstituted, #1524). 7: as 2, and with what a shell or `env -S`
 # hands on as the next one gets it, without the backslash dropped on the way (#1532).
 _drop = [0]
-# The last walk that _memo_list did not cache, since it told whether it was cut short: (text, _drop), chunks.
+# #1547: which reading of a here-document that zsh ends at a span around its opener _all_chunks
+# takes of the command a _past_comments reader reads (the second item), where a command keeps its
+# directory: 'z' zsh's and bash 3.2's, '5' bash 5's. Of any other program, and outside such a
+# reader (None): zsh's, with what only bash 5 runs as programs of their own.
+_b5 = [None, None]
+
+
+def _b5_mode(text):
+    """The reading _all_chunks takes of text's here-documents at its top level (see _b5)."""
+    # Without a `<<` the readings agree, so one walk serves them all (#1408, #1508); with one that
+    # strip_continuations joins, None's reading holds both.
+    return _b5[0] if _b5[0] and text == _b5[1] and '<<' in text else None
+# The last walk that _memo_list did not cache, since it told whether it was cut short:
+# (text, _drop, the _b5 reading of its here-documents), chunks.
 _walked = [None, None]
 
 
@@ -1541,11 +1554,32 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
     def wrap(fn):
         @functools.wraps(fn)
         def reader(cmd, *rest, **kw):
+            def bash5():        # #1547: a here-document zsh ends early, every reading as bash 5 has it
+                _b5[0] = '5'
+                return readings(cmd, *rest, **kw)
+            was = _b5[:]
+            _b5[0] = 'z'
+            try:
+                got = readings(cmd, *rest, **kw)
+                if '<<' in cmd and any(_heredoc_readings(strip_continuations(x))[1] for x in {cmd, _uncommented(cmd)}):
+                    got = pick(got, bash5)
+                return got
+            finally:
+                _b5[:] = was
+
+        def top(text, *rest, **kw):     # fn, with text the program _all_chunks reads one way at a time
+            was, _b5[1] = _b5[1], text
+            try:
+                return fn(text, *rest, **kw)
+            finally:
+                _b5[1] = was
+
+        def readings(cmd, *rest, **kw):
             def read(drop):
                 was, _drop[0] = _drop[0], drop
                 try:
                     text = _uncommented(cmd)
-                    new = fn(_masked(text, fed=1) if drop == 7 else text, *rest, **kw)
+                    new = top(_masked(text, fed=1) if drop == 7 else text, *rest, **kw)
                     return _as_before(_shown(new), got) if drop in (3, 5) else new
                 finally:
                     _drop[0] = was
@@ -1553,18 +1587,19 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
             def hides():        # something, in any program that the last reading found, or may once decoded
                 if _dollar_quoted(cmd):
                     return True
-                was, _drop[0] = _drop[0], last
+                was, _drop[0], read_was = _drop[0], last, _b5[1]
                 try:
                     text = _uncommented(cmd) if last else cmd
-                    chunks = _walked[1] if _walked[0] == (text, last) else _all_chunks(text)
+                    _b5[1] = text           # the reading top() made of it, from the cache or not
+                    chunks = _walked[1] if _walked[0] == (text, last, _b5_mode(text)) else _all_chunks(text)
                     _drop[0] = 3
                     return any(_HID in _masked(x) for x in chunks)
                 finally:
-                    _drop[0] = was
+                    _drop[0], _b5[1] = was, read_was
             commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
             again, last = commented, 0
             try:
-                got = fn(cmd, *rest, **kw)
+                got = top(cmd, *rest, **kw)
             except ValueError as err:
                 if not commented:
                     raise
@@ -1792,8 +1827,8 @@ def _memo_walk(fn):
     def reader(*args, **kw):
         if len(args) != 1 or kw:
             return fn(*args, **kw)
-        return list(walk(args[0], _drop[0])[0])
-    reader.walk = lambda text: walk(text, _drop[0])
+        return list(walk(args[0], (_drop[0], _b5_mode(args[0])))[0])
+    reader.walk = lambda text: walk(text, (_drop[0], _b5_mode(text)))
     return reader
 
 
@@ -3232,7 +3267,12 @@ def _record_cds(seg, cds):
         # Seen but never trusted -- _cd_target_loose. Only the last cd and whether any
         # other differs are ever read, so keep two: every match re-reads this list, and
         # 3,000 cds before 3,000 commits made that quadratic (#1305).
-        cds[:] = [c for c in cds if c != loose_cd][-1:] + [loose_cd]
+        rest = [c for c in cds if c != loose_cd]
+        cds[:] = ([_MOVED] if _MOVED in rest else rest[-1:]) + [loose_cd]
+    elif _moves_heredoc_shell(seg):
+        # The body of `env -C /r sh <<E` stays in this chunk, as the segments after it (#1381).
+        # What follows the body cannot be told from it, so it blocks too: over-block accepted.
+        cds[:] = [c for c in cds if c != _MOVED][-1:] + [_MOVED]
     return _cd_target(seg)
 
 
@@ -3687,15 +3727,148 @@ def _heredoc_line_end(cmd, i):
     return -1
 
 
-def _consume_heredoc(cmd, i, m, line_start):
+_WALK_BUDGET = 500000      # characters _split_inert_heredocs walks from one `top`, over every opener (#1547)
+
+
+def _opener_in_closed_span(cmd, line_start, i, stop, skips=()):
+    """1 if the here-document opener at cmd[i] is inside a `$(`, `<(`, `>(`, `${…}` or backticks that
+    close before `stop`, its terminator line (#1547). zsh and bash 3.2 end the here-document where the
+    span closes and run the lines after it as commands: `x=$(cat <<'E')` on its line, or a backtick in
+    the text that ends the backticks around it. The line is walked as _heredoc_line_end walks it, and
+    nothing past `stop` is read; the callers bound how often. A span its reader gives up on counts.
+    Else 0 when no span is open at cmd[i], so a later walk may start there, and -1 when one is.
+    `skips`: the (start, end) of each here-document's text set aside since `line_start`, passed over.
+    A `#` right after a `)` starts a comment after a case pattern or a subshell, but not after
+    `a=(x)`, extglob's `@(x)` or zsh's `foo(N)`, and the walk cannot tell them apart: where there is
+    one, it walks both ways, and 1 if either finds the span (ACCEPTED OVER-BLOCK)."""
+    seen = set()
+    r = _span_walk(cmd, line_start, i, stop, skips, False, seen)
+    if r != 1 and len(seen) > 1:
+        return 1     # ACCEPTED OVER-BLOCK: two such, read one way each, are not both ways for each
+    if r != 1 and seen:
+        r2 = _span_walk(cmd, line_start, i, stop, skips, True, seen)
+        r = 1 if r2 == 1 or len(seen) > 1 else -1 if -1 in (r, r2) else 0   # as many as the second one met
+    return r
+
+
+def _opens_span(s, j, dq):
+    """Whether a span _span_walk follows opens at s[j]: `$(`, `${` or backticks, and outside double
+    quotes `<(`, `>(` or zsh's `=(…)`, which starts a word, a value or a redirection's."""
+    two = s[j:j + 2]
+    if s[j] == '`' or two in ('$(', '${'):
+        return True
+    if dq:
+        return False
+    if two in ('<(', '>('):
+        return True
+    starts = not j or s[j - 1] in ' \t\n;|&(=<>'
+    return two == '=(' and starts
+
+
+def _span_comment_at(s, j, dq, after, paren, seen):
+    """Whether the `#` at s[j] starts a comment for _span_walk (see its `paren`); `seen` gets its place
+    when it is right after a `)`."""
+    if dq or j == after:
+        return False
+    if j and s[j - 1] == ')':
+        seen.add(j)
+    if not j:
+        return True
+    return s[j - 1] in (' \t\n;|&()' if paren else ' \t\n;|&(')
+
+
+def _span_walk(cmd, line_start, i, stop, skips, paren, seen):
+    """_opener_in_closed_span's walk: with `paren`, a `#` right after a `)` starts a comment; `seen`
+    gets the place of each."""
+
+    import shell_lex
+    s, i = cmd[line_start:stop], i - line_start
+    j, dq, opened, after = 0, False, 0, -1
+    sk = [(a - line_start, b - line_start) for a, b in skips]
+    k = 0
+    while j < i:
+        while k < len(sk) and sk[k][1] <= j:
+            k += 1
+        if k < len(sk) and sk[k][0] <= j:
+            j = sk[k][1]
+            continue
+        c = s[j]
+        if c == '\\':
+            j = after = j + 2         # an escaped character is part of its word
+            continue
+        if c in '`$<>=' and _opens_span(s, j, dq):
+            if c == '`':
+                end = (shell_lex._backtick_span(s, j) or 0) - 1
+            elif s[j + 1] == '{':
+                end = (shell_lex._param_span(s, j, dq) or 0) - 1
+            else:
+                end = _paren_end(s, j)
+            if end > i or end == -2:
+                return 1             # around the opener, and closed before its terminator
+            if j < end:
+                j = end + 1             # closed before the opener
+            elif opened == 4:
+                return 1             # ACCEPTED OVER-BLOCK: each open one is read to the end
+            else:
+                j, dq, opened = j + (1 if c == '`' else 2), False, opened + 1   # open past it: into it
+            continue
+        if c == '#' and _span_comment_at(s, j, dq, after, paren, seen):
+            j = s.find('\n', j)        # a comment: nothing in it opens or closes a span
+            if j < 0:
+                return -1
+            continue
+        if c == '"':
+            dq = not dq
+        elif c == "'" and not dq:
+            end = shell_lex._ansi_c_span(s, j - 1) if _is_ansi_c_dollar(s, j) else s.find("'", j + 1) + 1
+            if not end:
+                return 1             # a quote the scan did not see: read the text as commands
+            j = end
+            continue
+        j += 1
+    return 0 if not opened and not dq else -1
+
+
+def _span_ends_it(cmd, top, line_start, i, stop, skips):
+    """_opener_in_closed_span read from `top`, and 1 too when read from the line's own start finds the
+    span: a misread from `top` must not let the line's own span go (#1547)."""
+    r = _opener_in_closed_span(cmd, top, i, stop, skips)
+    if r == 1 or top >= line_start:
+        return r
+    return 1 if _opener_in_closed_span(cmd, line_start, i, stop) == 1 else r
+
+
+def _outside(cmd, start, end, spans):
+    """The pieces of cmd[start:end] outside the sorted, disjoint `spans` (#1547)."""
+    import bisect
+    k, pieces = max(0, bisect.bisect_right(spans, (start, len(cmd) + 1)) - 1), []
+    for k in range(k, len(spans)):
+        a, b = spans[k]
+        if a >= end:
+            break
+        if b > start:
+            if a > start:
+                pieces.append(cmd[start:a])
+            start = max(start, b)
+    if start < end:
+        pieces.append(cmd[start:end])
+    return pieces
+
+
+def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh=True, inert=None, runs5=None):
     """Consume ONE quoted-delimiter heredoc whose opener matched at cmd[i:] (m).
 
-    Returns (chunks, payload, next_i): `chunks` are text pieces to append to the
+    Returns (chunks, payload, next_i, settled, ended): `chunks` are text pieces to append to the
     scanned output, `payload` is a live body to keep as an extra chunk (or None
     when the body is inert / no terminator), and `next_i` is where the caller
-    resumes. Split out of _split_inert_heredocs purely to bound that function's
-    complexity; the behavior — including every fail-OPEN/CLOSED argument in the
-    inline comments — is unchanged."""
+    resumes. Split out of _split_inert_heredocs to bound that function's complexity.
+
+    #1547: with `zsh`, read as zsh and bash 3.2 do, which end a here-document where a span around
+    its opener closes before its terminator (`ended`); `settled`: no span is open at the opener,
+    so a later walk may start there. Without, read as bash 5 does, as this did before. `inert`: the
+    (start, end) of each text the bash 5 reading sets aside; of a text this one sets aside, each piece
+    outside them goes to `runs5`, a program of its own, so both readings are scanned. ACCEPTED
+    OVER-COUNT: a piece of a text an interpreter here runs is read twice."""
     chunks = []
     # Pick the group that MATCHED, not the first truthy one: `<<''` is a
     # valid empty delimiter (terminated by the first blank line), and
@@ -3712,7 +3885,7 @@ def _consume_heredoc(cmd, i, m, line_start):
         # The line never ends, so nothing after it is a body: keep it all as text, and scan it once,
         # not again from every later opener (quadratic, #1467).
         chunks.append(cmd[m.end():])
-        return chunks, None, len(cmd)
+        return chunks, None, len(cmd), False, False
     # ACCEPTED OVER-FIRE: only the FIRST opener on a line is consumed, so a
     # second quoted heredoc's body (`cat <<'A' <<'B'`) is still scanned as
     # commands and can produce a false-positive block. Consuming the extra
@@ -3722,6 +3895,17 @@ def _consume_heredoc(cmd, i, m, line_start):
     # an UNQUOTED opener earlier on the line both made the scanner discard a
     # body bash really executes (fail-OPEN, verified). An over-fire only
     # blocks; discarding live text is a bypass.
+    top = line_start if top is None else top
+    if zsh and not room:
+        # ACCEPTED OVER-BLOCK (#1547): past _WALK_BUDGET of text walked from one `top`, the rest is read
+        # as commands, for each opener is a walk from there.
+        chunks.append(cmd[m.end():])
+        return chunks, None, len(cmd), False, False
+    r = _span_ends_it(cmd, top, line_start, i, nl, skips or ()) if zsh else -1
+    if r == 1:
+        # zsh and bash 3.2 end it on its line, with no text (#1547): read on from its end, for another
+        # opener on the line. bash 5 reads on as before, and `inert` keeps what it runs.
+        return chunks, None, m.end(), False, True
     chunks.append(cmd[m.end():nl + 1])
     body_start = nl + 1
     end = None
@@ -3747,17 +3931,27 @@ def _consume_heredoc(cmd, i, m, line_start):
         # Emitting the text unchanged keeps it in the scanned string, so an
         # unrecognized opener costs at most an over-fire on inert prose.
         chunks.append(cmd[body_start:])
-        return chunks, None, len(cmd)
+        return chunks, None, len(cmd), False, False
+    if zsh and _span_ends_it(cmd, top, line_start, i, end, skips or ()) == 1:
+        # Backticks that close in its text: zsh and bash 3.2 run the rest as commands (#1547).
+        # ACCEPTED OVER-BLOCK: all of it is taken as one piece, so a here-document opened in it is
+        # read as commands too. Read line by line, a search for a terminator from every line was
+        # quadratic.
+        return chunks + [cmd[body_start:term_end]], None, term_end, False, True
     # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
     # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
     payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) or _text_to_shell(cmd, body_start) else None
+    if inert is not None and runs5 is not None:
+        runs5 += _outside(cmd, body_start, term_end, inert)     # what bash 5 runs of it (#1547)
     # The terminator line is shell SYNTAX, not a command — dropping it (rather
     # than emitting it back into the scanned text) stops a delimiter that happens
     # to be named like a gated command (`cat <<'gh pr merge 1'`) registering as a
     # real invocation, a false-positive block. Quoted delimiters may legally
     # contain spaces.
     chunks.append(_GONE)
-    return chunks, payload, term_end
+    if skips is not None:
+        skips.append((body_start, term_end))   # set aside: a later walk from `top` passes over it (#1547)
+    return chunks, payload, term_end, r == 0, False
 
 
 # An option word of a shell that only changes how it runs, or its `-c`.
@@ -3946,13 +4140,38 @@ def _split_inert_heredocs(cmd):
     The `<<` opener is only honored outside quotes, so `echo "<<'EOF'"` cannot
     be used to make the scanner discard live text that follows.
     """
+    # #1547: read as zsh and bash 3.2 do; where they end a here-document at a span around its opener,
+    # bash 5 reads on as before, so what that reading runs of the texts set aside is kept as well.
+    (text, payloads, _), bash5 = _heredoc_readings(cmd)
+    if bash5:
+        text, more = _heredoc_pass(cmd, inert=bash5[2])[:2]
+        have = set(more)
+        payloads = more + [x for x in bash5[1] if x not in have]
+    return text, list(payloads)
+
+
+@_memo_list
+def _heredoc_readings(cmd):
+    """#1547: [zsh's and bash 3.2's reading of cmd's here-documents, bash 5's where it differs or
+    else None], each (text, payloads, the (start, end) of each text set aside)."""
+    z = _heredoc_pass(cmd)
+    return [z[:3], _heredoc_pass(cmd, zsh=False)[:3] if z[3] else None]
+
+
+def _heredoc_pass(cmd, zsh=True, inert=None):
+    """One reading for _split_inert_heredocs: (text, payloads, the (start, end) of each text set aside,
+    whether an opener was ended at a span around it). See _consume_heredoc for `zsh` and `inert`."""
     out = []
     payloads = []
     i = 0
     n = len(cmd)
     quote = None
     ansi_c = False
-    line_start = 0
+    # top: an opener no span was open at, where _consume_heredoc's walks start; walked: the text they
+    # read again from it (seen: how far they have read); skips: the texts set aside since, aside their
+    # length; every: all the texts set aside; ended: an opener the zsh reading ended at its span (#1547).
+    line_start = top = walked = aside = seen = 0
+    skips, every, ended = [], [], False
     while i < n:
         c = cmd[i]
         if quote is not None:
@@ -3998,7 +4217,7 @@ def _split_inert_heredocs(cmd):
             i = eol
             continue
         m = _HEREDOC_QUOTED.match(cmd, i) if c == '<' else None
-        if m and re.search(r'(?<!<)<<-?[ \t]*[^\s\'"\\<]', cmd[line_start:i]):
+        if m and re.search(r'(?<!<)<<(?:-|(?!-))[ \t]*[^\s\'"\\<]', cmd[line_start:i]):
             # An UNQUOTED heredoc opened earlier on this line. Its body comes
             # FIRST, so the text after the line is not this heredoc's body and
             # the delimiters cannot be associated by position alone. Consuming it
@@ -4010,11 +4229,25 @@ def _split_inert_heredocs(cmd):
             out.append(c)
             i += 1
             continue
-        chunks, payload, i = _consume_heredoc(cmd, i, m, line_start)
+        # What a walk from `top` reads again, past `skips`, and a little for copying those.
+        walked += max(0, min(i, seen) - top - aside) + len(skips) + aside // 64
+        seen = max(seen, i)
+        at, held = i, len(skips)
+        chunks, payload, i, settled, end = _consume_heredoc(cmd, i, m, line_start, top, walked < _WALK_BUDGET,
+                                                            skips, zsh, inert, payloads)
+        ended = ended or end
+        every += skips[held:]
+        if settled:                     # walks from here on start at this opener
+            top, walked, skips, aside = at, 0, skips[held:], 0
+        if len(skips) > held or settled and skips:
+            aside += skips[-1][1] - skips[-1][0]
+        if i == m.end():                # read on along the line: the next opener reads the rest of it too
+            e = cmd.find('\n', i)
+            walked += (n if e < 0 else e) - i
         out.extend(chunks)
         if payload is not None:
             payloads.append(payload)
-    return ''.join(out), payloads
+    return ''.join(out), payloads, every, ended
 
 
 
@@ -6583,7 +6816,12 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
     if _drop[0] == 7 and _depth:            # the command itself came so from _past_comments
         cmd = _masked(cmd, _handed is None, 1)
     cmd = strip_continuations(cmd)
-    cmd, heredoc_payloads = _split_inert_heredocs(cmd)
+    mode = None if _depth else _b5_mode(given)
+    if mode is None:
+        cmd, heredoc_payloads = _split_inert_heredocs(cmd)
+    else:
+        z, b5 = _heredoc_readings(cmd)
+        cmd, heredoc_payloads = (b5[0], list(b5[1])) if mode == '5' and b5 else (z[0], list(z[1]))
     texts, bodies = [cmd], []
     bodies_of = [bodies]          # the unquoted here-document bodies each reading found
     if _decode is not False:      # True: as bash 4.2+ decodes; _V3: as bash 3.2 does
@@ -6669,7 +6907,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
         # closed rather than silently report "nothing here".
         _truncated.append(True)
     if _truncated is not None and not _depth and _decode is False:
-        _walked[:] = (given, _drop[0]), chunks
+        _walked[:] = (given, _drop[0], _b5_mode(given)), chunks
     return chunks
 
 
@@ -6862,6 +7100,8 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
 
     Split out of _scan_commit purely to reduce its complexity (#510); behavior
     unchanged."""
+    if _MOVED in cds:                       # another root, perhaps: an absolute path does not settle it
+        return _MOVED
     if authoritative:
         return ''
     if tilde_c:
@@ -6869,6 +7109,84 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
     if nested_c:
         return '-nested-c-operand'
     return _untrusted_cd(cds) if allow_cd else ''
+
+
+# How env (-C) and sudo (-D, -R, -i) spell an option that may run the command in another directory
+# (#1381), clusters and abbreviations included. chpst and systemd-run count by name, as
+# _ELSEWHERE_SETS marks them.
+_MOVING_OPTS = {
+    'env': re.compile(r'-(?:[^uaPS-]*C|-c)'),
+    'sudo': re.compile(r'-(?:[^acghprtuCTU-]*[DRi]|-ch|-login$)'),
+}
+_MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
+_RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
+
+
+def _may_move(seg, left):
+    """True when a launcher ahead of the last `left` words of `seg` may run them in another
+    directory. Where that is stays unread: a misread directory would have the gate check the
+    wrong repository, so every gate blocks instead, on an absolute `git -C` too (`sudo -R`
+    gives it another root)."""
+    toks = toks_once(seg)
+    if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
+        return True
+    words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
+    base, opt, seen = '', '', set()
+    room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
+    while words:
+        t = words.pop().lstrip('({')
+        if _takes_detached_value(base, opt):
+            opt = ''                        # a value, whatever it spells: `env -u sudo`
+            continue
+        # An option the tables know is its own launcher's (`sudo env -i`), any other may be
+        # that of every launcher so far.
+        names = (base,) if _option_known(base, t) else seen
+        if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
+            return True
+        full = _env_canon_long(t)
+        split = _env_S_payload(full, (full, *words[-1:]), 0) if 'env' in names else None
+        if split is not None:               # its words take the place of the option
+            room -= len(split) + 1
+            inner = _env_S_tokenize(split) if room > 0 else None
+            if inner is None:
+                return True                 # unreadable, or too much to read in the hook's time
+            if _env_S_payload(full, (), 0) is None:
+                words.pop()                 # the string was the next word
+            words += reversed(inner)
+        name, opt = _wrapper_base(t, True), t
+        if room < full_room and name in _RUN_BY_LAUNCHER:
+            return False                    # the command itself: what follows is its own
+        if _is_launcher(name):
+            base = name
+            seen.add(name)
+    return False
+
+
+def _moves_shell(seg):
+    """True when `seg` runs a shell or an `env -S` string behind a launcher that may move it."""
+    if not any(_is_launcher(_wrapper_base(t.lstrip('({'), True)) for t in toks_once(seg)):
+        return False
+    argv = _command_argv(seg, tuple(_INTERPRETERS), wrapper_operands=True, fold=True)
+    if argv and _interpreter_name(argv[0].lower()):
+        return _may_move(seg, len(argv))
+    # An `env -S`, whose command is an option, or a word that may be anything: every word counts.
+    return bool(_shell_payloads(seg)) and _may_move(seg, 0)
+
+
+def _moves_heredoc_shell(seg):
+    """True when `seg` opens a here-document for a shell a launcher may move."""
+    return ('<<' in seg and bool(re.search('(?<!<)<<(?!<)', _QUOTED_RE.sub('', seg)))
+            and _moves_shell(seg))
+
+
+def _moved_shells(chunks):
+    """[_MOVED] when a launcher anywhere in the command may move a shell, else []. For a match in
+    a NESTED chunk, whose shell it may be (`env -C /r bash -c 'git commit'`).
+
+    ACCEPTED OVER-BLOCK: which shell runs which text is not modelled, for the reasons _nested_cds
+    gives, so `env -C /r bash -c true; bash -c 'git commit'` blocks. A wrong guess there would
+    check the wrong repository; no recorded command has the shape."""
+    return [_MOVED] if any(_moves_shell(seg) for chunk in chunks for _op, seg in split_segments(chunk)) else []
 
 
 def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
@@ -6952,6 +7270,8 @@ def _commit_seg(seg, op, fold, pending_cd, pending_cd_op, cds, allow_cd):
         argv, raw_argv, sub_idx, base,
         _cd_authoritative(base, pending_cd_op, cds), allow_cd)
     opt_words = argv[:argv.index('--')] if '--' in argv else argv
+    if _may_move(seg, len(argv)):
+        return (True, base, '--amend' in opt_words, _MOVED, False)
     # `authoritative` is surfaced as a 5th element for git_commit's nested-payload
     # suppression, which must NOT re-derive it from target_dir (see there). This
     # scanner is private and both call sites re-pack a 4-tuple, so no caller sees it.
@@ -7042,7 +7362,7 @@ def _commit_matches(chunks, fold):
     for chunk in chunks[1:]:
         for r in _scan_commit(chunk, False, fold):
             if every_cd is None:
-                every_cd = _nested_cds(chunks)
+                every_cd = _nested_cds(chunks) + _moved_shells(chunks)
             # Every cd in the whole command, order-independent -- _nested_cds.
             # r[3] carries any blocking token the nested scan raised (an
             # unresolved `-C`); fold it in rather than overwrite it.
@@ -8815,7 +9135,7 @@ def _git_ref_op_chunks(chunks, with_untrusted_cd, listed=True):
             r = _scan_ref_op(chunk, False)
             if r:
                 r = (r[0], r[1], r[2],
-                     _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks)))
+                     _untrusted_cd(([r[3]] if r[3] else []) + _nested_cds(chunks) + _moved_shells(chunks)))
                 break
     if not r:
         r = ('', '', [], '')
@@ -8949,6 +9269,8 @@ def _gh_cd_fields(pending_cd, op, pending_cd_op, cds, allow_cd):
     if not allow_cd:
         return '', ''
     target_dir = _trusted_cd(pending_cd, op)
+    if _MOVED in cds:                       # as in _commit_untrusted
+        return target_dir, _MOVED
     if _cd_authoritative(target_dir, pending_cd_op, cds):
         return target_dir, ''
     return target_dir, _untrusted_cd(cds)
@@ -9038,6 +9360,8 @@ def _iter_gh(chunk, subcommand, allow_cd, fold=True):
         _, rest, j = hit
         target_dir, untrusted = _gh_cd_fields(
             pending_cd, op, pending_cd_op, cds, allow_cd)
+        if _may_move(seg, len(rest) + 1):
+            untrusted = _MOVED
         yield True, target_dir, _gh_pr_number(rest[j + 1:]), untrusted
         pending_cd = None
 
@@ -10057,7 +10381,7 @@ def _gh_scan_nested(chunks, subcommand, fold):
     for chunk in chunks[1:]:
         for r in _iter_gh(chunk, subcommand, False, fold):
             if every_cd is None:
-                every_cd = _nested_cds(chunks)
+                every_cd = _nested_cds(chunks) + _moved_shells(chunks)
             # Every cd in the whole command, order-independent -- _nested_cds.
             # `r[3]` is CARRIED, not discarded: rebuilding this field purely from
             # _nested_cds dropped the scanner's own verdict, which since #593 can

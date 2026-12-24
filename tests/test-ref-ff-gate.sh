@@ -358,6 +358,8 @@ run_gate "a chdir-ing wrapper (env -C) moves the repo out from under the check" 
     block "env -C /other git merge feature" "cannot be resolved statically"
 run_gate "...and its ATTACHED spelling, which env and sudo both accept" \
     block "env -C/other git merge feature" "cannot be resolved statically"
+run_gate "...and a shell it runs, whose merge names no option (#1381)" \
+    block "env -C /other bash -c 'git merge HEAD'" "a launcher in front of the command"
 # difftool exists to run a configured external command, so it is a ref writer.
 run_gate "difftool can run anything, so it counts" \
     block "git difftool --no-prompt && git merge feature" "SEPARATE call"

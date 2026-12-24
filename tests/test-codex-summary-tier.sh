@@ -170,6 +170,8 @@ receipt() { # receipt <quip> <sha>
   printf '%s' $'<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn\'t find any major issues. '"$1"$'\n\n**Reviewed commit:** `'"$2"'`'"$RECEIPT_FOOTER"
 }
 OLD_RECEIPT=$(receipt "Another round soon, please!" 6770282b01)
+# #1580: the footer since 2026-12-23, verbatim from #1577: the last sentence is gone.
+SHORT_RECEIPT="${OLD_RECEIPT%%$'\n\n\n\n\nCodex can also'*}"$'\n\n\n</details>'
 KISS_RECEIPT=$(receipt "Chef's kiss." 27f85e6957)
 RECEIPT_AT="2026-10-19T03:00:00Z"
 expect "${HEAD_SHA}:G" "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY_984" "$RECEIPT_AT" "$OLD_RECEIPT")" "" "" "[]" "" 1 "")" \
@@ -180,6 +182,8 @@ expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY
   "post-anchor clean receipt naming a non-HEAD commit → HEAD"
 expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$AFTER_PUSH" "$(receipt "Chef's kiss." "${FULL_HEAD:0:10}")")")" \
   "the real receipt body naming HEAD still acks through the receipt form"
+expect "$HEAD_SHA" "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY_984" "$RECEIPT_AT" "$SHORT_RECEIPT")" "" "" "[]" "" "" "")" \
+  "#1580: empty anchor + old clean receipt with the short footer → HEAD"
 # Every quip seen on busdriver's 35 clean receipts (2026-11-13) passes the pattern.
 # :rocket: first seen on #1118 (2026-11-15, #1129), "Can't wait for the next one!" there too (2026-11-17, #1483).
 for quip in ':+1:' ':tada:' 'Already looking forward to the next diff.' 'Bravo.' 'Breezy!' "Can't wait for the next one!" 'Delightful!' \
@@ -207,10 +211,13 @@ for bad in \
   $'<!-- codex-review-receipt:v1 -->\n\nCodex Review: Didn\'t find any major issues. Bravo.\n\n**Reviewed commit:** `6770282b01`' \
   $'> Codex Review: Didn\'t find any major issues. Bravo.\n\n**Reviewed commit:** `6770282b01`'"$RECEIPT_FOOTER" \
   $'  Codex Review: Didn\'t find any major issues. Bravo.\n\n**Reviewed commit:** `6770282b01`'"$RECEIPT_FOOTER" \
-  "${OLD_RECEIPT//$'\n'/$CR$'\n'}"; do
+  "${OLD_RECEIPT//$'\n'/$CR$'\n'}" \
+  "$SHORT_RECEIPT"$'\n\nP1: a finding after the short footer.' \
+  "${SHORT_RECEIPT/$'\n</details>'/$'\nP1: a finding inside the short footer.\n</details>'}" \
+  "${SHORT_RECEIPT/$'\n</details>'/$'\nCodex can also answer questions.\n</details>'}"; do
   i=$((i + 1))
   expect stale "$(run_ledger "$(mk_comments "$CODEX" "$SUMMARY_AT" "$SUMMARY_984" "$RECEIPT_AT" "$bad")" "" "" "[]" "" "" "")" \
-    "empty anchor: not-quite-clean receipt #$i (findings after/in footer/in quip/before, unseen quip, other footer, bare, quoted, indented, CRLF) → stale"
+    "empty anchor: not-quite-clean receipt #$i (findings after/in footer/in quip/before, unseen quip, other footer, bare, quoted, indented, CRLF, then the short footer: after, inside, cut last sentence) → stale"
 done
 
 echo ""

@@ -375,6 +375,12 @@ the quip, an unseen quip, and a different footer. Replacing only the quip list
 with a plain-text character class turned the finding-as-quip and unseen-quip
 rows to HEAD.
 
+**Later footer (#1580, 2026-12-23).** Codex dropped the footer's last sentence
+("Codex can also answer questions or update the PR. ..."). The pattern accepts the
+footer with or without it; the rest is still fixed text. Of busdriver's 121 clean
+receipts from 2026-12-01 to 2026-12-23, 113 carry the sentence and the last 8 do
+not. No third form was seen.
+
 **Accepted residuals.**
 
 - This is a partial fix for #1102. With an empty anchor, a PR carrying any older

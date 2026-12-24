@@ -1,3 +1,24 @@
+## [6.5.48](https://github.com/chris-yyau/busdriver/compare/v6.5.47...v6.5.48) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** refuse a commit or PR whose launcher may change directory ([#1381](https://github.com/chris-yyau/busdriver/issues/1381)) ([#1589](https://github.com/chris-yyau/busdriver/issues/1589)) ([3471056](https://github.com/chris-yyau/busdriver/commit/34710569863815183d839b5fe73532202262190a))
+
+## [6.5.47](https://github.com/chris-yyau/busdriver/compare/v6.5.46...v6.5.47) (2026-12-24)
+
+
+### Bug Fixes
+
+* **gates:** read past a here-document that ends in a closed $(…) span ([#1547](https://github.com/chris-yyau/busdriver/issues/1547)) ([#1585](https://github.com/chris-yyau/busdriver/issues/1585)) ([e7d3408](https://github.com/chris-yyau/busdriver/commit/e7d34084c6c9c5a27ef75591a5e1925f3f952824)), closes [#1576](https://github.com/chris-yyau/busdriver/issues/1576) [#1576](https://github.com/chris-yyau/busdriver/issues/1576)
+
+## [6.5.46](https://github.com/chris-yyau/busdriver/compare/v6.5.45...v6.5.46) (2026-12-23)
+
+
+### Bug Fixes
+
+* **ack-ledger:** accept Codex clean receipts without the last footer line ([#1580](https://github.com/chris-yyau/busdriver/issues/1580)) ([#1582](https://github.com/chris-yyau/busdriver/issues/1582)) ([7697d76](https://github.com/chris-yyau/busdriver/commit/7697d76043759220fccc0e1bb3dbc2fa87791f83))
+
 ## [6.5.45](https://github.com/chris-yyau/busdriver/compare/v6.5.44...v6.5.45) (2026-12-23)
 
 

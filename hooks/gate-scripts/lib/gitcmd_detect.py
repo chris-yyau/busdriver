@@ -569,7 +569,7 @@ _ZSH_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:(?:>~>~&|>~>|>~&|>)(?:~[|!])?
 _PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
 _CLOSE_RE = re.compile(r'\s*\)')
 _ARRAY_RE = re.compile(r'[\w+\]]=')
-_LEADS = r'[&|]?(?:\s|\\\n|(?:[{!]|if|then|elif|else|while|until|do|time|-p|coproc)(?=\s|\\\n))*'    # the rest of `&&`, and words that a command goes on after
+_LEADS = r'[&|]?(?:\s|\\\n|(?:[{!]|if|then|elif|else|while|until|do|time(?:(?:\s|\\\n)+-p)?)(?=\s|\\\n))*'    # the rest of `&&`, and words that a command goes on after; not `coproc`, which bash 3 does not know
 _LEADS_RE = re.compile(_LEADS)
 _PATTERN_AT_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*')       # what may be before the first pattern of a `case`, or the next
 _FIRST_RE = re.compile(r'[$<=]\(')      # ACCEPTED OVER-BLOCK, as before: `cat <<E $(true; sh)`, where one later in it counts
@@ -655,7 +655,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
     opened = []                         # how deep in `stack` what is in each open `(` is, where it starts, if no command does (`x=(`), and which of `ends` are of its own commands
     angle = -2                          # where the last `<` or `>` that no backslash escapes is
-    test = None                         # the same of an open `[[`, where its command starts, and which of `ends` are in it
+    test = None                         # the same of an open `[[`, where its command starts, which of `ends` are in it, and the one that this is in
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
     choice = None                       # with `ends`, where the last `in` or `;;` ends of a `case` that is in no `(`: a `(` next opens a pattern
     targets = []                        # where an open redirection and its target start, and how deep in `stack`
@@ -730,7 +730,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 tick = None
                 while opened and opened[-1][0] > len(stack):
                     opened.pop()
-                test = test if test and test[0] <= len(stack) else None
+                while test and test[0] > len(stack):
+                    test = test[4]
                 while cases and cases[-1][0] > len(stack):
                     cases.pop()
                 shift = shift if shift is not None and shift < len(stack) else None
@@ -771,7 +772,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             if top in ('(', ')'):
                 if ends is not None:
                     _deep, at, array, own = opened.pop()
-                    test = test if test and test[0] < len(stack) else None
+                    while test and test[0] >= len(stack):
+                        test = test[4]
                     pattern = top == '(' and len(stack) == 1 and not array and choice is not None and _PATTERN_AT_RE.fullmatch(cmd, choice, at - 1)
                     choice = choice if len(stack) > 1 else None
                     if pattern or opened and opened[-1][1] == at - 1 and cmd[after:after + 1] == c and not (test and own is test[3]):     # or `((a | b))`: no commands
@@ -813,13 +815,13 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             pair = _JOINED_RE.match(cmd, i + 1).end() if c in '[]' and not word and ends is not None else n
             if cmd.startswith(c, pair):
                 pair = _JOINED_RE.match(cmd, pair + 1).end()
-                if c == '[' and not test and cmd[pair:pair + 1].isspace() and _LEADS_RE.fullmatch(cmd, starts.get(len(stack), 0), i):
-                    test = len(stack), pair, starts.get(len(stack), 0), []
+                if c == '[' and not (test and test[0] == len(stack)) and cmd[pair:pair + 1].isspace() and _LEADS_RE.fullmatch(cmd, starts.get(len(stack), 0), i):
+                    test = len(stack), pair, starts.get(len(stack), 0), [], test
                 elif c == ']' and test and test[0] == len(stack) and not cmd[pair:pair + 1].strip(' \t\n;&|()<>' + '`' * (tick is not None)):
                     nested.append((test[1], i, None, None))
                     for each in test[3]:        # no commands, and in that one
                         ends[each] = ends[each][0], '', len(stack) + 1, ends[each][3]
-                    starts[len(stack)], test = test[2], None
+                    starts[len(stack)], test = test[2], test[4]
             if ends is not None and c in ';&|\n' and (c == '\n' or cmd[before - 1:before] not in ('|', '<', '>')) and not (    # not `2>&1`
                     opened and opened[-1][0] == len(stack) and opened[-1][2]):
                 twice = cmd.startswith(c, _JOINED_RE.match(cmd, i + 1).end())
@@ -829,7 +831,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                         opened[-1][3].append(len(ends))
                     if test and test[0] == len(stack):
                         test[3].append(len(ends))
-                        test = None if c == ';' or c == '&' and c != cmd[before - 1:before] and not twice else test
+                        test = test[4] if c == ';' or c == '&' and c != cmd[before - 1:before] and not twice else test
                     ends.append((i, c == '|' and not twice, len(stack), starts.get(len(stack), 0)))
                 starts[len(stack)] = i + 1
             if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
@@ -844,7 +846,11 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     live = angle == before - 1      # `x=(<(bash))`
                     inert = opened and opened[-1][0] == len(stack) and opened[-1][2] and not live
                     in_test = test and not live and (test[0] == len(stack) or opened and opened[-1][0] == len(stack) and opened[-1][3] is test[3])
-                    opened.append((len(stack) + 1, i + 1, bool(inert or _ARRAY_RE.match(cmd, max(before - 2, 0), before)),
+                    glob = cmd[before - 1:before] if before else ''
+                    if glob == '!' and not stack:   # runs a command, but not in `case x in !(a))`
+                        choice = choice if choice is not None and _PATTERN_AT_RE.fullmatch(cmd, choice, before - 1) else None
+                        glob = choice is not None
+                    opened.append((len(stack) + 1, i + 1, bool(inert or glob and glob in (True, '@', '?', '*', '+') or _ARRAY_RE.match(cmd, max(before - 2, 0), before)),
                                    test[3] if in_test else []))
                 stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word
             elif c == '<' and cmd[after:after + 1] == c:

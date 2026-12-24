@@ -114,14 +114,15 @@ for shape in ("{G} -c $CFG log", "{G} --git-dir=$D log", "{G} -C$D log", "{E} GI
             check(g._any_git_c_may_ifs_split(c), "refused  " + c)
 for c in ("GIT log -c $CFG", "GIT -c x.y=1 log", 'GIT -c "$CFG" log'):
     check(not g._any_git_c_may_ifs_split(c), "not split  " + c)
-# A re-cased segment with more env words than the cap is refused, not walked again
-# (the walk is quadratic, #1351); the same lowercase segment is still walked.
-many = "env " + " ".join(["-u {E}"] * 260) + " {G} log"
-check(g._any_git_c_may_ifs_split(many.format(E="ENV", G="git")), "refused past the cap  ENV")
-check(g._any_git_c_may_ifs_split(many.format(E="env", G="GIT")), "refused past the cap  GIT")
-check(not g._any_git_c_may_ifs_split(many.format(E="env", G="git")), "lowercase still walked")
-few = "env " + " ".join(["-u ENV"] * 10) + " git log"
-check(not g._any_git_c_may_ifs_split(few), "under the cap still walked  " + few[:30])
+# Many env words read as they do in lowercase (#1358): only the walk's budget refuses (#1351).
+many = "env " + " ".join(["-u {E}"] * 260) + " {X}{G} log"
+for ew, gw in (("env", "git"), ("ENV", "git"), ("env", "GIT"), ("ENV", "GIT")):
+    check(not g._any_git_c_may_ifs_split(many.format(E=ew, G=gw, X="")),
+          "260 env words, not split  %s %s" % (ew, gw))
+    check(g._any_git_c_may_ifs_split(many.format(E=ew, G=gw, X="GIT_DIR=$D ")),
+          "260 env words, refused  %s GIT_DIR=$D %s" % (ew, gw))
+    text = "printf '%s ' " + gw + (" " + ew) * 257
+    check(not g._any_git_c_may_ifs_split(text), "text only  %s, 257 %s" % (gw, ew))
 
 print("=== E. two readings that disagree tear the scope ===")
 real = g._ref_op_seg

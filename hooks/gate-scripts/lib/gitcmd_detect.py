@@ -1060,8 +1060,8 @@ def _as_fed(text):
 
 
 # What may lead the words of a command: what closes a compound one, what opens one, or neither. zsh closes two at `}}`.
-_LEAD_RE = re.compile(r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?=(?:\\\n)*(?:[\s<>()}]|$)))|(\{(?=(?:\\\n)*(?:[\s(]|$))|(?:if|while|until|case|(?:for|select)(?:(?:\\\n)*\s(?:\s|\\\n)*\w+)?)(?=(?:\\\n)*(?:[\s(]|$)))|(?:
-    then|do|else|elif|!|time(?:\s+-p)?|coproc|function\s+[^\s()]+|\[\[\s.*?\s\]\]|\(?[^\s()'"]*\)|[^\s()'"]+\s*\(\s*\))(?=[\s({}]|$))''', re.X)
+_LEAD_RE = re.compile(re.sub(r'\b(?:fi|done|esac|if|while|until|case|for|select|then|do|else|elif|time|coproc|function)\b', lambda m: _NL.join(m[0]), r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?=(?:\\\n)*(?:[\s<>()}]|$)))|((?:\{|if|while|until|(?:case|for|select)(?:(?:\\\n)*\s(?:\s|\\\n)*[\w{}!]+(?:(?:\\\n)+[\w{}!]+)*)?)(?=(?:\\\n)*(?:[\s(<>]|$)))|(?:
+    (then|do)|else|elif|!|time(?:\s+-p)?|coproc|function\s+[^\s()]+|\[\[\s.*?\s\]\]|\(?[^\s()'"]*\)|[^\s()'"]+\s*\(\s*\))(?=(?:\\\n)*(?:[\s({}<>]|$)))'''), re.X)
 
 
 class _Flow:
@@ -1101,22 +1101,37 @@ class _Flow:
             while open_lists and open_lists[-1][0] > depth:
                 open_lists.pop()
             if not open_lists or open_lists[-1][0] < depth:
-                open_lists.append((depth, [[], -1], []))    # own: the ends in the list, and the last that closes too much
-            _depth, own, stack = open_lists[-1]
+                open_lists.append((depth, [[], -1], [], {}))    # own: the ends in the list, and the last that closes too much
+            _depth, own, stack, left = open_lists[-1]           # left: how many of each kind are open
             own[0].append(j)
-            for closes in self._lead(j):
-                if closes and stack:
-                    group = stack.pop()
-                    self.first[j], self.groups[group][0] = self.groups[group][2], j
+            for closes, kind in self._lead(j):
+                if closes is None:          # a `do` or `then`: only now does a `done` or `fi` close it
+                    if stack and stack[-1][1] in kind:
+                        left[stack[-1][1]] -= 1
+                        stack[-1] = stack[-1][0], kind[0]
+                        left[kind[0]] = left.get(kind[0], 0) + 1
+                elif closes and left.get(kind):
+                    self._close(j, kind, stack, left)
+                    if kind == '}' and stack and stack[-1][1] == 'for':     # `for x in a; { …; }`
+                        self._close(j, 'for', stack, left)
                 elif closes:
                     self.first[j], own[1] = own[0][0], j
                 else:
-                    stack.append(len(self.groups))
+                    stack.append((len(self.groups), kind))
+                    left[kind] = left.get(kind, 0) + 1
                     self.groups.append([None, own, j])
-                    self.opens[j] = stack[-1] if self.opens[j] is None else self.opens[j]
-            self.holder[j] = stack[-1] if stack else None
+                    self.opens[j] = stack[-1][0] if self.opens[j] is None else self.opens[j]
+            self.holder[j] = stack[-1][0] if stack else None
             if how is None:
                 open_lists.pop()
+
+    def _close(self, j, kind, stack, left):
+        """Closes the last open one of its kind, and what is open in that: zsh's `if (a) b` has no end."""
+        was = None
+        while was != kind:
+            group, was = stack.pop()
+            left[was] -= 1
+            self.first[j], self.groups[group][0] = self.groups[group][2], j
 
     def _has_case(self, start, end):
         import bisect
@@ -1124,7 +1139,9 @@ class _Flow:
         return at < len(self.cases) and self.cases[at][1] <= end
 
     def _lead(self, j):
-        """For each word that leads the command: whether it closes a compound one, or opens one."""
+        """For each word of a compound command that leads this one: whether it closes one, or None for `do`
+        and `then`, and what kind: `}`, `esac`, or `done` and `fi`, which before the `do` or `then` is
+        `for`, `while` or `if`. For `do` and `then`, what kind it makes of which."""
         cmd, (end, _how, depth, at) = self.cmd, self.ends[j]
         if _how == '' and not self._has_case(at, end):       # the pattern `done)`
             return
@@ -1134,7 +1151,9 @@ class _Flow:
             if m:
                 at = m.end()
                 if m[1] or m[2]:
-                    yield bool(m[1])
+                    yield bool(m[1]), m[1].replace('\\\n', '') if m[1] else {'{': '}', 'i': 'if', 'c': 'esac', 'f': 'for', 's': 'for'}.get(m[2][0], 'while')
+                elif m[3]:
+                    yield None, ('fi', 'if') if m[3][0] == 't' else ('done', 'for', 'while')
             elif closed[0] >= at and _GROUP_RE.match(cmd, at, end):
                 at = closed[0] + 1      # `{ bash; ( true ) }`
             else:

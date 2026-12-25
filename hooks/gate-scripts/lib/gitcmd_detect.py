@@ -568,6 +568,23 @@ _ZSH_REDIRECT_RE = [re.compile((r'(?:' + fd + r'(?:(?:>~>~&|>~>|>~&|>)(?:~[|!])?
                     for fd in (r'(?:(?:(?:[0-9]~)+|\{[A-Za-z_]\w*\}~))?', '')]
 _PSUB_RE, _RUNS_RE = (re.compile(p.replace('~', _NL)) for p in (r'[<>]~\(', r'[$<>]~\(|`'))
 _CLOSE_RE = re.compile(r'\s*\)')
+_ARRAY_RE = re.compile(r'[\w+\]](?:\\\n)*=')
+# Function headers, then the words that a command goes on after, one way only to read each: `function f`, `function f ()`, `f ()`.
+# Not `coproc`, `time --` or a `time` after another or `!`, which bash 3 does not know.
+_LEADS = (r'(?:(?:\\\n)*[&|])?(?:\s|\\\n|' + _NL.join('function') + r'~[^\s;&|()<>\\\'"`$]+(?:@\(@\)|(?=~))|(?!function~)[\w.:-]+@\(@\)'
+          r'|(?:\{|if|then|elif|else|while|until|do|(?:!|time(?:~-p)?)(?!~time))(?=~))*'     # `~` a blank, and not a line continuation alone
+          ).replace('~', _NL + r'\s@').replace('@', r'(?:\s|\\\n)*')
+_LEADS_RE = re.compile(_LEADS)
+_KEYWORD_RE = re.compile(r'(?:[ \t]|\\\n)*(?=[^\s;&|\\])' + _LEADS + r'(?:case|\[\[|function)(?=[\s\\])')
+# What dash has not: `[[`, `function`, `time` and `((`; and quoted text, which may be a program for bash.
+_NOT_SH_RE = re.compile(r'(?s:\'[^\']*\'|"(?:\\.|[^"\\])*"|\\.)|\[(?=~\[)|(?<!\$)\((?=~\()|\bf(?=~u~n~c~t~i~o~n)|\bt(?=~i~m~e)|\beval(?=\s)'.replace('~', _NL))
+_PATTERN_AT_RE = re.compile(r'(?:\s|\\\n|#[^\n]*\n)*')       # what may be before the first pattern of a `case`, or the next
+_NO_PATTERN_RE = re.compile(_PATTERN_AT_RE.pattern + _NL.join('esac') + _NL + r'(?:[\s;&|)<>]|$)')
+_GLOBS = '@?*+!'
+_FIRST_RE = re.compile(r'[$<=]\(')      # ACCEPTED OVER-BLOCK, as before: `cat <<E $(true; sh)`, where one later in it counts
+_GROUP_RE = re.compile(r'(?:\s|\\\n)*\(')
+_JOINS_RE = re.compile(r'[|})]|\b(?:fi|done|esac)\b')      # what a command that goes on past its line has
+_BLANK_RE = re.compile(r'&?\s*(?:#[^\n]*)?')
 _NESTED_RE = re.compile(r'\$[({\\]|`')
 _OPERATOR_RE = re.compile(r'[<>]|\\(?:x3[ce]|0?7[46]|u0*3[ce])', re.I)     # or as `$'…'` spells one
 
@@ -596,7 +613,7 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             quoted += [(at + 1, i - 1)] if own == 'quoted' else []
             continue
         held, of = [], own if own == 'bare' or kind not in ('bare', 'joined') else kind
-        found += [(at + a, at + b, at + left if isinstance(left, int) else left)     # a target moved out (#1479)
+        found += [(at + a, at + b, (at + left[0], left[1]) if isinstance(left, tuple) else left)     # a target moved out (#1479)
                   for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
@@ -633,8 +650,11 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     what _split_inert_heredocs left of the text of a quoted here-document: it is data; and
     `psubs` collects where a `<(`, `>(` or `=(` is live. `nested` collects, for _masked, the
     (start, end, '', None) of what is in backticks and each substitution in a string, and of the text
-    of each here-document the (start, end, `quoted` or `bare`, (where the command that opens it
-    starts, how many of `ends` are before its end)). `ends`: where each command ends, and if it is at a `|`.
+    of each here-document the (start, end, `quoted` or `bare`, (how many of `ends` are before the end
+    of the command that opens it, how deep in `stack` it is, its descriptor or '' for its input)).
+    `ends`: where each command ends, if it is at a `|` or, as None, where its `(` or backtick
+    closes, or as '' at the `)` of a pattern of a `case`, how deep in `stack` it is, and where it
+    starts. With them, `nested` has the (start, end, None, None) of what is in each `(` too.
     In a program `handed` on, a \\` or \\$ is read as live, since the text of `bash <<E` loses the
     backslash; one it keeps is _HELD."""
     found, stack, texts = [], [], []
@@ -642,7 +662,11 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     outer = []                          # (texts, by, texts_at) of ones whose line goes on in a `$(` with its own
     subs = []                           # how deep in `stack` each open `$(` is
     tick = subst = shift = None         # where in `stack` the open backtick, and the outermost `$(` and `((`, are
+    opened = []                         # how deep in `stack` what is in each open `(` is, where it starts, if no command does (`x=(`), which of `ends` are of its own commands, if one of _GLOBS is before it, and if it is the second of a `((`
+    angle = -2                          # where the last `<` or `>` that no backslash escapes is
+    test = None                         # the same of an open `[[`, where its command starts, which of `ends` are in it, and the one that this is in
     cases = []                          # how deep in `stack` a `case` is, and the words ended since
+    choice = None                       # with `ends`, where the pattern of a `case` in no `(` may start, from its `in` or `;;` until a `)` ends it
     targets = []                        # where an open redirection and its target start, and how deep in `stack`
     i, word, n = 0, False, len(cmd)
     if '#' not in cmd and _drop[0] < 2 and psubs is None and (quoted is None or '\\' not in cmd and _HELD not in cmd):
@@ -651,6 +675,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
     dollar = oper = -2          # where a `$` is whose backslash a shell drops, and the last `&` or `|` that starts an operator
     joined = text_of in ('bare', 'joined')
     starts, was, by = {0: 0}, 0, []     # where the command at each depth of `stack` starts, and the ones that open `texts`
+    leads, led = {0: 0}, {}             # for _blank_for, and for _led
     last = None
     inner = None                # where a substitution in a string, or backticks, start, and how deep in `stack`
     while i < n:
@@ -661,12 +686,12 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
         if nested is not None and not inner and (stack[-2:-1] == ['"'] or top == '`'):
             inner = (i, len(stack) - 1)
         if len(stack) > was:
-            starts[len(stack)] = i
+            starts[len(stack)] = leads[len(stack)] = i
         elif texts and len(stack) < texts_at:      # what opens after this is on their line too (#1467)
             texts_at = len(stack)
         was = len(stack)
         if targets and (c in ' \t\n;&|()<>' or c == '`') and _target_ends(cmd, i, targets, len(stack), tick):
-            found += _redirection(cmd, targets.pop(), i, text_of, top)
+            found += _redirection(cmd, targets.pop(), i, text_of, top, leads)
             word = False
         if c == '\\':                       # a line continuation neither starts nor ends a word
             end = _BACKSLASHES_RE.match(cmd, i).end()
@@ -699,17 +724,24 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 continue
             c, top = cmd[i], '#'
         after, before = i + 1, i
+        angle = i if c in '<>' else angle
         if c in '$<':
             after = _JOINED_RE.match(cmd, after).end()
-        while c in '\'(&|' and cmd[before - 2:before] == '\\\n':
+        while c in '\'(&|;' and cmd[before - 2:before] == '\\\n':
             before -= 2
         if c == '`':
             word = tick is not None
             if word:
+                if ends is not None:
+                    ends.append((i, None, tick + 1, starts.get(tick + 1, i)))
                 del stack[tick:]
                 while subs and subs[-1] >= tick:
                     subs.pop()
                 tick = None
+                while opened and opened[-1][0] > len(stack):
+                    opened.pop()
+                while test and test[0] > len(stack):
+                    test = test[4]
                 while cases and cases[-1][0] > len(stack):
                     cases.pop()
                 shift = shift if shift is not None and shift < len(stack) else None
@@ -722,6 +754,7 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = cmd[i] == '{'
             subst = len(stack) if subst is None and not word else subst
             subs += [] if word else [len(stack)]
+            opened += [] if word or ends is None else [(len(stack) + 1, i + 1, False, [], False, False)]
             stack.append(')' if not word else '}"' if top in ('"', '}"') and not _PATTERN_RE.match(cmd, i) else '}')
         elif c == '"':
             word = True
@@ -743,7 +776,37 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 stack.pop()
         elif c == ')':
             word = top == c
+            if not stack:
+                leads[0] = i + 1                # the pattern of a `case`
+            if ends is not None and not stack:
+                ends.append((i, '', 0, starts[0]))
+                starts[0], test, choice = i + 1, None, None     # the pattern `[[ )`
             if top in ('(', ')'):
+                if ends is not None:
+                    _deep, at, array, own, glob, second = opened.pop()
+                    while test and test[0] >= len(stack):
+                        test = test[4]
+                    pattern = top == '(' and len(stack) == 1 and not array and choice is not None and _PATTERN_AT_RE.fullmatch(cmd, choice, at - 1)
+                    choice = choice if len(stack) > 1 or top != '(' else None      # one `(` opens it, if any
+                    if subs and subs[-1] == len(stack) - 2:     # `))` in two lines ends `$((`, but not `((`, which then runs commands
+                        after = _JOINED_RE.match(cmd, after).end()
+                    if pattern or second and cmd[after:after + 1] == c and not (test and own is test[3]):     # or `((a | b))`: no commands
+                        array = True
+                        for each in own:
+                            ends[each] = ends[each][0], '', *ends[each][2:]
+                    if pattern:                 # `(a|b) …`
+                        ends.append((i, '', 0, starts[0]))
+                        starts[0] = i + 1
+                    else:
+                        own += [len(ends)] if test and own is test[3] and not array else []
+                        if not array and (top == '(' or glob) and opened and opened[-1][0] == len(stack) - 1 and not (
+                                test and test[3] in (own, opened[-1][3])):     # `(((a | b) + 1))`: that one's too
+                            own.append(len(ends))
+                            less, more = sorted((opened[-1][3], own), key=len)
+                            opened[-1] = *opened[-1][:3], more, *opened[-1][4:]
+                            more += less
+                        ends += [] if array else [(i, None, len(stack), starts.get(len(stack), i))]
+                        nested.append((at, i, None, None))
                 stack.pop()
                 if subs and subs[-1] == len(stack):
                     subs.pop()
@@ -755,7 +818,10 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             at_case = cases and cases[-1][0] == len(stack)
             if at_case and word and c in ' \t\n':
                 cases[-1][1] += 1
-                if cases[-1][1] == 2 and i < esac and _IN_RE.match(cmd, i):
+                into = (cases[-1][1] == 2 or not stack) and i < esac and _IN_RE.match(cmd, i)      # one word on in `case  in`, whose `$(…)` _unsubstituted took
+                if into and not stack:
+                    choice = _pattern_at(cmd, into.end())
+                elif into:
                     if _drop[0] >= 2 and psubs is None:       # what comes before it is read without its redirections
                         return found + [(i, n, _released(cmd[i:]))]
                     raise _CaseInside
@@ -766,9 +832,33 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 targets.append((i, redirect.end(), len(stack)))
                 i, word = redirect.end(), True      # the 1 in `2>&1>f` is no descriptor
                 continue
-            if ends is not None and c in ';&|\n' and cmd[before - 1:before] not in ('|', '<', '>'):    # not `2>&1`
-                ends.append((i, c == '|' and cmd[i + 1:i + 2] != c, len(stack)))
+            pair = _JOINED_RE.match(cmd, i + 1).end() if c in '[]' and not word and ends is not None else n
+            if cmd.startswith(c, pair):
+                pair = _JOINED_RE.match(cmd, pair + 1).end()
+                if c == '[' and not (test and test[0] == len(stack)) and cmd[pair:pair + 1].isspace() and _led(cmd, starts.get(len(stack), 0), i, led):
+                    test = len(stack), pair, starts.get(len(stack), 0), [], test
+                elif c == ']' and test and test[0] == len(stack) and not cmd[pair:pair + 1].strip(' \t\n;&|()<>' + '`' * (tick is not None)):
+                    nested.append((test[1], i, None, None))
+                    for each in test[3]:        # no commands, and in that one
+                        ends[each] = ends[each][0], '', len(stack) + 1, ends[each][3]
+                    starts[len(stack)], test = test[2], test[4]
+            if ends is not None and c in ';&|\n' and (c == '\n' or cmd[before - 1:before] not in ('|', '<', '>')) and not (    # not `2>&1`
+                    opened and opened[-1][0] == len(stack) and opened[-1][2]):
+                twice = cmd.startswith(c, _JOINED_RE.match(cmd, i + 1).end())
+                if not stack and c in ';&':
+                    choice = _pattern_at(cmd, i + 1) if ends and ends[-1][0] == before - 1 and cmd[before - 1] == ';' else None
+                elif not stack and c == '\n' and choice is not None and choice <= i:     # not the one before the `in`
+                    choice = i + 1 if _PATTERN_AT_RE.fullmatch(cmd, choice, i + 1) else None
+                if not (c == '\n' and ends and ends[-1][1] and _BLANK_RE.fullmatch(cmd, starts.get(len(stack), 0), i)):     # `a |<newline>b`
+                    if opened and opened[-1][0] == len(stack):
+                        opened[-1][3].append(len(ends))
+                    if test and test[0] == len(stack):
+                        test[3].append(len(ends))
+                        test = test[4] if c == ';' or c == '&' and c != cmd[before - 1:before] and not twice else test
+                    ends.append((i, c == '|' and not twice, len(stack), starts.get(len(stack), 0)))
                 starts[len(stack)] = i + 1
+            if c in ';&|\n':
+                leads[len(stack)] = i + 1
             if c in '&|':                   # `&&`, `||` and `|&` are whole: `&&&>f` is `&&` and `&>f`
                 oper = -2 if oper == before - 1 else i
             if c == '(':                    # zsh's `x(#i)` holds no comment, `if(# a` does
@@ -777,6 +867,18 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                 if psubs is not None and before:
                     psubs.append(before - 1)
                 word = word and cmd[before - 1:before] != '=' and bool(_FLAGS_RE.match(cmd, i))
+                if ends is not None:
+                    live = angle == before - 1      # `x=(<(bash))`
+                    inert = opened and opened[-1][0] == len(stack) and opened[-1][2] and not live
+                    in_test = test and not live and (test[0] == len(stack) or opened and opened[-1][0] == len(stack) and opened[-1][3] is test[3])
+                    glob = before > 0 and cmd[before - 1] in _GLOBS
+                    equals = before - 1
+                    while cmd[equals - 2:equals] == '\\\n':
+                        equals -= 2
+                    # ACCEPTED MISS, as before: `function f+(b)` runs it. `!(b)` runs nothing only in `case x in a|!(b))`.
+                    choices = glob and (cmd[before - 1] != '!' or not stack and choice is not None)
+                    opened.append((len(stack) + 1, i + 1, bool(inert or choices or _ARRAY_RE.match(cmd, max(equals - 1, 0), before)),
+                                   test[3] if in_test else [], glob, bool(opened) and opened[-1][1] == before))
                 stack.append(')' if before and cmd[before - 1] in '<>=@?*+!' else c)       # `<(a)#b`, `@(a)#b`: one word
             elif c == '<' and cmd[after:after + 1] == c:
                 text = _delim_at(cmd, i) if shift is None and depth < 3 else None
@@ -789,10 +891,10 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     texts_at = texts_at if texts else len(stack)
                     texts.append(text[0])
                     fd = i
-                    while fd and cmd[fd - 1] in '0123456789':
-                        fd -= 1
-                    fd = cmd[fd:i].strip('0') and cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')')
-                    by.append(None if fd else (starts[len(stack)], len(ends or ()), len(stack)))     # `3<<E` is not its input
+                    while fd and cmd[fd - 1] in '0123456789' or cmd[max(fd - 2, 0):fd] == '\\\n' and cmd[fd - 3:fd - 2] != '\\':
+                        fd -= 1 if cmd[fd - 1] != '\n' else 2
+                    fd = cmd[fd:i].replace('\\\n', '').lstrip('0') if cmd[fd - 1:fd] in ('', ' ', '\t', '\n', ';', '&', '|', '(', ')') else ''
+                    by.append((len(ends or ()), len(stack), fd))     # `3<<E` is not its input
                     i, word = text[1], True
                     continue
                 i = _JOINED_RE.match(cmd, after + 1).end()      # a here-string's operator whole
@@ -808,7 +910,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     cuts, held, i = _comment_texts(
                         cmd, i, texts, 'joined' if tick is not None and text_of != 'bare' else text_of, depth,
                         psubs is not None, None if inner else nested, by, last)
-                    starts[len(stack)] = i
+                    starts[len(stack)] = leads[len(stack)] = i
+                    choice = None if choice is None else _pattern_at(cmd, i)
                     found += cuts
                     if quoted is not None:
                         quoted += held
@@ -820,8 +923,8 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
                     if not _texts_start(texts, subs, tick, texts_at):
                         break
                 continue
-            elif c == 'c' and not word and stack and i < esac and _CASE_RE.match(cmd, i):
-                if not at_case:
+            elif c == 'c' and not word and (stack or ends is not None) and i < esac and _CASE_RE.match(cmd, i):
+                if not at_case and (stack or _led(cmd, starts[0], i, led)):
                     cases.append([len(stack), 0])
             elif c in ';&|' and at_case:
                 cases.pop()
@@ -833,8 +936,23 @@ def _comments(cmd, text_of='', quoted=None, handed=False, depth=0, psubs=None, n
             word = c not in ' \t\n;&|<>' and (word or c != '(')
         i += 1
     if targets and targets[-1][2] == len(stack):
-        found += _redirection(cmd, targets[-1], n, text_of, '')
+        found += _redirection(cmd, targets[-1], n, text_of, '', leads)
+    if ends is not None:
+        nested += [(group[1], n, None, None) for group in opened]
+        ends += [(n, None if at else False, at, starts[at]) for at in range(len(stack), -1, -1) if at in starts]
     return found
+
+
+def _led(cmd, start, i, led):
+    """Whether only words like `then` are before i in the command that starts at `start`. `led`: for each
+    such start, how far they went, so that a word after them does not read them again."""
+    led[start] = _LEADS_RE.match(cmd, led.get(start, start), i).end()
+    return led[start] == i
+
+
+def _pattern_at(cmd, i):
+    """i, or None if the `case` ends there: `case x in esac`."""
+    return None if _NO_PATTERN_RE.match(cmd, i) else i
 
 
 def _target_ends(cmd, i, targets, depth, tick):
@@ -849,11 +967,23 @@ def _target_ends(cmd, i, targets, depth, tick):
     return not _PSUB_RE.match(cmd, i)
 
 
-def _redirection(cmd, target, end, text_of, top):
-    """What _comments finds for a redirection: where its target starts, when that runs a command.
+def _blank_for(cmd, start, end, depth, leads):
+    """What to leave for a redirection: a word too where it starts a command and a keyword is next,
+    which is none there: `>f case x in`. Not in `git -C >f case commit`, where it would be the operand.
+    `leads`: for each depth, up to where nothing but redirections and words like `then` lead the
+    command, or None behind another word."""
+    at = leads.get(depth)
+    first = at is not None and _LEADS_RE.fullmatch(cmd[at:start] + ' ')
+    leads[depth] = end if first else None
+    return " '' " if first and _KEYWORD_RE.match(cmd, end) else ' '
+
+
+def _redirection(cmd, target, end, text_of, top, leads):
+    """What _comments finds for a redirection: where its target starts, when that runs a command, and _blank_for it.
     In the text of an unquoted here-document a command in the target runs whoever reads the text,
     since the shell expands `$(…)` before handing it on, so it moves out there too (#1479)."""
-    start, to, _depth = target
+    start, to, depth = target
+    blank = _blank_for(cmd, start, end, depth, leads)
     runs = _RUNS_RE.search(cmd, to, end)
     if end == to:
         return []
@@ -861,7 +991,7 @@ def _redirection(cmd, target, end, text_of, top):
     if text_of and (kept or '\n' in cmd[to:end]):     # text may be for `cat` only: `> it's`
         return []
     # A `)` stays off the word before, as the `&` in `(git merge x 2>&1)` has it; two `&` stay apart in `cd /r&2>g&`.
-    return [(start, end, to if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else ' ')]
+    return [(start, end, (to, blank) if runs else ';' if top == '(' and _CLOSE_RE.match(cmd, end) else blank)]
 
 
 # In a command read without its comments, random so that no input holds either:
@@ -870,6 +1000,7 @@ def _redirection(cmd, target, end, text_of, top):
 # - the backslash they hold before a `$` (with `d`) or a backtick (`t`), which double quotes drop;
 # - what a comment in a here-document leaves, or its line could become the delimiter.
 _KEPT, _HELD, _NOTE = os.urandom(8).hex(), os.urandom(8).hex(), '#' + os.urandom(8).hex()
+_DASH_EVAL = 'eval' + os.urandom(8).hex()       # the `eval` of a program for dash
 # The line _consume_heredoc leaves for a text it takes out: random too, but blanks, which no reader minds.
 _GONE = format(int(os.urandom(8).hex(), 16), '064b').replace('0', ' ').replace('1', '\t')
 
@@ -915,8 +1046,8 @@ def _as_fed(text):
     A line continuation stays: every reader joins it.
     ACCEPTED OVER-BLOCK: the text stays where it is, and in a here-document `'` quotes nothing, so
     `echo '\$(git commit)'` in one for a shell counts.
-    ACCEPTED MISS: a reader _runs_text does not see (`{ bash; } <<E`, #1529), and, as before, one in a
-    `case` inside `$(…)` (_CaseInside)."""
+    ACCEPTED MISS: a reader _Flow does not see (a function, `> >(sh)`, `find -exec`), and, as before, one
+    in a `case` inside `$(…)` (_CaseInside)."""
     import shell_lex
     out, at, odd = [], 0, False         # an odd run of backslashes that `\\` pairs left ends `out`
     for m in iter(lambda: _FED_RE.search(text, at), None):
@@ -935,6 +1066,241 @@ def _as_fed(text):
     return ''.join(out) + text[at:]
 
 
+# What may lead the words of a command: what closes a compound one, what opens one, or neither. zsh closes two at `}}`.
+_LEAD_RE = re.compile(re.sub(r'\b(?:fi|done|esac|if|while|until|case|for|select|then|do|else|elif|time|coproc|function)\b', lambda m: _NL.join(m[0]), r'''(?:[\s&]|\\\n)*(?:((?:\}|fi|done|esac)(?=(?:\\\n)*(?:[\s<>()}]|$)))|((?:\{|if|while|until|(?:case|for|select)(?:(?:\\\n)*\s(?:\s|\\\n)*[\w{}!]+(?:(?:\\\n)+[\w{}!]+)*)?)(?=(?:\\\n)*(?:[\s(<>]|$)))|(?:
+    (then|do)|else|elif|!|time(?:\s+-p)?|coproc|function\s+[^\s()]+|\[\[\s.*?\s\]\]|\(?[^\s()'"]*\)|[^\s()'"]+\s*\(\s*\))(?=(?:\\\n)*(?:[\s({}<>]|$)))'''), re.X)
+
+
+class _Flow:
+    """Whether the text of a here-document in `cmd` may get to a shell that runs it. `ends`,
+    `nested` and `found` are what _comments finds. The commands of one list, all in the same `(` or none, are
+    nested further by `{ …; }`, `if`, `case` and loops; how is told from the words that lead each.
+    Where one closes more than was opened, it closes all from the start of the list: that only finds more.
+    ACCEPTED OVER-BLOCK: a function counts where it is defined, called or not: `{ f() { bash; }; cat; } <<E`."""
+
+    def __init__(self, cmd, nested, ends, found, deep=0):
+        self.cmd, self.ends, self.deep = cmd, ends, deep
+        self.places = [x[0] for x in ends]
+        self.cases = [m.span() for m in _CASE_RE.finditer(cmd)]
+        self.nested = sorted([(a, b, False) for a, b, *_own in nested] + [(a, b, True) for a, b, _new in found if cmd[a] == '#'])
+        self.runs, self.words, self.prints, self.told = {}, {}, {}, {}      # runs: by descriptor, which commands do
+        n = len(ends)
+        self.unread = list(range(n + 1))
+        self.after, self.below = [n - 1] * n, [n - 1] * n       # the next end as deep or less, and the next one less deep
+        self.first, self.holder, self.opens = list(range(n)), [None] * n, [None] * n
+        self.groups = []                # the last command of each compound one, and its list
+        le, lt = [], []
+        for j in range(n - 1, -1, -1):
+            while le and ends[le[-1]][2] > ends[j][2]:
+                le.pop()
+            while lt and ends[lt[-1]][2] >= ends[j][2]:
+                lt.pop()
+            self.after[j], self.below[j] = le[-1] if le else n - 1, lt[-1] if lt else n - 1
+            le.append(j)
+            lt.append(j)
+        for j in range(n - 1, -1, -1):  # `case x in sh|bash) …` pipes nothing, and runs neither
+            end, how, depth, at = ends[j]
+            to = ends[self.after[j]]
+            if how and to[1:3] == ('', depth) and not self._has_case(to[3], to[0]):     # not `cat | case x in x)`
+                ends[j] = end, '', depth, at
+        open_lists = []                 # (how deep, the list, its open compound commands)
+        for j, (_end, how, depth, _start) in enumerate(ends):
+            while open_lists and open_lists[-1][0] > depth:
+                open_lists.pop()
+            if not open_lists or open_lists[-1][0] < depth:
+                open_lists.append((depth, [[], -1], [], {}))    # own: the ends in the list, and the last that closes too much
+            _depth, own, stack, left = open_lists[-1]           # left: how many of each kind are open
+            own[0].append(j)
+            for closes, kind in self._lead(j):
+                if closes is None:          # a `do` or `then`: only now does a `done` or `fi` close it
+                    if stack and stack[-1][1] in kind:
+                        left[stack[-1][1]] -= 1
+                        stack[-1] = stack[-1][0], kind[0]
+                        left[kind[0]] = left.get(kind[0], 0) + 1
+                elif closes and left.get(kind):
+                    self._close(j, kind, stack, left)
+                    if kind == '}' and stack and stack[-1][1] == 'for':     # `for x in a; { …; }`
+                        self._close(j, 'for', stack, left)
+                elif closes:
+                    self.first[j], own[1] = own[0][0], j
+                else:
+                    stack.append((len(self.groups), kind))
+                    left[kind] = left.get(kind, 0) + 1
+                    self.groups.append([None, own, j])
+                    self.opens[j] = stack[-1][0] if self.opens[j] is None else self.opens[j]
+            self.holder[j] = stack[-1][0] if stack else None
+            if how is None:
+                open_lists.pop()
+
+    def _close(self, j, kind, stack, left):
+        """Closes the last open one of its kind, and what is open in that: zsh's `if (a) b` has no end."""
+        was = None
+        while was != kind:
+            group, was = stack.pop()
+            left[was] -= 1
+            self.first[j], self.groups[group][0] = self.groups[group][2], j
+
+    def _has_case(self, start, end):
+        import bisect
+        at = bisect.bisect_left(self.cases, (start,))
+        return at < len(self.cases) and self.cases[at][1] <= end
+
+    def _lead(self, j):
+        """For each word of a compound command that leads this one: whether it closes one, or None for `do`
+        and `then`, and what kind: `}`, `esac`, or `done` and `fi`, which before the `do` or `then` is
+        `for`, `while` or `if`. For `do` and `then`, what kind it makes of which."""
+        cmd, (end, _how, depth, at) = self.cmd, self.ends[j]
+        if _how == '' and not self._has_case(at, end):       # the pattern `done)`
+            return
+        closed = self.ends[j - 1] if j and self.ends[j - 1][1] is None and self.ends[j - 1][2] == depth + 1 else (-1,)
+        while at < end:
+            m = _LEAD_RE.match(cmd, at, end)
+            if m:
+                at = m.end()
+                if m[1] or m[2]:
+                    yield bool(m[1]), m[1].replace('\\\n', '') if m[1] else {'{': '}', 'i': 'if', 'c': 'esac', 'f': 'for', 's': 'for'}.get(m[2][0], 'while')
+                elif m[3]:
+                    yield None, ('fi', 'if') if m[3][0] == 't' else ('done', 'for', 'while')
+            elif closed[0] >= at and _GROUP_RE.match(cmd, at, end):
+                at = closed[0] + 1      # `{ bash; ( true ) }`
+            else:
+                return
+
+    def _end_of(self, group):
+        last, own, _first = self.groups[group]
+        return max(own[0][-1] if last is None else last, own[1])
+
+    def _start(self, j):
+        """The first of `ends` that is in the command that ends at `ends`[j]: they are all in a row."""
+        import bisect
+        return bisect.bisect_right(self.places, self.ends[j][3], 0, j)
+
+    def own(self, j):
+        """_runs_text of the command that ends at `ends`[j], without what is in its `(` and backticks."""
+        import bisect
+        end, how, _depth, start = self.ends[j]
+        parts, hidden = [], 0
+        while how != '':                # no pattern
+            hidden = bisect.bisect_left(self.nested, (start,), hidden)
+            if hidden == len(self.nested) or self.nested[hidden][0] >= end:
+                return _runs_text(''.join(parts) + self.cmd[start:end], False, self.deep)
+            at, to, comment = self.nested[hidden]
+            if to < end or comment or to == len(self.cmd) and at > self.ends[j][3]:     # not what holds it, nor a `(` left open
+                parts.append(self.cmd[start:at])
+                start = to
+            hidden += 1
+        return set()
+
+    def _unread(self, j):
+        """The first of `ends` from j on that `runs` has not got yet."""
+        to = j
+        while self.unread[to] != to:
+            to = self.unread[to]
+        while self.unread[j] != to:
+            self.unread[j], j = to, self.unread[j]
+        return to
+
+    def _any(self, first, last, fd=''):
+        """Whether one of those commands, or one in them, runs what is on `fd`, or may."""
+        import bisect
+        first = self._start(first)
+        j = self._unread(first)
+        while j <= last:
+            for on in self.own(j):
+                bisect.insort(self.runs.setdefault(on, []), j)
+            self.unread[j] = j + 1
+            j = self._unread(j)
+        return any(bisect.bisect_left(at, first) < bisect.bisect_right(at, last)
+                   for at in (self.runs.get(fd, ()), self.runs.get('any', ())))
+
+    def _named(self, j, fd=''):
+        """Whether that one is `command -v bash`: ACCEPTED OVER-BLOCK, as before, when it is by itself
+        or first after the pipe, since `command` may be a function."""
+        import bisect
+        at = self.runs.get('names', ())
+        return not fd and bisect.bisect_left(at, j) < bisect.bisect_right(at, j)
+
+    def _alone(self, j, fd):
+        """The same of one command, without the words of it that a shell reads before it opens the
+        here-document: `cat <<E "$(sh)"`."""
+        import bisect
+        first = self._start(j)
+        if not self._any(j, j, fd):
+            return False
+        if j not in self.words:         # the commands right in it, and if each is in a word
+            self.words[j], at = [], j - 1
+            while at >= first:
+                self.words[j].append((at, self.ends[at][2] > self.ends[j][2] + 1 or self.cmd.startswith('`', self.places[at])
+                                      or bool(_FIRST_RE.match(self.cmd, max(self.ends[at][3] - 2, 0)))))
+                at = self._start(at) - 1
+            self.words[j].reverse()
+        words = self.words[j]
+        for on in ('any', fd):
+            if (j, on) not in self.told:
+                ends = self.runs.get(on, [])
+                self.told[j, on] = any(at == j or not words[bisect.bisect_left(words, (at,))][1]
+                                       for at in ends[bisect.bisect_left(ends, first):bisect.bisect_right(ends, j)])
+        return self.told[j, 'any'] or self.told[j, fd]
+
+    def to_shell(self, by):
+        """Whether a shell gets the text of the here-document that `by` opens: a command that reads
+        it runs it, one in the compound command it is for does, or in what either is piped to."""
+        if by not in self.told:
+            self.told[by] = self._gets_there(*by)
+        return self.told[by]
+
+    def _gets_there(self, j, depth, fd):
+        while j < len(self.ends) - 1 and self.ends[j][2] > depth:   # not the end of one in a later `$(…)`
+            j = self.below[j]
+        first = self.first[j]
+        runs = self._any(first, j, fd) if first < j else self._alone(j, fd) or self._named(j, fd)
+        if runs or fd:                  # ACCEPTED MISS: a `3<<E` that is read by `<&3`, or printed, and a `{v}<<E`
+            return runs
+        passed, found = [], False       # each goes on to one other, so what holds for the last does for all
+        while j not in self.prints and not found:
+            passed.append(j)
+            self.prints[j] = False
+            if self.ends[j][1]:         # what it is piped to; what that prints goes the same way
+                to = self.after[j]
+                j = to if self.opens[to] is None else self._end_of(self.opens[to])
+                found = self._any(to, j) or self._named(to)
+            elif self.holder[j] is not None and self._end_of(self.holder[j]) > j:
+                j = self._end_of(self.holder[j])
+            else:
+                j = self.below[j]       # `echo $(cat <<'E'…) | sh`; ACCEPTED OVER-BLOCK: `x=$(cat <<'E'…) | sh` prints nothing
+        found = found or self.prints[j]
+        self.prints.update(dict.fromkeys(passed, found))
+        return found
+
+
+@functools.lru_cache(maxsize=64)
+def _texts(cmd, _mode, inner=False, ended=False):
+    """What _comments collects as `nested` in cmd, and for the here-documents there {where the text
+    starts: what opens it} and _Flow.to_shell.
+    `ended`: only of those whose text ends, as _drop 3 has it: no search to the end for each other one.
+    And none if no command there goes on past its line."""
+    nested, ends, found = [], [], []
+    if _JOINS_RE.search(cmd) if ended else '<<' in cmd or '"' in cmd:
+        was, _drop[0] = _drop[0], 3 if ended else _mode
+        try:
+            found = _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
+        finally:
+            _drop[0] = was
+    opened = {start: by for start, _end, own, by in nested if own}
+    to_shell = _Flow(cmd, nested, ends, found).to_shell if opened else None
+    return [x for x in nested if x[2] is not None], opened, to_shell
+
+
+def _text_to_shell(cmd, at):
+    """Whether a shell gets the text of the here-document that starts at `at`, when the line that opens
+    it does not tell: `{<newline>bash<newline>} <<'E'` (#1529)."""
+    try:
+        _nested, opened, to_shell = _texts(cmd, _drop[0], ended=True)
+    except _CaseInside:                 # as before: the line alone tells
+        return False
+    return at in opened and to_shell(opened[at])
+
+
 @functools.lru_cache(maxsize=64)
 def _masked(cmd, inner=False, fed=0):
     """`cmd` with what is nested in it as one word for those readers: backticks or a substitution in
@@ -945,54 +1311,12 @@ def _masked(cmd, inner=False, fed=0):
     shell may run as that shell gets it (_as_fed), and so for one in it: `fed` counts how deep, and
     past six, as _all_chunks, every escaped substitution is read as live, which only finds more."""
     import bisect
-    nested, ends = [], []
-    if '<<' in cmd or '"' in cmd:
-        try:
-            _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
-        except _CaseInside:
-            return cmd
-    ends.append((len(cmd), False, 0))
-    after, below, le, lt = [len(ends) - 1] * len(ends), [len(ends) - 1] * len(ends), [], []
-    for j in range(len(ends) - 1, -1, -1):      # the next end as deep or less, and the next one less deep
-        while le and ends[le[-1]][2] > ends[j][2]:
-            le.pop()
-        while lt and ends[lt[-1]][2] >= ends[j][2]:
-            lt.pop()
-        after[j], below[j] = le[-1] if le else after[j], lt[-1] if lt else below[j]
-        le.append(j)
-        lt.append(j)
-
-    def end_of(k, d):                   # the first end from `k` on of a command `d` deep: not one in a later `$(…)`
-        while k < len(ends) - 1 and ends[k][2] > d:
-            k = below[k]
-        return k
-    strings = [x[:2] for x in nested if not x[2]]
-
-    budget = [3 * len(cmd)]
-
-    @functools.lru_cache(maxsize=None)
-    def runs(start, k):                 # whether the command there runs the text, without what is hidden in it
-        parts, end = [], ends[k][0]
-        budget[0] -= end - start
-        if budget[0] < 0:               # shortcut: `a $(b <<E) a $(b <<F)…` reads one tail per opener; past three lengths a text counts as run, which only finds more; cut each at its `)` if a real command gets there
-            return True
-        at = bisect.bisect_left(strings, (start,))
-        while at < len(strings) and strings[at][0] < end:
-            parts.append(cmd[start:strings[at][0]])
-            start, at = strings[at][1], at + 1
-        return _runs_text(''.join(parts) + cmd[start:end], False)     # with a `$(… | sh)` in it: an accepted over-block
-
-    piped = {}                          # whether one that gets it from the one at `ends`[k] does
-
-    def piped_at(j):                    # only along a here-document's own pipeline, not every pipe in it
-        chain = []
-        while j < len(ends) - 1 and ends[j][1] and j not in piped:
-            chain.append(j)
-            j = after[j]
-        for c in reversed(chain):
-            piped[c] = piped.get(after[c], False) or runs(ends[c][0] + 1, after[c])
-        return piped.get(j, False) if not chain else piped[chain[0]]
-
+    try:
+        nested, _opened, to_shell = _texts(cmd, _drop[0], inner)
+    except _CaseInside:
+        return cmd
+    if not nested:
+        return cmd
     hide, misled = [], False
     if fed:
         out, at = [], 0
@@ -1001,15 +1325,14 @@ def _masked(cmd, inner=False, fed=0):
         for k, x in spans:
             reach.append(max(reach[-1], k + len(x)))
         for a, b, own, by in nested:
-            if own == 'bare' and by and reach[bisect.bisect_left(starts, a)] < a and _NESTED_RE.search(cmd, a, b) and (
-                    runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))):
+            if own == 'bare' and reach[bisect.bisect_left(starts, a)] < a and _NESTED_RE.search(cmd, a, b) and to_shell(by):
                 out += [cmd[at:a], _masked(_as_fed(cmd[a:b]), fed=fed + 1) if fed <= 6 else re.sub(
                     r'\\+(\$\(|`)?', lambda slashes: slashes[1] or slashes[0], cmd[a:b])]
                 at = b
         return ''.join(out) + cmd[at:]
     for a, b, own, by in nested:
         if own:
-            hide.append((a, b - 1, 'r' if by and (runs(by[0], end_of(by[1], by[2])) or piped_at(end_of(by[1], by[2]))) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            hide.append((a, b - 1, 'r' if to_shell(by) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
             misled = misled or _quote_at_end(cmd[a:b])
         elif "'" in cmd[a:b] or '"' in cmd[a:b]:
             hide.append((a, b, 'x'))
@@ -1074,10 +1397,10 @@ def _uncommented(cmd, handed=False):
         if a < at:
             continue
         out.append(cmd[at:a])
-        if isinstance(new, int):
-            out.append(' ' * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
+        if isinstance(new, tuple):
+            out.append(new[1] * (cmd[b:b + 1] != '`'))     # keeps `cd /r&2>$(x)&` apart as well
             runs.append((b, out))
-            out, at = [], new
+            out, at = [], new[0]
             continue
         at = b
         if cmd[b:b + 1] == '`' and out[-1].rstrip(' \t\n')[-1:] == '`':
@@ -3691,7 +4014,7 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
         return chunks + [cmd[body_start:term_end]], None, term_end, False, True
     # ACCEPTED OVER-FIRE: the line now runs past a newline in quotes, so a word named like a shell
     # in a quoted argument there keeps the text as commands, as `'bash'` on one line already does.
-    payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) else None
+    payload = cmd[body_start:end] if _runs_text(cmd[line_start:nl]) or _text_to_shell(cmd, body_start) else None
     if inert is not None and runs5 is not None:
         runs5 += _outside(cmd, body_start, term_end, inert)     # what bash 5 runs of it (#1547)
     # The terminator line is shell SYNTAX, not a command — dropping it (rather
@@ -3705,44 +4028,122 @@ def _consume_heredoc(cmd, i, m, line_start, top=None, room=True, skips=None, zsh
     return chunks, payload, term_end, r == 0, False
 
 
-def _reads_program(seg, word):
-    """Whether the shell `word` in `seg` runs what it reads, since it is given no program and only
-    options that change how it runs: not `bash x.sh`, `bash -c …` or `bash --pretty-print`.
+# A word as written: `_raw_tokens` cannot tell those of `bash -c '>'"'"'a'"'"' x'`.
+_WORD_RE = re.compile(r'''(?s:[^ \t\n\\'"]|\\.|'[^']*'|"(?:\\.|[^"\\])*")+''')
+# A word, and whether a redirection is glued to it: _tokenize takes `bash<<E` for one word. The `3` of `3<<E` is its descriptor.
+_GLUED_RE = re.compile(r'''((?s:[^\s\\'"<>&|;()]|\\.|'[^']*'|"(?:\\.|[^"\\])*")+)((?=[<>]|&>))?''')
+# An option word of a shell that only changes how it runs, or its `-c`.
+_SHELL_FLAGS_RE = re.compile(r'[-+][abcefhiklmprstuvxBCEHPT]*')
+
+
+def _read_by(program, dash, deep):
+    """_program_runs of it, and where `dash` may read it, of it with what dash has not as plain words."""
+    program = other = program.replace(_KEPT, '\\\n')
+    if dash:
+        try:                            # without its comments, whose quotes are none
+            notes = sorted(x[:2] for x in _comments(program) if program[x[0]] == '#')
+            other = ''.join(program[b:a] for (_a, b), (a, _b) in zip([(0, 0)] + notes, notes + [(None, None)]))
+        except _CaseInside:
+            pass
+        other = _NOT_SH_RE.sub(lambda m: {'[': '.', '(': '( ', 'f': 'F', 't': 'T', 'eval': _DASH_EVAL}.get(m[0], m[0]), other)
+    return _program_runs(program, deep, _drop[0]) | (_program_runs(other, deep, _drop[0]) if other != program else set())
+
+
+def _reads_program(argv, raw, deep=0):
+    """The descriptors, '' for its input, that `argv` runs the text of, with `any` for one that is not
+    told: a shell does that is given no program, and only options that change how it runs. Not
+    `bash x.sh` or `bash --pretty-print`, `bash /dev/fd/3` that one, and `bash -c …` or `eval …`
+    what the commands in that program do. `raw`: its words as written, or None.
+    ACCEPTED OVER-BLOCK: a shell's name that is not told from a command counts as one, as in
+    `timeout 5 ls bash`.
+    ACCEPTED OVER-BLOCK, as for the commands themselves (`true <<E | sh`, #1456): whatever is piped to
+    a shell, or to a `>(sh)`, counts as passing the text on, so `bash -c 'printf true | sh' <<E` and `{ true | sh; } <<E` do.
+    So does a name that cannot be told, as in `"$X" <<E`: `{ "$X"; } <<E` may well run bash.
     `| sh </dev/null` does: zsh reads the pipe and the file (MULTIOS), and as many here-documents
-    as there are."""
-    spelled, raw = _tokenize(seg), _raw_tokens(seg)
-    words = [w.strip('(){}') for w in spelled]
-    if raw is None:                     # as spelled: `'>x.sh'` is a script
-        return False
-    raw = [w.strip('(){}') for w in raw]
-    given, reads, done = iter(zip(raw, words, spelled) if word in words else ()), False, False
-    for _ in range(words.index(word) + 1 if word in words else 0):
-        next(given)
+    as there are. ACCEPTED OVER-BLOCK: so do `bash -c 'sh </dev/null' <<E` and `{ sh </dev/null; } <<E`,
+    where the file replaces it, since `zsh -c 'cat | sh </dev/null' <<E` runs the text."""
+    name = argv[0].strip('(){}')
+    if '$' in name or '`' in name:
+        name = 'sh'
+    name = re.sub(r'[\\"\']', '', name).rsplit('/', 1)[-1]
+    dash = name in ('sh', 'dash', 'ash', _DASH_EVAL)
+    name = 'eval' if name == _DASH_EVAL else name
+    if name != 'eval' and name not in _BODY_EXECUTORS:
+        return set()
+    words = [w.strip('(){}') for w in argv]
+    raw = words if raw is None else [w.strip('(){}') for w in raw]
+    given, reads, program, done = iter(zip(raw[1:], words[1:], argv[1:])), False, False, name == 'eval'
     for arg, plain, whole in given:
         if re.fullmatch(r'\d*[<>]+[&|]?|&>>?', arg):
             next(given, None)           # takes the next word
             continue
-        if re.match(r'\d*[<>]|&>', arg):
+        if not whole.strip(')}') and not arg or re.match(r'\d*[<>]|&>', arg):    # the `)` of `( bash )`, or a redirection
             continue
         arg = whole if re.search(r'[\'"\\]', arg) else plain    # as bash reads it: `"-s"` is `-s`, `"(-s)"` and `'>x.sh'` scripts
+        if name == 'eval':
+            return _read_by(' '.join([arg] + [w for r, _plain, w in given if r or w.strip(')}')]), dash, deep + 1)
         if done or arg[:1] not in ('-', '+'):     # its first operand: a script, or the arguments of `-s`
-            return reads or bool(re.fullmatch(r'/dev/(stdin|fd/0)|/proc/self/fd/0', arg))
+            if program:
+                return _read_by(arg, dash, deep + 1)
+            named = re.fullmatch(r'/(?:dev|proc/self)/fd/(.+)', arg)
+            return {''} if reads or arg == '/dev/stdin' else {
+                named[1].lstrip('0') if named[1].isdigit() else 'any'} if named else set()
         if arg in ('-', '--'):
             done = True
-        elif arg in ('--rcfile', '--init-file') or re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*[oO]', arg):
-            reads = reads or arg[0] == '-' and 's' in arg[1:-1]     # `-so pipefail`
-            if next(given, (None, None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
-                return False
-        elif re.fullmatch(r'[-+][abefhiklmprstuvxBCEHPT]*|--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
-            reads = reads or arg[:2] != '--' and arg[0] == '-' and 's' in arg
-        else:                           # one that is not only how it runs: `-c`, `-n`, `--pretty-print`
+            continue
+        takes = arg in ('--rcfile', '--init-file') or arg[-1] in 'oO' and arg[:2] != '--'
+        flags = arg[:-1] if takes and arg[:2] != '--' else arg
+        if takes and next(given, (None, None, None))[1] == 'noexec' and arg[0] == '-' and arg[-1] == 'o':    # `-o noexec` is `-n`
+            return set()
+        if arg[:2] == '--':
+            if not takes and not re.fullmatch(r'--(login|norc|noprofile|posix|restricted|verbose|noediting)', arg):
+                return set()            # not only how it runs: `--pretty-print`
+        elif not _SHELL_FLAGS_RE.fullmatch(flags):      # nor `-n`
+            return set()
+        elif arg[0] == '-':
+            reads, program = reads or 's' in flags, program or 'c' in flags     # `-so pipefail`
+    return set() if program or name == 'eval' else {''}
+
+
+def _only_names(seg):
+    """Whether the command is `command -v bash`, which only tells where that is."""
+    words, given = [], iter(_tokenize(seg))
+    for w in given:
+        redirection = re.match(r'(?:\d*|&)[<>]+[&|]?', w)
+        if not redirection:
+            words.append(w)
+        elif redirection.end() == len(w):
+            next(given, None)           # takes the next word
+    was = ''
+    for w in words:
+        w = w.lstrip('({')
+        if was == 'command' and re.fullmatch('-[pvV]*[vV][pvV]*', w):
+            return True
+        if w not in ('', '!', 'if', 'then', 'elif', 'else', 'while', 'until', 'do', 'time', '-p', 'coproc', 'builtin', 'command', '--') and not _ASSIGN_TOK_RE.match(w):
             return False
-    return True
+        was = w if w != '-p' else was
+    return False
 
 
-def _runs_text(line_text, loose=True):
+@functools.lru_cache(maxsize=64)        # `env -u eval eval …` is read two ways, and each program in it
+def _program_runs(text, deep, _mode):
+    """What the commands of a program run, as _reads_program has it. `deep`: in how many programs
+    it is; past six it counts as reading any."""
+    if deep > 6:
+        return {'', 'any'}
+    nested, ends, text = [], [], text.replace(_KEPT, '\\\n')
+    try:
+        found = _comments(text, quoted=[], psubs=[], nested=nested, ends=ends)
+    except _CaseInside:
+        return _runs_text(text, False, deep) - {'names'}
+    flow = _Flow(text, nested, ends, found, deep)
+    return set().union(*map(flow.own, range(len(ends)))) - {'names'}
+
+
+def _runs_text(line_text, loose=True, deep=0):
     """Whether something on the line that opens a here-document may run its text. Not `loose`: a
-    command does, and no argument that is only named like one (`| grep bash`)."""
+    command does, and no argument that is only named like one (`| grep bash`): then the descriptors
+    that _reads_program tells. `deep`: in how many programs it is. And `names` for one that only names a shell."""
     # A body an interpreter will run is NOT inert — keep it as a live chunk.
     # Test EVERY command on the logical line, not just the one owning the
     # redirection: the consumer can sit before it (`true; bash <<'EOF'`) or
@@ -3778,8 +4179,8 @@ def _runs_text(line_text, loose=True):
     # command word (rather than the whole line) keeps a prose opener that
     # merely has a variable ARGUMENT — `gh issue comment "$NUM"
     # --body-file - <<'EOF'` — correctly inert, which is the #426 case.
-    def _consumer_words(seg):
-        # Two candidate command words for the opener segment, differing only
+    def _consumers(seg):
+        # The words from two candidate command words for the opener segment, differing only
         # in how a WRAPPER OPTION's arity is guessed. Arity is genuinely
         # ambiguous statically — `env -i "$runner"` (no-arg -i) and
         # `env -u FOO "$runner"` (value-taking -u) put the real command word
@@ -3792,26 +4193,26 @@ def _runs_text(line_text, loose=True):
         # live (the #426 case). Tokenizing (not whitespace-split) also skips
         # redirections and quoted assignment values that otherwise posed as
         # the command word.
-        words = []
-        for t in _tokenize(seg):        # A: wrapper options treated as no-arg
+        toks, found = _tokenize(seg), []
+        for at, t in enumerate(toks):   # A: wrapper options treated as no-arg
             if (_ASSIGN_TOK_RE.match(t) or t.startswith('-')   # append/indexed forms
                     or re.match(r'^(\d*[<>]{1,2}|&>{1,2})', t)
                     or t.rsplit('/', 1)[-1] in _WRAPPERS):
                 continue
-            words.append(t)
+            found.append(toks[at:])
             break
-        argv = _command_argv(seg, '')   # B: wrapper option treated as arg-taking
-        if argv:
-            words.append(argv[0])
+        found.append(_command_argv(seg, ''))    # B: wrapper option treated as arg-taking
         # C: a shell behind a launcher's operand, `timeout 5 bash <<E` (#1532). ACCEPTED OVER-BLOCK:
         # which words are its operands is not known, so `timeout 5 grep bash <<E` counts too.
-        return words + _command_argv(seg, tuple(_BODY_EXECUTORS), wrapper_operands=True)[:1]
+        found.append(_command_argv(seg, tuple(_BODY_EXECUTORS), wrapper_operands=True))
+        return {len(argv): argv for argv in found if argv}.values()     # each is an end of `toks`
 
-    commands = [w for _op, seg in split_segments(line_text) for w in _consumer_words(seg)
-                if loose or _reads_program(seg, w.strip('(){}'))]
-    dynamic = any('$' in w or '`' in w for w in commands)
     if not loose:
-        words = [w.strip('(){}') for w in commands]
+        line_text = _GLUED_RE.sub(lambda m: m[0] if m[2] is None or re.fullmatch(r'(?:\d|\\\n)+|\{(?:\w|\\\n)+\}', m[1]) else m[1] + ' ', line_text)
+        segs = [seg for _op, seg in split_segments(line_text)]
+        return {'names' if _only_names(seg) else on for seg in segs for raw in [_WORD_RE.findall(seg)] for argv in _consumers(seg)
+                for on in _reads_program(argv, raw[-len(argv):] if len(raw) == len(_tokenize(seg)) else None, deep)}
+    dynamic = any('$' in argv[0] or '`' in argv[0] for _op, seg in split_segments(line_text) for argv in _consumers(seg))
     return dynamic or any(w.replace('\\', '').replace('"', '').replace("'", '')
                           .rsplit('/', 1)[-1] in _BODY_EXECUTORS
                           for w in words if w)

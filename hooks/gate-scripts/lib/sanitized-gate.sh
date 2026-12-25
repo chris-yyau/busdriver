@@ -22,8 +22,9 @@
 # HOME, and CLAUDE_PLUGIN_ROOT. This wrapper then rebuilds a TRUSTED PATH from a
 # fixed allowlist of absolute dirs — never the caller's PATH — neutralizes global
 # git config (so a re-imported HOME can't smuggle a ~/.gitconfig with executable
-# git helpers), and execs the named gate with stdin (the PreToolUse JSON) passed
-# through untouched.
+# git helpers), and execs the named gate with stdin (the hook JSON) passed through
+# untouched. Five gates are the exception (#1314): for those it reads the payload first, ends
+# there when the gate's words are absent, and otherwise replays the same bytes to the gate.
 #
 # Re-imported vars (see ADR):
 #   - CLAUDE_PLUGIN_ROOT locates THIS wrapper (hooks.json expands it before
@@ -168,5 +169,96 @@ if [[ ! -f "$script" ]]; then
     exit 1
 fi
 
-# stdin (the PreToolUse JSON) is inherited across exec untouched.
-exec bash "$script"
+# ── End here when the gate would provably allow (#1314, ADR 0016 amendment) ─────────────
+# Starting a gate costs a second bash plus its library loads, and most commands hold none of
+# the words these five gates look for. Each row repeats the words of that gate's own text
+# filter: a gate that learns a new spelling MUST change its row in the same PR.
+# tests/test-shell-gate-text-skip-1314.sh pins the filters and the rows.
+# Proof: docs/specs/2026-12-25-shell-gate-text-skip-design.md.
+# BEGIN text-skip predicate (evaluated on its own by tests/test-shell-gate-text-skip-diff-1314.sh)
+_need=()
+case "$gate" in
+    pre-commit-gate.sh|post-commit-consume-marker.sh) _need=(git commit) ;;
+    pre-pr-gate.sh|post-pr-consume-marker.sh)         _need=(gh pr 'create|new') ;;
+    pre-merge-gate.sh)                                _need=(gh pr merge) ;;
+esac
+
+# What the shell drops from inside a word: a backslash, either quote, and the n of an escaped
+# newline (backslash, backslash, backslash, n in JSON).
+_q='[\"'"'"'n]*'
+
+# Can the payload hold word $1, whole or in pieces? Only match status 1 says no: a glob cannot
+# fail, and a pattern bash rejects (status 2) counts as yes.
+_has() {
+    local _glob _re _rc=0
+    case "$1" in
+        git)    _glob='[gG][iI][tT]' _re="[gG]${_q}[iI]${_q}[tT]" ;;
+        gh)     _glob='[gG][hH]'     _re="[gG]${_q}[hH]" ;;
+        pr)     _glob=pr             _re="p${_q}r" ;;
+        commit) _glob=commit         _re="c${_q}o${_q}m${_q}m${_q}i${_q}t" ;;
+        create) _glob=create         _re="c${_q}r${_q}e${_q}a${_q}t${_q}e" ;;
+        merge)  _glob=merge          _re="m${_q}e${_q}r${_q}g${_q}e" ;;
+        # No n in the first run: it is also the first letter, and glibc is then quadratic.
+        new)    _glob=new            _re="n[\\\"']*e${_q}w" ;;
+        'create|new') _has create || _has new; return ;;
+        *) return 0 ;;
+    esac
+    # shellcheck disable=SC2053  # a glob on purpose
+    [[ "$_in" == *$_glob* ]] && return 0
+    # shellcheck disable=SC2319  # the status of the match is what is wanted: 0, 1 or 2
+    [[ "$_in" =~ $_re ]] || _rc=$?
+    [[ "$_rc" -ne 1 ]]
+}
+
+# Must the gate see the payload? Yes when a letter can be spelled another way (a backslash-u
+# escape, a $'…' or $"…" word), else only when every needed word can be there.
+_payload_may_match() {
+    local LC_ALL=C _w   # in a UTF-8 locale one invalid byte makes a match fail with status 1
+    # shellcheck disable=SC1003  # '$\' is a dollar and a backslash
+    case "$_in" in *'\u'*|*"\$'"*|*'$\'*) return 0 ;; esac
+    for _w in "${_need[@]}"; do
+        _has "$_w" || return 1
+    done
+}
+# END text-skip predicate
+
+# Any other gate, or no python3 (the review gates then block every command): start it with
+# stdin inherited untouched.
+if (( ${#_need[@]} == 0 )) || ! command -v python3 >/dev/null 2>&1; then
+    exec bash "$script"
+fi
+
+# Read and replay as in sanitized-node.sh; the test above holds the two copies equal.
+# bash reads a pipe byte by byte, so a larger payload goes to the gate.
+_READ_CAP=16384
+_in=""; _read_rc=0
+
+# `read` consumed a NUL as its delimiter when it stopped before the byte count ran out.
+_replay_nul() {
+    local LC_ALL=C
+    [[ "${#_in}" -gt "$_READ_CAP" ]] || printf '\0'
+}
+
+# Status 1 with bytes is end of input: nothing was cut and there is no NUL. A failed
+# read is also status 1, but bash then leaves _in empty, whatever it had consumed.
+LC_ALL=C IFS= read -r -d '' -n "$((_READ_CAP + 1))" _in || _read_rc=$?
+if [[ "$_read_rc" -gt 1 || ( "$_read_rc" -eq 1 && -z "$_in" ) ]]; then
+    printf 'sanitized-gate: %s: hook payload empty or unreadable (read status %s) — failing CLOSED\n' "$gate" "$_read_rc" >&2
+    exit 2
+fi
+if [[ "$_read_rc" -eq 1 ]] && ! _payload_may_match; then
+    exit 0
+fi
+
+# Replay the bytes read above, then whatever is still unread. SECONDS is passed on because
+# two gates budget their work from their own start, and the wait for stdin counts there.
+set +e
+{ printf '%s' "$_in" && { [[ "$_read_rc" -ne 0 ]] || { _replay_nul && /bin/cat; }; }; } \
+    | SECONDS="$SECONDS" bash "$script"
+_ps=("${PIPESTATUS[@]}")
+# An allow counts only if the writer finished: one that died part-way gave half a payload.
+if [[ "${_ps[1]}" -eq 0 && "${_ps[0]}" -ne 0 ]]; then
+    printf 'sanitized-gate: %s: replaying the hook payload failed (writer status %s) — failing CLOSED\n' "$gate" "${_ps[0]}" >&2
+    exit 2
+fi
+exit "${_ps[1]}"

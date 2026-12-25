@@ -103,14 +103,18 @@ try:
         inp = json.loads(inp)
     cmd = inp.get('command', '')
 
-    # Extract tool output text
-    out = d.get('tool_output', d.get('toolOutput', {}))
+    # Extract tool output text. Claude Code sends the Bash result as tool_response
+    # {stdout, stderr}; tool_output is the legacy shape (#1608). gh prints the new PR's URL on
+    # stdout; a URL on stderr belongs to a diagnostic, so stderr counts only as failure text.
+    out = next((d[k] for k in ('tool_response', 'toolResponse', 'tool_output', 'toolOutput')
+                if d.get(k) is not None), {})
     if isinstance(out, dict):
-        output_text = out.get('output', '')
+        url_text = next((out[k] for k in ('stdout', 'output') if isinstance(out.get(k), str)), '')
+        output_text = '\n'.join(out[k] for k in ('stdout', 'output', 'stderr') if isinstance(out.get(k), str))
     elif isinstance(out, str):
-        output_text = out
+        url_text = output_text = out
     else:
-        output_text = ''
+        url_text = output_text = ''
 
     # Confirm a real gh pr create via the shared command-word detector.
     is_pr_create, target_dir, _pr = gh_pr(cmd, 'create')
@@ -129,7 +133,7 @@ try:
     # PR URL — host-agnostic (github.com OR GitHub Enterprise / custom hosts),
     # so a successful PR creation on GHES is not misclassified and left
     # unconsumed by a hardcoded github.com match.
-    has_pr_url = bool(re.search(r'https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+', output_text))
+    has_pr_url = bool(re.search(r'https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+', url_text))
     # Failure signatures are honored UNCONDITIONALLY — including when exit code
     # is 0 — because a compound command can mask gh's real exit status (e.g.
     # 'gh pr create --fill || true' exits 0 even when gh failed and only printed
@@ -147,7 +151,8 @@ try:
             exit_ok = True
     else:
         exit_ok = True
-    succeeded = has_pr_url and exit_ok and not failure_sig
+    interrupted = isinstance(out, dict) and bool(out.get('interrupted'))
+    succeeded = has_pr_url and exit_ok and not failure_sig and not interrupted
 
     print('yes' if succeeded else 'no')
     print(target_dir)

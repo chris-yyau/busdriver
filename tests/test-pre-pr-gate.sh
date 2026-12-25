@@ -207,6 +207,28 @@ run_post_hook "$NOCODE_OK_INPUT"
 got=$(marker_state)
 check "post-hook consumes on clean URL with no exit_code (fallback success)" "absent" "$got"
 
+# ── 3c. The payload Claude Code sends: tool_response {stdout, stderr} (#1608) ──
+real_input() {  # $1=stdout $2=stderr $3=interrupted (default false)
+    jq -n --arg c "$PR_CREATE_CMD" --arg o "$1" --arg e "$2" --argjson i "${3:-false}" \
+        '{tool_name:"Bash",tool_input:{command:$c},tool_response:{stdout:$o,stderr:$e,interrupted:$i,isImage:false,noOutputExpected:false}}'
+}
+printf '%s' "$VALID_HASH" > "$MARKER"
+seed_artifacts "$VALID_HASH"
+run_post_hook "$(real_input "https://github.com/owner/repo/pull/42" "")"
+check "post-hook consumes marker on the real payload shape" "absent" "$(marker_state)"
+got=present; [[ ! -e "$CODEX_LEAD_ART" && ! -e "$BACKSTOP_ART" ]] && got=absent
+check "post-hook removes both artifacts on the real payload shape" "absent" "$got"
+
+printf '%s' "$VALID_HASH" > "$MARKER"
+run_post_hook "$(real_input "" $'a pull request for branch "x" into branch "main" already exists:\nhttps://github.com/owner/repo/pull/7')"
+check "post-hook preserves marker when stderr says the PR already exists" "present" "$(marker_state)"
+run_post_hook "$(real_input "" "warning: see https://github.com/owner/repo/pull/7")"
+check "post-hook preserves marker when only stderr has a URL" "present" "$(marker_state)"
+run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "" true)"
+check "post-hook preserves marker on an interrupted command" "present" "$(marker_state)"
+run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "fatal: something else")"
+check "post-hook preserves marker on a URL with a failure on stderr" "present" "$(marker_state)"
+
 # ── 4. Post-hook preserves marker on failure (no PR URL) ──────────────
 printf '%s' "$VALID_HASH" > "$MARKER"
 FAIL_INPUT=$(printf '{"tool_name":"Bash","tool_input":{"command":"%s"},"tool_output":{"output":"could not open body file: no such file or directory","exit_code":1}}' "$PR_CREATE_CMD")

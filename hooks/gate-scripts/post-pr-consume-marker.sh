@@ -122,26 +122,28 @@ try:
     if not is_pr_create:
         sys.exit(0)
 
-    # Extract the exit code if the harness provided one (authoritative).
+    # Extract the exit code if the harness provided one (authoritative). It may sit in a
+    # container other than the one the text came from, so check them all, that one first.
     exit_code = None
-    if isinstance(out, dict):
-        for k in ('exit_code', 'exitCode', 'returncode', 'returnCode', 'code'):
-            if out.get(k) is not None:
-                exit_code = out[k]
-                break
+    for c in (out, d.get('tool_output'), d.get('toolOutput')):
+        if isinstance(c, dict) and exit_code is None:
+            exit_code = next((c[k] for k in ('exit_code', 'exitCode', 'returncode', 'returnCode', 'code')
+                              if c.get(k) is not None), None)
 
     # PR URL — host-agnostic (github.com OR GitHub Enterprise / custom hosts),
     # so a successful PR creation on GHES is not misclassified and left
     # unconsumed by a hardcoded github.com match.
-    has_pr_url = bool(re.search(r'https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+', url_text))
+    pr_url = r'https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+'
+    has_pr_url = bool(re.search(pr_url, url_text))
     # Failure signatures are honored UNCONDITIONALLY — including when exit code
     # is 0 — because a compound command can mask gh's real exit status (e.g.
     # 'gh pr create --fill || true' exits 0 even when gh failed and only printed
     # the 'already exists: <url>' diagnostic). Without this, exit 0 + URL would
-    # wrongly consume the marker.
+    # wrongly consume the marker. PR URLs are cut first: a host, owner or repo
+    # named graphql is not a failure.
     failure_sig = bool(re.search(
         r'already exists|could not|failed to|create failed|GraphQL|HTTP [45][0-9][0-9]|must first be pushed|no commits between|^error:|^fatal:',
-        output_text, re.IGNORECASE | re.MULTILINE))
+        re.sub(pr_url, '', output_text), re.IGNORECASE | re.MULTILINE))
     # Exit code, when the harness reports one, must be 0; unknown/unparseable
     # falls back to the URL + failure-signature signals above.
     if exit_code is not None:

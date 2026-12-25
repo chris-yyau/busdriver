@@ -228,6 +228,13 @@ run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "" true)"
 check "post-hook preserves marker on an interrupted command" "present" "$(marker_state)"
 run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "fatal: something else")"
 check "post-hook preserves marker on a URL with a failure on stderr" "present" "$(marker_state)"
+run_post_hook "$(real_input "https://github.com/graphql/graphql-js/pull/7" "GraphQL: Something went wrong (createPullRequest)")"
+check "post-hook preserves marker on a GraphQL error beside a graphql URL" "present" "$(marker_state)"
+run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "" | jq '.tool_output = {exit_code: 1}')"
+check "post-hook preserves marker when only tool_output has a nonzero exit code" "present" "$(marker_state)"
+printf '%s' "$VALID_HASH" > "$MARKER"
+run_post_hook "$(real_input "https://github.com/graphql/graphql-js/pull/7" "")"
+check "post-hook consumes marker when the PR URL itself contains graphql" "absent" "$(marker_state)"
 
 # ── 4. Post-hook preserves marker on failure (no PR URL) ──────────────
 printf '%s' "$VALID_HASH" > "$MARKER"

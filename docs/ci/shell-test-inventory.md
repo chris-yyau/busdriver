@@ -76,17 +76,25 @@ passing. It also fails on a missing or unfinished leg and on a malformed or spli
 record. The weights only balance the legs; correctness never depends on them being
 current. Design: `docs/plans/2026-09-27-ci-shard-shell-tests.md`.
 
-Refresh the weights when a leg drifts well past the others. The aggregate prints one
+Refresh the weights when a leg drifts well past the others. Use the median of three green
+`main` runs: a test's time varies between runners, so one run can skew the split. The aggregate prints one
 `duration<TAB><test><TAB><seconds>` line per test. `gh run view --log` prefixes each
 line with `<job><TAB><step><TAB><timestamp> `, with a space after the timestamp, so
 extract with awk (portable to macOS, unlike `grep -P`). Keep the file's 3-line header
 comment by hand; the command prints only the data lines, sorted by seconds descending:
 
 ```bash
-gh run view <run-id> --job <aggregate-job-id> --log \
-  | awk -F'\t' '{ sub(/^[^ ]* /, "", $3) } $3 == "duration" { print $4 "\t" ($5 < 1 ? 1 : $5) }' \
+for job in <aggregate-job-id-1> <aggregate-job-id-2> <aggregate-job-id-3>; do
+  gh run view --job "$job" --log
+done | awk -F'\t' '{ sub(/^[^ ]* /, "", $3) } $3 == "duration" { print $4 "\t" ($5 < 1 ? 1 : $5) }' \
+  | sort -t "$(printf '\t')" -k1,1 -k2,2n \
+  | awk -F'\t' 'function out() { if (n == 3) print t "\t" v[2] }
+      $1 != t { out(); t = $1; n = 0 } { v[++n] = $2 } END { out() }' \
   | sort -t "$(printf '\t')" -k2,2nr -k1,1
 ```
+
+The command prints only tests timed in all three runs, so a failed download leaves the output empty rather than
+skewed. Add newer tests by hand from a run that has them, and name every source run in the header.
 
 Local runs (`bash scripts/ci/run-shell-tests.sh`, no args) still execute every test.
 They now also print each test's duration and any mid-file sub-case `SKIP` lines.

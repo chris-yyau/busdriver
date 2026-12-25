@@ -1,6 +1,6 @@
 # Partition weights for scripts/ci/run-shell-tests.sh --shard (seconds, CI-measured). Balance only — correctness
 # comes from --reconcile. Source, 2026-12-24: median of main's Tests runs 51604726278, 51628567497, 51668392921;
-# test-shell-gate-text-skip rows from run 51670339379 (PR #1601). Refresh: see docs/ci/shell-test-inventory.md.
+# newer tests from one run: test-gate-trailing-escape-1598 (51668392921), test-shell-gate-text-skip* (51670339379). Refresh: see docs/ci/shell-test-inventory.md.
 test-litmus-mode-transition	849
 test-impl-gate-scope-519	413
 test-ultra-oracle-chrome-phases	204

@@ -7,7 +7,7 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE="$ROOT/hooks/gate-scripts/pre-pr-gate.sh"
 export BUSDRIVER_STATE_DIR=.claude
-unset LITMUS_PR_BASE     # it would replace the fixture's origin/HEAD
+export LITMUS_PR_BASE=release-1     # what the reviewer reads: it must not change what the gate checks
 
 TMP=""
 trap 'rm -rf ${TMP:+"$TMP"}' EXIT

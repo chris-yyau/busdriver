@@ -327,9 +327,9 @@ if [[ "$REPO_OVERRIDE" = "yes" ]]; then
     exit 0
 fi
 
-# The base that every allow path below takes the PR's diff from. Respect LITMUS_PR_BASE.
-PR_BASE="${LITMUS_PR_BASE:-$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")}"
-[[ -n "${LITMUS_PR_BASE:-}" && "$PR_BASE" != origin/* ]] && PR_BASE="origin/${PR_BASE}"
+# The base that the review below is checked against: the default branch, as gh takes when no --base is
+# there. LITMUS_PR_BASE is for the reviewer only; it does not change where gh opens the PR.
+PR_BASE="$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")"
 # The PR holds the diff from ITS base, so --base may name no other branch (#1535). As written, so
 # a variable or a second --base blocks too.
 # ACCEPTED MISS: the branch.<name>.gh-merge-base git setting, which gh reads when no --base is there (#1606).

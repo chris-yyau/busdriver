@@ -1,3 +1,10 @@
+## [6.5.54](https://github.com/chris-yyau/busdriver/compare/v6.5.53...v6.5.54) (2026-12-25)
+
+
+### Performance Improvements
+
+* **gates:** end five shell gates in the wrapper when their words are absent ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1601](https://github.com/chris-yyau/busdriver/issues/1601)) ([8d6b9e1](https://github.com/chris-yyau/busdriver/commit/8d6b9e1fb899b7545002c15df7784ae6a1667c82))
+
 ## [6.5.53](https://github.com/chris-yyau/busdriver/compare/v6.5.52...v6.5.53) (2026-12-24)
 
 

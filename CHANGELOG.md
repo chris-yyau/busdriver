@@ -1,3 +1,10 @@
+## [6.5.55](https://github.com/chris-yyau/busdriver/compare/v6.5.54...v6.5.55) (2026-12-25)
+
+
+### Bug Fixes
+
+* **gates:** block a PR base the review did not cover ([#1535](https://github.com/chris-yyau/busdriver/issues/1535)) ([#1607](https://github.com/chris-yyau/busdriver/issues/1607)) ([b77a06f](https://github.com/chris-yyau/busdriver/commit/b77a06fb0977704d49dbfc547cc257263d95ad5e)), closes [.#merge-base](https://github.com/./issues/merge-base) [#1606](https://github.com/chris-yyau/busdriver/issues/1606)
+
 ## [6.5.54](https://github.com/chris-yyau/busdriver/compare/v6.5.53...v6.5.54) (2026-12-25)
 
 

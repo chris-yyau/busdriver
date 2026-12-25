@@ -1,3 +1,10 @@
+## [6.5.56](https://github.com/chris-yyau/busdriver/compare/v6.5.55...v6.5.56) (2026-12-25)
+
+
+### Bug Fixes
+
+* **gates:** find a commit in a here-document that reaches a shell another way ([#1529](https://github.com/chris-yyau/busdriver/issues/1529)) ([#1600](https://github.com/chris-yyau/busdriver/issues/1600)) ([285962d](https://github.com/chris-yyau/busdriver/commit/285962d415f5010fa38dae6a65f5585483939900))
+
 ## [6.5.55](https://github.com/chris-yyau/busdriver/compare/v6.5.54...v6.5.55) (2026-12-25)
 
 

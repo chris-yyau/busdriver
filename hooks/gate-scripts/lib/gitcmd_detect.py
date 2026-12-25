@@ -1281,7 +1281,7 @@ def _texts(cmd, _mode, inner=False, ended=False):
     And none if no command there goes on past its line."""
     nested, ends, found = [], [], []
     if _JOINS_RE.search(cmd) if ended else '<<' in cmd or '"' in cmd:
-        was, _drop[0] = _drop[0], 3 if ended else _drop[0]
+        was, _drop[0] = _drop[0], 3 if ended else _mode
         try:
             found = _comments(cmd, quoted=[], handed=inner, psubs=[], nested=nested, ends=ends)
         finally:

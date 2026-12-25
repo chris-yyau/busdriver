@@ -56,6 +56,18 @@ Resolution runs only after the command matched, so a Bash call that is not `git 
 
 The two Codex nudge hooks call the same resolver and exit 0 unless it returns `proceed`. A missing cwd skips the nudge. It does not block the tool call.
 
+## Parse deadline (#1513)
+
+`pre-commit-gate.sh`, `pre-pr-gate.sh`, `pre-merge-gate.sh`, and `ref-ff-gate.sh` stop reading a Bash command after 4 seconds and block. A parse still running when the hook times out writes no decision, and the runner treats that as allow. The hook timeout in `hooks.json` is 10 seconds for the commit, PR, and ref fast-forward gates, and 20 seconds for the merge gate. Real commands take under 1.2 seconds. The block names the gate and asks for a shorter command. Run the commit, create, merge, or ref move in a shorter Bash call.
+
+## Nesting past six levels (#1508)
+
+`gitcmd_detect.py` walks command substitutions and shell programs (`$(...)`, `bash -c`, `eval`, here-documents) six levels deep. `pre-commit-gate.sh`, `pre-pr-gate.sh`, and `ref-ff-gate.sh` block when that walk stops with more left to read. Seven or more levels get that gate's `#1508` message. Six levels still block for the older reason the gate already used. `pre-commit-gate.sh` and `pre-pr-gate.sh` allow deep text that names no `git commit` or `gh pr create`. `ref-ff-gate.sh` reads every Bash call, so deep text with no merge still blocks. `pre-merge-gate.sh` does not emit this nesting block. Split the command, or run the gated command with fewer nested levels.
+
+## `gh pr create` and another repository (#1405)
+
+`pre-pr-gate.sh` blocks a `gh pr create` that carries `-R`, `--repo`, `GH_REPO=`, or `GH_HOST=`, including a selector that names this repository. The review marker belongs to this checkout, so a create steered by a selector is not covered by it. A selector on a sibling `gh` command, such as `gh -R o/other pr view 5; gh pr create --fill`, does not move the create and is allowed. `timeout 5 gh pr create --fill` blocks as well: timeout's operand hides where a selector would sit. Outside every repository, a create without a selector is still allowed, because `gh` fails on its own; a create with a selector blocks. An aged `skip-litmus.local` still consumes and allows, as on the merge gate. Drop the selector and run `gh pr create` from a checkout of the target repository. For a pull request from a fork to its upstream, run `gh repo set-default` once in the fork's checkout; `gh pr create` then targets the upstream without a selector.
+
 ## Launch form (#713 / ADR 0049)
 
 Registrations that launch through `hooks/gate-scripts/lib/contained-launch.sh` use exec

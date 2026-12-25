@@ -97,6 +97,10 @@ What still stays `stale`:
 
 `scripts/codex-retrigger.sh` posts `@codex review` while the ledger is `stale`, except while the summary names this head, the review is not `completed` (a security review still running on this head counts; one left on an older commit does not, #1021), and the summary was updated within the last 1200 seconds. A summary that already says `completed` and is still `stale` is the case the nudge is for. A nudge that posts resets a 👍 to 👀 until Codex finishes.
 
+### "pr-grind bailed env after a clean round"
+
+A `clean` round spends neither the fix-round nor the wait-round budget. Completion then re-runs `scripts/completion-ack-requery.sh` and, on a fresh ack, writes the clean marker. If that re-query exits stale, or the writer refuses with `acks` or `head`, Completion may re-enter the loop once for that reviewed head. The key is the full 40-character `GRIND_HEAD_SHA` of the last dispatched round. A second refusal of the same head, or a first refusal when `fix_round` or `wait_round` is already spent, bails `env` and quotes the refusal. Re-run `/pr-grind <N>` once the named reviewer or head has settled (#1363). The skill text is `skills/pr-grind/references/completion.md`.
+
 ### "GitHub Actions workflows not triggering"
 
 Short version:

@@ -93,8 +93,9 @@ done | awk -F'\t' '{ sub(/^[^ ]* /, "", $3) } $3 == "duration" { print $4 "\t" (
   | sort -t "$(printf '\t')" -k2,2nr -k1,1
 ```
 
-The command prints only tests timed in all three runs, so a failed download leaves the output empty rather than
-skewed. Add newer tests by hand from a run that has them, and name every source run in the header.
+The command prints only tests timed in all three runs. Compare its row count with `ls tests/test-*.sh | wc -l`: only
+tests newer than those runs may be missing. If others are, a log did not download fully, so run it again. Add the
+newer tests by hand from a run that has them, and name every source run in the header.
 
 Local runs (`bash scripts/ci/run-shell-tests.sh`, no args) still execute every test.
 They now also print each test's duration and any mid-file sub-case `SKIP` lines.

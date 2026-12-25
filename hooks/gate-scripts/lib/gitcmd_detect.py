@@ -9932,7 +9932,7 @@ def _is_auto_flag(tok):
 
 _GH_HEAD_UNREAD = '$(a word the shell expands)'
 _NO_VALUE = r'(?!-)[^ \t\n\0%s]*' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS))   # short flags that take no value
-_GH_HEAD_ATTACHED_RE = re.compile(r'(?:--head=|-[^-=%s]*H=?)(.*)' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS)), re.S)
+_GH_BRANCH_ATTACHED_RE = re.compile(r'(?:--(head|base)=|-[^-=%s]*([HB])=?)(.*)' % ''.join(sorted(_GH_CREATE_VALUE_SHORTHANDS)), re.S)
 # An expansion that may write a flag: at the start of a word, or in a flag's name.
 _EXPANDED_FLAG_RE = re.compile(r'(?:--[^=]*|-' + _NO_VALUE + r')?[$`]', re.S)
 # gh pr create's long flags that take no value. Any other long flag may take the next word.
@@ -10116,10 +10116,11 @@ def _many_words(s, i, end):
     return bool(_MANY_WORDS_RE.search(text))
 
 
-def _argv_heads(seg):
-    """The branches a `gh pr create` in `seg` names with -H or --head, in every spelling pflag
-    takes, and _GH_HEAD_UNREAD when the shell may add a flag that is not written out: an
-    expansion outside quotes splits into words, and one where a flag may stand can be --head."""
+def _argv_branches(seg):
+    """The branches a `gh pr create` in `seg` names, as ('H', name) for -H or --head and ('B', name) for
+    -B or --base, in every spelling pflag takes, and _GH_HEAD_UNREAD as a head when the shell may add a
+    flag that is not written out: an expansion outside quotes splits into words, and one where a flag may
+    stand can be --head or --base."""
     if _gh_pr_argv(seg, 'create') is None:
         return set()
     # Cut comments, redirections and a `)` first: in `(… --head topic)>log` the branch is `topic`.
@@ -10140,21 +10141,22 @@ def _argv_heads(seg):
     marked = ''.join(chr(5) if b == chr(5) else chr(2) if u in '*?' or u == '[' and s else chr(4) if i in braces else c
                      for i, (u, c, s, b) in enumerate(zip(unquoted, seg, reversed(closed), blank)))
     unquoted = _ASSIGN_PREFIX_RE.sub('', unquoted, count=1)
-    heads = {_GH_HEAD_UNREAD} if _may_add_flag(unquoted) else set()
+    unread = ('H', _GH_HEAD_UNREAD)
+    found = {unread} if _may_add_flag(unquoted) else set()
     toks = _gh_pr_argv(seg, 'create') or ['$']
     marks = _gh_pr_argv(marked, 'create') or []
     # A value with a pattern or a brace may make no word or two: then a value may be a flag.
     flag, shifts = '', len(marks) != len(toks) or _expansions_blanked(raw) is None
     for tok, mark in zip(toks, marks if len(marks) == len(toks) else toks):
         if flag:
-            if _names_head(flag):
-                heads.add(tok)
-            if _value_may_be_head(tok, mark, shifts):
-                heads.add(_GH_HEAD_UNREAD)
+            if _names_branch(flag):
+                found.add((_names_branch(flag), tok))
+            if _value_may_be_branch(tok, mark, shifts):
+                found.add(unread)
             shifts = shifts or chr(2) in mark or chr(4) in mark
             flag = ''
         elif _EXPANDED_FLAG_RE.match(tok):
-            heads.add(_GH_HEAD_UNREAD)
+            found.add(unread)
         elif tok in _GH_CREATE_VALUE_FLAGS or _cluster_scan(tok, _GH_CREATE_VALUE_SHORTHANDS) == 'value':
             flag = tok
         else:
@@ -10162,10 +10164,10 @@ def _argv_heads(seg):
             short = _SHORT_VALUE_RE.match(mark)
             shifts = shifts or bool(short and _may_be_empty(mark[short.end():])) or (
                 tok[:2] == '--' and '=' not in tok and tok not in _GH_CREATE_BOOL_FLAGS)
-            attached = _GH_HEAD_ATTACHED_RE.fullmatch(tok)
+            attached = _GH_BRANCH_ATTACHED_RE.fullmatch(tok)
             if attached:
-                heads.add(attached[1])
-    return heads - {''}
+                found.add(((attached[1] or attached[2])[0].upper(), attached[3]))
+    return found - {('H', ''), ('B', '')}
 
 
 def _may_add_flag(unquoted):
@@ -10174,33 +10176,36 @@ def _may_add_flag(unquoted):
         _brace_expands(m[0]) for m in _FLAG_BRACE_RE.finditer(unquoted))
 
 
-def _names_head(flag):
-    """Whether `flag`, a create flag that takes a value, is --head or a cluster that ends in -H."""
-    return flag == '--head' or flag[:2] != '--' and flag[-1] == 'H'
+def _names_branch(flag):
+    """'H' if `flag`, a create flag that takes a value, is --head or a cluster that ends in -H, 'B' if it
+    is --base or one that ends in -B, else ''."""
+    letter = {'--head': 'H', '--base': 'B'}.get(flag, '') if flag[:2] == '--' else flag[-1]
+    return letter if letter in 'HB' else ''
 
 
-def _value_may_be_head(tok, mark, shifts):
-    """Whether the value `tok` of a flag (`mark` as _argv_heads marks it) may be a --head flag."""
+def _value_may_be_branch(tok, mark, shifts):
+    """Whether the value `tok` of a flag (`mark` as _argv_branches marks it) may be a --head or --base flag."""
     # A value here, a flag once a word before it may be gone or a pattern here makes two;
     # then `$B` may be `--head=x` too, so `-t"$T" --body "$B"` blocks. A space inside the
     # value of `-H Authorization: x` names no branch (git refuses one; a no-break space it takes).
-    attached = _GH_HEAD_ATTACHED_RE.fullmatch(tok)
-    spelled = _GH_HEAD_ATTACHED_RE.fullmatch(mark)     # a space an expansion holds is gone after it
-    return (shifts or chr(2) in mark or chr(4) in mark) and (tok == '--head' or _BLANKED_FLAG_RE.match(mark) or (
-        attached and not (spelled and re.search(r'[ \t\n]', spelled[1].strip(' \t\n')))))
+    attached = _GH_BRANCH_ATTACHED_RE.fullmatch(tok)
+    spelled = _GH_BRANCH_ATTACHED_RE.fullmatch(mark)     # a space an expansion holds is gone after it
+    return (shifts or chr(2) in mark or chr(4) in mark) and (tok in ('--head', '--base') or _BLANKED_FLAG_RE.match(mark) or (
+        attached and not (spelled and re.search(r'[ \t\n]', spelled[3].strip(' \t\n')))))
 
 
 @_past_comments(lambda got, other: got | other())
-def gh_pr_create_heads(cmd, _decode=None):
-    """Each branch that a `gh pr create` in `cmd` opens its PR for by name (#1525), as written:
-    the caller must refuse what the shell would expand."""
+def gh_pr_create_branches(cmd, _decode=None):
+    """Each branch that a `gh pr create` in `cmd` names, as written: ('H', name) for the one it opens its PR
+    for (#1525), ('B', name) for the one it opens it against (#1535). The caller must refuse what the shell
+    would expand. ACCEPTED OVER-BLOCK: a `-B` that a body in "$(…)" holds between quotes of its own."""
     if _decode is None:
-        return set().union(*(gh_pr_create_heads.__wrapped__(cmd, x) for x in [False] + _decodings(cmd)))
-    heads = set()
+        return set().union(*(gh_pr_create_branches.__wrapped__(cmd, x) for x in [False] + _decodings(cmd)))
+    found = set()
     for chunk in _all_chunks(cmd, _decode=_decode):
         for whole, segs, _op in _commands(chunk):
-            heads |= set().union(*map(_argv_heads, segs), _argv_heads(whole) if len(segs) > 1 else ())
-    return heads
+            found |= set().union(*map(_argv_branches, segs), _argv_branches(whole) if len(segs) > 1 else ())
+    return found
 
 
 def _commands(chunk):

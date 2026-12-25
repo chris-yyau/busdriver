@@ -122,7 +122,7 @@ for c in \
     "gh pr create --fill --head topic" \
     "gh pr create --fill -H topic" \
     "cd $R && gh pr create --base main --head topic --title 'use --head other' --body b" \
-    "gh pr create --fill -BHead" \
+    "gh pr create --fill -mHead" \
     'gh pr create --title="$T" --body "$(cat b.md)"' \
     'gh pr create -t"$(cat t.txt)" --body="$(cat b.md)"' \
     'gh pr create --title "${T:-Fix @mentions}" --body "me@x.y"' \
@@ -289,7 +289,7 @@ E
 )\"" \
     "gh pr create --fill {--head,other}" \
     "gh pr create --title=x -d?other" \
-    "gh pr create --base --head=[ot]*" \
+    "gh pr create --milestone --head=[ot]*" \
     'gh pr create -t"$T" --body --head=other' \
     'gh pr create -t"$T" -t"$T" --body -H other' \
     "gh pr create --title {fix-{id},--head,other} --body ok" \

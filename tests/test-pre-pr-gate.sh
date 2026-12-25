@@ -233,6 +233,9 @@ check "post-hook preserves marker on a GraphQL error beside a graphql URL" "pres
 run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "" | jq '.tool_output = {exit_code: 1}')"
 check "post-hook preserves marker when only tool_output has a nonzero exit code" "present" "$(marker_state)"
 printf '%s' "$VALID_HASH" > "$MARKER"
+run_post_hook "$(real_input "https://github.com/owner/repo/pull/7" "" | jq '.tool_output = {interrupted: true}')"
+check "post-hook preserves marker when only tool_output says interrupted" "present" "$(marker_state)"
+printf '%s' "$VALID_HASH" > "$MARKER"
 run_post_hook "$(real_input "https://github.com/graphql/graphql-js/pull/7" "")"
 check "post-hook consumes marker when the PR URL itself contains graphql" "absent" "$(marker_state)"
 

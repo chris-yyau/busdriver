@@ -122,10 +122,14 @@ try:
     if not is_pr_create:
         sys.exit(0)
 
-    # Extract the exit code if the harness provided one (authoritative). It may sit in a
-    # container other than the one the text came from, so check them all, that one first.
+    # Extract the exit code if the harness provided one (authoritative). It and the
+    # interrupted flag may sit in a container other than the one the text came from, so
+    # check them all, that one first.
     exit_code = None
+    interrupted = False
     for c in (out, d.get('tool_output'), d.get('toolOutput')):
+        if isinstance(c, dict) and c.get('interrupted') not in (None, False, 'false'):
+            interrupted = True
         if isinstance(c, dict) and exit_code is None:
             exit_code = next((c[k] for k in ('exit_code', 'exitCode', 'returncode', 'returnCode', 'code')
                               if c.get(k) is not None), None)
@@ -153,7 +157,6 @@ try:
             exit_ok = True
     else:
         exit_ok = True
-    interrupted = isinstance(out, dict) and bool(out.get('interrupted'))
     succeeded = has_pr_url and exit_ok and not failure_sig and not interrupted
 
     print('yes' if succeeded else 'no')

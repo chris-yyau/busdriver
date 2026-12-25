@@ -595,6 +595,10 @@ class _CaseInside(Exception):
     takes the whole grammar (#1133)."""
 
 
+# Lines joined to the next, unless there is nothing on them but the line continuations.
+_CONTINUED_RE = re.compile(r'(?:[^\\\n](?:\\\\)*|^(?:\\\\)+)\\\n(?:\\\n)*\Z', re.M)
+
+
 def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), last=None):
     """What _comments finds in the here-documents that start at `i`, and where they end. With
     `last`, where each line is last, one without an end is a shift in an index, not text."""
@@ -607,6 +611,9 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
         if last is not None and last.get(delim, -1) < i:
             continue
         at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        below = at
+        while own == 'bare' and end < i and _CONTINUED_RE.search(cmd, below, end):      # joined to the line above: no end
+            below, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
         if nested is not None:
             nested.append((at, end, own, by[n]))
         if data:
@@ -617,6 +624,10 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
                   for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
+            # Every reader joins a line that ends in a backslash to the next, here the end (#1604). Without it
+            # the text is read as any other; _NOTE, since what is left of that line may look like an end.
+            if end < i and cmd.endswith('\\\n', at, end):
+                found.append((at + len(cmd[at:end - 1].rstrip('\\')), end, _NOTE + '\n'))
     return found, quoted, i
 
 
@@ -1646,7 +1657,7 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
                 finally:
                     _drop[0], _b5[1] = was, read_was
             commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
-            again, last = commented, 0
+            again, last = commented or '<<' in cmd and '\\\n' in cmd, 0       # _comment_texts cuts there too
             try:
                 got = top(cmd, *rest, **kw)
             except ValueError as err:
@@ -1820,8 +1831,9 @@ def strip_continuations(cmd):
     separator, so its newline is kept (verified). This deliberately over-strips
     the two contexts where bash keeps backslash-newline literal — single-quoted
     spans and quoted heredoc bodies (`<<'EOF'`) — but that text is DATA bash never
-    executes, so mis-joining it can only make the detector OVER-fire on inert text
-    (a fail-CLOSED false positive), never miss an executed command. An earlier
+    executes, so mis-joining it makes the detector OVER-fire on inert text
+    (a fail-CLOSED false positive). It can also join the line that ENDS such a body to
+    the one before, which hides what comes after: _comment_texts cuts that backslash (#1604). An earlier
     quote-state machine that tried to honor those exemptions instead mis-tracked
     the quoting reset inside `$(...)` and let real nested-substitution evasions
     through (fail-OPEN) — strictly worse for a gate. So: bias to stripping, and

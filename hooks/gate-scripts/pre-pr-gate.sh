@@ -196,7 +196,7 @@ try:
     signal.signal(signal.SIGALRM, _expired)
     signal.setitimer(signal.ITIMER_REAL, 4)
     import json
-    from gitcmd_detect import gh_pr, gh_pr_create_has_company, gh_pr_create_heads, gh_pr_repo_override
+    from gitcmd_detect import gh_pr, gh_pr_create_branches, gh_pr_create_has_company, gh_pr_repo_override
     d = json.load(sys.stdin)
     tool = d.get('tool_name', d.get('toolName', ''))
     if tool != 'Bash':
@@ -211,7 +211,10 @@ try:
     # -R/--repo/GH_REPO=/GH_HOST= send the PR to a repository this checkout's marker
     # never reviewed (#1405), as gh_pr_repo_override reads it for the merge gate.
     override = 'yes' if is_create and gh_pr_repo_override(cmd, 'create') else 'no'
-    heads = sorted(gh_pr_create_heads(cmd)) if is_create else []
+    branches = sorted(gh_pr_create_branches(cmd)) if is_create else []
+    heads = [name for flag, name in branches if flag == 'H']
+    # Two names, or one with a line break, make a line with a space in it, which is no branch.
+    bases = ' '.join(name for flag, name in branches if flag == 'B').replace(chr(10), ' ').replace(chr(13), ' ')
     company = 'yes' if heads and gh_pr_create_has_company(cmd) else 'no'
     _disarm()
     if deep:
@@ -233,6 +236,7 @@ try:
         print(untrusted_cd)
         print(override)
         print(company)
+        print(bases)
         for head in heads:
             print(head)
 except _Deadline:
@@ -256,7 +260,9 @@ REPO_OVERRIDE=$(echo "$PARSE_RESULT" | sed -n '5p')
 case "$REPO_OVERRIDE" in yes|no) ;; *) REPO_OVERRIDE=yes ;; esac
 # Each branch that --head or -H names, one per line, and whether another command runs too (#1525).
 CREATE_COMPANY=$(echo "$PARSE_RESULT" | sed -n '6p')
-PR_HEADS=$(echo "$PARSE_RESULT" | sed -n '7,$p')
+# The branch that --base or -B names, blank for none; two of them make no branch name (#1535).
+PR_BASES=$(echo "$PARSE_RESULT" | sed -n '7p')
+PR_HEADS=$(echo "$PARSE_RESULT" | sed -n '8,$p')
 OVERRIDE_WHY="Pre-PR gate: gh pr create carries a repository or host selector (-R, --repo, GH_REPO= or GH_HOST=), or a wrapper such as timeout hides where one would sit, so the PR may be opened in a repository whose changes this checkout's review never covered (#1405). Drop the selector and run gh pr create from a checkout of the target repository. For a PR from a fork to its upstream, run gh repo set-default once in the fork's checkout; gh pr create then targets the upstream without a selector."
 
 if [ "$IS_GH_PR_CREATE" = "slow" ]; then
@@ -318,6 +324,17 @@ fi
 # reads REPO_DIR's diff and marker, which say nothing about another repository (#1405).
 if [[ "$REPO_OVERRIDE" = "yes" ]]; then
     block_emit "$OVERRIDE_WHY"
+    exit 0
+fi
+
+# The base that the review below is checked against: the default branch, as gh takes when no --base is
+# there. LITMUS_PR_BASE is for the reviewer only; it does not change where gh opens the PR.
+PR_BASE="$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")"
+# The PR holds the diff from ITS base, so --base may name no other branch (#1535). As written, so
+# a variable or a second --base blocks too.
+# ACCEPTED MISS: the branch.<name>.gh-merge-base git setting, which gh reads when no --base is there (#1606).
+if [[ -n "$PR_BASES" && "origin/$PR_BASES" != "$PR_BASE" ]]; then
+    block_emit "Pre-PR gate: gh pr create names a base (--base or -B) other than ${PR_BASE#origin/}, the one this gate checks the review against, so the PR could hold changes its review never covered (#1535). Write --base ${PR_BASE#origin/} with no variable, or leave --base out. A -B or --base in the text of a body can count too, as in \"\$(cat <<'EOF' … \"cmake -B build\" … )\": pass that body with --body-file - and a heredoc."
     exit 0
 fi
 
@@ -457,9 +474,7 @@ PYV
 }
 
 # Current base...HEAD diff hash (byte-identical to the writer: $()-captured diff
-# fed via printf '%s', no trailing newline). Respect LITMUS_PR_BASE.
-PR_BASE="${LITMUS_PR_BASE:-$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")}"
-[[ -n "${LITMUS_PR_BASE:-}" && "$PR_BASE" != origin/* ]] && PR_BASE="origin/${PR_BASE}"
+# fed via printf '%s', no trailing newline). PR_BASE was read above, for the --base check.
 # Compute the merge-base explicitly and diff from it, using the SAME expression
 # as the writer's compute_pr_diff_hash (run-review-loop.sh): `git diff "${MB}...HEAD"`.
 # `git diff A...HEAD` already means `git diff $(git merge-base A HEAD) HEAD`, so this

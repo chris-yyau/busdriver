@@ -1,3 +1,24 @@
+## [6.5.56](https://github.com/chris-yyau/busdriver/compare/v6.5.55...v6.5.56) (2026-12-25)
+
+
+### Bug Fixes
+
+* **gates:** find a commit in a here-document that reaches a shell another way ([#1529](https://github.com/chris-yyau/busdriver/issues/1529)) ([#1600](https://github.com/chris-yyau/busdriver/issues/1600)) ([285962d](https://github.com/chris-yyau/busdriver/commit/285962d415f5010fa38dae6a65f5585483939900))
+
+## [6.5.55](https://github.com/chris-yyau/busdriver/compare/v6.5.54...v6.5.55) (2026-12-25)
+
+
+### Bug Fixes
+
+* **gates:** block a PR base the review did not cover ([#1535](https://github.com/chris-yyau/busdriver/issues/1535)) ([#1607](https://github.com/chris-yyau/busdriver/issues/1607)) ([b77a06f](https://github.com/chris-yyau/busdriver/commit/b77a06fb0977704d49dbfc547cc257263d95ad5e)), closes [.#merge-base](https://github.com/./issues/merge-base) [#1606](https://github.com/chris-yyau/busdriver/issues/1606)
+
+## [6.5.54](https://github.com/chris-yyau/busdriver/compare/v6.5.53...v6.5.54) (2026-12-25)
+
+
+### Performance Improvements
+
+* **gates:** end five shell gates in the wrapper when their words are absent ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1601](https://github.com/chris-yyau/busdriver/issues/1601)) ([8d6b9e1](https://github.com/chris-yyau/busdriver/commit/8d6b9e1fb899b7545002c15df7784ae6a1667c82))
+
 ## [6.5.53](https://github.com/chris-yyau/busdriver/compare/v6.5.52...v6.5.53) (2026-12-24)
 
 

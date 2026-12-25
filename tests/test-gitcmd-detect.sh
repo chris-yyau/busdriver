@@ -837,7 +837,7 @@ for pre in ('chronic', 'gtimeout 5', 'arch -arm64', 'caffeinate -t 5 nice -n 5',
 for c in ('arch -e GH_REPO=o/r env -S "gh pr merge 1"', 'env GH_REPO=o/r chronic env -S "gh pr merge 1"'):
     check(f"wrap1544= override seen {c!r}", (g.gh_pr(c, 'merge')[0], g.gh_pr_repo_override(c, 'merge')), (True, True))
 for w in ('chronic', 'gtimeout 5', 'arch -arm64', 'env A=b caffeinate -i'):      # and the --head check (#1525)
-    check(f"wrap1544+ --head behind {w}", g.gh_pr_create_heads(f'{w} gh pr create --head other'), {'other'})
+    check(f"wrap1544+ --head behind {w}", g.gh_pr_create_branches(f'{w} gh pr create --head other'), {('H', 'other')})
 for w in ('arch -d', 'env -u', 'sudo -u'):      # accepted over-block, arch as the others
     check(f"wrap1544= a redirection where {w} wants a value", g.git_commit(f'{w} >log git commit')[0], True)
 # What main refuses beside a split string it cannot read stays refused.

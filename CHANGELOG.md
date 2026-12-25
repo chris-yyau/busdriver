@@ -1,3 +1,10 @@
+## [6.5.57](https://github.com/chris-yyau/busdriver/compare/v6.5.56...v6.5.57) (2026-12-25)
+
+
+### Bug Fixes
+
+* **hooks:** remove the spent PR review marker on real payloads ([#1608](https://github.com/chris-yyau/busdriver/issues/1608)) ([#1609](https://github.com/chris-yyau/busdriver/issues/1609)) ([7222530](https://github.com/chris-yyau/busdriver/commit/72225300e8bb7eff826bdb39019d09ef89d49367))
+
 ## [6.5.56](https://github.com/chris-yyau/busdriver/compare/v6.5.55...v6.5.56) (2026-12-25)
 
 

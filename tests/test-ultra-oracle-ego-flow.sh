@@ -287,7 +287,7 @@ r="$(set -f; _uora_consult --prompt x --context "$T/none" --out "$T/out/strict2.
 # --- a cancel while the input is being copied, before the core and its traps
 set -m
 # shellcheck disable=SC2329  # _uora_stage calls it
-( cat() { command cat "$@"; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 30; }; }
+( cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 30; }; }
   _uora_consult --prompt-file "$T/prompt.txt" --out "$T/out/staging.md" >/dev/null 2>&1 ) & p=$!
 set +m
 i=0; while [ ! -e "$T/staging" ] && [ "$i" -lt 100 ]; do command sleep 0.1; i=$((i + 1)); done

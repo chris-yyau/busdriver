@@ -23,7 +23,7 @@
     // The "Got it" button of ChatGPT's usage notice, or null when it must not be pressed (E30, #1452).
     const gotIt = () => {
       if (location.pathname !== '/') return null;
-      const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible';
+      const seen = (e) => e.getClientRects().length > 0 && e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
       const ds = Array.from(document.querySelectorAll('[role=dialog]')).filter((d) => seen(d) && text(d));
       if (ds.length !== 1 || !text(ds[0]).includes('Pro consumes usage faster')) return null;
       const named = (n) => Array.from(ds[0].querySelectorAll('button')).filter((b) => seen(b) && text(b) === n);

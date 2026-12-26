@@ -57,8 +57,8 @@ its flags, tokens, return codes and output files.
   serialized. They cannot send each other's prompt. An attachment does not outlive its tab (F14), and
   J-send sends only when every attachment in the composer is its own. One of them can end `draft` or
   `send`.
-- Accepted: SIGKILL, or a TERM sent to the calling shell alone while the input is being copied, leaves the
-  prompt in the run dir (mode 0700) until a later consult sweeps it.
+- Accepted: SIGKILL of the shell that runs the consult leaves its prompt in the run dir (mode 0700) until a
+  later consult sweeps it. A blocking caller killed alone ends its consult before the next call.
 - The operator can end a consult by taking control of its space (`handed`).
 - Rollback is a revert.
 

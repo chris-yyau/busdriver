@@ -19,8 +19,7 @@ const src = (name: string) => readFileSync(path.join(DIR, `${name}.js`), 'utf8')
 type Ctx = Record<string, unknown>
 async function runRaw(name: string, ctx: Ctx): Promise<string> {
   const sandbox = vm.createContext({
-    Date, setTimeout, clearTimeout, AbortController, TextEncoder, crypto: webcrypto,
-    getComputedStyle: (e: { visibility?: string }) => ({ visibility: e.visibility ?? 'visible' }), ...ctx,
+    Date, setTimeout, clearTimeout, AbortController, TextEncoder, crypto: webcrypto, ...ctx,
   })
   const p = vm.runInContext(src(name), sandbox) as Promise<string>
   await vi.runAllTimersAsync()
@@ -513,14 +512,16 @@ describe('J-id', () => {
 
 const ME = 'uora-' + TAG + '.txt'
 const S = 'Follow the instructions in the attached file.'
+// Element.checkVisibility: each of these two is looked at only when its option is asked for.
+const visible = (hiddenBy: string) => (o: Record<string, boolean> = {}) => !o[hiddenBy]
 // E30's notice: titled "Pro consumes usage faster", with "Adjust effort" and "Got it".
 function dialog(body = 'Pro consumes usage faster', buttons = ['Adjust effort', 'Got it'], shown = true, heading?: string | null) {
   const pressed: string[] = []
-  const name = (b: string) => b.replace(/ \((disabled|hidden|hidden label)\)$/, '')
+  const name = (b: string) => b.replace(/ \((disabled|hidden|hidden label|transparent)\)$/, '')
   const bs = buttons.map((b) => ({ textContent: name(b), innerText: b.endsWith(' (hidden label)') ? '' : name(b), disabled: b.endsWith(' (disabled)'),
-    visibility: b.endsWith(' (hidden)') ? 'hidden' : 'visible', getClientRects: () => [{}], click: () => { pressed.push(b) } }))
+    checkVisibility: visible(b.endsWith(' (hidden)') ? 'visibilityProperty' : b.endsWith(' (transparent)') ? 'opacityProperty' : ''), getClientRects: () => [{}], click: () => { pressed.push(b) } }))
   return {
-    textContent: body + (body ? buttons.join('') : ''), innerText: body, pressed: () => pressed,
+    textContent: body + (body ? buttons.join('') : ''), innerText: body, pressed: () => pressed, checkVisibility: visible(''),
     getClientRects: () => (shown ? [{}] : []), getAttribute: () => (heading === null ? 'label title' : null),
     querySelectorAll: (s: string) => { if (s !== 'button') throw new Error('mock: ' + s); return bs },
     querySelector: (s: string) => { if (s !== 'h1, h2') throw new Error('mock: ' + s); return heading === null ? null : { innerText: heading ?? body } },
@@ -541,14 +542,17 @@ describe('J-press', () => {
     ['no dialog', { dialogs: [] }],
     ['another text', { dialogs: [dialog('Delete chat?')] }],
     ['two dialogs with text', { dialogs: [dialog(), dialog('Something else', [])] }],
-    ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Got it', 'Got it'])] }],
+    ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it', 'Got it'])] }],
+    ['two "Adjust effort" buttons', { dialogs: [dialog(undefined, ['Adjust effort', 'Adjust effort', 'Got it'])] }],
+    ['a transparent "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (transparent)'])] }],
+    ['a transparent dialog', { dialogs: [{ ...dialog(), checkVisibility: visible('opacityProperty') }] }],
     ['a disabled "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (disabled)'])] }],
     ['a hidden "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden)'])] }],
     ['a "Got it" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden label)'])] }],
     ['an "Adjust effort" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort (hidden label)', 'Got it'])] }],
     ['a hidden "Adjust effort" button', { dialogs: [dialog(undefined, ['Adjust effort (hidden)', 'Got it'])] }],
     ['the text in a hidden part only', { dialogs: [{ ...dialog(), innerText: 'Delete chat?' }] }],
-    ['a dialog with visibility: hidden', { dialogs: [{ ...dialog(), visibility: 'hidden' }] }],
+    ['a dialog with visibility: hidden', { dialogs: [{ ...dialog(), checkVisibility: visible('visibilityProperty') }] }],
     ['no "Adjust effort" button', { dialogs: [dialog('Delete chat? Pro consumes usage faster', ['Got it'])] }],
     ['no "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort'])] }],
     ['no chip', { removes: [], dialogs: [dialog()] }],
@@ -598,7 +602,7 @@ describe('J-input', () => {
 describe('J-facts', () => {
   const facts = async (o: DomOpts) => JSON.parse(await runRaw('j-facts', { location: HOME, document: dom(o).doc }))
   it('counts dialogs with text, chips and the sentence, and names the first dialog', async () => {
-    expect(await facts({ draft: S, removes: [ME], dialogs: [dialog(''), { ...dialog('Hidden'), visibility: 'hidden' }, dialog()] })).toEqual({ dialogs: 1, chips: 1, sentence: true, title: 'Pro consumes usage faster' })
+    expect(await facts({ draft: S, removes: [ME], dialogs: [dialog(''), { ...dialog('Hidden'), checkVisibility: visible('visibilityProperty') }, dialog()] })).toEqual({ dialogs: 1, chips: 1, sentence: true, title: 'Pro consumes usage faster' })
     expect(await facts({})).toEqual({ dialogs: 0, chips: 0, sentence: false, title: '' })
     expect((await facts({ dialogs: [dialog('x', [], true, null)] })).title).toBe('label title')
   })

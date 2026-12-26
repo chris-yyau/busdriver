@@ -122,6 +122,49 @@ until_ok uora_called j-poll; command sleep 0.5; s=$SECONDS; kill -TERM "$(core)"
 chk "TERM during the 60 s wait after a rate error" 'rc=1' cancelled "$ID"
 [ $((SECONDS - s)) -le 10 ] && pass "...ends at once" || fail "took $((SECONDS - s)) s"
 
+# A caller that has closed its end of stderr: the hint cannot be written, the teardown still ends.
+uora_scenario 'j-home=ERR pro'; OUT="$T/out/pipe.md"
+{ _uora_consult --prompt-file "$T/prompt.txt" --out "$OUT" 3>&1 >"$T/st" 2>&3; } | :
+ST="$(cat "$T/st")" ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+chk "stderr closed by the caller" error pro-unavailable
+
+# A cleanup that fails is said, and the lock still goes.
+find() { case "$*" in *record.json\ -delete) return 1 ;; esac; command find "$@"; }
+uora_run blocking; unset -f find
+[ "$ST" = ok ] && [ -z "$(uora_lock)" ] && [[ "$SAID" == *"could not be emptied"*"$(uora_rd)"* ]] && pass "a failed cleanup names the run dir" || fail "failed cleanup: $ST, lock '$(uora_lock)', said $SAID"
+rm -rf "$(uora_rd)"
+
+# Only the blocking wrapper is killed: nobody passes the signal on, and still nothing is sent.
+mkdir -p "$T/repo"; git -C "$T/repo" init -q
+as_wrapper() { cd "$T/repo" && exec bash "$DIR/scripts/ultra-oracle-consult-run.sh" --mode blocking --prompt-file "$T/prompt.txt" --out "$OUT"; }
+as_subshell() { _uora_consult --prompt-file "$T/prompt.txt" --out "$OUT"; }
+as_substitution() { got="$(_uora_consult --prompt-file "$T/prompt.txt" --out "$OUT")"; echo "$got"; }
+# KILL for the last: this suite's EXIT trap makes bash hold a TERM until the substitution returns.
+for c in "as_wrapper TERM" "as_subshell TERM" "as_substitution KILL"; do
+  s="${c#* }" c="${c% *}"; uora_scenario 'j-attached=~3 ATTACHED'; OUT="$T/out/$c.md"
+  ( "$c" ) >/dev/null 2>&1 & p=$!
+  until_ok test -e "$F/waiting" || fail "$c: the consult never reached j-attached: $(uora_calls)"
+  { kill -"$s" "$p"; wait "$p"; } 2>/dev/null
+  until_ok test -s "$OUT.err"
+  i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+  ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+  chk "$c: only the caller is killed" none cancelled
+  [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "$c: orphan calls: $(uora_calls)"
+done
+
+# ...also when it dies while the input is being copied, before the core exists.
+cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
+uora_scenario; OUT="$T/out/early.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!
+until_ok test -e "$T/staging" || fail "the consult never reached staging"
+{ kill -KILL "$p"; wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"; unset -f cat
+i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+chk "the caller is killed while the input is copied" none cancelled
+[ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "early orphan calls: $(uora_calls)"
+ps() { return 1; }; uora_run blocking; unset -f ps
+chk "a caller that cannot be read counts as gone" error cancelled
+[ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "unreadable caller calls: $(uora_calls)"
+
 # A signal between the fork of a call, or of its watchdog, and the line that records its pid.
 eval "fast_$(declare -f sleep)"
 sleep() { [ "$1" != 45 ] || exec -a "$T/watchdog" /bin/sleep 45; fast_sleep "$@"; }   # findable by its name

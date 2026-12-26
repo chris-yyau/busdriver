@@ -39,6 +39,10 @@ touch "$tmp/.claude/skip-ultra-oracle.local"
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v_s.md" --mode blocking)"
 [ "$st" = "skipped:user" ] || { echo "FAIL skip got '$st'"; FAIL=1; }
 rm -f "$tmp/.claude/skip-ultra-oracle.local"
+# ...and in an absolute state dir, from inside a git repo too
+mkdir -p "$tmp/abs" "$tmp/repo"; git -C "$tmp/repo" init -q; touch "$tmp/abs/skip-ultra-oracle.local"
+st="$(cd "$tmp/repo" && BUSDRIVER_STATE_DIR="$tmp/abs" ultra_oracle_consult --prompt hi --out "$tmp/v_a.md" --mode blocking)"
+[ "$st" = "skipped:user" ] || { echo "FAIL absolute state dir: skip got '$st'"; FAIL=1; }
 
 # unavailable -> skipped:unavailable: no seam, and PATH hides the shim and any real ego-browser
 OLDPATH="$PATH"; _ULTRA_ORACLE_EGO_BIN=""; PATH="/usr/bin:/bin"

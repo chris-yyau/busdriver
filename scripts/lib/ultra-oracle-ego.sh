@@ -151,12 +151,14 @@ _uora_ver_ge() {
 }
 
 # ---- cleanup, sweep -------------------------------------------------------------------------------
-# Every exit path: the run dir keeps only record.json. find, not a glob: it also runs in the caller's shell.
+# Every exit path: the run dir keeps only record.json. find, not a glob: it also runs in the caller's shell. Its
+# -path is a pattern, so the dir's own name is never in it.
 _uora_cleanup() { # <rd>
   [[ -d "$1" && ! -L "$1" ]] || return 0
   # Out of a late call's reach first: it writes by path, so nothing can land in c while find empties it.
   [ ! -d "$1/c" ] || mv -- "$1/c" "$1/gone"
-  ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete )   # -path is a pattern: never the dir's name in it
+  ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete ) \
+    || echo "ultra-oracle: the run dir could not be emptied and may hold the prompt or the answer; delete it: $1" >&2
 }
 
 # With the mutex held: what a run left goes once its recorded deadline has passed and it is over two hours old. A
@@ -252,6 +254,9 @@ _uora_known() {
   [[ "$2" =~ ^($re)$ ]]
 }
 
+# _uora_parent <pid>: its parent's pid, or nothing when it cannot be read.
+_uora_parent() { ps -o ppid= -p "$1" 2>/dev/null | tr -dc '0-9'; }
+
 # _uora_result <n> <key>: call n's result line in _UORA_R; rc 1, with _UORA_R empty, when the call is lost.
 _uora_result() {
   local f="$_UORA_RD/c/r.$1" line=""
@@ -297,6 +302,10 @@ _uora_render() {
 _uora_call() {
   local lim="$1" op="$2" snip="${3:-}" key left left2 n rendered=1
   key="${snip:-$op}"; _UORA_R=""
+  # A blocking caller killed alone cannot pass the signal on, so its consult stops itself before the next call: when
+  # the shell that runs it, or the one above that waits in "$( )", dies, the child gets another parent.
+  [ "$_UORA_MODE" = background ] || [ -n "$_UORA_TD_END" ] \
+    || [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] || _uora_abort 143
   case "$op" in upload) snip=j-input ;; get) snip=j-get ;; esac
   n=$((_UORA_N + 1)); _UORA_N="$n"
   # Rendered before the clock is read, so nothing slow lies between that check and the launch.
@@ -582,7 +591,7 @@ _uora_early() {
   echo "ultra-oracle: $h" >&2
 }
 
-# _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path>: everything after dispatch. A subshell
+# _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path> <callers>: everything after dispatch. A subshell
 # function in BOTH modes, so its traps never land in the caller's shell. The caller's shell options and IFS are
 # reset: a core that errexit or nounset ends before its teardown keeps the lock, and noglob, noclobber or
 # another IFS would break it quietly. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
@@ -590,7 +599,7 @@ _uora_core() (
   set +eufC
   IFS=$' \t\n'
   _uora_noloader
-  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8"
+  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8" _UORA_UP="$9"
   _UORA_CUTOFF=$(( $6 - _UORA_RESERVE )) _UORA_STEP_END="" _UORA_TD_END=""
   _UORA_LOCK_HANDLE="" _UORA_NAP="" _UORA_JOB="" _UORA_DOG="" _UORA_PREV="" _UORA_N=0 _UORA_LOST="" _UORA_OPENED=0 _UORA_CLOSED=1 _UORA_KEEP=0
   _UORA_R="" _UORA_PAGE="" _UORA_UID="" _UORA_SENT="" _UORA_ARCHIVED=0 _UORA_NOREF=0 _UORA_HTTP="" _UORA_DET=""
@@ -600,6 +609,7 @@ _uora_core() (
   # shellcheck disable=SC2329  # invoked by the signal traps set below.
   _uora_abort() { _uora_end error cancelled; _uora_teardown; exit "$1"; }
   trap '_uora_abort 130' INT; trap '_uora_abort 143' TERM; trap '_uora_abort 129' HUP
+  trap '' PIPE   # a caller that closed stderr must not end the teardown at its first message
   # This subshell's own pid: bash 3.2 has no $BASHPID, and a direct child's $PPID is this shell.
   # shellcheck disable=SC2016  # expanded by the child shell
   /bin/sh -c 'echo "$PPID"' >"$_UORA_RD/core.pid"
@@ -615,10 +625,15 @@ _uora_core() (
 # skipped:user | timeout | error | dispatched. Everything before "dispatched" runs synchronously and
 # returns its token directly.
 _uora_consult() {
-  local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st
+  local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st why
+  local up re='^ *([0-9]+) +([0-9]+) *$'
   local state_dir git_root skip
   local -a ctx_arr=()
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
+  # This shell and the one above it, read before anything is copied. $$ would not do: it names the script, not a
+  # subshell of it. With exec, sh is this shell's own child.
+  up="$(exec /bin/sh -c 'ps -o pid=,ppid= -p "$PPID"' 2>/dev/null)"
+  [[ "$up" =~ $re ]] && up="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || up=""
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
   [ -n "$_UORA_NOTE_HINT" ] && echo "ultra-oracle: $_UORA_NOTE_HINT" >&2
   while [ $# -gt 0 ]; do
@@ -662,7 +677,8 @@ _uora_consult() {
   fi
   state_dir="${BUSDRIVER_STATE_DIR:-.claude}"
   git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-  skip="${git_root:+$git_root/}$state_dir/skip-ultra-oracle.local"
+  case "$state_dir" in /*) ;; *) state_dir="${git_root:+$git_root/}$state_dir" ;; esac
+  skip="$state_dir/skip-ultra-oracle.local"
   if [[ -f "$skip" ]]; then printf 'skipped:user'; return 0; fi
   if [ "$_ULTRA_ORACLE_PLATFORM" != Darwin ]; then _uora_early "$out" not-macos; printf 'skipped:unavailable'; return 3; fi
   if [ ! -x "$_UORA_JQ" ]; then _uora_early "$out" jq-missing; printf 'skipped:unavailable'; return 3; fi
@@ -681,13 +697,16 @@ _uora_consult() {
     _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err" || exit 1
     _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
       '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' || exit 2 ) || st=$?
-  case "$st" in
-    0) ;;
-    1) _uora_early "$out" input "$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err")" ;;
-    3) _uora_early "$out" cancelled ;;
-    *) _uora_early "$out" internal "record.json could not be written" ;;
-  esac
-  [ "$st" = 0 ] || { _uora_cleanup "$rd"; printf 'error'; return 1; }
+  if [ "$st" != 0 ]; then
+    why="$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err" 2>/dev/null)"
+    _uora_cleanup "$rd"
+    case "$st" in
+      1) _uora_early "$out" input "$why" ;;
+      3) _uora_early "$out" cancelled ;;
+      *) _uora_early "$out" internal "record.json could not be written" ;;
+    esac
+    printf 'error'; return 1
+  fi
 
   if [[ "$mode" == background ]]; then
     # The existing disowned launcher (ultra-oracle.sh's background branch), unchanged in shape: fd 9 is
@@ -696,7 +715,7 @@ _uora_consult() {
     if ! ( exec 9>|"$out.dispatch.err" || exit 1
       set -m 2>/dev/null || true
       ( set +e
-        _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath"
+        _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" "$up"
         case "$(_uora_status_of "$rd")" in ok) st=0 ;; timeout) st=124 ;; unavailable) st=3 ;; *) st=1 ;; esac
         printf '%s' "$st" > "$out.rc.partial" && mv -f "$out.rc.partial" "$out.rc" ) </dev/null >/dev/null 2>&9 &
       disown 2>/dev/null || true
@@ -706,7 +725,7 @@ _uora_consult() {
     fi
     printf 'dispatched'; return 0
   fi
-  _uora_core blocking "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" </dev/null || :
+  _uora_core blocking "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" "$up" </dev/null || :
   case "$(_uora_status_of "$rd")" in
     ok) printf 'ok'; return 0 ;;
     timeout) printf 'timeout'; return 124 ;;

@@ -74,6 +74,7 @@ _uora_accept() {
 # _uora_finish: publishes the outcome the core left in its _UORA_ globals: the answer or .err and .hint, then
 # record.json's final status, which the caller reads back.
 _uora_finish() {
+  # shellcheck disable=SC2153  # not misspelled: _uora_core in ultra-oracle-ego.sh assigns the _UORA_ globals.
   local mode="$_UORA_MODE" out="$_UORA_OUT" rd="$_UORA_RD" st="$_UORA_ST" why="$_UORA_WHY" det="$_UORA_DET" errs="" hints="" h shown
   # rm, then a noclobber write: a symlink planted at the .tmp path is never written through.
   if [ "$st" = ok ] && ! { rm -f -- "$out.tmp" && ( umask 077; set -C; cat -- "$rd/answer.txt" > "$out.tmp" ) \

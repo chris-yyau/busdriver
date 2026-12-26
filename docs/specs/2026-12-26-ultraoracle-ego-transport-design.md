@@ -111,7 +111,7 @@ F10 bounds every snippet: it must return within 12 s, and the core does the wait
 
 - **J-home** keeps its 10 s wait. New: `ERR signed-out` when the path is under `/auth` (F8).
 - **J-attached** makes one check per call.
-- **J-send** is unchanged.
+- **J-send** is unchanged, except that a throw out of the click itself is `SENT`: a send may have happened, so J-id looks.
 - **J-id** makes one check per call and never presses. `/c/<uuid>` gives `UORA_ID <id>`. On `/`: `NOTICE` if the notice is showing and may be pressed; else `HELD` if the consult's chip is still in the form; else `NOID`. Any other path, such as F3's interim one, is `NOID`.
 - **J-press** (new) checks everything again and presses "Got it" in the same synchronous block, then returns `PRESSED`; otherwise `NOPRESS`.
 - **The notice may be pressed** only if: exactly one visible dialog has text; that text contains "Pro consumes usage faster"; exactly one of its buttons reads "Got it" (the real one also has "Adjust effort"); and J-send's composer rules hold: one editor, one plain paragraph with exactly the consult's sentence, at least one chip, every chip the consult's, no progress bar. J-id and J-press share this block, and a test keeps the copies identical.

@@ -35,7 +35,7 @@ const HOME = { origin: 'https://chatgpt.com', pathname: '/' }
 const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
 interface Input { id: string; aria?: string; label?: string; outside?: boolean }
-interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
+interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean; clickThrows?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
   dialogs?: ReturnType<typeof dialog>[]; inputs?: Input[]
   loose?: string; editors?: number; brk?: 'end' | 'middle' | 'two'; brClass?: boolean; delBr?: boolean; readonly?: boolean }
@@ -87,7 +87,7 @@ function execCommand(o: DomOpts, ed: { textContent: string }, calls: { insert: n
 }
 function dom(o: DomOpts = {}) {
   const calls = { focus: 0, insert: 0, click: 0 }
-  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
+  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++; if (o.clickThrows) throw new Error('page') } }
   const form = mockForm(o, sendBtn)
   const doc: Record<string, unknown> = { activeElement: null }
   const P = { get textContent() { return o.loose ?? ed.textContent } }
@@ -333,6 +333,11 @@ describe('J-send', () => {
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
     expect(d.calls).toMatchObject({ insert: 1, click: 1 })
     expect(d.ed.textContent).toBe(S)
+  })
+  it('a throw out of the click itself is still SENT, never a result that says nothing was sent', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, clickThrows: true })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
+    expect(d.calls.click).toBe(1)
   })
   it('a disabled Send button after inserting -> ERR send and the sentence is removed again', async () => {
     const d = dom({ removes: OWN, send: 'disabled' })

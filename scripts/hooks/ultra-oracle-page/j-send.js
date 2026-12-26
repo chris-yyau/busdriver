@@ -1,4 +1,4 @@
-// scripts/hooks/ultra-oracle-child/j-send.js — spec §5 J-send. Origin and pathname are checked before any focus, insert or click.
+// scripts/hooks/ultra-oracle-page/j-send.js — J-send. Origin and pathname are checked before any focus, insert or click.
 (async () => {
   try {
     if (location.origin !== 'https://chatgpt.com') return 'ERR origin';
@@ -60,7 +60,8 @@
     const send = form.querySelector('button[aria-label="Send"]');
     if (!send || send.disabled) return clear() && guard('') ? 'ERR send' : 'ERR draft';
     // Nothing since the guard(S) above runs page code, so the composer is still exactly the consult's.
-    send.click();
+    // Once the click is reached a send may have happened, so a throw out of it is not a failed send: J-id looks.
+    try { send.click(); } catch (e) { /* reported as SENT */ }
     return 'SENT';
   } catch (e) {
     return 'ERR schema';

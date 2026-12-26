@@ -66,6 +66,11 @@ cat > "$tmp/.claude/busdriver.json" <<'JSON'
 { "ultraOracle": { "timeoutCapSeconds": 1000 } }
 JSON
 [ "$(ULTRA_ORACLE_CAP_CEILING=0000000000000000500 ultra_oracle_timeout_cap 2>/dev/null)" = "500" ] || { echo "FAIL zero-padded ceiling -> 500"; FAIL=1; }
+# a raised CEILING stops at 72000 here too: callers wait on this value, not the consult's own clamp.
+cat > "$tmp/.claude/busdriver.json" <<'JSON'
+{ "ultraOracle": { "timeoutCapSeconds": 100000 } }
+JSON
+[ "$(ULTRA_ORACLE_CAP_CEILING=100000 ultra_oracle_timeout_cap 2>/dev/null)" = "72000" ] || { echo "FAIL raised ceiling -> 72000"; FAIL=1; }
 
 # malformed USER config -> defaults/off, no crash.
 printf '{ this is not json' > "$tmp/.claude/busdriver.json"

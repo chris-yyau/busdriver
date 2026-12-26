@@ -9,7 +9,7 @@
 #
 # Behavioural: drives the real loop with every reviewer forced unavailable
 # (BUSDRIVER_REVIEW_CLI=agy with no agy on PATH, so nothing leaves the machine)
-# and the fake Chrome-transport claude on PATH (tests/lib/fake-claude-chrome.sh).
+# and the fake ego-browser on PATH (tests/lib/fake-ego-browser.sh).
 #   (A) slow oracle, loop killed mid-wait -> prompt exists, says the advisory is pending
 #   (B) fast oracle, loop runs to the end -> final prompt carries the advisory, no pending note
 #
@@ -44,7 +44,7 @@ export BUSDRIVER_PLUGIN_ROOT="$DIR" CLAUDE_PLUGIN_ROOT="$DIR" BUSDRIVER_STATE_DI
 printf '{"ultraOracle":{"blueprintReview":{"enabled":true},"timeoutCapSeconds":120}}\n' > "$HOME/.claude/busdriver.json"
 
 stub_oracle() {  # <seconds before the advisory lands>
-  uora_scenario ctx nav home find recheck upload attached send id poll "{\"sleep\":$1}" dl get archive close exit0
+  uora_scenario "j-poll*=~$1 DONE"
 }
 
 new_repo() {  # <name> -> cd into a fresh repo with an initialised review of plan.md
@@ -66,7 +66,9 @@ for _ in $(seq 1 120); do   # poll for the checkpoint itself, not the Phase 3 ba
 done
 if kill -0 "$pid" 2>/dev/null; then pass "(A) loop is still waiting on the oracle"; else fail "(A) loop exited before the wait"; fi
 pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-pkill -f "$T/bin/claude" 2>/dev/null
+# The consult is disowned and holds the lock (B) needs: stop its core, and wait for the unlock.
+kill "$(cut -d' ' -f3 "$(uora_lock)")" 2>/dev/null
+for _ in $(seq 1 60); do [ -n "$(uora_lock)" ] || break; sleep 1; done
 if [[ -s "$PF" ]]; then pass "(A) arbiter prompt exists after a kill mid-wait"; else fail "(A) arbiter prompt missing after a kill mid-wait"; fi
 if grep -qF 'ULTRA-ORACLE ADVISORY PENDING' "$PF" 2>/dev/null; then pass "(A) prompt marks the advisory pending"; else fail "(A) prompt does not mark the advisory pending"; fi
 if grep -qF 'run_id:' "$PF" 2>/dev/null; then pass "(A) prompt carries the freshness contract"; else fail "(A) prompt lacks the freshness contract"; fi

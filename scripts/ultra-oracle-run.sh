@@ -71,7 +71,8 @@ mkdir -p "$(dirname "$OUT")"
 STATUS="$(ultra_oracle_consult --mode background --slug "ultra oracle expert witness" \
   --out "$OUT" --prompt-file "$PROMPT_FILE" 2>/dev/null || true)"
 if [[ "$STATUS" != dispatched ]]; then
-  echo "FAILED [${STATUS:-adapter-unavailable}]"; exit 0
+  _hint="$(cat "$OUT.hint" 2>/dev/null)"   # a consult refused before its dispatch says why there
+  echo "FAILED [${STATUS:-adapter-unavailable}]${_hint:+ — $_hint}"; exit 0
 fi
 
 # Block until the backgrounded consult writes its .rc marker (or the grace cap elapses).
@@ -97,7 +98,7 @@ elif [[ "$_rc" == 0 ]]; then
 elif [[ "$_rc" == 124 ]]; then
   echo "FAILED [timeout]$_sfx"
 elif [[ "$_rc" == 3 ]]; then
-  echo "FAILED [skipped:unavailable]$_sfx"   # Chrome or the extension went away after dispatch
+  echo "FAILED [skipped:unavailable]$_sfx"   # ego lite did not answer, or ChatGPT is signed out, after dispatch
 elif [[ -n "$_rc" ]]; then
   echo "FAILED [error rc=$_rc]$_sfx"
 else

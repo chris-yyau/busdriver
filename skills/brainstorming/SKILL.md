@@ -363,7 +363,7 @@ After the grill (5.5), before writing the doc (Step 6). Fires only if `ultraOrac
 
 **Latency:** a ChatGPT Pro consult runs minutes (bounded by `ultraOracle.timeoutCapSeconds`, default 900 s). This is a deliberate BLOCKING wait; the adapter prints its operator hint on the terminal when the consult fails.
 
-**Data boundary:** ultra-oracle transmits the prompt/context (here, the full design) to ChatGPT Pro through the operator's signed-in Chrome (ADR 0061). Enablement is USER-config only. Do not enable where the design would contain secrets.
+**Data boundary:** ultra-oracle transmits the prompt/context (here, the full design) to ChatGPT Pro through the operator's ego lite browser (ADR 0069). Enablement is USER-config only. Do not enable where the design would contain secrets.
 
 Run ONLY when the gate condition holds (Claude evaluates the trigger and runs the consult only then). **The design text travels in a FILE, never inside a Bash command** — the Write tool puts it on disk, and the Bash fences below only resolve the wrapper and invoke it. This is required, not stylistic: every Bash command is scanned by the gate's marker classifier, and a realistic design inlined as a heredoc is refused (`BLOCK_MARKER_SCRIPT`, or `BLOCK_UNSCANNABLE` once the 4000-token walk budget is exhausted) because the payload is re-read cumulatively — no single token is the cause, so no wording fix exists. Council hit the same refusal class and fixed it by moving prompts into files (#813, `skills/council/SKILL.md` (i)). **Do not inline the design back into a fence.**
 
@@ -464,7 +464,7 @@ oracle_status=$(bash "$WRAP" --surface brainstorming --mode blocking --slug "ult
 printf 'oracle_status=%s\nout=%s\n' "$oracle_status" "$OUT"
 ```
 
-(`--prompt-file` is the *adapter's* interface: at dispatch it stages a private copy of the prompt, followed by each `--context` file under a basename-only header, as one text file it uploads (ADR 0061).) Per-run names do not change that: the adapter stages a private copy of the prompt at dispatch, so a caller may delete or change its own file afterwards.
+(`--prompt-file` is the *adapter's* interface: at dispatch it stages a private copy of the prompt, followed by each `--context` file under a basename-only header, as one text file it uploads (ADR 0069).) Per-run names do not change that: the adapter stages a private copy of the prompt at dispatch, so a caller may delete or change its own file afterwards.
 
 **Cleanup fence** (identical for Path A and Path B; paste the same `run=` value):
 

@@ -47,7 +47,7 @@ chk "a lost archive that cannot be closed -> ok" ok archive 'could not be closed
 uora_run blocking 'j-id=HANDED' 'close=HANDED'
 chk "control taken, nothing lost" error submit-uncertain 'could not be closed'
 [ "$(uora_count close)" = 1 ] && pass "...ends the closes" || fail "closes: $(uora_count close)"
-UORA_REAL_NAPS=1 uora_run blocking 'upload=@late 2 UPLOADED' 'close*=@lost'
+IFS=$'\n\t'; UORA_REAL_NAPS=1 uora_run blocking 'upload=@late 2 UPLOADED' 'close*=@lost'; IFS=$' \t\n'   # a caller's IFS changes nothing
 chk "a lost upload that finishes in the teardown" error upload 'could not be closed'
 [ "$(cat "$F/stopped" 2>/dev/null)" = upload ] && [ ! -e "$F/acted" ] && pass "...and finds no permit" || fail "late upload: stopped '$(cat "$F/stopped" 2>/dev/null)', acted '$(cat "$F/acted" 2>/dev/null)'"
 uora_run blocking 'upload=@lost' 'close=@lost' 'close=@lost' 'close=CLOSED'

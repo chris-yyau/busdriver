@@ -151,24 +151,24 @@ _uora_ver_ge() {
 }
 
 # ---- cleanup, sweep -------------------------------------------------------------------------------
-# Every exit path: the run dir keeps only record.json.
+# Every exit path: the run dir keeps only record.json. find, not a glob: it also runs in the caller's shell.
 _uora_cleanup() { # <rd>
-  local e
   [[ -d "$1" && ! -L "$1" ]] || return 0
-  for e in "$1"/* "$1"/.[!.]*; do
-    [[ -e "$e" || -L "$e" ]] || continue
-    [ "$e" = "$1/record.json" ] || rm -rf -- "$e"
-  done
+  ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete )   # -path is a pattern: never the dir's name in it
 }
 
-# With the mutex held: what a run left goes once it is older than twice the cap ceiling, and its run dir once it
-# is empty and that old. "open" touches the dir of a leftover space that is still there, never the files in it.
-_uora_sweep() { # <ceiling-secs>
+# With the mutex held: what a run left goes once it is older than twice the cap ceiling ("files", before the
+# browser starts), and its run dir once it is empty and that old ("dirs", after "open", which closes a leftover
+# space only while its run dir exists, and touches the dir, never the files in it, if the space will not close).
+_uora_sweep() { # <ceiling-secs> <files|dirs>
   local ceil="$1"
   case "$ceil" in ''|*[!0-9]*|0) ceil=3600 ;; esac
   ceil=$(( (2 * ceil + 59) / 60 ))
-  find "$(_uora_base)"/run-* -mindepth 1 -mmin +"$ceil" -delete 2>/dev/null || :
-  find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +"$ceil" -delete 2>/dev/null || :
+  if [ "$2" = files ]; then
+    find "$(_uora_base)"/run-* -mindepth 1 -mmin +"$ceil" -delete 2>/dev/null || :
+  else
+    find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +"$ceil" -delete 2>/dev/null || :
+  fi
 }
 
 # ---- waiting and calls ----------------------------------------------------------------------------
@@ -479,18 +479,19 @@ _uora_fetch() {
 
 # Everything between the lock and the teardown. It leaves its outcome in _UORA_ST and _UORA_WHY.
 _uora_flow() {
-  local rc=0
+  local rc=0 ceil
   _ultra_oracle_browser_lock ego-lite "$_UORA_CAP" "$_UORA_CAP" "$_UORA_CUTOFF" "$_UORA_PID" "$_UORA_TAG" || rc=$?
   case "$rc" in
     0) ;;
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
     *) _uora_cut; return ;;
   esac
+  ceil="$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
+  _uora_sweep "$ceil" files
   _uora_browser || return
   _uora_call 45 open || { _uora_cut; return; }
   case "$_UORA_R" in "PAGE "*) _UORA_PAGE="${_UORA_R#PAGE }" ;; *) _uora_end error child-died; return ;; esac
-  # After "open", which closes a leftover space only while its run dir still exists.
-  _uora_sweep "$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
+  _uora_sweep "$ceil" dirs
   _uora_call 45 eval j-home || { _uora_cut; return; }
   [ "$_UORA_R" = READY ] || { _uora_home_err; return; }
   _uora_record "$_UORA_RD" '.phase = "submitting"' \
@@ -572,10 +573,12 @@ _uora_early() {
 }
 
 # _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path>: everything after dispatch. A subshell
-# function in BOTH modes, so its traps never land in the caller's shell. A caller's errexit or nounset must not
-# end it: a core that dies before its teardown keeps the lock. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
+# function in BOTH modes, so its traps never land in the caller's shell. The caller's shell options and IFS are
+# reset: a core that errexit or nounset ends before its teardown keeps the lock, and noglob, noclobber or
+# another IFS would break it quietly. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
 _uora_core() (
-  set +eu
+  set +eufC
+  IFS=$' \t\n'
   _uora_noloader
   _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8"
   _UORA_CUTOFF=$(( $6 - _UORA_RESERVE )) _UORA_STEP_END="" _UORA_TD_END=""

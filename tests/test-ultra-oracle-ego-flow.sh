@@ -29,15 +29,15 @@ uora_run blocking 'get=@cjk'
 chk "a CJK answer -> ok" ok ''
 jq -j .text "$F/answer-cjk.json" | cmp -s - "$OUT" && pass "...published unchanged" || fail "CJK bytes changed"
 
-# Old run dirs go only once "open" has seen them: it closes a leftover space whose run dir still exists.
+# Old files go first; an old run dir only once "open" has seen it, which closes a space whose run dir exists.
 old="$HOME/.cache/busdriver/ultra-oracle/run-00000000000000aa"
 mkdir -p "$old" "${old%aa}bb"; echo '{}' >"$old/record.json"; echo secret >"${old%aa}bb/uora.txt"; echo new >"${old%aa}bb/new"
 mkdir -p "${old%run-*}other"; echo keep >"${old%run-*}other/f"
 touch -t 202001010000 "${old%run-*}other/f" "$old/record.json" "${old%aa}bb/uora.txt" "$old"
-uora_run blocking 'open=@lost'
-[ -f "$old/record.json" ] && pass "an old run dir outlives a consult that could not open" || fail "swept before open"
-uora_run blocking
-[ -d "$old" ] && [ -z "$(ls -A "$old")" ] && pass "...and is emptied by the next one that could" || fail "old files kept: $(ls -A "$old")"
+uora_run blocking 'ping*=+10 @lost'
+[ -d "$old" ] && [ -z "$(ls -A "$old")" ] && pass "old files go even when ego lite does not start" || fail "old files kept: $(ls -A "$old")"
+touch -t 202001010000 "$old"; uora_run blocking 'open=@lost'
+[ -d "$old" ] && pass "an old run dir outlives a consult that could not open" || fail "swept before open"
 [ "$(ls -A "${old%aa}bb")" = new ] && pass "...by each file's own age: a touched run dir keeps no old prompt" || fail "bb holds $(ls -A "${old%aa}bb")"
 touch -t 202001010000 "$old"; uora_run blocking
 [ ! -e "$old" ] && pass "...then removed" || fail "old run dir kept"
@@ -250,9 +250,19 @@ eval "$(declare -f real_uora_record | sed '1s/^real//')"
 uora_order_on; uora_run background 'j-archive=ERR archive 500'; got="$(uora_order)"
 [[ "$got" == *"OUT OUT.err OUT.hint record unlock OUT.rc " ]] && pass "publication order" || fail "order: $got"
 
-# --- a caller with errexit, nounset and pipefail
-r="$(set -euo pipefail; source "$DIR/scripts/lib/ultra-oracle.sh"; uora_inproc; uora_fast_clock
-  uora_scenario 'j-id=@lost' 'j-poll=ERR network'; _uora_consult --prompt-file "$T/prompt.txt" --out "$T/out/strict.md")"
-[ "$r" = ok ] && pass "the library works under set -euo pipefail" || fail "under errexit: $r"
+# --- a home whose name is also a pattern keeps its record
+d="$T/Work[1]/run-x"; mkdir -p "$d/sub"; touch "$d/record.json" "$d/prompt.txt" "$d/sub/record.json"
+_uora_cleanup "$d"
+[ "$(ls -A "$d")" = record.json ] && pass "cleanup keeps record.json under a path with brackets" || fail "cleanup left: $(ls -A "$d")"
+
+# --- a caller whose shell options and IFS would break the core
+uora_scenario 'j-id=@lost' 'j-poll=ERR network'
+r="$(source "$DIR/scripts/lib/ultra-oracle.sh"; uora_inproc; uora_fast_clock
+  set -euo pipefail; set -fC; IFS=$'\n\t'
+  _uora_consult --prompt-file "$T/prompt.txt" --out "$T/out/strict.md")"
+[ "$r" = ok ] && [ -s "$T/out/strict.md" ] && pass "the core works under set -euo pipefail -f -C and another IFS" || fail "under a strict caller: $r"
+uora_only_record && [ -z "$(uora_lock)" ] && pass "...and cleans up" || fail "left behind: $(ls -A "$(uora_rd)")"
+r="$(set -f; _uora_consult --prompt x --context "$T/none" --out "$T/out/strict2.md" 2>/dev/null)"
+[ "$r" = error ] && [ -z "$(ls -A "$(uora_rd)")" ] && pass "a rejected input leaves an empty run dir, whatever the caller's options" || fail "rejected input: $r, $(ls -A "$(uora_rd)")"
 
 exit "$FAIL"

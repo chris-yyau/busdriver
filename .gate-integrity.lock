@@ -65,10 +65,10 @@ cf92b4f0ba13233c95114f07f1f44dbb81fee22c38a4ba172d70979be1741207  scripts/hooks/
 3ba080a9c166a10f9fdd0acc7c8e391666e1a4e62bdd15681cb04ce543e50880  scripts/hooks/ultra-oracle-page/j-facts.js
 6334380f509206c5137f3b5ab75f28b28fcbc8fe5c232e537eeb021f8fe46233  scripts/hooks/ultra-oracle-page/j-get.js
 52e92e59c323d2cdfd1c5dee6065b24484ce04478e92b211364173529ff22f51  scripts/hooks/ultra-oracle-page/j-home.js
-61492a15ddfde228d61457943c8799f6f210273042496f7ea92860fe36c06eb8  scripts/hooks/ultra-oracle-page/j-id.js
+9a6f26dffb5f0c690061b0c1783dd3c127b3566e14f93706c575e2b0b0d14151  scripts/hooks/ultra-oracle-page/j-id.js
 2d58228ea19e43f16a638345bd0379883e12d3d6a517d74d39d35c7693eb432b  scripts/hooks/ultra-oracle-page/j-input.js
 3d9de1ec9ba002d2e004119dd5c0fd17fb2414b4de6e144eda6dd20e9bca98b4  scripts/hooks/ultra-oracle-page/j-poll.js
-8c7f435935f05f5333f53bc84693334dae28987bba1457b0c2f26d34758c6632  scripts/hooks/ultra-oracle-page/j-press.js
+173f2842228c5d7edf92a8cec61b823b6a0bf37b1d7047c2e2c386ac98dd40e8  scripts/hooks/ultra-oracle-page/j-press.js
 0f52b5d2f220daa838f73a872f5a1867ccb677309497e3f7d2a9a6e3511001e4  scripts/hooks/ultra-oracle-page/j-send.js
 e1d24602d748904b4feeb379ba6d3cbabdb3677043b8a1b9a90ba689031ba0dd  scripts/hooks/ultra-oracle-page/step.js
 aa30d80260c69a5441fe6ae2c4881ff61fa5e807cdd0d6f35036f64a151ca2de  scripts/lib/agent-data-home.js

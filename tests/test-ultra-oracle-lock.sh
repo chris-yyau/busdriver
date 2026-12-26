@@ -65,7 +65,9 @@ err_f="$(_ultra_oracle_lock_recovery_line "$lf_f" 2>&1)"
 rm -f "$lf_f"; mkfifo "$lf_f"; ( _ultra_oracle_lock_recovery_line "$lf_f" 2>"$tmp/fifo.err" ) & fp=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$fp" 2>/dev/null || break; sleep 0.2; done
 kill "$fp" 2>/dev/null && { echo "FAIL (f) the recovery line blocks on a FIFO"; FAIL=1; }
-rm -f "$lf_f"   # manual cleanup unblocks
+rm -f "$lf_f"; mkdir "$lf_f"
+if take crashed 1 60 2>/dev/null; then echo "FAIL (f) a directory at the lock path was taken as the lock"; FAIL=1; fi
+rmdir "$lf_f" || { echo "FAIL (f) something was linked into the directory"; FAIL=1; rm -rf "$lf_f"; }   # manual cleanup unblocks
 take crashed 2 60 || { echo "FAIL (f) acquire after manual cleanup failed"; FAIL=1; }
 _ultra_oracle_browser_unlock "$h"
 

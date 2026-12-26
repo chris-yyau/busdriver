@@ -36,8 +36,11 @@ async function uoraStep(cfg, env) {
       try {
         const old = await env.useTaskSpace(s.name);
         if (!permit()) return done('STOPPED');
+        fs.utimesSync(cfg.rd + '/../run-' + m[1], new Date(), new Date());   // keeps its run dir from the sweep, for that next try
         await old.finish({ keep: [] });
-      } catch (e) { console.error('uora: leftover space: ' + (e && e.name)); }
+      } catch (e) {
+        console.error('uora: leftover space: ' + (e && e.name));
+      }
     }
     if (!permit()) return done('STOPPED');
     const task = await env.createTaskSpace(NAME);

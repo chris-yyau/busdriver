@@ -132,7 +132,7 @@ _ultra_oracle_browser_lock() {
       || { echo "ultra-oracle: the lock dir became unwritable — failing closed" >&2; return 2; }
     _UORA_LOCK_HANDLE="$lf"$'\t'"$nonce"
     if printf '%s %s %s %s\n' "$nonce" "$deadline" "${5:-}" "${6:-}" > "$tmp" 2>/dev/null && [[ -s "$tmp" ]] \
-       && ln "$tmp" "$lf" 2>/dev/null; then
+       && [[ ! -d "$lf" ]] && ln "$tmp" "$lf" 2>/dev/null; then   # into a directory, ln would always succeed
       rm -f "$tmp" 2>/dev/null
       return 0
     fi

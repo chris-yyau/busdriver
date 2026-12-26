@@ -300,7 +300,7 @@ _uora_call() {
     fi
   fi
   [ "$lim" -le "$left" ] || lim="$left"
-  [ "$rendered" = 1 ] || { _uora_log "$key" unrendered; return 0; }
+  [ "$rendered" = 1 ] || { _uora_log "$key" unrendered; _UORA_R=STOPPED; return 0; }   # no call was made
   # Counted as lost until its result is read, so a cancel in the middle finds it here. Only these three
   # calls touch the composer that all ChatGPT home pages share.
   case "$key" in

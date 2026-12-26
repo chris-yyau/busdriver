@@ -64,9 +64,11 @@ describe('step.js', () => {
     expect(e.log).toEqual(['create ' + NAME, 'goto p2 https://chatgpt.com/'])
   })
   it('open goes on when a leftover will not close', async () => {
-    const e = ego({ spaces: [{ name: 'uora ffffffffffffffff', ownership: 'agent' }], finishThrows: true })
+    const e = ego({ spaces: [{ name: 'uora ffffffffffffffff', ownership: 'agent' }], finishThrows: true }), old = base + '/run-ffffffffffffffff'
+    fs.utimesSync(old, 1, 1)
     await uoraStep(cfg('open'), e.env)
     expect(result()).toBe('PAGE p2\n')
+    expect(Date.now() - fs.statSync(old).mtimeMs).toBeLessThan(60000)   // the sweep leaves it for the next try
   })
   it('open stops when the permit goes between the listing and the first finish', async () => {
     const e = ego({ spaces: [{ name: 'uora ffffffffffffffff', ownership: 'agent' }], onList: revoke })

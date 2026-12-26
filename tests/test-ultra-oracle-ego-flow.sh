@@ -217,7 +217,10 @@ _uora_render() { [ "$3" != j-send ] || echo 100 >"$F/skew"; real_uora_render "$@
 UORA_CAP=120 uora_run blocking; chk "a render that ends past the cutoff" timeout timeout
 [ "$(uora_count j-send)" = 0 ] && pass "...sends nothing" || fail "sent after the cutoff"
 _uora_render() { [ "$3" != j-poll ] || return 1; real_uora_render "$@"; }
-UORA_CAP=120 uora_run blocking; chk "a call that cannot be rendered counts as lost" error child-died
+UORA_CAP=120 uora_run blocking; chk "a poll that cannot be rendered" error child-died
+_uora_render() { [ "$3" != j-send ] || return 1; real_uora_render "$@"; }
+uora_run blocking; chk "a send that cannot be rendered was not made" error send 'nothing was sent'
+[ "$(uora_count j-id)" = 0 ] && pass "...and is not looked for" || fail "looked for a send never made"
 eval "$(declare -f real_uora_render | sed '1s/^real//')"
 
 # An answer that cannot be published, after its chat was archived.

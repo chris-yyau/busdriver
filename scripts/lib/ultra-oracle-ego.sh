@@ -652,7 +652,6 @@ _uora_consult() {
     cap="$(ultra_oracle_timeout_cap)" ;;
   esac
   ceil="$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
-  [ "$ceil" -le 72000 ] || ceil=72000   # 20 h: _uora_sweep takes a run that is a day old for dead
   if [ "${#cap}" -ge 19 ] || [ "$cap" -gt "$ceil" ]; then
     echo "ultra-oracle: timeout cap $cap exceeds ceiling $ceil — clamping" >&2
     cap="$ceil"

@@ -21,7 +21,7 @@ _uora_hint() { # <reason> [<detail>]
     send) printf 'The composer could not send the prompt; nothing was sent.' ;;
     handed) printf "You took control of the consult's ego lite space; close it and re-run the consult." ;;
     cancelled) printf 'The consult was stopped.' ;;
-    run-cleanup) printf 'The run dir could not be emptied and may hold the prompt or the answer; delete it: %s.' "${2:-?}" ;;
+    run-cleanup) printf 'Private consult files could not be deleted and may hold the prompt or the answer; delete them: %s.' "${2:-?}" ;;
     tab-cleanup) printf 'The ego lite space "uora %s" could not be closed; close it there.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;
     send-held) printf 'ChatGPT appears not to have taken the send; %s records what the page showed. %s' "${2:-record.json}" "$_UORA_CHECK_CHAT" ;;
@@ -85,6 +85,7 @@ _uora_finish() {
       send-held|submit-uncertain) det="$rd/record.json" ;;
     esac
     h="$(_uora_hint "$why" "$det")"
+    [ ! -e "$out.tmp" ] || h="$h $(_uora_hint run-cleanup "$out.tmp")"
     [ "$why" = upload ] && [ "$_UORA_NOREF" = 1 ] && h="$h $_UORA_ENGLISH"
     if [ -n "$_UORA_UID" ] && [ "$_UORA_ARCHIVED" = 1 ]; then
       h="$h The consult chat $_UORA_UID was answered and is in ChatGPT's archive."

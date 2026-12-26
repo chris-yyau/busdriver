@@ -102,6 +102,13 @@ until_ok test -e "$F/waiting"; kill -TERM "$(core)"; finish rced; ST="rc=$(cat "
 [[ "$got" == *"OUT.err OUT.hint record unlock OUT.rc " ]] && pass "background: .rc comes last, after the unlock" || fail "background: order $got"
 chk "background: TERM before the send" 'rc=1' cancelled 'was stopped'
 
+start background 'j-attached=~30 ATTACHED'
+until_ok test -e "$F/waiting" || fail "the background consult never reached j-attached"
+g="$(ps -o pgid= -p "$(core)" | tr -dc 0-9)"
+if [ -n "$g" ] && [ "$g" != "$(ps -o pgid= -p "$$" | tr -dc 0-9)" ]; then kill -TERM -- "-$g"; else fail "the background consult has no group of its own"; kill -TERM "$(core)"; fi
+finish rced; ST="rc=$(cat "$OUT.rc")"
+chk "background: TERM to the whole group still writes .rc" 'rc=1' cancelled 'was stopped'
+
 UORA_REAL_NAPS=1; start blocking 'j-send=@outlive 3 SENT' 'close*=@lost'
 until_ok test -e "$F/outliving"; kill -TERM "$(core)"; finish ended; ST="$(cat "$T/st")"; UORA_REAL_NAPS=""
 chk "TERM during a send that outlives its CLI" error cancelled 'A send may have happened'
@@ -133,7 +140,7 @@ find() { case "$*" in *record.json\ -delete) return 0 ;; esac; command find "$@"
 for m in blocking background; do
   uora_run "$m"
   case "$ST" in ok|rc=0) ;; *) fail "$m: a failed cleanup changed the status: $ST" ;; esac
-  [ "$ERR" = run-cleanup ] && [ -z "$(uora_lock)" ] && [[ "$HINT" == *"could not be emptied"*"$(uora_rd)"* ]] && pass "$m: a failed cleanup is in the hint, with the run dir" || fail "$m: failed cleanup: $ERR, lock '$(uora_lock)', hint $HINT"
+  [ "$ERR" = run-cleanup ] && [ -z "$(uora_lock)" ] && [[ "$HINT" == *"could not be deleted"*"$(uora_rd)"* ]] && pass "$m: a failed cleanup is in the hint, with the run dir" || fail "$m: failed cleanup: $ERR, lock '$(uora_lock)', hint $HINT"
   rm -rf "$(uora_rd)"
 done
 printf 'x\0' >"$T/nul.txt"; uora_scenario; OUT="$T/out/earlyclean.md"
@@ -224,6 +231,10 @@ chk "...and is then published" 'rc=0' ''
 printf '#!/bin/sh\nexit 1\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
 n="$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)"; uora_run blocking; rm "$T/bin/ps"; hash -r
 chk "a caller that cannot be named" error internal 'ps could not name'
+printf '#!/bin/sh\nexit 126\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
+( set -e; _uora_consult --prompt x --out "$T/out/errexit.md" >"$T/tok" 2>/dev/null )   # not in a condition: that would turn errexit off
+[ "$(cat "$T/tok")" = error ] && pass "...with its token under a caller's set -e" || fail "no token under set -e"
+rm "$T/bin/ps"; hash -r
 [ "$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)" = "$n" ] && pass "...and nothing is copied" || fail "a run dir was made"
 printf '#!/bin/sh\necho "  4242     1"\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r; uora_run blocking; rm "$T/bin/ps"; hash -r
 chk "a blocking caller that is gone from the start" error cancelled

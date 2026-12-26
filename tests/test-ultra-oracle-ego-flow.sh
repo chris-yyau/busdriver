@@ -255,6 +255,10 @@ eval "$(declare -f real_uora_render | sed '1s/^real//')"
 
 # An answer that cannot be published, after its chat was archived.
 mv() { [ "${!#}" != "$OUT" ] || return 1; command mv "$@"; }
+rm() { case "$*" in *"$OUT.tmp") [ ! -e "$OUT.tmp" ] || return 1 ;; esac; command rm "$@"; }
+uora_run blocking; unset -f rm
+[ "$ERR" = internal ] && [ -e "$OUT.tmp" ] && [[ "$HINT" == *"could not be deleted"*"$OUT.tmp"* ]] && pass "an answer copy that can be neither moved nor deleted is named" || fail "stuck copy: $ERR, hint $HINT"
+rm -f "$OUT.tmp"
 uora_run blocking; unset -f mv
 chk "an unpublishable answer" error internal "is in ChatGPT's archive"
 [[ "$HINT" != *'not confirmed archived'* ]] || fail "the hint denies the archive"

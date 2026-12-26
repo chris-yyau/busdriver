@@ -657,7 +657,7 @@ _uora_consult() {
   local -a ctx_arr=()
   # This shell and the one above it, read before anything is copied. $$ would not do: it names the script, not a
   # subshell of it. With exec, sh is this shell's own child.
-  up="$(exec /bin/sh -c 'ps -o pid=,ppid= -p "$PPID"' 2>/dev/null)"
+  up="$(exec /bin/sh -c 'ps -o pid=,ppid= -p "$PPID"' 2>/dev/null)" || up=""
   [[ "$up" =~ $re ]] && up="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || up=""
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
@@ -747,6 +747,7 @@ _uora_consult() {
     if ! ( exec 9>|"$out.dispatch.err" || exit 1
       set -m 2>/dev/null || true
       ( set +e
+        trap : TERM HUP   # a signal to the whole group ends the core; this shell still has to write .rc
         _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" "$up"
         case "$(_uora_status_of "$rd")" in ok) st=0 ;; timeout) st=124 ;; unavailable) st=3 ;; *) st=1 ;; esac
         printf '%s' "$st" > "$out.rc.partial" && mv -f "$out.rc.partial" "$out.rc" ) </dev/null >/dev/null 2>&9 &

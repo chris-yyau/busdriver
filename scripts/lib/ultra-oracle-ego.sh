@@ -302,14 +302,14 @@ _uora_render() {
 _uora_call() {
   local lim="$1" op="$2" snip="${3:-}" key left left2 n rendered=1
   key="${snip:-$op}"; _UORA_R=""
-  # A blocking caller killed alone cannot pass the signal on, so its consult stops itself before the next call: when
-  # the shell that runs it, or the one above that waits in "$( )", dies, the child gets another parent.
-  [ "$_UORA_MODE" = background ] || [ -n "$_UORA_TD_END" ] \
-    || [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] || _uora_abort 143
   case "$op" in upload) snip=j-input ;; get) snip=j-get ;; esac
   n=$((_UORA_N + 1)); _UORA_N="$n"
   # Rendered before the clock is read, so nothing slow lies between that check and the launch.
   _uora_render "$n" "$op" "$snip" || rendered=0
+  # A blocking caller killed alone cannot pass the signal on, so its consult stops itself, after the slow
+  # part: when the shell that runs it, or the one above that waits in "$( )", dies, the child gets another parent.
+  [ "$_UORA_MODE" = background ] || [ -n "$_UORA_TD_END" ] \
+    || [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] || _uora_abort 143
   if [ -n "$_UORA_TD_END" ]; then
     left="$(_uora_until "$_UORA_TD_END")"; [ "$left" -gt 0 ] || return 8
   else
@@ -483,7 +483,7 @@ _uora_fetch() {
     _uora_call 45 get || { _uora_cut; return 1; }
     case "$_UORA_R" in
       "SAVED "*)
-        why="$(_uora_accept "$_UORA_RD/c/answer.$_UORA_N.json" "$_UORA_TAG" "$_UORA_R" "$_UORA_UID" "$_UORA_OUT")"
+        why="$(_uora_accept "$_UORA_RD/c/answer.$_UORA_N.json" "$_UORA_TAG" "$_UORA_R" "$_UORA_UID" "$_UORA_RD/answer.txt")"
         if [ "$why" = ok ]; then _uora_end ok -; return 0; fi
         _uora_end error "${why:-internal}"; return 1 ;;
       HANDED) _uora_end error handed; return 1 ;;
@@ -626,7 +626,7 @@ _uora_core() (
 # returns its token directly.
 _uora_consult() {
   local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st why
-  local up re='^ *([0-9]+) +([0-9]+) *$'
+  local p up re='^ *([0-9]+) +([0-9]+) *$'
   local state_dir git_root skip
   local -a ctx_arr=()
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
@@ -687,6 +687,7 @@ _uora_consult() {
   bin="${rb%%$'\t'*}" cpath="${rb#*$'\t'}"
   _uora_page_ok || { _uora_early "$out" internal "a file of scripts/hooks/ultra-oracle-page is missing"; printf 'error'; return 1; }
   _uora_probe "$bin" "$cpath" || { _uora_early "$out" browser-unavailable; printf 'skipped:unavailable'; return 3; }
+  [ -n "$up" ] || { _uora_early "$out" internal "ps could not name the calling shell"; printf 'error'; return 1; }
   run="$(_uora_new_run)" || { _uora_early "$out" internal "the run dir could not be created"; printf 'error'; return 1; }
   tag="${run%%$'\t'*}" rd="${run#*$'\t'}"
   deadline=$(( t0 + cap )) st=0
@@ -694,9 +695,13 @@ _uora_consult() {
   # while the input is copied must not leave a prompt behind.
   # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
   ( trap '_uora_cleanup "$rd"; exit 3' INT TERM HUP
-    _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err" || exit 1
-    _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
-      '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' || exit 2 ) || st=$?
+    st=0; _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err" || st=1
+    [ "$st" != 0 ] || _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
+      '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' || st=2
+    # Killed alone, the shell that would start the core leaves this one with another parent.
+    p="$(exec /bin/sh -c 'ps -o ppid= -p "$PPID"' 2>/dev/null)"
+    [ "${p//[!0-9]/}" = "${up%% *}" ] || { _uora_cleanup "$rd"; st=3; }
+    exit "$st" ) || st=$?
   if [ "$st" != 0 ]; then
     why="$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err" 2>/dev/null)"
     _uora_cleanup "$rd"

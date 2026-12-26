@@ -161,6 +161,43 @@ i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command s
 ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
 chk "the caller is killed while the input is copied" none cancelled
 [ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "early orphan calls: $(uora_calls)"
+# ...and when it is the very shell that would have started the core.
+cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
+rm -f "$T/staging"; uora_scenario; OUT="$T/out/direct.md"; ( as_subshell ) >/dev/null 2>&1 & p=$!
+until_ok test -e "$T/staging" || fail "the consult never reached staging"
+{ kill -TERM "$p"; wait "$p"; } 2>/dev/null; unset -f cat
+i=0; while [ "$(ls -A "$(uora_rd)")" != record.json ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+[ "$(ls -A "$(uora_rd)")" = record.json ] && [ -z "$(uora_calls)" ] && pass "a caller killed while it copies the input leaves no prompt" || fail "left: $(ls -A "$(uora_rd)"), calls $(uora_calls)"
+# ...also when that input is then refused.
+cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
+printf 'secret\0' >"$T/nul.txt"; rm -f "$T/staging"; uora_scenario; OUT="$T/out/refused.md"
+( _uora_consult --prompt-file "$T/nul.txt" --out "$OUT" ) >/dev/null 2>&1 & p=$!
+until_ok test -e "$T/staging" || fail "the consult never reached staging"
+{ kill -TERM "$p"; wait "$p"; } 2>/dev/null; unset -f cat
+i=0; while [ -n "$(ls -A "$(uora_rd)")" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+[ -z "$(ls -A "$(uora_rd)")" ] && rmdir "$(uora_rd)" && pass "...nor does one whose input is refused" || fail "left: $(ls -A "$(uora_rd)")"
+# ...and while J-send is being rendered.
+eval "real_$(declare -f _uora_render)"
+_uora_render() { real__uora_render "$@"; [ "$3" != j-send ] || kill -KILL "$(cat "$T/caller")"; }
+uora_scenario; OUT="$T/out/render.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!; echo "$p" >"$T/caller"
+{ wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
+i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+eval "$(declare -f real__uora_render | sed '1s/^real_//')"
+ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+chk "the caller is killed while J-send is rendered" none cancelled
+[ "$(uora_count j-attached)" = 1 ] && [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "late orphan calls: $(uora_calls)"
+
+# The answer stays in the private run dir until the space is closed.
+start background 'j-archive=~2 ARCHIVED'
+until_ok test -e "$F/waiting"; [ -s "$(uora_rd)/answer.txt" ] && [ ! -e "$OUT.tmp" ] && pass "an accepted answer waits in the run dir" || fail "answer: $(ls "$(uora_rd)" "$OUT"*)"
+finish rced; ST="rc=$(cat "$OUT.rc")"
+chk "...and is then published" 'rc=0' ''
+[ -s "$OUT" ] && [ ! -e "$OUT.tmp" ] || fail "published: $(ls "$OUT"*)"
+
+printf '#!/bin/sh\nexit 1\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
+n="$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)"; uora_run blocking; rm "$T/bin/ps"; hash -r
+chk "a caller that cannot be named" error internal 'ps could not name'
+[ "$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)" = "$n" ] && pass "...and nothing is copied" || fail "a run dir was made"
 ps() { return 1; }; uora_run blocking; unset -f ps
 chk "a caller that cannot be read counts as gone" error cancelled
 [ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "unreadable caller calls: $(uora_calls)"

@@ -39,8 +39,9 @@ _uora_hint() { # <reason> [<detail>]
 }
 
 # ---- acceptance ----------------------------------------------------------------------------------------
-# _uora_accept <file> <tag> <SAVED line> <conversation id> <out>: prints ok, with the answer text in
-# <out>.tmp, or the reason it was rejected.
+# _uora_accept <file> <tag> <SAVED line> <conversation id> <text file>: prints ok, with the answer text in
+# <text file>, or the reason it was rejected. The text stays in the run dir, which the sweep covers, until
+# _uora_finish publishes it.
 _uora_accept() {
   local f="$1" tag="$2" uid="$4" out="$5" bytes sha why
   bytes="${3#SAVED }"; sha="${bytes#* }"; bytes="${bytes%% *}"
@@ -63,8 +64,8 @@ _uora_accept() {
   [ "$why" = ok ] || { printf '%s' "${why:-schema}"; return 0; }
   # ChatGPT's entity markup (U+E200 name U+E202 payload U+E201, e.g. a web-search citation) is
   # cut from the published text only, after the hash check.
-  ( umask 077; $_UORA_JQ -j '.text | gsub("\ue200[^\ue201]*\ue201"; "")' "$f" > "$out.tmp" ) || { rm -f -- "$out.tmp"; printf 'schema'; return 0; }
-  _ultra_oracle_verdict_ok "$out.tmp" || { rm -f -- "$out.tmp"; printf 'verdict-floor'; return 0; }
+  ( umask 077; $_UORA_JQ -j '.text | gsub("\ue200[^\ue201]*\ue201"; "")' "$f" > "$out" ) || { printf 'schema'; return 0; }
+  _ultra_oracle_verdict_ok "$out" || { printf 'verdict-floor'; return 0; }
   printf 'ok'
 }
 
@@ -73,7 +74,9 @@ _uora_accept() {
 # record.json's final status, which the caller reads back.
 _uora_finish() {
   local mode="$_UORA_MODE" out="$_UORA_OUT" rd="$_UORA_RD" st="$_UORA_ST" why="$_UORA_WHY" det="$_UORA_DET" errs="" hints="" h shown
-  if [ "$st" = ok ] && ! mv -f -- "$out.tmp" "$out"; then st=error why=internal det="the answer could not be published"; fi
+  # rm, then a noclobber write: a symlink planted at the .tmp path is never written through.
+  if [ "$st" = ok ] && ! { rm -f -- "$out.tmp" && ( umask 077; set -C; cat -- "$rd/answer.txt" > "$out.tmp" ) \
+      && mv -f -- "$out.tmp" "$out"; }; then st=error why=internal det="the answer could not be published"; fi
   if [ "$st" != ok ]; then
     rm -f -- "$out.tmp"
     case "$why" in

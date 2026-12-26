@@ -130,7 +130,7 @@ _uora_resolve_ego() {
 # The version, read under the call environment within 15 s. An unparseable or older one fails closed.
 _uora_probe() { # <bin> <path>
   local ver rc=0 nl=$'\n' re
-  re="${nl}ego-browser ([0-9]+)[.]([0-9]+)[.]([0-9]+)"
+  re="${nl}ego-browser ([0-9]+)[.]([0-9]+)[.]([0-9]+)([.][0-9]+)*([[:space:]]|$)"
   ver="$(_uora_noloader; _portable_timeout 15 /usr/bin/env -i "${_UORA_ENV[@]}" PATH="$2" "$1" --version 2>&1)" || rc=$?   # it prints the version on stderr
   [ "$rc" = 0 ] || return 1
   # Its own line only: the output also names Chromium's and Node's versions.
@@ -161,7 +161,7 @@ _uora_cleanup() { # <rd>
   done
 }
 
-# After acquiring the mutex: run dirs older than twice the cap ceiling.
+# With the mutex held: run dirs older than twice the cap ceiling.
 _uora_sweep() { # <ceiling-secs>
   local ceil="$1"
   case "$ceil" in ''|*[!0-9]*|0) ceil=3600 ;; esac
@@ -483,10 +483,11 @@ _uora_flow() {
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
     *) _uora_cut; return ;;
   esac
-  _uora_sweep "$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
   _uora_browser || return
   _uora_call 45 open || { _uora_cut; return; }
   case "$_UORA_R" in "PAGE "*) _UORA_PAGE="${_UORA_R#PAGE }" ;; *) _uora_end error child-died; return ;; esac
+  # After "open", which closes a leftover space only while its run dir still exists.
+  _uora_sweep "$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
   _uora_call 45 eval j-home || { _uora_cut; return; }
   [ "$_UORA_R" = READY ] || { _uora_home_err; return; }
   _uora_record "$_UORA_RD" '.phase = "submitting"' \

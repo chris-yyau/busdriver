@@ -29,6 +29,14 @@ uora_run blocking 'get=@cjk'
 chk "a CJK answer -> ok" ok ''
 jq -j .text "$F/answer-cjk.json" | cmp -s - "$OUT" && pass "...published unchanged" || fail "CJK bytes changed"
 
+# Old run dirs go only once "open" has seen them: it closes a leftover space whose run dir still exists.
+old="$HOME/.cache/busdriver/ultra-oracle/run-00000000000000aa"
+mkdir -p "$old"; echo '{}' >"$old/record.json"; touch -t 202001010000 "$old"
+uora_run blocking 'open=@lost'
+[ -d "$old" ] && pass "an old run dir outlives a consult that could not open" || fail "swept before open"
+uora_run blocking
+[ ! -e "$old" ] && pass "...and is swept by the next one that could" || fail "old run dir kept"
+
 # --- starting the browser (step 3)
 uora_run_closed() { uora_scenario; : >"$F/closed"; uora_run "$@"; }
 uora_run_closed blocking

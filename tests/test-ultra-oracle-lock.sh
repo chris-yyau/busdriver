@@ -62,6 +62,9 @@ printf '%s\n' "cafef00d 1 1;id \$(id)" > "$lf_f"
 err_f="$(_ultra_oracle_lock_recovery_line "$lf_f" 2>&1)"
 [[ "$err_f" == *"(pid ?, run ?)"* && "$err_f" != *';id'* && "$err_f" != *'$(id)'* ]] || { echo "FAIL (f) a malformed lock body reached the line: $err_f"; FAIL=1; }
 [ -e "$lf_f" ] || { echo "FAIL (f) stale lock was removed (should be left for manual rm)"; FAIL=1; }
+rm -f "$lf_f"; mkfifo "$lf_f"; ( _ultra_oracle_lock_recovery_line "$lf_f" 2>"$tmp/fifo.err" ) & fp=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$fp" 2>/dev/null || break; sleep 0.2; done
+kill "$fp" 2>/dev/null && { echo "FAIL (f) the recovery line blocks on a FIFO"; FAIL=1; }
 rm -f "$lf_f"   # manual cleanup unblocks
 take crashed 2 60 || { echo "FAIL (f) acquire after manual cleanup failed"; FAIL=1; }
 _ultra_oracle_browser_unlock "$h"

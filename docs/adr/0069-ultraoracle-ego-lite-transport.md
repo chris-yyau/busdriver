@@ -64,6 +64,8 @@ its flags, tokens, return codes and output files.
 - The lock body is `nonce deadline pid tag`.
 - A call that starts inside its step's time gets at least 5 s, bounded by the cutoff. Cut to the last
   second, the final J-id was always lost, and a held send was never recognised.
+- The cutoff is checked before every call, and a call it cuts short is a `timeout`. A step's own error
+  stands even if it arrives past the cutoff, because it tells the operator more.
 - The one planned suite is two: `test-ultra-oracle-ego-flow.sh` and `test-ultra-oracle-ego-teardown.sh`.
 
 ## Revisit trigger

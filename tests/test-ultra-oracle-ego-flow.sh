@@ -196,6 +196,7 @@ for m in blocking background; do
 done
 UORA_CAP=120 uora_run blocking 'ping=+58 PONG' 'open=@hang'; chk "a call the cutoff ends" timeout timeout
 UORA_CAP=120 uora_run blocking 'j-attached=+58 ATTACHED' 'j-send=@hang'; chk "a send the cutoff ends" timeout timeout 'A send may have happened'
+UORA_CAP=120 uora_run blocking 'j-home=+100 ERR pro'; chk "a step's own error past the cutoff stands" error pro-unavailable
 UORA_CAP=120 uora_run blocking 'get=+100 @badhash'; chk "a rejected answer at the cutoff stays rejected" error hash-mismatch
 UORA_CAP=120 uora_run blocking 'get=+100 @answer'; chk "an accepted answer at the cutoff stays ok" ok archive
 UORA_CAP=119 uora_run blocking; chk "a cap under the floor" error input 'under the transport' ''

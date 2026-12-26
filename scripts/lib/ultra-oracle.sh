@@ -93,7 +93,7 @@ _ultra_oracle_lock_file() {
 }
 _ultra_oracle_lock_recovery_line() { # <lockfile> [<why it is shown>]
   local pid="" tag="" re='^[0-9a-f]{16}$'
-  { read -r _ _ pid tag <"$1"; } 2>/dev/null
+  [ -f "$1" ] && { read -r _ _ pid tag <"$1"; } 2>/dev/null   # a FIFO there would block the read
   case "$pid" in ''|*[!0-9]*) pid='?' ;; esac
   [[ "$tag" =~ $re ]] || tag='?'
   echo "ultra-oracle: ${2:-gave up waiting for the consult lock}: $1 (pid $pid, run $tag). Its age proves nothing. To clear it: check that 'ps -p $pid' shows no process, delete $(_uora_base)/run-$tag/permit if it is there, close any 'uora $tag' space in ego lite, and then, ONLY if the lock still names pid $pid and run $tag, rm -f '$1'" >&2

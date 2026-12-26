@@ -132,7 +132,8 @@ _uora_probe() { # <bin> <path>
   local ver rc=0
   ver="$(_uora_noloader; _portable_timeout 15 /usr/bin/env -i "${_UORA_ENV[@]}" PATH="$2" "$1" --version 2>&1)" || rc=$?   # it prints the version on stderr
   [ "$rc" = 0 ] || return 1
-  [[ "$ver" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  # Its own line only: the output also names Chromium's and Node's versions.
+  [[ $'\n'"$ver" =~ $'\n'ego-browser\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
   _uora_ver_ge "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}" "$_UORA_MIN_EGO"
 }
 
@@ -311,7 +312,9 @@ _uora_call() {
     esac
   else
     _uora_log "$key" lost
-    # Ended by the cutoff, not by its own limit: that is a timeout. What it may have done stays in the globals.
+    # Ended by the cutoff, not by its own limit: that is a timeout. A result that did arrive stands, however
+    # late: "Pro is not selected" tells the operator more than "timeout" (ADR 0069).
+    # What it may have done stays in the globals.
     [ -n "$_UORA_TD_END" ] || [ "$(_uora_until "$_UORA_CUTOFF")" -gt 0 ] || return 9
   fi
   return 0

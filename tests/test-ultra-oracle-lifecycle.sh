@@ -26,7 +26,7 @@ _uora_env_init
 mk ok     '[ "$*" = --version ] || exit 9; { echo "ego-browser 0.6.5.39"; echo "  chromium 158.0.8127.89"; } >&2'
 mk newer  'echo "ego-browser 0.10.0" >&2'
 mk oldver 'echo "ego-browser 0.6.4.99" >&2'
-mk nover  'echo "dev build" >&2'
+mk nover  '{ echo "ego-browser dev"; echo "  chromium 158.0.8127.89"; } >&2'
 mk broken 'echo "ego-browser 0.6.5.39" >&2; exit 1'
 mk hang   'sleep 60'
 _uora_probe "$T/bin/ok" /usr/bin:/bin && pass "probe: the oldest measured version" || fail "probe refused 0.6.5"

@@ -80,7 +80,7 @@ ultra_oracle_surface_enabled() {
 }
 
 # _ultra_oracle_legacy_keys_notice -> one line naming every removed ultraOracle key still present in
-# USER config (spec 2026-11-01 §8), or nothing. It lists key NAMES only and never reads a value, so
+# USER config, or nothing. It lists key NAMES only and never reads a value, so
 # remoteToken is never touched. A missing config file counts as no keys.
 _ULTRA_ORACLE_REMOVED_KEYS='model browserModelStrategy chromeProfileDir cookiePath remoteHost remoteToken hideWindow attachRunning attachProfileDir'
 _ultra_oracle_legacy_keys_notice() {
@@ -89,6 +89,6 @@ _ultra_oracle_legacy_keys_notice() {
   while IFS= read -r k; do
     case " $_ULTRA_ORACLE_REMOVED_KEYS " in *" $k "*) found="${found:+$found, }$k" ;; esac
   done < <(/usr/bin/jq -r '(.ultraOracle // {}) | if type == "object" then keys[] else empty end' "$f" 2>/dev/null)
-  [ -n "$found" ] && printf 'ultraOracle settings no longer read since 4.0.0 (Chrome transport): %s. Delete them from %s.' "$found" "$f"
+  [ -n "$found" ] && printf 'ultraOracle settings no longer read since 4.0.0: %s. Delete them from %s.' "$found" "$f"
   return 0
 }

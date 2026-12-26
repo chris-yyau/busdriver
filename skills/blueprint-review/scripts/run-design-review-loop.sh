@@ -1732,7 +1732,7 @@ WARNING: ULTRA-ORACLE ADVISORY FAILED [$_uora_term]$_uora_suffix -- verdict NOT 
         skipped:user)
           _uora_status_line="UltraOracle (ChatGPT Pro): absent -- operator opt-out ($STATE_DIR/skip-ultra-oracle.local)" ;;
         skipped:unavailable)
-          _uora_status_line="UltraOracle (ChatGPT Pro): absent -- ${_uora_hint:-the Chrome transport is unavailable}" ;;
+          _uora_status_line="UltraOracle (ChatGPT Pro): absent -- ${_uora_hint:-the ego lite transport is unavailable}" ;;
         "advisory not harvested before arbiter re-run")
           _uora_status_line="UltraOracle (ChatGPT Pro): absent -- $ULTRA_ORACLE_DISPATCH_STATUS" ;;
         *)

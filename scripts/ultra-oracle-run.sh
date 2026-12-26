@@ -97,7 +97,7 @@ elif [[ "$_rc" == 0 ]]; then
 elif [[ "$_rc" == 124 ]]; then
   echo "FAILED [timeout]$_sfx"
 elif [[ "$_rc" == 3 ]]; then
-  echo "FAILED [skipped:unavailable]$_sfx"   # Chrome or the extension went away after dispatch
+  echo "FAILED [skipped:unavailable]$_sfx"   # ego lite did not answer, or ChatGPT is signed out, after dispatch
 elif [[ -n "$_rc" ]]; then
   echo "FAILED [error rc=$_rc]$_sfx"
 else

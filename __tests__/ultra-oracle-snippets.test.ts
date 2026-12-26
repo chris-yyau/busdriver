@@ -19,7 +19,8 @@ const src = (name: string) => readFileSync(path.join(DIR, `${name}.js`), 'utf8')
 type Ctx = Record<string, unknown>
 async function runRaw(name: string, ctx: Ctx): Promise<string> {
   const sandbox = vm.createContext({
-    Date, setTimeout, clearTimeout, AbortController, TextEncoder, crypto: webcrypto, ...ctx,
+    Date, setTimeout, clearTimeout, AbortController, TextEncoder, crypto: webcrypto,
+    getComputedStyle: (e: { visibility?: string }) => ({ visibility: e.visibility ?? 'visible' }), ...ctx,
   })
   const p = vm.runInContext(src(name), sandbox) as Promise<string>
   await vi.runAllTimersAsync()
@@ -515,7 +516,8 @@ const S = 'Follow the instructions in the attached file.'
 // E30's notice: titled "Pro consumes usage faster", with "Adjust effort" and "Got it".
 function dialog(body = 'Pro consumes usage faster', buttons = ['Adjust effort', 'Got it'], shown = true, heading?: string | null) {
   const pressed: string[] = []
-  const bs = buttons.map((b) => ({ textContent: b.replace(' (disabled)', ''), disabled: b.endsWith(' (disabled)'), click: () => { pressed.push(b) } }))
+  const bs = buttons.map((b) => ({ textContent: b.replace(/ \((disabled|hidden)\)$/, ''), disabled: b.endsWith(' (disabled)'),
+    visibility: b.endsWith(' (hidden)') ? 'hidden' : 'visible', getClientRects: () => [{}], click: () => { pressed.push(b) } }))
   return {
     textContent: body + (body ? buttons.join('') : ''), pressed: () => pressed,
     getClientRects: () => (shown ? [{}] : []), getAttribute: () => (heading === null ? 'label title' : null),
@@ -539,6 +541,8 @@ describe('J-press', () => {
     ['two dialogs with text', { dialogs: [dialog(), dialog('Something else', [])] }],
     ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Got it', 'Got it'])] }],
     ['a disabled "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (disabled)'])] }],
+    ['a hidden "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden)'])] }],
+    ['a dialog with visibility: hidden', { dialogs: [{ ...dialog(), visibility: 'hidden' }] }],
     ['no "Adjust effort" button', { dialogs: [dialog('Delete chat? Pro consumes usage faster', ['Got it'])] }],
     ['no "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort'])] }],
     ['no chip', { removes: [], dialogs: [dialog()] }],

@@ -412,7 +412,7 @@ _uora_id() {
           pressed=1   # set before the call: a lost press may still have pressed
           [ "$(_uora_until "$_UORA_STEP_END")" -ge 10 ] || _uora_step_end 10
           _uora_call 45 eval j-press || { _uora_cut; return 1; }
-          case "$_UORA_R" in '') pressed=lost ;; HANDED) last=HANDED; break ;; esac
+          case "$_UORA_R" in '') pressed=lost ;; HANDED|"ERR "*) last="$_UORA_R"; break ;; esac
           [ "$(_uora_until "$_UORA_STEP_END")" -ge 10 ] || _uora_step_end 10
         fi ;;
     esac

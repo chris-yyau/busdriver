@@ -34,9 +34,9 @@ async function uoraStep(cfg, env) {
       if (!permit()) return done('STOPPED');
       // A leftover that will not close is not this consult's failure; the next consult tries again.
       try {
+        fs.utimesSync(cfg.rd + '/../run-' + m[1], new Date(), new Date());   // keeps its run dir from the sweep, for that next try
         const old = await env.useTaskSpace(s.name);
         if (!permit()) return done('STOPPED');
-        fs.utimesSync(cfg.rd + '/../run-' + m[1], new Date(), new Date());   // keeps its run dir from the sweep, for that next try
         await old.finish({ keep: [] });
       } catch (e) {
         console.error('uora: leftover space: ' + (e && e.name));

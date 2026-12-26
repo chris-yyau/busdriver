@@ -129,11 +129,12 @@ _uora_resolve_ego() {
 
 # The version, read under the call environment within 15 s. An unparseable or older one fails closed.
 _uora_probe() { # <bin> <path>
-  local ver rc=0
+  local ver rc=0 nl=$'\n' re
+  re="${nl}ego-browser ([0-9]+)[.]([0-9]+)[.]([0-9]+)"
   ver="$(_uora_noloader; _portable_timeout 15 /usr/bin/env -i "${_UORA_ENV[@]}" PATH="$2" "$1" --version 2>&1)" || rc=$?   # it prints the version on stderr
   [ "$rc" = 0 ] || return 1
   # Its own line only: the output also names Chromium's and Node's versions.
-  [[ $'\n'"$ver" =~ $'\n'ego-browser\ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] || return 1
+  [[ "$nl$ver" =~ $re ]] || return 1
   _uora_ver_ge "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}" "$_UORA_MIN_EGO"
 }
 

@@ -136,6 +136,12 @@ uora_run blocking 'j-id*=+9 HELD'
 chk "the chip still there after 60 s" error send-held 'appears not to have taken the send'
 uora_run blocking 'j-id=+58 HELD' 'j-id=~2 HELD' 'j-id*=+9 HELD'
 chk "the last J-id has time to answer" error send-held
+# The Mac sleeps right after the press: the notice seen before it proves nothing.
+eval "real_$(declare -f _uora_nap)"
+_uora_nap() { [ "${pressed:-0}" != 1 ] || echo 200 >"$F/skew"; real__uora_nap "$@"; }
+uora_run blocking 'j-id=NOTICE' 'j-press=PRESSED'
+eval "$(declare -f real__uora_nap | sed '1s/^real_//')"
+chk "no look at the page after the press" error submit-uncertain
 uora_run blocking 'j-send=@lost' 'j-id*=+9 HELD'
 chk "a lost J-send is never called held" error submit-uncertain
 uora_run blocking 'j-id*=+9 NOID'

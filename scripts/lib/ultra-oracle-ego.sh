@@ -158,7 +158,7 @@ _uora_cleanup() { # <rd>
   # Out of a late call's reach first: it writes by path, so nothing can land in c while find empties it.
   [ ! -d "$1/c" ] || mv -- "$1/c" "$1/gone"
   ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete ) \
-    || echo "ultra-oracle: the run dir could not be emptied and may hold the prompt or the answer; delete it: $1" >&2
+    || { echo "ultra-oracle: the run dir could not be emptied and may hold the prompt or the answer; delete it: $1" >&2; return 1; }
 }
 
 # With the mutex held: what a run left goes once its recorded deadline has passed and it is over two hours old. A
@@ -436,6 +436,7 @@ _uora_id() {
           [ "$(_uora_until "$_UORA_STEP_END")" -ge 10 ] || _uora_step_end 10
           _uora_call 45 eval j-press || { _uora_cut; return 1; }
           case "$_UORA_R" in '') pressed=lost ;; HANDED|"ERR "*) last="$_UORA_R"; break ;; esac
+          last=""   # what the page showed before the press proves nothing after it
           [ "$(_uora_until "$_UORA_STEP_END")" -ge 10 ] || _uora_step_end 10
         fi ;;
     esac
@@ -572,8 +573,7 @@ _uora_teardown() {
   fi
   _UORA_KEEP=0
   if [ "$_UORA_CLOSED" = 0 ] && ! _uora_settled; then _UORA_KEEP=1; fi
-  _uora_finish
-  _uora_cleanup "$_UORA_RD"
+  _uora_finish   # publishes, cleans up the run dir, records the status
   if [ "$_UORA_KEEP" = 1 ]; then
     _ultra_oracle_lock_recovery_line "${_UORA_LOCK_HANDLE%%$'\t'*}" "a lost call may still act in ChatGPT, so this consult kept its lock"
   else
@@ -629,11 +629,11 @@ _uora_consult() {
   local p up re='^ *([0-9]+) +([0-9]+) *$'
   local state_dir git_root skip
   local -a ctx_arr=()
-  t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   # This shell and the one above it, read before anything is copied. $$ would not do: it names the script, not a
   # subshell of it. With exec, sh is this shell's own child.
   up="$(exec /bin/sh -c 'ps -o pid=,ppid= -p "$PPID"' 2>/dev/null)"
   [[ "$up" =~ $re ]] && up="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || up=""
+  t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
   [ -n "$_UORA_NOTE_HINT" ] && echo "ultra-oracle: $_UORA_NOTE_HINT" >&2
   while [ $# -gt 0 ]; do
@@ -688,6 +688,8 @@ _uora_consult() {
   _uora_page_ok || { _uora_early "$out" internal "a file of scripts/hooks/ultra-oracle-page is missing"; printf 'error'; return 1; }
   _uora_probe "$bin" "$cpath" || { _uora_early "$out" browser-unavailable; printf 'skipped:unavailable'; return 3; }
   [ -n "$up" ] || { _uora_early "$out" internal "ps could not name the calling shell"; printf 'error'; return 1; }
+  # Already launchd's child: the caller that waited for this blocking consult died before its first line.
+  [ "$mode" = background ] || [ "${up#* }" != 1 ] || { _uora_early "$out" cancelled; printf 'error'; return 1; }
   run="$(_uora_new_run)" || { _uora_early "$out" internal "the run dir could not be created"; printf 'error'; return 1; }
   tag="${run%%$'\t'*}" rd="${run#*$'\t'}"
   deadline=$(( t0 + cap )) st=0
@@ -704,7 +706,7 @@ _uora_consult() {
     exit "$st" ) || st=$?
   if [ "$st" != 0 ]; then
     why="$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err" 2>/dev/null)"
-    _uora_cleanup "$rd"
+    _uora_cleanup "$rd" || :
     case "$st" in
       1) _uora_early "$out" input "$why" ;;
       3) _uora_early "$out" cancelled ;;
@@ -726,7 +728,7 @@ _uora_consult() {
       disown 2>/dev/null || true
       exit 0
     ) >/dev/null; then
-      _uora_cleanup "$rd"; printf 'error'; return 1
+      _uora_cleanup "$rd" || :; printf 'error'; return 1
     fi
     printf 'dispatched'; return 0
   fi

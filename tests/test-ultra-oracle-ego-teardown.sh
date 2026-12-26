@@ -130,9 +130,13 @@ chk "stderr closed by the caller" error pro-unavailable
 
 # A cleanup that fails is said, and the lock still goes.
 find() { case "$*" in *record.json\ -delete) return 1 ;; esac; command find "$@"; }
-uora_run blocking; unset -f find
-[ "$ST" = ok ] && [ -z "$(uora_lock)" ] && [[ "$SAID" == *"could not be emptied"*"$(uora_rd)"* ]] && pass "a failed cleanup names the run dir" || fail "failed cleanup: $ST, lock '$(uora_lock)', said $SAID"
-rm -rf "$(uora_rd)"
+for m in blocking background; do
+  uora_run "$m"
+  case "$ST" in ok|rc=0) ;; *) fail "$m: a failed cleanup changed the status: $ST" ;; esac
+  [ "$ERR" = run-cleanup ] && [ -z "$(uora_lock)" ] && [[ "$HINT" == *"could not be emptied"*"$(uora_rd)"* ]] && pass "$m: a failed cleanup is in the hint, with the run dir" || fail "$m: failed cleanup: $ERR, lock '$(uora_lock)', hint $HINT"
+  rm -rf "$(uora_rd)"
+done
+unset -f find
 
 # Only the blocking wrapper is killed: nobody passes the signal on, and still nothing is sent.
 mkdir -p "$T/repo"; git -C "$T/repo" init -q
@@ -198,6 +202,9 @@ printf '#!/bin/sh\nexit 1\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
 n="$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)"; uora_run blocking; rm "$T/bin/ps"; hash -r
 chk "a caller that cannot be named" error internal 'ps could not name'
 [ "$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)" = "$n" ] && pass "...and nothing is copied" || fail "a run dir was made"
+printf '#!/bin/sh\necho "  4242     1"\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r; uora_run blocking; rm "$T/bin/ps"; hash -r
+chk "a blocking caller that is gone from the start" error cancelled
+[ -z "$(uora_calls)" ] && pass "...makes no call" || fail "calls: $(uora_calls)"
 ps() { return 1; }; uora_run blocking; unset -f ps
 chk "a caller that cannot be read counts as gone" error cancelled
 [ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "unreadable caller calls: $(uora_calls)"

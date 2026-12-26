@@ -68,6 +68,8 @@ its flags, tokens, return codes and output files.
   the hint on stderr too.
 - `record.json`'s step list is written when the step or its result changes and at the end, not after
   every call.
+- A run dir that cannot be emptied is a second `.err` word, `run-cleanup`, with a hint. So the cleanup runs
+  after the answer is published and before the notices, not after them.
 - The lock body is `nonce deadline pid tag`.
 - The sweep leaves a run alone until its recorded deadline has passed: a consult waiting for the lock
   already has its prompt and permit on disk.

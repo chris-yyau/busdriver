@@ -21,6 +21,7 @@ _uora_hint() { # <reason> [<detail>]
     send) printf 'The composer could not send the prompt; nothing was sent.' ;;
     handed) printf "You took control of the consult's ego lite space; close it and re-run the consult." ;;
     cancelled) printf 'The consult was stopped.' ;;
+    run-cleanup) printf 'The run dir could not be emptied and may hold the prompt or the answer; delete it: %s.' "${2:-?}" ;;
     tab-cleanup) printf 'The ego lite space "uora %s" could not be closed; close it there.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;
     send-held) printf 'ChatGPT appears not to have taken the send; %s records what the page showed. %s' "${2:-record.json}" "$_UORA_CHECK_CHAT" ;;
@@ -103,6 +104,8 @@ _uora_finish() {
       if [ "$mode" = background ]; then hints="$hints; $out.dispatch.err says how."; else hints="$hints; the line below says how."; fi
     fi
   fi
+  # Before the notices, so a failure is one of them; the answer is out by now, and record.json stays.
+  _uora_cleanup "$rd" 2>/dev/null || errs="${errs:+$errs$'\n'}run-cleanup" hints="${hints:+$hints }$(_uora_hint run-cleanup "$rd")"
   shown="$hints"   # the legacy-keys notice is already on stderr from the consult's start (once)
   [ -n "${_UORA_NOTE_HINT:-}" ] && hints="${hints:+$hints }$_UORA_NOTE_HINT"   # the legacy-keys notice
   # Notices are published before the completion marker (record.json's status). A notice that cannot

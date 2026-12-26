@@ -109,6 +109,18 @@ if [ -n "$g" ] && [ "$g" != "$(ps -o pgid= -p "$$" | tr -dc 0-9)" ]; then kill -
 finish rced; ST="rc=$(cat "$OUT.rc")"
 chk "background: TERM to the whole group still writes .rc" 'rc=1' cancelled 'was stopped'
 
+# The whole group is signalled after the core is over, while the publisher reads the status.
+eval "real_$(declare -f _uora_status_of)"; mine="$(ps -o pgid= -p "$$" | tr -dc 0-9)"
+_uora_status_of() {
+  local g; g="$(ps -o pgid= -p "$(cat "$F/core.pid")" | tr -dc 0-9)"; [ -n "$g" ] || g="$(ps -o pgid= -p "$(exec /bin/sh -c 'echo $PPID')" | tr -dc 0-9)"
+  [ -z "$g" ] || [ "$g" = "$mine" ] || { : >"$T/latehit"; kill -TERM -- "-$g"; command sleep 0.3; }
+  real__uora_status_of "$@"
+}
+rm -f "$T/latehit"; start background; finish rced; ST="rc=$(cat "$OUT.rc" 2>/dev/null)"
+eval "$(declare -f real__uora_status_of | sed '1s/^real_//')"
+[ -e "$T/latehit" ] || fail "the group was never signalled"
+chk "background: TERM to the group while .rc is written -> still ok" 'rc=0' ''
+
 UORA_REAL_NAPS=1; start blocking 'j-send=@outlive 3 SENT' 'close*=@lost'
 until_ok test -e "$F/outliving"; kill -TERM "$(core)"; finish ended; ST="$(cat "$T/st")"; UORA_REAL_NAPS=""
 chk "TERM during a send that outlives its CLI" error cancelled 'A send may have happened'

@@ -164,26 +164,16 @@ _uora_cleanup() { # <rd>
     || { echo "ultra-oracle: the run dir could not be emptied and may hold the prompt or the answer; delete it: $1" >&2; return 1; }
 }
 
-# With the mutex held: what a run left goes once its recorded deadline has passed and it is over two hours old. A
-# run that still waits for the mutex already has its prompt and permit on disk, whatever its cap. "files" runs
-# before the browser starts; "dirs", the empty run dirs, after "open", which closes a leftover space only while
-# its run dir exists, and touches the dir, never the files in it, if the space will not close.
+# With the mutex held: what a run left goes once it is a day old. No run lasts that long (_uora_consult clamps
+# the cap), not even one that still waits for the mutex with its prompt and permit on disk. "files" runs before the
+# browser starts; "dirs", the empty run dirs, after "open", which closes a leftover space only while its run dir
+# exists, and touches the dir, never the files in it, if the space will not close.
 _uora_sweep() { # <files|dirs>
-  local f d end now
-  if [ "$1" = dirs ]; then
-    find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +120 -delete 2>/dev/null
-    return 0
+  if [ "$1" = files ]; then
+    find "$(_uora_base)"/run-* -mindepth 1 -mmin +1440 -delete 2>/dev/null || :
+  else
+    find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +1440 -delete 2>/dev/null || :
   fi
-  now="$(_uora_now)" || return 0
-  find "$(_uora_base)"/run-* -mindepth 1 -maxdepth 1 -mmin +120 -print0 2>/dev/null | while IFS= read -r -d '' f; do
-    d="${f%/*}" end=0
-    if [ -f "$d/record.json" ]; then
-      end="$($_UORA_JQ -r '.deadline // 0' "$d/record.json" 2>/dev/null)" || continue   # unreadable: the run may still wait
-    fi
-    case "$end" in ''|*[!0-9]*) end=0 ;; esac
-    [ "$now" -le "$end" ] || rm -rf -- "$f"
-  done
-  return 0
 }
 
 # ---- waiting and calls ----------------------------------------------------------------------------
@@ -662,6 +652,7 @@ _uora_consult() {
     cap="$(ultra_oracle_timeout_cap)" ;;
   esac
   ceil="$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
+  [ "$ceil" -le 72000 ] || ceil=72000   # 20 h: _uora_sweep takes a run that is a day old for dead
   if [ "${#cap}" -ge 19 ] || [ "$cap" -gt "$ceil" ]; then
     echo "ultra-oracle: timeout cap $cap exceeds ceiling $ceil — clamping" >&2
     cap="$ceil"
@@ -717,6 +708,7 @@ _uora_consult() {
       ( set +e
         trap : TERM HUP   # a signal to the whole group ends the core; this shell still has to write .rc
         _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath"
+        trap '' TERM HUP   # the core is over: now not even the commands below may be ended by one
         case "$(_uora_status_of "$rd")" in ok) st=0 ;; timeout) st=124 ;; unavailable) st=3 ;; *) st=1 ;; esac
         printf '%s' "$st" > "$out.rc.partial" && mv -f "$out.rc.partial" "$out.rc" ) </dev/null >/dev/null 2>&9 &
       disown 2>/dev/null || true

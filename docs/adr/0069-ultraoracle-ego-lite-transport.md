@@ -61,7 +61,7 @@ its flags, tokens, return codes and output files.
   whose caller alone was killed goes on to its normal end. A watch on the caller was built and taken out: the
   skills call through several shells, so it missed the real caller, and it made every consult depend on `ps`.
 - Accepted: SIGKILL, or a signal that reaches the consult's shell alone or between the copy of the input and
-  the core's traps, can leave the prompt in the run dir (mode 0700) until a later consult sweeps it.
+  the core's traps, can leave the prompt in the run dir (mode 0700) until a consult a day later sweeps it.
 - The operator can end a consult by taking control of its space (`handed`).
 - Rollback is a revert.
 
@@ -74,8 +74,8 @@ its flags, tokens, return codes and output files.
 - A run dir that cannot be emptied is a second `.err` word, `run-cleanup`, with a hint. So the cleanup runs
   after the answer is published and before the notices, not after them.
 - The lock body is `nonce deadline pid tag`.
-- The sweep leaves a run alone until its recorded deadline has passed: a consult waiting for the lock
-  already has its prompt and permit on disk.
+- The sweep removes what is a day old, and no cap is over 20 hours: a consult waiting for the lock already has its prompt
+  and permit on disk.
 - A call that starts inside its step's time gets at least 5 s, bounded by the cutoff. Cut to the last
   second, the final J-id was always lost, and a held send was never recognised.
 - The cutoff is checked before every call, and a call it cuts short is a `timeout`. A step's own error

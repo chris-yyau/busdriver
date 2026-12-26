@@ -44,18 +44,9 @@ touch -t 202001010000 "$old"; uora_run blocking
 [ -f "${old%run-*}other/f" ] && pass "...and nothing outside the run dirs is touched" || fail "swept outside the run dirs"
 rm -rf "${old%aa}bb" "${old%run-*}other"
 # A consult that still waits for the lock, whatever its cap: its prompt and permit are already on disk.
-live="${old%aa}cc"; mkdir -p "$live"; echo '{"deadline":99999999999}' >"$live/record.json"; echo secret >"$live/uora.txt"; : >"$live/permit"
-touch -t 202001010000 "$live"/* "$live"; uora_run blocking
-[ "$(ls -A "$live" | tr '\n' ' ')" = "permit record.json uora.txt " ] && pass "a run whose deadline has not passed is never swept" || fail "a live run was swept: $(ls -A "$live")"
-rm -rf "$live"
-mkdir -p "$live"; echo '{' >"$live/record.json"; echo secret >"$live/uora.txt"; touch -t 202001010000 "$live"/*
-_uora_sweep files
-[ -f "$live/uora.txt" ] && pass "...nor one whose record cannot be read" || fail "swept on an unreadable record"
-rm "$live/record.json"; nl="$live/a"$'\n'"$T/outside"; mkdir -p "${nl%/*}"; echo x >"$nl"; echo keep >"$T/outside"; touch -t 202001010000 "$live"/*
-mkfifo "$live/record.json"; touch -t 202001010000 "$live/record.json"
-uora_run blocking
-[ "$ST" = ok ] && [ -z "$(ls -A "$live")" ] && pass "...and a record that is not a file does not block the sweep" || fail "FIFO record: $ST, $(ls -A "$live")"
-[ -f "$T/outside" ] && pass "...and a line break in a name reaches nothing else" || fail "swept a path split at a line break"
+live="${old%aa}cc"; mkdir -p "$live"; echo secret >"$live/uora.txt"; : >"$live/permit"
+touch -t "$(perl -MPOSIX -e 'print strftime("%Y%m%d%H%M.%S", localtime(time - 20 * 3600))')" "$live"/* "$live"; uora_run blocking
+[ "$(ls -A "$live" | tr '\n' ' ')" = "permit uora.txt " ] && pass "a run less than a day old is never swept" || fail "a live run was swept: $(ls -A "$live")"
 rm -rf "$live"
 
 # --- starting the browser (step 3)
@@ -238,6 +229,8 @@ UORA_CAP=120 uora_run blocking 'j-attached=+50 ATTACHED' 'j-send=@hang'; chk "a 
 UORA_CAP=120 uora_run blocking 'j-home=+100 ERR pro'; chk "a step's own error past the cutoff stands" error pro-unavailable
 UORA_CAP=120 uora_run blocking 'get=+100 @badhash'; chk "a rejected answer at the cutoff stays rejected" error hash-mismatch
 UORA_CAP=120 uora_run blocking 'get=+100 @answer'; chk "an accepted answer at the cutoff stays ok" ok archive
+ULTRA_ORACLE_CAP_CEILING=999999 UORA_CAP=172800 uora_run blocking
+[ "$ST $(rec .cap)" = "ok 72000" ] && pass "a raised ceiling still ends a run within a day" || fail "cap: $ST $(rec .cap)"
 UORA_CAP=119 uora_run blocking; chk "a cap under the floor" error input 'under the transport' ''
 [ -z "$(uora_calls)" ] && pass "...makes no call" || fail "called under the floor"
 

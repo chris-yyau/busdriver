@@ -95,9 +95,9 @@ chk "a notice that stays" error send-held 'record.json records what the page sho
 uora_run blocking 'j-id*=+9 NOTICE' 'j-press=@lost'
 chk "a lost press never proves a held send" error submit-uncertain 'unarchived consult chat'
 [ "$(uora_count j-press)" = 1 ] && pass "...and is not repeated" || fail "presses: $(uora_count j-press)"
-uora_run blocking 'j-id=NOTICE' 'j-press=HANDED' 'j-facts=HANDED'
+uora_run blocking 'j-id=NOTICE' 'j-press=HANDED'
 chk "control taken at the notice" error submit-uncertain
-[ "$(uora_count j-id)" = 1 ] && pass "...ends the step" || fail "J-id calls: $(uora_count j-id)"
+[ "$(uora_calls)" = "ping open j-home upload j-attached j-send j-id j-press close " ] && pass "...then only the close" || fail "calls: $(uora_calls)"
 uora_run blocking 'j-id=+59 NOTICE' 'j-id=NOID'
 chk "a press at the end of the 60 s still gets 10 s -> ok" ok ''
 uora_run blocking 'j-id*=+9 HELD'
@@ -111,9 +111,10 @@ chk "no id after 60 s" error submit-uncertain 'A send may have happened'
 uora_run blocking 'j-id=ERR origin'
 chk "a J-id error ends the step" error submit-uncertain
 [ "$(uora_count j-id)" = 1 ] && pass "...at once" || fail "J-id calls: $(uora_count j-id)"
-uora_run blocking 'j-id=HANDED' 'j-facts=HANDED'
+uora_run blocking 'j-id=HANDED'
 chk "control taken before the id is known" error submit-uncertain
-uora_run blocking 'j-id=HANDED' 'j-facts={"chips":1,"dialogs":1,"sentence":true,"title":"<b>"}'
+[ "$(uora_count j-facts)" = 0 ] && pass "...and the page is not inspected" || fail "J-facts on the operator's page"
+uora_run blocking 'j-id=ERR origin' 'j-facts={"chips":1,"dialogs":1,"sentence":true,"title":"<b>"}'
 [ "$(rec '.held // "none"')" = none ] && pass "J-facts with other characters are dropped" || fail "held: $(rec .held)"
 
 # --- J-poll, get (steps 10 and 11)

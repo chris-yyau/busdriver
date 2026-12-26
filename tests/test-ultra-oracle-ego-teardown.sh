@@ -44,7 +44,7 @@ chk "a lost open that cannot be closed" error child-died 'could not be closed'
 [ "$(second)" = tab-cleanup ] && [ "$(uora_count close)" = 2 ] && pass "...is reported after two tries" || fail "notice: $(second), closes $(uora_count close)"
 uora_run blocking 'j-archive=@lost' 'close*=@lost'
 chk "a lost archive that cannot be closed -> ok" ok archive 'could not be closed'
-uora_run blocking 'j-id=HANDED' 'j-facts=HANDED' 'close=HANDED'
+uora_run blocking 'j-id=HANDED' 'close=HANDED'
 chk "control taken, nothing lost" error submit-uncertain 'could not be closed'
 [ "$(uora_count close)" = 1 ] && pass "...ends the closes" || fail "closes: $(uora_count close)"
 UORA_REAL_NAPS=1 uora_run blocking 'upload=@late 2 UPLOADED' 'close*=@lost'
@@ -121,6 +121,22 @@ _UORA_RATE_SECS=60; start background 'j-poll=ERR rate 429'
 until_ok uora_called j-poll; command sleep 0.5; s=$SECONDS; kill -TERM "$(core)"; finish rced; ST="rc=$(cat "$OUT.rc")"; _UORA_RATE_SECS=0
 chk "TERM during the 60 s wait after a rate error" 'rc=1' cancelled "$ID"
 [ $((SECONDS - s)) -le 10 ] && pass "...ends at once" || fail "took $((SECONDS - s)) s"
+
+# A signal between the fork of a call, or of its watchdog, and the line that records its pid.
+eval "fast_$(declare -f sleep)"
+sleep() { [ "$1" != 45 ] || exec -a "$T/watchdog" /bin/sleep 45; fast_sleep "$@"; }   # findable by its name
+for v in _UORA_JOB _UORA_DOG; do
+  set -T
+  # shellcheck disable=SC2064  # $v is meant to expand now
+  trap "[ \"\$BASH_COMMAND\" != '$v=\$!' ] || [ \"\$_UORA_N\" != 5 ] || { echo $v >>'$T/raced'; kill -TERM \"\$_UORA_PID\"; }" DEBUG
+  start background 'j-attached=~30 ATTACHED'
+  trap - DEBUG; set +T
+  finish rced; ST="rc=$(cat "$OUT.rc")"
+  chk "TERM before $v is recorded" 'rc=1' cancelled
+  pgrep -f "$T/bin/ego-browser" >/dev/null && fail "$v: the CLI survived" || pass "...ends the CLI"
+  pgrep -f "$T/watchdog" >/dev/null && fail "$v: the watchdog survived" || pass "...and its watchdog"
+done
+[ "$(uniq "$T/raced" | tr '\n' ' ')" = "_UORA_JOB _UORA_DOG " ] || fail "the race was not hit: $(cat "$T/raced")"
 
 # A signal between the lock's ln and the function's return.
 ln() { command ln "$@" || return; case "$2" in *.lock) kill -TERM "$(cut -d' ' -f3 "$2")" ;; esac; }

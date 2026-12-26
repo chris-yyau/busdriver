@@ -197,11 +197,15 @@ _uora_nap() {
 _uora_bg() {
   local lim="$1" in="$2" rc
   shift 2
+  # A signal between a fork and its "=$!" would leave the teardown without that pid: it then reads $! itself,
+  # and _UORA_PREV tells it whether $! is new.
+  _UORA_PREV="${!:-none}"
   set -m
   "$@" <"$in" >/dev/null 2>&1 &
   _UORA_JOB=$!
   ( set +m; sleep "$lim"; kill -KILL -- "-$_UORA_JOB" ) >/dev/null 2>&1 </dev/null &
   _UORA_DOG=$!
+  _UORA_PREV=""
   set +m
   wait "$_UORA_JOB" 2>/dev/null; rc=$?
   _UORA_JOB=""
@@ -418,8 +422,9 @@ _uora_id() {
   if [ "$_UORA_SENT" = yes ] && [ "$pressed" != lost ]; then
     case "$last" in HELD|NOTICE) _uora_end error send-held ;; esac
   fi
-  # What the page shows, for the next diagnosis. It never changes the status decided above.
-  if _uora_call 45 eval j-facts && [[ "$_UORA_R" == "{"* ]]; then
+  # What the page shows, for the next diagnosis. It never changes the status decided above, and is not asked
+  # of a page the operator has taken over.
+  if [ "$last" != HANDED ] && _uora_call 45 eval j-facts && [[ "$_UORA_R" == "{"* ]]; then
     # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
     _uora_record "$_UORA_RD" --argjson f "$_UORA_R" '.held = $f'
   fi
@@ -521,12 +526,13 @@ _uora_close() { # two tries; rc 0 when the space is confirmed closed
 # One order for every exit, normal, failed or cancelled. Signals are ignored from the start: under bash 3.2
 # a second one would skip the unlock. The browser part shares 50 s; publish, clean up and unlock always run.
 _uora_teardown() {
-  local handed end n p
+  local handed end n p last="${!:-none}"
   trap '' INT TERM HUP
+  [ -n "$_UORA_PREV" ] && [ "$last" != "$_UORA_PREV" ] || last=""
   rm -f -- "$_UORA_RD/permit"   # a call that starts late now does nothing
   [ -z "$_UORA_NAP" ] || kill "$_UORA_NAP" 2>/dev/null
   # Only the CLI's group, on a cancel. Never ego lite or its Node helper: every ego-browser session shares them.
-  for p in $_UORA_JOB $_UORA_DOG; do kill -KILL -- "-$p" 2>/dev/null; done
+  for p in $_UORA_JOB $_UORA_DOG $last; do kill -KILL -- "-$p" 2>/dev/null; done
   n="$(_uora_now)" || n=0
   _UORA_TD_END=$((n + 50)) _UORA_STEP_END="" _UORA_CLOSED=1
   if [ "$_UORA_OPENED" = 1 ]; then
@@ -561,14 +567,14 @@ _uora_early() {
 }
 
 # _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path>: everything after dispatch. A subshell
-# function in BOTH modes, so its traps never land in the caller's shell and a caller's errexit cannot abort
-# it. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
+# function in BOTH modes, so its traps never land in the caller's shell. A caller's errexit or nounset must not
+# end it: a core that dies before its teardown keeps the lock. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
 _uora_core() (
-  set +e
+  set +eu
   _uora_noloader
   _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8"
   _UORA_CUTOFF=$(( $6 - _UORA_RESERVE )) _UORA_STEP_END="" _UORA_TD_END=""
-  _UORA_LOCK_HANDLE="" _UORA_NAP="" _UORA_JOB="" _UORA_DOG="" _UORA_N=0 _UORA_LOST="" _UORA_OPENED=0 _UORA_CLOSED=1 _UORA_KEEP=0
+  _UORA_LOCK_HANDLE="" _UORA_NAP="" _UORA_JOB="" _UORA_DOG="" _UORA_PREV="" _UORA_N=0 _UORA_LOST="" _UORA_OPENED=0 _UORA_CLOSED=1 _UORA_KEEP=0
   _UORA_R="" _UORA_PAGE="" _UORA_UID="" _UORA_SENT="" _UORA_ARCHIVED=0 _UORA_NOREF=0 _UORA_HTTP="" _UORA_DET=""
   _UORA_LOG_LAST="" _UORA_LOG_N=0 _UORA_ST=error _UORA_WHY=internal
   # A cancelled consult must not go on to upload or send, and must release the lock. An async subshell starts

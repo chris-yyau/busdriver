@@ -53,13 +53,28 @@ exit 0
 EOF
   cp "$DIR/tests/lib/fake-ego-browser.sh" "$d/ego-browser"
   chmod +x "$d/uname" "$d/pgrep" "$d/sleep" "$d/open" "$d/ego-browser"
-  export PATH="$d:$PATH"
+  PATH="$d:$(uora_path_without_ego "$d")" || exit 1; export PATH
   uora_assert_fake "$d/ego-browser"
+}
+
+# uora_path_without_ego <dir>: PATH with a copy, as links under <dir>, in place of every directory that holds an
+# ego-browser, less that one file. The trusted resolver can refuse the fake, and must then have no other
+# ego-browser to go on to.
+uora_path_without_ego() {
+  local IFS=: p out="" n=0
+  for p in $PATH; do
+    if [ -e "$p/ego-browser" ]; then
+      n=$((n + 1)); mkdir -p "$1/path.$n" && ln -s "$p"/* "$1/path.$n/" && rm -f "$1/path.$n/ego-browser" || exit 1
+      p="$1/path.$n"
+    fi
+    out="$out${out:+:}$p"
+  done
+  printf '%s' "$out"
 }
 
 # uora_assert_fake <path>: ends the suite unless <path> is what "ego-browser" resolves to and is the fake.
 uora_assert_fake() {
-  if [ "$(command -v ego-browser)" != "$1" ] || ! cmp -s "$1" "$DIR/tests/lib/fake-ego-browser.sh"; then
+  if [ "$(type -aP ego-browser | sort -u)" != "$1" ] || ! cmp -s "$1" "$DIR/tests/lib/fake-ego-browser.sh"; then
     echo "FAIL: ego-browser resolves to '$(command -v ego-browser)', not to this suite's fake; refusing to run" >&2
     exit 1
   fi

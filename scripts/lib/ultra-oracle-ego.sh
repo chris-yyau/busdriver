@@ -154,6 +154,8 @@ _uora_ver_ge() {
 # Every exit path: the run dir keeps only record.json. find, not a glob: it also runs in the caller's shell.
 _uora_cleanup() { # <rd>
   [[ -d "$1" && ! -L "$1" ]] || return 0
+  # Out of a late call's reach first: it writes by path, so nothing can land in c while find empties it.
+  [ ! -d "$1/c" ] || mv -- "$1/c" "$1/gone"
   ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete )   # -path is a pattern: never the dir's name in it
 }
 

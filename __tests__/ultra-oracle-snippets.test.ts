@@ -516,13 +516,14 @@ const S = 'Follow the instructions in the attached file.'
 // E30's notice: titled "Pro consumes usage faster", with "Adjust effort" and "Got it".
 function dialog(body = 'Pro consumes usage faster', buttons = ['Adjust effort', 'Got it'], shown = true, heading?: string | null) {
   const pressed: string[] = []
-  const bs = buttons.map((b) => ({ textContent: b.replace(/ \((disabled|hidden)\)$/, ''), disabled: b.endsWith(' (disabled)'),
+  const name = (b: string) => b.replace(/ \((disabled|hidden|hidden label)\)$/, '')
+  const bs = buttons.map((b) => ({ textContent: name(b), innerText: b.endsWith(' (hidden label)') ? '' : name(b), disabled: b.endsWith(' (disabled)'),
     visibility: b.endsWith(' (hidden)') ? 'hidden' : 'visible', getClientRects: () => [{}], click: () => { pressed.push(b) } }))
   return {
     textContent: body + (body ? buttons.join('') : ''), innerText: body, pressed: () => pressed,
     getClientRects: () => (shown ? [{}] : []), getAttribute: () => (heading === null ? 'label title' : null),
     querySelectorAll: (s: string) => { if (s !== 'button') throw new Error('mock: ' + s); return bs },
-    querySelector: (s: string) => { if (s !== 'h1, h2') throw new Error('mock: ' + s); return heading === null ? null : { textContent: heading ?? body } },
+    querySelector: (s: string) => { if (s !== 'h1, h2') throw new Error('mock: ' + s); return heading === null ? null : { innerText: heading ?? body } },
   }
 }
 
@@ -534,6 +535,7 @@ describe('J-press', () => {
   it('presses "Got it" once on E30\'s dialog, also beside an empty or a hidden dialog', async () => {
     expect(await press({ dialogs: [dialog()] })).toEqual(['PRESSED', ['Got it']])
     expect(await press({ dialogs: [dialog(''), dialog(), dialog('Hidden', ['Got it'], false)] })).toEqual(['PRESSED', ['Got it']])
+    expect(await press({ dialogs: [{ ...dialog('Hidden text only'), innerText: '' }, dialog()] })).toEqual(['PRESSED', ['Got it']])
   })
   it.each([
     ['no dialog', { dialogs: [] }],
@@ -542,6 +544,8 @@ describe('J-press', () => {
     ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Got it', 'Got it'])] }],
     ['a disabled "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (disabled)'])] }],
     ['a hidden "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden)'])] }],
+    ['a "Got it" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden label)'])] }],
+    ['an "Adjust effort" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort (hidden label)', 'Got it'])] }],
     ['a hidden "Adjust effort" button', { dialogs: [dialog(undefined, ['Adjust effort (hidden)', 'Got it'])] }],
     ['the text in a hidden part only', { dialogs: [{ ...dialog(), innerText: 'Delete chat?' }] }],
     ['a dialog with visibility: hidden', { dialogs: [{ ...dialog(), visibility: 'hidden' }] }],

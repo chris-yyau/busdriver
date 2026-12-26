@@ -3,7 +3,8 @@
   try {
     if (location.origin !== 'https://chatgpt.com') return 'ERR origin';
     // ---- uora notice check (identical in j-id, j-press) ----
-    const text = (e) => String((e && e.textContent) || '').trim();
+    // Only what is on screen counts: innerText leaves hidden descendants out, textContent does not.
+    const text = (e) => String((e && e.innerText) || '').trim();
     const chips = (form) => Array.from(form.querySelectorAll('button[aria-label^="Remove "]'), (b) => b.getAttribute('aria-label'));
     const OWN = 'Remove uora-__UORA_TAG__.txt', S = 'Follow the instructions in the attached file.';
     // J-send's composer rules with the sentence in place: pressing "Got it" sends whatever the composer holds.
@@ -21,10 +22,9 @@
     // The "Got it" button of ChatGPT's usage notice, or null when it must not be pressed (E30, #1452).
     const gotIt = () => {
       if (location.pathname !== '/') return null;
-      // Only what is on screen counts: innerText leaves hidden descendants out, textContent does not.
       const seen = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible';
       const ds = Array.from(document.querySelectorAll('[role=dialog]')).filter((d) => seen(d) && text(d));
-      if (ds.length !== 1 || !String(ds[0].innerText || '').includes('Pro consumes usage faster')) return null;
+      if (ds.length !== 1 || !text(ds[0]).includes('Pro consumes usage faster')) return null;
       const named = (n) => Array.from(ds[0].querySelectorAll('button')).filter((b) => seen(b) && text(b) === n);
       const bs = named('Got it');
       return bs.length === 1 && !bs[0].disabled && named('Adjust effort').length === 1 && ours() ? bs[0] : null;

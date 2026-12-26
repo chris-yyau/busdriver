@@ -255,6 +255,12 @@ d="$T/Work[1]/run-x"; mkdir -p "$d/sub"; touch "$d/record.json" "$d/prompt.txt" 
 _uora_cleanup "$d"
 [ "$(ls -A "$d")" = record.json ] && pass "cleanup keeps record.json under a path with brackets" || fail "cleanup left: $(ls -A "$d")"
 
+# --- a call that is still writing while the run dir is emptied
+d="$T/run-late"; mkdir -p "$d/c"; touch "$d/record.json" "$d/c/r.1"
+# shellcheck disable=SC2329  # _uora_cleanup calls it
+( find() { touch "$d/c/answer.9.json" 2>/dev/null && touch "$T/late-write"; command find "$@"; }; _uora_cleanup "$d" )
+[ ! -e "$T/late-write" ] && [ "$(ls -A "$d")" = record.json ] && pass "a call that writes during the cleanup leaves nothing" || fail "cleanup left: $(ls -AR "$d")"
+
 # --- a caller whose shell options and IFS would break the core
 uora_scenario 'j-id=@lost' 'j-poll=ERR network'
 r="$(source "$DIR/scripts/lib/ultra-oracle.sh"; uora_inproc; uora_fast_clock

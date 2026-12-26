@@ -154,10 +154,13 @@ _uora_ver_ge() {
 # Every exit path: the run dir keeps only record.json. find, not a glob: it also runs in the caller's shell. Its
 # -path is a pattern, so the dir's own name is never in it.
 _uora_cleanup() { # <rd>
+  local left
   [[ -d "$1" && ! -L "$1" ]] || return 0
   # Out of a late call's reach first: it writes by path, so nothing can land in c while find empties it.
   [ ! -d "$1/c" ] || mv -- "$1/c" "$1/gone"
-  ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete ) \
+  # Looked at again: Apple's find reports success when it could not delete.
+  left="$(cd -- "$1" && { find . -mindepth 1 ! -path ./record.json -delete 2>/dev/null; find . -mindepth 1 ! -path ./record.json; })" \
+    && [ -z "$left" ] \
     || { echo "ultra-oracle: the run dir could not be emptied and may hold the prompt or the answer; delete it: $1" >&2; return 1; }
 }
 
@@ -205,6 +208,7 @@ _uora_nap() {
   _UORA_NAP=$!
   wait "$_UORA_NAP" 2>/dev/null
   _UORA_NAP=""
+  _uora_orphan   # also while another consult holds the lock
 }
 
 # _uora_bg <limit-secs> <stdin-file> <cmd…>: runs cmd as its own process group ("set -m" makes the job a
@@ -257,6 +261,19 @@ _uora_known() {
 # _uora_parent <pid>: its parent's pid, or nothing when it cannot be read.
 _uora_parent() { ps -o ppid= -p "$1" 2>/dev/null | tr -dc '0-9'; }
 
+# _uora_orphan [quick]: ends a blocking consult whose caller was killed alone and could not pass the signal on. When
+# the shell that runs the consult, or the one above that waits in "$( )", dies, the child gets another parent.
+# "quick" forks nothing, for the moment before a launch; it cannot tell a dead caller nobody has reaped yet.
+_uora_orphan() {
+  [ "${_UORA_MODE:-background}" = blocking ] && [ -z "$_UORA_TD_END" ] || return 0
+  if [ "${1:-}" = quick ]; then
+    kill -0 "${_UORA_UP%% *}" 2>/dev/null && kill -0 "$_UORA_UP2" 2>/dev/null && return 0
+  else
+    [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] && return 0
+  fi
+  _uora_abort 143
+}
+
 # _uora_result <n> <key>: call n's result line in _UORA_R; rc 1, with _UORA_R empty, when the call is lost.
 _uora_result() {
   local f="$_UORA_RD/c/r.$1" line=""
@@ -306,10 +323,7 @@ _uora_call() {
   n=$((_UORA_N + 1)); _UORA_N="$n"
   # Rendered before the clock is read, so nothing slow lies between that check and the launch.
   _uora_render "$n" "$op" "$snip" || rendered=0
-  # A blocking caller killed alone cannot pass the signal on, so its consult stops itself, after the slow
-  # part: when the shell that runs it, or the one above that waits in "$( )", dies, the child gets another parent.
-  [ "$_UORA_MODE" = background ] || [ -n "$_UORA_TD_END" ] \
-    || [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] || _uora_abort 143
+  _uora_orphan   # after the slow part
   if [ -n "$_UORA_TD_END" ]; then
     left="$(_uora_until "$_UORA_TD_END")"; [ "$left" -gt 0 ] || return 8
   else
@@ -324,6 +338,8 @@ _uora_call() {
   fi
   [ "$lim" -le "$left" ] || lim="$left"
   [ "$rendered" = 1 ] || { _uora_log "$key" unrendered; _UORA_R=STOPPED; return 0; }   # no call was made
+  _uora_orphan quick   # the clock reads above took time too
+  _UORA_PREV="${!:-none}"   # until _uora_bg has forked, a cancel finds $! unchanged: nothing was launched
   # Counted as lost until its result is read, so a cancel in the middle finds it here. Only these three
   # calls touch the composer that all ChatGPT home pages share.
   case "$key" in
@@ -507,6 +523,7 @@ _uora_flow() {
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
     *) _uora_cut; return ;;
   esac
+  _uora_orphan
   _uora_sweep files
   _uora_browser || return
   _uora_call 45 open || { _uora_cut; return; }
@@ -554,6 +571,11 @@ _uora_close() { # two tries; rc 0 when the space is confirmed closed
 _uora_teardown() {
   local handed end n p last="${!:-none}"
   trap '' INT TERM HUP
+  if [ -n "$_UORA_PREV" ] && [ "$last" = "$_UORA_PREV" ]; then   # cancelled before the launch: that call is not lost
+    case "$_UORA_LOST" in
+      " $_UORA_N:"*) p="${_UORA_LOST# }"; p="${p%% *}"; _UORA_LOST="${_UORA_LOST/ $p/}"; [ "${p#*:}" != j-send ] || _UORA_SENT="" ;;
+    esac
+  fi
   [ -n "$_UORA_PREV" ] && [ "$last" != "$_UORA_PREV" ] || last=""
   rm -f -- "$_UORA_RD/permit"   # a call that starts late now does nothing
   [ -z "$_UORA_NAP" ] || kill "$_UORA_NAP" 2>/dev/null
@@ -582,11 +604,14 @@ _uora_teardown() {
 }
 
 # ---- the consult --------------------------------------------------------------------------------------
-# _uora_early <out> <reason> [<detail>]: .err and .hint for a consult that ends before its core starts.
+# _uora_early <out> <reason> [<detail>] [<run dir>]: empties the run dir, then .err and .hint, for a consult that
+# ends before its core starts.
 _uora_early() {
-  local h
-  h="$(_uora_hint "$2" "${3:-}")${_UORA_NOTE_HINT:+ $_UORA_NOTE_HINT}"
-  printf '%s\n' "$2" > "$1.err" 2>/dev/null
+  local h e="$2"
+  h="$(_uora_hint "$2" "${3:-}")"
+  [ -z "${4:-}" ] || _uora_cleanup "$4" 2>/dev/null || { e="$e"$'\n'run-cleanup; h="$h $(_uora_hint run-cleanup "$4")"; }
+  h="$h${_UORA_NOTE_HINT:+ $_UORA_NOTE_HINT}"
+  printf '%s\n' "$e" > "$1.err" 2>/dev/null
   printf '%s\n' "$h" > "$1.hint" 2>/dev/null
   echo "ultra-oracle: $h" >&2
 }
@@ -599,7 +624,8 @@ _uora_core() (
   set +eufC
   IFS=$' \t\n'
   _uora_noloader
-  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8" _UORA_UP="$9"
+  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8" _UORA_UP="$9" _UORA_UP2="${9#* }"
+  kill -0 "$_UORA_UP2" 2>/dev/null || _UORA_UP2="${9%% *}"   # another user's, such as login: only ps can watch it
   _UORA_CUTOFF=$(( $6 - _UORA_RESERVE )) _UORA_STEP_END="" _UORA_TD_END=""
   _UORA_LOCK_HANDLE="" _UORA_NAP="" _UORA_JOB="" _UORA_DOG="" _UORA_PREV="" _UORA_N=0 _UORA_LOST="" _UORA_OPENED=0 _UORA_CLOSED=1 _UORA_KEEP=0
   _UORA_R="" _UORA_PAGE="" _UORA_UID="" _UORA_SENT="" _UORA_ARCHIVED=0 _UORA_NOREF=0 _UORA_HTTP="" _UORA_DET=""
@@ -706,11 +732,10 @@ _uora_consult() {
     exit "$st" ) || st=$?
   if [ "$st" != 0 ]; then
     why="$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err" 2>/dev/null)"
-    _uora_cleanup "$rd" || :
     case "$st" in
-      1) _uora_early "$out" input "$why" ;;
-      3) _uora_early "$out" cancelled ;;
-      *) _uora_early "$out" internal "record.json could not be written" ;;
+      1) _uora_early "$out" input "$why" "$rd" ;;
+      3) _uora_early "$out" cancelled "" "$rd" ;;
+      *) _uora_early "$out" internal "record.json could not be written" "$rd" ;;
     esac
     printf 'error'; return 1
   fi
@@ -728,7 +753,7 @@ _uora_consult() {
       disown 2>/dev/null || true
       exit 0
     ) >/dev/null; then
-      _uora_cleanup "$rd" || :; printf 'error'; return 1
+      _uora_early "$out" internal "the background consult could not be started" "$rd"; printf 'error'; return 1
     fi
     printf 'dispatched'; return 0
   fi

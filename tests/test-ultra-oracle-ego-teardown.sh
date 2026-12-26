@@ -128,15 +128,18 @@ uora_scenario 'j-home=ERR pro'; OUT="$T/out/pipe.md"
 ST="$(cat "$T/st")" ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
 chk "stderr closed by the caller" error pro-unavailable
 
-# A cleanup that fails is said, and the lock still goes.
-find() { case "$*" in *record.json\ -delete) return 1 ;; esac; command find "$@"; }
+# A cleanup that fails is said, and the lock still goes. Apple's find then still reports success.
+find() { case "$*" in *record.json\ -delete) return 0 ;; esac; command find "$@"; }
 for m in blocking background; do
   uora_run "$m"
   case "$ST" in ok|rc=0) ;; *) fail "$m: a failed cleanup changed the status: $ST" ;; esac
   [ "$ERR" = run-cleanup ] && [ -z "$(uora_lock)" ] && [[ "$HINT" == *"could not be emptied"*"$(uora_rd)"* ]] && pass "$m: a failed cleanup is in the hint, with the run dir" || fail "$m: failed cleanup: $ERR, lock '$(uora_lock)', hint $HINT"
   rm -rf "$(uora_rd)"
 done
-unset -f find
+printf 'x\0' >"$T/nul.txt"; uora_scenario; OUT="$T/out/earlyclean.md"
+ST="$(_uora_consult --prompt-file "$T/nul.txt" --out "$OUT" 2>/dev/null)"; unset -f find
+[ "$ST $(tr '\n' ' ' <"$OUT.err")" = "error input run-cleanup " ] && grep -q "$(uora_rd)" "$OUT.hint" && pass "...also before the core starts" || fail "early cleanup: $ST, $(cat "$OUT.err" "$OUT.hint")"
+rm -rf "$(uora_rd)"
 
 # Only the blocking wrapper is killed: nobody passes the signal on, and still nothing is sent.
 mkdir -p "$T/repo"; git -C "$T/repo" init -q
@@ -191,6 +194,26 @@ ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
 chk "the caller is killed while J-send is rendered" none cancelled
 [ "$(uora_count j-attached)" = 1 ] && [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "late orphan calls: $(uora_calls)"
 
+# ...and during the last clock read before J-send.
+eval "real_$(declare -f _uora_until)"
+_uora_until() { real__uora_until "$@"; [ "$_UORA_N" != 6 ] || [ -n "$_UORA_TD_END" ] || { kill -KILL "$(cat "$T/caller")"; command sleep 0.5; } 2>/dev/null; }
+uora_scenario; OUT="$T/out/clock.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!; echo "$p" >"$T/caller"
+{ wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
+i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+eval "$(declare -f real__uora_until | sed '1s/^real_//')"
+ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+chk "the caller is killed during the last clock read" none cancelled
+[ "$(uora_count j-attached)" = 1 ] && [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "clock orphan calls: $(uora_calls)"
+# ...and while another consult holds the lock.
+echo "beef 1 4242 00112233445566aa" >"$(_ultra_oracle_lock_file ego-lite)"; : >"$F/closed"
+uora_scenario; OUT="$T/out/waiter.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!
+until_ok eval '[ -e "$(uora_rd)/permit" ]'; { kill -KILL "$p"; wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
+ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
+i=0; while [ "$(ls -A "$(uora_rd)")" != record.json ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
+chk "the caller is killed while the consult waits for the lock" none cancelled '' 1
+[ -z "$(uora_calls)" ] && [ ! -e "$F/opens" ] && pass "...and ego lite is not started" || fail "waiter: $(uora_calls), opens $(cat "$F/opens")"
+rm -f "$(uora_lock)" "$F/closed"
+
 # The answer stays in the private run dir until the space is closed.
 start background 'j-archive=~2 ARCHIVED'
 until_ok test -e "$F/waiting"; [ -s "$(uora_rd)/answer.txt" ] && [ ! -e "$OUT.tmp" ] && pass "an accepted answer waits in the run dir" || fail "answer: $(ls "$(uora_rd)" "$OUT"*)"
@@ -224,6 +247,17 @@ for v in _UORA_JOB _UORA_DOG; do
   pgrep -f "$T/watchdog" >/dev/null && fail "$v: the watchdog survived" || pass "...and its watchdog"
 done
 [ "$(uniq "$T/raced" | tr '\n' ' ')" = "_UORA_JOB _UORA_DOG " ] || fail "the race was not hit: $(cat "$T/raced")"
+
+# A signal just before J-send is launched: that call is not lost, so the lock goes even if the space stays open.
+set -T; rm -f "$T/raced"
+# shellcheck disable=SC2064  # $T is meant to expand now
+trap "[ \"\$BASH_COMMAND\" != 'set -m' ] || [ \"\$_UORA_N\" != 6 ] || [ -e '$T/raced' ] || { : >'$T/raced'; kill -TERM \"\$_UORA_PID\"; }" DEBUG
+start background 'close*=HANDED'
+trap - DEBUG; set +T
+finish rced; ST="rc=$(cat "$OUT.rc")"
+[ -e "$T/raced" ] || fail "the launch window was not hit"
+chk "TERM just before J-send is launched" 'rc=1' cancelled 'could not be closed'
+[ "$(uora_count j-send)" = 0 ] && [[ "$HINT" != *'may have happened'* ]] && pass "...is not taken for a send" || fail "calls $(uora_calls), hint $HINT"
 
 # A signal between the lock's ln and the function's return.
 ln() { command ln "$@" || return; case "$2" in *.lock) kill -TERM "$(cut -d' ' -f3 "$2")" ;; esac; }

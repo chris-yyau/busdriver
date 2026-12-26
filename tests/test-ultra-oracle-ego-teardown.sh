@@ -148,100 +148,12 @@ ST="$(_uora_consult --prompt-file "$T/nul.txt" --out "$OUT" 2>/dev/null)"; unset
 [ "$ST $(tr '\n' ' ' <"$OUT.err")" = "error input run-cleanup " ] && grep -q "$(uora_rd)" "$OUT.hint" && pass "...also before the core starts" || fail "early cleanup: $ST, $(cat "$OUT.err" "$OUT.hint")"
 rm -rf "$(uora_rd)"
 
-# Only the blocking wrapper is killed: nobody passes the signal on, and still nothing is sent.
-mkdir -p "$T/repo"; git -C "$T/repo" init -q
-as_wrapper() { cd "$T/repo" && exec bash "$DIR/scripts/ultra-oracle-consult-run.sh" --mode blocking --prompt-file "$T/prompt.txt" --out "$OUT"; }
-as_subshell() { _uora_consult --prompt-file "$T/prompt.txt" --out "$OUT"; }
-as_substitution() { got="$(_uora_consult --prompt-file "$T/prompt.txt" --out "$OUT")"; echo "$got"; }
-# KILL for the last: this suite's EXIT trap makes bash hold a TERM until the substitution returns.
-for c in "as_wrapper TERM" "as_subshell TERM" "as_substitution KILL"; do
-  s="${c#* }" c="${c% *}"; uora_scenario 'j-attached=~3 ATTACHED'; OUT="$T/out/$c.md"
-  ( "$c" ) >/dev/null 2>&1 & p=$!
-  until_ok test -e "$F/waiting" || fail "$c: the consult never reached j-attached: $(uora_calls)"
-  { kill -"$s" "$p"; wait "$p"; } 2>/dev/null
-  until_ok test -s "$OUT.err"
-  i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-  ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
-  chk "$c: only the caller is killed" none cancelled
-  [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "$c: orphan calls: $(uora_calls)"
-done
-
-# ...also when it dies while the input is being copied, before the core exists.
-cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
-uora_scenario; OUT="$T/out/early.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!
-until_ok test -e "$T/staging" || fail "the consult never reached staging"
-{ kill -KILL "$p"; wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"; unset -f cat
-i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
-chk "the caller is killed while the input is copied" none cancelled
-[ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "early orphan calls: $(uora_calls)"
-# ...and when it is the very shell that would have started the core.
-cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
-rm -f "$T/staging"; uora_scenario; OUT="$T/out/direct.md"; ( as_subshell ) >/dev/null 2>&1 & p=$!
-until_ok test -e "$T/staging" || fail "the consult never reached staging"
-{ kill -TERM "$p"; wait "$p"; } 2>/dev/null; unset -f cat
-i=0; while [ "$(ls -A "$(uora_rd)")" != record.json ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-[ "$(ls -A "$(uora_rd)")" = record.json ] && [ -z "$(uora_calls)" ] && pass "a caller killed while it copies the input leaves no prompt" || fail "left: $(ls -A "$(uora_rd)"), calls $(uora_calls)"
-# ...also when that input is then refused.
-cat() { command cat "$@" || return; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 2; }; }
-printf 'secret\0' >"$T/nul.txt"; rm -f "$T/staging"; uora_scenario; OUT="$T/out/refused.md"
-( _uora_consult --prompt-file "$T/nul.txt" --out "$OUT" ) >/dev/null 2>&1 & p=$!
-until_ok test -e "$T/staging" || fail "the consult never reached staging"
-{ kill -TERM "$p"; wait "$p"; } 2>/dev/null; unset -f cat
-i=0; while [ -n "$(ls -A "$(uora_rd)")" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-[ -z "$(ls -A "$(uora_rd)")" ] && rmdir "$(uora_rd)" && pass "...nor does one whose input is refused" || fail "left: $(ls -A "$(uora_rd)")"
-# ...and while J-send is being rendered.
-eval "real_$(declare -f _uora_render)"
-_uora_render() { real__uora_render "$@"; [ "$3" != j-send ] || kill -KILL "$(cat "$T/caller")"; }
-uora_scenario; OUT="$T/out/render.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!; echo "$p" >"$T/caller"
-{ wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
-i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-eval "$(declare -f real__uora_render | sed '1s/^real_//')"
-ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
-chk "the caller is killed while J-send is rendered" none cancelled
-[ "$(uora_count j-attached)" = 1 ] && [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "late orphan calls: $(uora_calls)"
-
-# ...and during the last clock read before J-send.
-eval "real_$(declare -f _uora_until)"
-_uora_until() { real__uora_until "$@"; [ "$_UORA_N" != 6 ] || [ -n "$_UORA_TD_END" ] || { kill -KILL "$(cat "$T/caller")"; command sleep 0.5; } 2>/dev/null; }
-uora_scenario; OUT="$T/out/clock.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!; echo "$p" >"$T/caller"
-{ wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
-i=0; while [ -n "$(uora_lock)" ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-eval "$(declare -f real__uora_until | sed '1s/^real_//')"
-ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
-chk "the caller is killed during the last clock read" none cancelled
-[ "$(uora_count j-attached)" = 1 ] && [ "$(uora_count j-send)" = 0 ] && pass "...and nothing is sent" || fail "clock orphan calls: $(uora_calls)"
-# ...and while another consult holds the lock.
-echo "beef 1 4242 00112233445566aa" >"$(_ultra_oracle_lock_file ego-lite)"; : >"$F/closed"
-uora_scenario; OUT="$T/out/waiter.md"; ( as_substitution ) >/dev/null 2>&1 & p=$!
-until_ok eval '[ -e "$(uora_rd)/permit" ]'; { kill -KILL "$p"; wait "$p"; } 2>/dev/null; until_ok test -s "$OUT.err"
-ST=none ERR="$(head -1 "$OUT.err")" HINT="$(cat "$OUT.hint")"
-i=0; while [ "$(ls -A "$(uora_rd)")" != record.json ] && [ "$i" -lt 100 ]; do i=$((i + 1)); command sleep 0.1; done
-chk "the caller is killed while the consult waits for the lock" none cancelled '' 1
-[ -z "$(uora_calls)" ] && [ ! -e "$F/opens" ] && pass "...and ego lite is not started" || fail "waiter: $(uora_calls), opens $(cat "$F/opens")"
-rm -f "$(uora_lock)" "$F/closed"
-
 # The answer stays in the private run dir until the space is closed.
 start background 'j-archive=~2 ARCHIVED'
 until_ok test -e "$F/waiting"; [ -s "$(uora_rd)/answer.txt" ] && [ ! -e "$OUT.tmp" ] && pass "an accepted answer waits in the run dir" || fail "answer: $(ls "$(uora_rd)" "$OUT"*)"
 finish rced; ST="rc=$(cat "$OUT.rc")"
 chk "...and is then published" 'rc=0' ''
 [ -s "$OUT" ] && [ ! -e "$OUT.tmp" ] || fail "published: $(ls "$OUT"*)"
-
-printf '#!/bin/sh\nexit 1\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
-n="$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)"; uora_run blocking; rm "$T/bin/ps"; hash -r
-chk "a caller that cannot be named" error internal 'ps could not name'
-printf '#!/bin/sh\nexit 126\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r
-( set -e; _uora_consult --prompt x --out "$T/out/errexit.md" >"$T/tok" 2>/dev/null )   # not in a condition: that would turn errexit off
-[ "$(cat "$T/tok")" = error ] && pass "...with its token under a caller's set -e" || fail "no token under set -e"
-rm "$T/bin/ps"; hash -r
-[ "$(ls "$HOME/.cache/busdriver/ultra-oracle" | wc -l)" = "$n" ] && pass "...and nothing is copied" || fail "a run dir was made"
-printf '#!/bin/sh\necho "  4242     1"\n' >"$T/bin/ps"; chmod +x "$T/bin/ps"; hash -r; uora_run blocking; rm "$T/bin/ps"; hash -r
-chk "a blocking caller that is gone from the start" error cancelled
-[ -z "$(uora_calls)" ] && pass "...makes no call" || fail "calls: $(uora_calls)"
-ps() { return 1; }; uora_run blocking; unset -f ps
-chk "a caller that cannot be read counts as gone" error cancelled
-[ -z "$(uora_calls)" ] && pass "...and no call is made" || fail "unreadable caller calls: $(uora_calls)"
 
 # A signal between the fork of a call, or of its watchdog, and the line that records its pid.
 eval "fast_$(declare -f sleep)"

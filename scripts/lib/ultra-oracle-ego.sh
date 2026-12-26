@@ -208,7 +208,6 @@ _uora_nap() {
   _UORA_NAP=$!
   wait "$_UORA_NAP" 2>/dev/null
   _UORA_NAP=""
-  _uora_orphan   # also while another consult holds the lock
 }
 
 # _uora_bg <limit-secs> <stdin-file> <cmd…>: runs cmd as its own process group ("set -m" makes the job a
@@ -256,22 +255,6 @@ _uora_known() {
     *) return 1 ;;
   esac
   [[ "$2" =~ ^($re)$ ]]
-}
-
-# _uora_parent <pid>: its parent's pid, or nothing when it cannot be read.
-_uora_parent() { ps -o ppid= -p "$1" 2>/dev/null | tr -dc '0-9'; }
-
-# _uora_orphan [quick]: ends a blocking consult whose caller was killed alone and could not pass the signal on. When
-# the shell that runs the consult, or the one above that waits in "$( )", dies, the child gets another parent.
-# "quick" forks nothing, for the moment before a launch; it cannot tell a dead caller nobody has reaped yet.
-_uora_orphan() {
-  [ "${_UORA_MODE:-background}" = blocking ] && [ -z "$_UORA_TD_END" ] || return 0
-  if [ "${1:-}" = quick ]; then
-    kill -0 "${_UORA_UP%% *}" 2>/dev/null && kill -0 "$_UORA_UP2" 2>/dev/null && return 0
-  else
-    [ "$(_uora_parent "$_UORA_PID") $(_uora_parent "${_UORA_UP%% *}")" = "$_UORA_UP" ] && return 0
-  fi
-  _uora_abort 143
 }
 
 # _uora_result <n> <key>: call n's result line in _UORA_R; rc 1, with _UORA_R empty, when the call is lost.
@@ -323,7 +306,6 @@ _uora_call() {
   n=$((_UORA_N + 1)); _UORA_N="$n"
   # Rendered before the clock is read, so nothing slow lies between that check and the launch.
   _uora_render "$n" "$op" "$snip" || rendered=0
-  _uora_orphan   # after the slow part
   if [ -n "$_UORA_TD_END" ]; then
     left="$(_uora_until "$_UORA_TD_END")"; [ "$left" -gt 0 ] || return 8
   else
@@ -338,7 +320,6 @@ _uora_call() {
   fi
   [ "$lim" -le "$left" ] || lim="$left"
   [ "$rendered" = 1 ] || { _uora_log "$key" unrendered; _UORA_R=STOPPED; return 0; }   # no call was made
-  _uora_orphan quick   # the clock reads above took time too
   _UORA_PREV="${!:-none}"   # until _uora_bg has forked, a cancel finds $! unchanged: nothing was launched
   # Counted as lost until its result is read, so a cancel in the middle finds it here. Only these three
   # calls touch the composer that all ChatGPT home pages share.
@@ -523,7 +504,6 @@ _uora_flow() {
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
     *) _uora_cut; return ;;
   esac
-  _uora_orphan
   _uora_sweep files
   _uora_browser || return
   _uora_call 45 open || { _uora_cut; return; }
@@ -616,7 +596,7 @@ _uora_early() {
   echo "ultra-oracle: $h" >&2
 }
 
-# _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path> <callers>: everything after dispatch. A subshell
+# _uora_core <mode> <out> <rd> <tag> <cap> <deadline> <bin> <path>: everything after dispatch. A subshell
 # function in BOTH modes, so its traps never land in the caller's shell. The caller's shell options and IFS are
 # reset: a core that errexit or nounset ends before its teardown keeps the lock, and noglob, noclobber or
 # another IFS would break it quietly. It publishes and records the status; the caller reads it back and, in background mode, writes .rc.
@@ -624,8 +604,7 @@ _uora_core() (
   set +eufC
   IFS=$' \t\n'
   _uora_noloader
-  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8" _UORA_UP="$9" _UORA_UP2="${9#* }"
-  kill -0 "$_UORA_UP2" 2>/dev/null || _UORA_UP2="${9%% *}"   # another user's, such as login: only ps can watch it
+  _UORA_MODE="$1" _UORA_OUT="$2" _UORA_RD="$3" _UORA_TAG="$4" _UORA_CAP="$5" _UORA_BIN="$7" _UORA_CPATH="$8"
   _UORA_CUTOFF=$(( $6 - _UORA_RESERVE )) _UORA_STEP_END="" _UORA_TD_END=""
   _UORA_LOCK_HANDLE="" _UORA_NAP="" _UORA_JOB="" _UORA_DOG="" _UORA_PREV="" _UORA_N=0 _UORA_LOST="" _UORA_OPENED=0 _UORA_CLOSED=1 _UORA_KEEP=0
   _UORA_R="" _UORA_PAGE="" _UORA_UID="" _UORA_SENT="" _UORA_ARCHIVED=0 _UORA_NOREF=0 _UORA_HTTP="" _UORA_DET=""
@@ -652,13 +631,8 @@ _uora_core() (
 # returns its token directly.
 _uora_consult() {
   local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st why
-  local p up re='^ *([0-9]+) +([0-9]+) *$'
   local state_dir git_root skip
   local -a ctx_arr=()
-  # This shell and the one above it, read before anything is copied. $$ would not do: it names the script, not a
-  # subshell of it. With exec, sh is this shell's own child.
-  up="$(exec /bin/sh -c 'ps -o pid=,ppid= -p "$PPID"' 2>/dev/null)" || up=""
-  [[ "$up" =~ $re ]] && up="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || up=""
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
   [ -n "$_UORA_NOTE_HINT" ] && echo "ultra-oracle: $_UORA_NOTE_HINT" >&2
@@ -713,9 +687,6 @@ _uora_consult() {
   bin="${rb%%$'\t'*}" cpath="${rb#*$'\t'}"
   _uora_page_ok || { _uora_early "$out" internal "a file of scripts/hooks/ultra-oracle-page is missing"; printf 'error'; return 1; }
   _uora_probe "$bin" "$cpath" || { _uora_early "$out" browser-unavailable; printf 'skipped:unavailable'; return 3; }
-  [ -n "$up" ] || { _uora_early "$out" internal "ps could not name the calling shell"; printf 'error'; return 1; }
-  # Already launchd's child: the caller that waited for this blocking consult died before its first line.
-  [ "$mode" = background ] || [ "${up#* }" != 1 ] || { _uora_early "$out" cancelled; printf 'error'; return 1; }
   run="$(_uora_new_run)" || { _uora_early "$out" internal "the run dir could not be created"; printf 'error'; return 1; }
   tag="${run%%$'\t'*}" rd="${run#*$'\t'}"
   deadline=$(( t0 + cap )) st=0
@@ -726,9 +697,6 @@ _uora_consult() {
     st=0; _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err" || st=1
     [ "$st" != 0 ] || _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
       '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' || st=2
-    # Killed alone, the shell that would start the core leaves this one with another parent.
-    p="$(exec /bin/sh -c 'ps -o ppid= -p "$PPID"' 2>/dev/null)"
-    [ "${p//[!0-9]/}" = "${up%% *}" ] || { _uora_cleanup "$rd"; st=3; }
     exit "$st" ) || st=$?
   if [ "$st" != 0 ]; then
     why="$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err" 2>/dev/null)"
@@ -748,7 +716,7 @@ _uora_consult() {
       set -m 2>/dev/null || true
       ( set +e
         trap : TERM HUP   # a signal to the whole group ends the core; this shell still has to write .rc
-        _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" "$up"
+        _uora_core background "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath"
         case "$(_uora_status_of "$rd")" in ok) st=0 ;; timeout) st=124 ;; unavailable) st=3 ;; *) st=1 ;; esac
         printf '%s' "$st" > "$out.rc.partial" && mv -f "$out.rc.partial" "$out.rc" ) </dev/null >/dev/null 2>&9 &
       disown 2>/dev/null || true
@@ -758,7 +726,7 @@ _uora_consult() {
     fi
     printf 'dispatched'; return 0
   fi
-  _uora_core blocking "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" "$up" </dev/null || :
+  _uora_core blocking "$out" "$rd" "$tag" "$cap" "$deadline" "$bin" "$cpath" </dev/null || :
   case "$(_uora_status_of "$rd")" in
     ok) printf 'ok'; return 0 ;;
     timeout) printf 'timeout'; return 124 ;;

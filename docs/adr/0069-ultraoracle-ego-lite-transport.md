@@ -57,14 +57,11 @@ its flags, tokens, return codes and output files.
   serialized. They cannot send each other's prompt. An attachment does not outlive its tab (F14), and
   J-send sends only when every attachment in the composer is its own. One of them can end `draft` or
   `send`.
-- To cancel a consult, signal its core, or the process group of a background one. As a backstop, which the Chrome transport did not
-  have, a blocking consult whose caller was killed alone ends itself: it checks the shell that runs it and the
-  one above before each call and after each wait (1 s for the lock, up to 15 s between polls, 60 s after a rate
-  error). Accepted: a shell further up is not watched, and
-  a caller that dies in the milliseconds around a launch, or that its own parent has not reaped by then, is
-  seen only at the next check, which can be after the send.
-- Accepted: SIGKILL of the shell that runs the consult, or a signal in the milliseconds between the copy of the
-  input and the core's traps, leaves the prompt in the run dir (mode 0700) until a later consult sweeps it.
+- To cancel a consult, signal its core, or the process group of a background one. Accepted: a blocking consult
+  whose caller alone was killed goes on to its normal end. A watch on the caller was built and taken out: the
+  skills call through several shells, so it missed the real caller, and it made every consult depend on `ps`.
+- Accepted: SIGKILL, or a signal that reaches the consult's shell alone or between the copy of the input and
+  the core's traps, can leave the prompt in the run dir (mode 0700) until a later consult sweeps it.
 - The operator can end a consult by taking control of its space (`handed`).
 - Rollback is a revert.
 

@@ -31,11 +31,18 @@ jq -j .text "$F/answer-cjk.json" | cmp -s - "$OUT" && pass "...published unchang
 
 # Old run dirs go only once "open" has seen them: it closes a leftover space whose run dir still exists.
 old="$HOME/.cache/busdriver/ultra-oracle/run-00000000000000aa"
-mkdir -p "$old"; echo '{}' >"$old/record.json"; touch -t 202001010000 "$old"
+mkdir -p "$old" "${old%aa}bb"; echo '{}' >"$old/record.json"; echo secret >"${old%aa}bb/uora.txt"; echo new >"${old%aa}bb/new"
+mkdir -p "${old%run-*}other"; echo keep >"${old%run-*}other/f"
+touch -t 202001010000 "${old%run-*}other/f" "$old/record.json" "${old%aa}bb/uora.txt" "$old"
 uora_run blocking 'open=@lost'
-[ -d "$old" ] && pass "an old run dir outlives a consult that could not open" || fail "swept before open"
+[ -f "$old/record.json" ] && pass "an old run dir outlives a consult that could not open" || fail "swept before open"
 uora_run blocking
-[ ! -e "$old" ] && pass "...and is swept by the next one that could" || fail "old run dir kept"
+[ -d "$old" ] && [ -z "$(ls -A "$old")" ] && pass "...and is emptied by the next one that could" || fail "old files kept: $(ls -A "$old")"
+[ "$(ls -A "${old%aa}bb")" = new ] && pass "...by each file's own age: a touched run dir keeps no old prompt" || fail "bb holds $(ls -A "${old%aa}bb")"
+touch -t 202001010000 "$old"; uora_run blocking
+[ ! -e "$old" ] && pass "...then removed" || fail "old run dir kept"
+[ -f "${old%run-*}other/f" ] && pass "...and nothing outside the run dirs is touched" || fail "swept outside the run dirs"
+rm -rf "${old%aa}bb" "${old%run-*}other"
 
 # --- starting the browser (step 3)
 uora_run_closed() { uora_scenario; : >"$F/closed"; uora_run "$@"; }

@@ -5,7 +5,7 @@
     const ed = document.querySelector('.ProseMirror');
     const form = ed && ed.closest('form');
     const ds = Array.from(document.querySelectorAll('[role=dialog]'))
-      .filter((d) => d.getClientRects().length > 0 && String(d.textContent || '').trim());
+      .filter((d) => d.getClientRects().length > 0 && getComputedStyle(d).visibility === 'visible' && String(d.textContent || '').trim());
     const h = ds.length ? ds[0].querySelector('h1, h2') : null;
     const title = ds.length ? String((h && h.textContent) || ds[0].getAttribute('aria-label') || '') : '';
     return JSON.stringify({ dialogs: ds.length, chips: form ? form.querySelectorAll('button[aria-label^="Remove "]').length : 0,

@@ -53,6 +53,10 @@ its flags, tokens, return codes and output files.
 - The browser lock has a new key (`ego-lite`). During the upgrade a session on an older version can
   run a Chrome consult beside an ego lite one. They are two independent consults.
 - A page script runs with the operator's rights in their browser. `step.js` is as sensitive as a hook.
+- Accepted, as before: the lock is per `HOME`, so two sessions of one user with different `HOME`s are not
+  serialized. They cannot send each other's prompt. An attachment does not outlive its tab (F14), and
+  J-send sends only when every attachment in the composer is its own. One of them can end `draft` or
+  `send`.
 - The operator can end a consult by taking control of its space (`handed`).
 - Rollback is a revert.
 

@@ -592,7 +592,7 @@ describe('J-input', () => {
 describe('J-facts', () => {
   const facts = async (o: DomOpts) => JSON.parse(await runRaw('j-facts', { location: HOME, document: dom(o).doc }))
   it('counts dialogs with text, chips and the sentence, and names the first dialog', async () => {
-    expect(await facts({ draft: S, removes: [ME], dialogs: [dialog(''), dialog()] })).toEqual({ dialogs: 1, chips: 1, sentence: true, title: 'Pro consumes usage faster' })
+    expect(await facts({ draft: S, removes: [ME], dialogs: [dialog(''), { ...dialog('Hidden'), visibility: 'hidden' }, dialog()] })).toEqual({ dialogs: 1, chips: 1, sentence: true, title: 'Pro consumes usage faster' })
     expect(await facts({})).toEqual({ dialogs: 0, chips: 0, sentence: false, title: '' })
     expect((await facts({ dialogs: [dialog('x', [], true, null)] })).title).toBe('label title')
   })

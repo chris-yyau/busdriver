@@ -28,13 +28,13 @@ async function uoraStep(cfg, env) {
 
   if (cfg.op === 'open') {
     for (const s of await env.listTaskSpaces()) {
-      // Only a space whose run dir is beside ours: the lock we hold covers those runs. Another HOME has its own lock.
+      // Only a space whose run dir is beside ours: the lock we hold covers those runs.
       const m = /^uora ([0-9a-f]{16})$/.exec(s.name);
       if (s.ownership !== 'agent' || !m || !fs.existsSync(cfg.rd + '/../run-' + m[1])) continue;
       if (!permit()) return done('STOPPED');
       // A leftover that will not close is not this consult's failure; the next consult tries again.
       try {
-        fs.utimesSync(cfg.rd + '/../run-' + m[1], new Date(), new Date());   // keeps its run dir from the sweep, for that next try
+        fs.utimesSync(cfg.rd + '/../run-' + m[1], new Date(), new Date());   // keeps the dir, not its files, from the sweep
         const old = await env.useTaskSpace(s.name);
         if (!permit()) return done('STOPPED');
         await old.finish({ keep: [] });

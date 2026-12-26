@@ -161,11 +161,14 @@ _uora_cleanup() { # <rd>
   done
 }
 
-# With the mutex held: run dirs older than twice the cap ceiling.
+# With the mutex held: what a run left goes once it is older than twice the cap ceiling, and its run dir once it
+# is empty and that old. "open" touches the dir of a leftover space that is still there, never the files in it.
 _uora_sweep() { # <ceiling-secs>
   local ceil="$1"
   case "$ceil" in ''|*[!0-9]*|0) ceil=3600 ;; esac
-  find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -mmin +"$(( (2 * ceil + 59) / 60 ))" -exec rm -rf -- {} + 2>/dev/null || :
+  ceil=$(( (2 * ceil + 59) / 60 ))
+  find "$(_uora_base)"/run-* -mindepth 1 -mmin +"$ceil" -delete 2>/dev/null || :
+  find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +"$ceil" -delete 2>/dev/null || :
 }
 
 # ---- waiting and calls ----------------------------------------------------------------------------

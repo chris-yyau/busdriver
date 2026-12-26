@@ -63,7 +63,7 @@ _ultra_oracle_diagnose_hint() {
 # concurrently; one hangs or harvests the other's tab. Serialize them with a portable, $HOME-anchored
 # file mutex (macOS ships no flock(1)). This serializes SAME-MACHINE consults, which is #477's scope
 # (a solo operator's overlapping council/plan-review); a serve shared across machines/accounts is a
-# KNOWN limitation the local lock can't cover — cross-client serialization is the serve's job (see the
+# KNOWN limitation the local lock can't cover (so are sessions with different $HOMEs; ADR 0069) — cross-client serialization is the serve's job (see the
 # remoteHost branch). The lock is published ATOMICALLY WITH its
 # metadata via ln(1) — a hardlink from a fully-written temp file, which fails if the target exists
 # (O_EXCL) — so a visible lock ALWAYS carries valid holder metadata; there is no create-then-write

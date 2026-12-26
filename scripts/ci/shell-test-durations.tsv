@@ -3,13 +3,10 @@
 # newer tests from one run: test-gate-trailing-escape-1598 (51668392921), test-shell-gate-text-skip* (51670339379). Refresh: see docs/ci/shell-test-inventory.md.
 test-litmus-mode-transition	849
 test-impl-gate-scope-519	413
-test-ultra-oracle-chrome-phases	204
-test-ultra-oracle-chrome-flow	174
 test-impl-gate-scope-553	162
 test-cmdword-subst-comment-1085	153
 test-blueprint-continuation	133
 test-pr-dual-voice	112
-test-ultra-oracle-chrome-timing	110
 test-marker-flatten-quotes-889-oracle	103
 test-cli-retry	101
 test-codex-prompt-transport	94
@@ -26,7 +23,6 @@ test-gate-scan-ceiling-1109	59
 test-ref-ff-gate	51
 test-design-marker-cd-prearm	49
 test-trusted-review-cli	49
-test-ultra-oracle-verdict	49
 test-gate-suite-isolation-1064	48
 test-needs-shipping	48
 test-litmus-pr-ceiling-1259	47
@@ -56,7 +52,6 @@ test-gate-classifier-fail-closed	19
 test-marker-case-776	19
 test-pre-merge-gate	19
 test-litmus-pr-history	18
-test-ultra-oracle-guard-record	18
 test-codex-nudge-premerge	17
 test-marker-string-executors	17
 test-pr-excluded-only-autopass	17
@@ -67,7 +62,6 @@ test-shell-gate-text-skip-1314	16
 test-shell-gate-text-skip-diff-1314	16
 test-ultra-oracle-note	16
 test-blueprint-receipt-e2e	15
-test-ultra-oracle-launch	15
 test-marker-1013-holes	14
 test-marker-heredoc-interp-1052	14
 test-pr-grind-check-wait	14
@@ -81,7 +75,6 @@ test-careful-guard-auto-mode	12
 test-dispatch-tmpdir-in-checkout-1228	12
 test-gitcmd-detect	12
 test-litmus-enrichment-epipe-876	12
-test-ultra-oracle-guard	12
 test-brainstorming-oracle-wrapper-root	11
 test-gate-deadline-baseexception-1516	11
 test-litmus-delayed-marker-790	10
@@ -164,7 +157,6 @@ test-marker-loop-binding-638	2
 test-marker-zsh-tables-1055	2
 test-observe-opt-in	2
 test-pass-merge-launder-782	2
-test-ultra-oracle-fake	2
 test-ack-ledger-content-identity	1
 test-ack-ledger-resolved	1
 test-adr-0038-tdd-not-default	1
@@ -271,7 +263,6 @@ test-staged-diff-hash	1
 test-ultimate-config	1
 test-ultimate-tier	1
 test-ultra-council	1
-test-ultra-oracle-child-render	1
 test-ultra-oracle-config	1
 test-ultra-oracle-staging	1
 test-ultra-oracle-sweep	1
@@ -282,3 +273,5 @@ test-ultraoracle-retrieve	1
 test-upstream-manifest	1
 test-worktree-base-chr59	1
 test-wrapper-home-1313	1
+test-ultra-oracle-ego-flow	120
+test-ultra-oracle-ego-teardown	45

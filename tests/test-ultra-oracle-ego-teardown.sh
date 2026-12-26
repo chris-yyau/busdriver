@@ -1,0 +1,142 @@
+#!/bin/bash
+# tests/test-ultra-oracle-ego-teardown.sh — how an ego lite consult ends when it is cancelled or a call is
+# lost: what is closed, when the lock is kept, and that late work finds no permit
+# (docs/specs/2026-12-26-ultraoracle-ego-transport-design.md, "Teardown"). In-process, with a fake ego-browser.
+# shellcheck disable=SC2034  # ST, ERR, HINT and SAID are read by chk (tests/lib/uora-test-env.sh)
+set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=/dev/null
+. "$DIR/tests/lib/uora-test-env.sh"
+uora_env; cd "$T" || exit 1
+# shellcheck source=/dev/null
+source "$DIR/scripts/lib/ultra-oracle.sh"
+uora_inproc
+uora_fast_clock
+ID=6a1f0c2e-1111-4222-8333-0000000c0de0
+# Everything else on the machine that ego-browser sessions share; no consult may end it.
+( exec -a 'ego lite' /bin/sleep 600 ) & DECOY=$!
+
+# kept <label>: the lock names this core and run, and the operator is told how
+# to clear it. Clears it for the next case.
+kept() {
+  local lf pid tag tagl
+  lf="$(uora_lock)"; tag="$(basename "$(uora_rd)")"; tag="${tag#run-}"
+  read -r _ _ pid tagl <"$lf"
+  if [ -n "$pid" ] && [ "$pid" = "$(cat "$F/core.pid")" ] && [ "$tagl" = "$tag" ]; then pass "$1: the lock names the core's pid and run"; else fail "$1: lock '$(cat "$lf")', core $(cat "$F/core.pid"), run $tag"; fi
+  if [[ "$SAID" == *"kept its lock"* && "$SAID" == *"ps -p $pid"* && "$SAID" == *"rm -f '$lf'"* && "$HINT" == *"kept its lock"* ]]; then pass "$1: ...and the recovery line is printed"; else fail "$1: said $SAID; hint $HINT"; fi
+  rm -f "$lf"
+}
+second() { sed -n 2p "$OUT.err"; }
+
+# --- a lost call whose space closes, or whose result arrives after all: the lock is released
+uora_run blocking 'upload=@lost'
+chk "a lost upload, closed" error upload
+uora_run blocking 'j-send=@lost' 'j-id*=+9 NOID'
+chk "a lost send, closed" error submit-uncertain
+uora_run blocking 'close=@lost'
+chk "the second close works -> ok" ok ''
+uora_run blocking 'open=@lost' 'close=ABSENT'
+chk "a lost open that made no space" error child-died
+[ -z "$(second)" ] && pass "...needs no cleanup notice" || fail "notice: $(second)"
+uora_run blocking 'open=@lost' 'close*=@lost'
+chk "a lost open that cannot be closed" error child-died 'could not be closed'
+[ "$(second)" = tab-cleanup ] && [ "$(uora_count close)" = 2 ] && pass "...is reported after two tries" || fail "notice: $(second), closes $(uora_count close)"
+uora_run blocking 'j-archive=@lost' 'close*=@lost'
+chk "a lost archive that cannot be closed -> ok" ok archive 'could not be closed'
+uora_run blocking 'j-id=HANDED' 'j-facts=HANDED' 'close=HANDED'
+chk "control taken, nothing lost" error submit-uncertain 'could not be closed'
+[ "$(uora_count close)" = 1 ] && pass "...ends the closes" || fail "closes: $(uora_count close)"
+UORA_REAL_NAPS=1 uora_run blocking 'upload=@late 2 UPLOADED' 'close*=@lost'
+chk "a lost upload that finishes in the teardown" error upload 'could not be closed'
+[ "$(cat "$F/stopped" 2>/dev/null)" = upload ] && [ ! -e "$F/acted" ] && pass "...and finds no permit" || fail "late upload: stopped '$(cat "$F/stopped" 2>/dev/null)', acted '$(cat "$F/acted" 2>/dev/null)'"
+uora_run blocking 'upload=@lost' 'close=@lost' 'close=@lost' 'close=CLOSED'
+chk "a third close, after the wait, works" error upload
+
+# --- a lost call that may still act: the lock is kept
+uora_run blocking 'upload=@lost' 'close*=@lost'
+chk "a lost upload that cannot be closed" error upload 'could not be closed' 1
+[ "$(uora_count close)" = 4 ] && pass "...after four closes" || fail "closes: $(uora_count close)"
+kept "a lost upload"
+uora_run background 'j-send=@lost' 'j-id*=+9 NOID' 'close*=@lost'
+chk "background: a lost send that cannot be closed" 'rc=1' submit-uncertain 'dispatch.err says how' 1
+kept "background: a lost send"
+uora_run blocking 'j-send=@lost' 'j-id*=+9 NOID' 'close=HANDED'
+chk "a lost send while the operator has control" error submit-uncertain 'could not be closed' 1
+[ "$(uora_count close)" = 1 ] && pass "...is closed once" || fail "closes: $(uora_count close)"
+kept "a lost send under operator control"
+uora_run blocking 'j-send=@lost' 'j-id*=+9 NOTICE' 'j-press=@late 0 PRESSED' 'close*=@lost'
+chk "a lost send and a lost press, only the press answers" error submit-uncertain '' 1
+[ "$(cat "$F/acted" 2>/dev/null)" = j-press ] || fail "the lost press never answered"
+kept "only one of two lost calls answered"
+
+# --- cancels. sig <sig> <scenario…> waits until the fake is waiting in a call, then signals the core.
+until_ok() { local i=0; until "$@"; do i=$((i + 1)); [ "$i" -lt 200 ] || return 1; command sleep 0.1; done; }
+uora_called() { grep -q "^$1 " "$F/calls" 2>/dev/null; }   # the fake logs a call before it acts
+core() { cut -d' ' -f3 "$(uora_lock)" 2>/dev/null; }
+finish() { # reads the consult's outcome after a cancel
+  until_ok "$1" || fail "the cancelled consult did not end"
+  ERR="$(head -1 "$OUT.err" 2>/dev/null)" HINT="$(cat "$OUT.hint" 2>/dev/null)" SAID="$(cat "$T/said" 2>/dev/null)"
+}
+start() { # <mode> [<key=VALUE>…]
+  local mode="$1"; shift
+  uora_scenario "$@"; UORA_N=$((UORA_N + 1)); OUT="$T/out/c$UORA_N.md"; : >"$T/said"; command rm -f "$T/st"
+  if [ "$mode" = blocking ]; then
+    ( _uora_consult --prompt-file "$T/prompt.txt" --out "$OUT" >"$T/st.tmp" 2>"$T/said"; command mv "$T/st.tmp" "$T/st" ) &
+  else
+    _uora_consult --prompt-file "$T/prompt.txt" --out "$OUT" --mode background >/dev/null
+  fi
+}
+ended() { [ -s "$T/st" ]; }
+rced() { [ -f "$OUT.rc" ]; }
+
+for s in TERM HUP; do
+  start blocking 'j-attached=~30 ATTACHED'
+  until_ok test -e "$F/waiting"; kill -"$s" "$(core)"; finish ended; ST="$(cat "$T/st")"
+  chk "blocking: $s before the send" error cancelled 'was stopped'
+  [ "$(uora_count j-send)" = 0 ] && [[ "$HINT" != *'may have happened'* ]] && [[ "$SAID" == *'was stopped'* ]] && pass "...sends nothing and says so" || fail "$s: calls $(uora_calls), hint $HINT, said $SAID"
+  pgrep -f "$T/bin/ego-browser" >/dev/null && fail "$s: the CLI survived the cancel" || pass "...and ends its CLI"
+done
+uora_order_on; start background 'j-attached=~30 ATTACHED'
+until_ok test -e "$F/waiting"; kill -TERM "$(core)"; finish rced; ST="rc=$(cat "$OUT.rc")"; got="$(uora_order)"
+[[ "$got" == *"OUT.err OUT.hint record unlock OUT.rc " ]] && pass "background: .rc comes last, after the unlock" || fail "background: order $got"
+chk "background: TERM before the send" 'rc=1' cancelled 'was stopped'
+
+UORA_REAL_NAPS=1; start blocking 'j-send=@outlive 3 SENT' 'close*=@lost'
+until_ok test -e "$F/outliving"; kill -TERM "$(core)"; finish ended; ST="$(cat "$T/st")"; UORA_REAL_NAPS=""
+chk "TERM during a send that outlives its CLI" error cancelled 'A send may have happened'
+[ "$(cat "$F/stopped" 2>/dev/null)" = j-send ] && [ ! -e "$F/acted" ] && pass "...which then finds no permit" || fail "late send: stopped '$(cat "$F/stopped" 2>/dev/null)', acted '$(cat "$F/acted" 2>/dev/null)'"
+
+start blocking 'j-attached=~30 ATTACHED' 'close=~2 CLOSED'
+until_ok test -e "$F/waiting"; p="$(core)"; rm -f "$F/waiting"; kill -TERM "$p"
+until_ok test -e "$F/waiting"; kill -TERM "$p"; kill -HUP "$p"; finish ended; ST="$(cat "$T/st")"
+chk "more signals during the teardown" error cancelled
+
+start background 'close=~2 CLOSED'
+until_ok test -e "$F/waiting"; p="$(core)"; kill -TERM "$p"; kill -HUP "$p"; finish rced; ST="rc=$(cat "$OUT.rc")"
+chk "signals during the teardown of an answered consult -> still ok" 'rc=0' ''
+[ -s "$OUT" ] && [ "$(uora_count close)" = 1 ] && pass "...which runs once" || fail "teardown ran twice: $(uora_calls)"
+
+_UORA_RATE_SECS=60; start background 'j-poll=ERR rate 429'
+until_ok uora_called j-poll; command sleep 0.5; s=$SECONDS; kill -TERM "$(core)"; finish rced; ST="rc=$(cat "$OUT.rc")"; _UORA_RATE_SECS=0
+chk "TERM during the 60 s wait after a rate error" 'rc=1' cancelled "$ID"
+[ $((SECONDS - s)) -le 10 ] && pass "...ends at once" || fail "took $((SECONDS - s)) s"
+
+# A signal between the lock's ln and the function's return.
+ln() { command ln "$@" || return; case "$2" in *.lock) kill -TERM "$(cut -d' ' -f3 "$2")" ;; esac; }
+start background; finish rced; ST="rc=$(cat "$OUT.rc")"; unset -f ln
+chk "TERM during the lock's ln" 'rc=1' cancelled
+[ -z "$(uora_calls)" ] && pass "...makes no call" || fail "calls: $(uora_calls)"
+
+# --- waiting for another consult's lock
+LF="$(_ultra_oracle_lock_file ego-lite)"
+echo "beef 1 4242 00112233445566aa" >"$LF"
+UORA_CAP=120 uora_run background
+chk "a lock held past the cutoff" 'rc=124' timeout '' 1
+[[ "$SAID" == *"pid 4242, run 00112233445566aa"* ]] && [ -z "$(uora_calls)" ] && [ "$(cat "$LF")" = "beef 1 4242 00112233445566aa" ] && pass "...is left alone and named" || fail "said $SAID, calls $(uora_calls)"
+start background; command sleep 1; rm -f "$LF"; finish rced; ST="rc=$(cat "$OUT.rc")"
+chk "a lock released in time -> ok" 'rc=0' ''
+
+kill -0 "$DECOY" 2>/dev/null && pass "no consult signalled the shared browser" || fail "the shared browser was signalled"
+kill "$DECOY"
+exit "$FAIL"

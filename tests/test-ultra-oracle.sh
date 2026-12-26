@@ -9,57 +9,57 @@ trap 'rm -rf "$tmp"' EXIT INT TERM   # clean up temp dir even if killed mid-run
 # shellcheck source=/dev/null
 . "$DIR/tests/lib/uora-test-env.sh"
 T="$tmp"; export HOME="$tmp"; uora_fake_home; uora_shims "$tmp/bin"
-export PATH="$tmp/bin:$PATH"   # the wrapper rows run out of process: the shims stand in for the seams (§2)
+# The wrapper rows run out of process: the shims on PATH stand in for the seams.
 # shellcheck source=/dev/null
 source "$DIR/scripts/lib/ultra-oracle.sh"
 uora_inproc
 
-uora_scenario $UORA_HAPPY
+uora_scenario
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v.md" --mode blocking)"
 [ "$st" = "ok" ] || { echo "FAIL ok got '$st'"; FAIL=1; }
 grep -q "QUALIFY-ONE" "$tmp/v.md" || { echo "FAIL verdict not captured"; FAIL=1; }
 
 # exit 0 + a degenerate answer ("I") -> error (fail-closed verdict floor)
-uora_scenario ctx nav home find recheck upload attached send id poll '{"download":{"mutate":".text = \"I\""}}' get archive close exit0
+echo '.text = "I"' > "$tmp/mutate"; UORA_MUTATE="$tmp/mutate" uora_scenario
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/vd.md" --mode blocking)"
 [ "$st" = "error" ] || { echo "FAIL degen->error got '$st'"; FAIL=1; }
 # ...and the floor must NOT reject an answer at exactly the default threshold (8 non-ws bytes).
-uora_scenario ctx nav home find recheck upload attached send id poll '{"download":{"mutate":".text = \"abcdefgh\""}}' get archive close exit0
+echo '.text = "abcdefgh"' > "$tmp/mutate"; UORA_MUTATE="$tmp/mutate" uora_scenario
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/vok.md" --mode blocking)"
 [ "$st" = "ok" ] || { echo "FAIL floor false-rejects 8-byte verdict got '$st'"; FAIL=1; }
 
-# a child that exits 0 with no answer downloaded -> error
-uora_scenario ctx nav home find recheck upload attached send id poll exit0
+# an answer that can never be fetched -> error
+uora_scenario 'get*=@lost'
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v_e.md" --mode blocking)"
 [ "$st" = "error" ] || { echo "FAIL empty->error got '$st'"; FAIL=1; }
 
 # operator skip file -> skipped:user (checked before availability)
-uora_scenario $UORA_HAPPY
+uora_scenario
 touch "$tmp/.claude/skip-ultra-oracle.local"
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v_s.md" --mode blocking)"
 [ "$st" = "skipped:user" ] || { echo "FAIL skip got '$st'"; FAIL=1; }
 rm -f "$tmp/.claude/skip-ultra-oracle.local"
 
-# unavailable -> skipped:unavailable: no claude seam, and PATH hides the shim and any real claude
-OLDPATH="$PATH"; _ULTRA_ORACLE_CLAUDE_BIN=""; PATH="/usr/bin:/bin"
+# unavailable -> skipped:unavailable: no seam, and PATH hides the shim and any real ego-browser
+OLDPATH="$PATH"; _ULTRA_ORACLE_EGO_BIN=""; PATH="/usr/bin:/bin"
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v2.md" --mode blocking)"
 [ "$st" = "skipped:unavailable" ] || { echo "FAIL unavail got '$st'"; FAIL=1; }
-PATH="$OLDPATH"; _ULTRA_ORACLE_CLAUDE_BIN="$T/bin/claude"
+PATH="$OLDPATH"; _ULTRA_ORACLE_EGO_BIN="$T/bin/ego-browser"
 
 # timeout: the fake clock crosses the 120 s cap in seconds
 _uora_now() { echo $(( $(date +%s) + $(cat "$HOME/.uora-fake/skew" 2>/dev/null || echo 0) )); }
-uora_scenario ctx nav home find recheck upload attached send id poll=PENDING '{"skew":100}' '{"hang":true}'
+uora_scenario 'j-poll=+100 PENDING'
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v3.md" --mode blocking --timeout-cap-seconds 120)"
 [ "$st" = "timeout" ] || { echo "FAIL timeout got '$st'"; FAIL=1; }
 rm -f "$HOME/.uora-fake/skew"; _uora_now() { date +%s; }
 
 # a cap under the 120 s floor -> error (§6)
-uora_scenario $UORA_HAPPY
+uora_scenario
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v60.md" --mode blocking --timeout-cap-seconds 60)"
 [ "$st" = "error" ] || { echo "FAIL cap-floor got '$st'"; FAIL=1; }
 
-# non-zero exit -> error
-uora_scenario ctx nav home '{"exit":7}'
+# a call that ends without a result -> error
+uora_scenario 'j-home=@lost'
 st="$(ultra_oracle_consult --prompt hi --out "$tmp/v4.md" --mode blocking)"
 [ "$st" = "error" ] || { echo "FAIL fail->error got '$st'"; FAIL=1; }
 
@@ -88,14 +88,14 @@ out="$(bash "$WRAP" council 0 "$wp" "$tmp/wrap_na.md")"
 [[ "$out" == "NOT_ATTEMPTED" ]] || { echo "FAIL wrapper NOT_ATTEMPTED got '$out'"; FAIL=1; }
 
 # forced + ok stub -> VERDICT on line 1, verdict text after
-uora_scenario $UORA_HAPPY
+uora_scenario
 out="$(bash "$WRAP" council 1 "$wp" "$tmp/wrap_ok.md")"
 first_line="${out%%$'\n'*}"
 [[ "$first_line" == "VERDICT" ]] || { echo "FAIL wrapper VERDICT token got '$first_line'"; FAIL=1; }
 printf '%s\n' "$out" | grep -q "QUALIFY-ONE" || { echo "FAIL wrapper verdict body missing"; FAIL=1; }
 
 # forced + failing stub -> FAILED [<status>] token (drives the ORACLE_FAILED banner)
-uora_scenario ctx nav home '{"exit":7}'
+uora_scenario 'j-home=@lost'
 out="$(bash "$WRAP" council 1 "$wp" "$tmp/wrap_fail.md")"
 first_line="${out%%$'\n'*}"
 [[ "$first_line" == FAILED\ \[*\]* ]] ||   # an optional " — <hint>" suffix follows (ultra-oracle-run.sh _sfx)
@@ -153,7 +153,7 @@ out="$(bash "$CWRAP" --surface-check brainstorming)"
 [[ "$out" == "enabled" ]] || { echo "FAIL surface-check enabled got '$out'"; FAIL=1; }
 
 # --surface brainstorming, enabled + ok stub -> raw `ok` + verdict body at --out
-uora_scenario $UORA_HAPPY
+uora_scenario
 out="$(bash "$CWRAP" --surface brainstorming --mode blocking --prompt-file "$cwp" --out "$tmp/cr_ok.md")"
 [[ "$out" == "ok" ]] || { echo "FAIL consult-run enabled ok got '$out'"; FAIL=1; }
 grep -q "QUALIFY-ONE" "$tmp/cr_ok.md" || { echo "FAIL consult-run verdict not captured"; FAIL=1; }
@@ -164,7 +164,7 @@ out="$(bash "$CWRAP" --mode blocking --prompt-file "$cwp" --out "$tmp/cr_noguard
 
 
 # failing oracle -> raw `error` token (drives caller's ORACLE_FAILED / block-and-ask)
-uora_scenario ctx nav home '{"exit":7}'
+uora_scenario 'j-home=@lost'
 out="$(bash "$CWRAP" --mode blocking --prompt-file "$cwp" --out "$tmp/cr_fail.md")"
 [[ "$out" == "error" ]] || { echo "FAIL consult-run fail stub got '$out'"; FAIL=1; }
 
@@ -172,7 +172,7 @@ out="$(bash "$CWRAP" --mode blocking --prompt-file "$cwp" --out "$tmp/cr_fail.md
 # in-shell `source ultra-oracle.sh` aborted under zsh, but `bash $CWRAP` runs under
 # bash regardless. Surface is enabled + ok stub, so a working wrapper returns `ok`;
 # the pre-fix in-shell source would have half-loaded and produced no verdict.
-uora_scenario $UORA_HAPPY
+uora_scenario
 if command -v zsh >/dev/null 2>&1; then
   out="$(zsh -c 'bash "$1" --surface brainstorming --mode blocking --prompt-file "$2" --out "$3"' \
         _ "$CWRAP" "$cwp" "$tmp/cr_zsh.md" 2>&1)"

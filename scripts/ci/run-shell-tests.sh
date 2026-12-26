@@ -288,10 +288,8 @@ test_timeout() {   # <basename> -> prints the effective per-test timeout
     test-impl-gate-scope-553) override=600 ;;
     # #1085: rows + fuzz + timing through the real hook; measured 151s locally.
     test-cmdword-subst-comment-1085) override=600 ;;
-    # #1296: the step-trace cases took it from 165s on CI to past 180s (237s locally).
-    test-ultra-oracle-chrome-phases) override=420 ;;
-    # #1296: 151-166s on main CI, 181s on this PR's CI (200s locally), so it hit the 180s ceiling.
-    test-ultra-oracle-chrome-flow) override=420 ;;
+    # #1610: about 130 consults through the real core; measured 114s locally.
+    test-ultra-oracle-ego-flow) override=420 ;;
     # #1423: 129-178s on CI, then 181s on a slow runner, so it hit the 180s ceiling.
     test-blueprint-continuation) override=420 ;;
     test-litmus-mode-transition) override=1500 ;;

@@ -154,6 +154,7 @@ _ultra_oracle_browser_unlock() {
   local h="${1:-}" lf nonce cur
   lf="${h%%$'\t'*}"; nonce="${h#*$'\t'}"
   [[ -n "$lf" && "$nonce" != "$h" ]] || return 0     # no TAB -> empty/degraded handle -> nothing to do
+  [[ -f "$lf" && ! -L "$lf" ]] || return 0           # never ours, and a FIFO there would block the read
   cur="$(cat "$lf" 2>/dev/null)"; cur="${cur%% *}"
   [[ "$cur" == "$nonce" ]] && rm -f "$lf" 2>/dev/null
   return 0

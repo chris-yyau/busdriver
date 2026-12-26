@@ -9,7 +9,7 @@ FAIL=0; pass() { echo "OK:   $1"; }; fail() { echo "FAIL: $1"; FAIL=1; }
 
 PAT_CLI='(^|[;&|(`[:space:]]|\$\()oracle[[:space:]]+(-[-a-z]|serve|session|status)|is_cli_available[[:space:]]+oracle|command -v oracle([^A-Za-z0-9_]|$)|pgrep -fl oracle|oracle CLI not available'
 PAT_KEY='ultraOracle\.(model|browserModelStrategy|chromeProfileDir|cookiePath|remoteHost|remoteToken|hideWindow|attachRunning|attachProfileDir)([^A-Za-z0-9_]|$)|ultra_oracle_(model|browser_model_strategy|chrome_profile|cookie_path|remote_host|remote_token|hide_window|attach_running|attach_profile_dir)([^A-Za-z0-9_]|$)'
-PAT_CHROME='[Cc]laude.in.[Cc]hrome|signed-in Chrome|--chrome|Chrome transport|(ADR |adr/)0061|ultra-oracle-(child|chrome)|fake-claude-chrome'
+PAT_CHROME='[Cc]laude.in.[Cc]hrome|signed-in Chrome|--chrome|Chrome transport|Chrome tab|Chrome unavailable|(ADR |adr/)0061|ultra-oracle-(child|chrome)|fake-claude-chrome'
 # Word ends are spelled out: \b is a GNU extension the macOS regcomp behind git grep -E lacks.
 sweep() { # <repo> <pattern> -> the offending lines, if any
   git -C "$1" grep -nE "$2" -- scripts skills commands hooks agents .github docs/examples ':(glob)docs/*.md' docs/ci \

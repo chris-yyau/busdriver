@@ -43,6 +43,20 @@ touch -t 202001010000 "$old"; uora_run blocking
 [ ! -e "$old" ] && pass "...then removed" || fail "old run dir kept"
 [ -f "${old%run-*}other/f" ] && pass "...and nothing outside the run dirs is touched" || fail "swept outside the run dirs"
 rm -rf "${old%aa}bb" "${old%run-*}other"
+# A consult that still waits for the lock, whatever its cap: its prompt and permit are already on disk.
+live="${old%aa}cc"; mkdir -p "$live"; echo '{"deadline":99999999999}' >"$live/record.json"; echo secret >"$live/uora.txt"; : >"$live/permit"
+touch -t 202001010000 "$live"/* "$live"; uora_run blocking
+[ "$(ls -A "$live" | tr '\n' ' ')" = "permit record.json uora.txt " ] && pass "a run whose deadline has not passed is never swept" || fail "a live run was swept: $(ls -A "$live")"
+rm -rf "$live"
+mkdir -p "$live"; echo '{' >"$live/record.json"; echo secret >"$live/uora.txt"; touch -t 202001010000 "$live"/*
+_uora_sweep files
+[ -f "$live/uora.txt" ] && pass "...nor one whose record cannot be read" || fail "swept on an unreadable record"
+rm "$live/record.json"; nl="$live/a"$'\n'"$T/outside"; mkdir -p "${nl%/*}"; echo x >"$nl"; echo keep >"$T/outside"; touch -t 202001010000 "$live"/*
+mkfifo "$live/record.json"; touch -t 202001010000 "$live/record.json"
+uora_run blocking
+[ "$ST" = ok ] && [ -z "$(ls -A "$live")" ] && pass "...and a record that is not a file does not block the sweep" || fail "FIFO record: $ST, $(ls -A "$live")"
+[ -f "$T/outside" ] && pass "...and a line break in a name reaches nothing else" || fail "swept a path split at a line break"
+rm -rf "$live"
 
 # --- starting the browser (step 3)
 uora_run_closed() { uora_scenario; : >"$F/closed"; uora_run "$@"; }
@@ -125,7 +139,7 @@ chk "the last J-id has time to answer" error send-held
 uora_run blocking 'j-send=@lost' 'j-id*=+9 HELD'
 chk "a lost J-send is never called held" error submit-uncertain
 uora_run blocking 'j-id*=+9 NOID'
-chk "no id after 60 s" error submit-uncertain 'A send may have happened'
+chk "no id after 60 s" error submit-uncertain 'record.json records the steps'
 uora_run blocking 'j-id=ERR origin'
 chk "a J-id error ends the step" error submit-uncertain
 [ "$(uora_count j-id)" = 1 ] && pass "...at once" || fail "J-id calls: $(uora_count j-id)"
@@ -213,8 +227,8 @@ for m in blocking background; do
   UORA_CAP=120 uora_run "$m" 'get=+100 ERR server 500'
   chk "$m: a failed get at the cutoff" "$w" timeout 'chat 6a1f0c2e'
 done
-UORA_CAP=120 uora_run blocking 'ping=+58 PONG' 'open=@hang'; chk "a call the cutoff ends" timeout timeout
-UORA_CAP=120 uora_run blocking 'j-attached=+58 ATTACHED' 'j-send=@hang'; chk "a send the cutoff ends" timeout timeout 'A send may have happened'
+UORA_CAP=120 uora_run blocking 'ping=+52 PONG' 'open=@hang'; chk "a call the cutoff ends" timeout timeout
+UORA_CAP=120 uora_run blocking 'j-attached=+50 ATTACHED' 'j-send=@hang'; chk "a send the cutoff ends" timeout timeout 'A send may have happened'
 UORA_CAP=120 uora_run blocking 'j-home=+100 ERR pro'; chk "a step's own error past the cutoff stands" error pro-unavailable
 UORA_CAP=120 uora_run blocking 'get=+100 @badhash'; chk "a rejected answer at the cutoff stays rejected" error hash-mismatch
 UORA_CAP=120 uora_run blocking 'get=+100 @answer'; chk "an accepted answer at the cutoff stays ok" ok archive
@@ -270,5 +284,17 @@ r="$(source "$DIR/scripts/lib/ultra-oracle.sh"; uora_inproc; uora_fast_clock
 uora_only_record && [ -z "$(uora_lock)" ] && pass "...and cleans up" || fail "left behind: $(ls -A "$(uora_rd)")"
 r="$(set -f; _uora_consult --prompt x --context "$T/none" --out "$T/out/strict2.md" 2>/dev/null)"
 [ "$r" = error ] && [ -z "$(ls -A "$(uora_rd)")" ] && pass "a rejected input leaves an empty run dir, whatever the caller's options" || fail "rejected input: $r, $(ls -A "$(uora_rd)")"
+# --- a cancel while the input is being copied, before the core and its traps
+set -m
+# shellcheck disable=SC2329  # _uora_stage calls it
+( cat() { command cat "$@"; [ "$1" != -- ] || { : >"$T/staging"; /bin/sleep 30; }; }
+  _uora_consult --prompt-file "$T/prompt.txt" --out "$T/out/staging.md" >/dev/null 2>&1 ) & p=$!
+set +m
+i=0; while [ ! -e "$T/staging" ] && [ "$i" -lt 100 ]; do command sleep 0.1; i=$((i + 1)); done
+[ -e "$T/staging" ] && [ -n "$(ls -A "$(uora_rd)")" ] || fail "the consult never reached staging"
+kill -TERM -- "-$p"; wait "$p" 2>/dev/null
+i=0; while [ -n "$(ls -A "$(uora_rd)")" ] && [ "$i" -lt 50 ]; do command sleep 0.1; i=$((i + 1)); done
+[ -z "$(ls -A "$(uora_rd)")" ] && pass "a cancel during staging leaves no prompt behind" || fail "left after a cancel: $(ls -A "$(uora_rd)")"
+
 
 exit "$FAIL"

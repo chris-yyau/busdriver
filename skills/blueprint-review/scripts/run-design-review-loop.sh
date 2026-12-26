@@ -1144,7 +1144,7 @@ $DESIGN_CONTENT
   # reviewer budget and the oracle's configured cap:
   #     max( _REV_TIMEOUT + codex broker reap(≤30, codex slot only),
   #          ultraOracle.timeoutCapSeconds + _uora_rc_grace (≤90) )
-  # The consult's setup (Chrome tab, upload) sits inside its cap, and the residual
+  # The consult's setup (ego lite space, upload) sits inside its cap, and the residual
   # wait is bounded by cap + _uora_rc_grace from dispatch (ULTRA_ORACLE_DEADLINE).
   # Left term: 1230s at the default reviewer budget, 1830s at the clamp. At the
   # documented oracle ceiling of 3600 the RIGHT
@@ -1725,7 +1725,7 @@ WARNING: ULTRA-ORACLE ADVISORY FAILED [$_uora_term]$_uora_suffix -- verdict NOT 
       # tests/test-blueprint-review-claude-only-oracle-inject.sh and documented in
       # SKILL.md, so correcting it is a wider change than this status line. Tracked
       # separately; the log line is the operator-facing surface and is correct here.
-      # A background consult finds Chrome unavailable only after dispatch, and publishes rc 3 for it.
+      # A background consult finds ego lite unavailable only after dispatch, and publishes rc 3 for it.
       _uora_st="$ULTRA_ORACLE_DISPATCH_STATUS"
       [ "$_uora_st" = dispatched ] && [ "$_uora_rc" = 3 ] && _uora_st=skipped:unavailable
       case "$_uora_st" in

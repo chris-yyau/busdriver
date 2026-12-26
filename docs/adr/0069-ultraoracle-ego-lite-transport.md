@@ -48,8 +48,8 @@ its flags, tokens, return codes and output files.
 ## Consequences
 
 - Breaking: a consult needs ego lite 0.6.5 or later, signed in to ChatGPT with Pro selected and an
-  English UI. Without it the token is `skipped:unavailable`, which every caller handles. macOS only,
-  as before.
+  English UI. Without ego lite or the sign-in the token is `skipped:unavailable`; without Pro or an
+  English UI it is `error` with a hint, as before. Every caller handles both. macOS only, as before.
 - The browser lock has a new key (`ego-lite`). During the upgrade a session on an older version can
   run a Chrome consult beside an ego lite one. They are two independent consults.
 - A page script runs with the operator's rights in their browser. `step.js` is as sensitive as a hook.
@@ -57,6 +57,8 @@ its flags, tokens, return codes and output files.
   serialized. They cannot send each other's prompt. An attachment does not outlive its tab (F14), and
   J-send sends only when every attachment in the composer is its own. One of them can end `draft` or
   `send`.
+- Accepted: SIGKILL, or a TERM sent to the calling shell alone while the input is being copied, leaves the
+  prompt in the run dir (mode 0700) until a later consult sweeps it.
 - The operator can end a consult by taking control of its space (`handed`).
 - Rollback is a revert.
 
@@ -67,6 +69,8 @@ its flags, tokens, return codes and output files.
 - `record.json`'s step list is written when the step or its result changes and at the end, not after
   every call.
 - The lock body is `nonce deadline pid tag`.
+- The sweep leaves a run alone until its recorded deadline has passed: a consult waiting for the lock
+  already has its prompt and permit on disk.
 - A call that starts inside its step's time gets at least 5 s, bounded by the cutoff. Cut to the last
   second, the final J-id was always lost, and a held send was never recognised.
 - The cutoff is checked before every call, and a call it cuts short is a `timeout`. A step's own error

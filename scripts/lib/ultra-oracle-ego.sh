@@ -159,18 +159,26 @@ _uora_cleanup() { # <rd>
   ( cd -- "$1" && find . -mindepth 1 ! -path ./record.json -delete )   # -path is a pattern: never the dir's name in it
 }
 
-# With the mutex held: what a run left goes once it is older than twice the cap ceiling ("files", before the
-# browser starts), and its run dir once it is empty and that old ("dirs", after "open", which closes a leftover
-# space only while its run dir exists, and touches the dir, never the files in it, if the space will not close).
-_uora_sweep() { # <ceiling-secs> <files|dirs>
-  local ceil="$1"
-  case "$ceil" in ''|*[!0-9]*|0) ceil=3600 ;; esac
-  ceil=$(( (2 * ceil + 59) / 60 ))
-  if [ "$2" = files ]; then
-    find "$(_uora_base)"/run-* -mindepth 1 -mmin +"$ceil" -delete 2>/dev/null || :
-  else
-    find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +"$ceil" -delete 2>/dev/null || :
+# With the mutex held: what a run left goes once its recorded deadline has passed and it is over two hours old. A
+# run that still waits for the mutex already has its prompt and permit on disk, whatever its cap. "files" runs
+# before the browser starts; "dirs", the empty run dirs, after "open", which closes a leftover space only while
+# its run dir exists, and touches the dir, never the files in it, if the space will not close.
+_uora_sweep() { # <files|dirs>
+  local f d end now
+  if [ "$1" = dirs ]; then
+    find "$(_uora_base)" -mindepth 1 -maxdepth 1 -type d -name 'run-*' -empty -mmin +120 -delete 2>/dev/null
+    return 0
   fi
+  now="$(_uora_now)" || return 0
+  find "$(_uora_base)"/run-* -mindepth 1 -maxdepth 1 -mmin +120 -print0 2>/dev/null | while IFS= read -r -d '' f; do
+    d="${f%/*}" end=0
+    if [ -f "$d/record.json" ]; then
+      end="$($_UORA_JQ -r '.deadline // 0' "$d/record.json" 2>/dev/null)" || continue   # unreadable: the run may still wait
+    fi
+    case "$end" in ''|*[!0-9]*) end=0 ;; esac
+    [ "$now" -le "$end" ] || rm -rf -- "$f"
+  done
+  return 0
 }
 
 # ---- waiting and calls ----------------------------------------------------------------------------
@@ -205,10 +213,11 @@ _uora_bg() {
   # A signal between a fork and its "=$!" would leave the teardown without that pid: it then reads $! itself,
   # and _UORA_PREV tells it whether $! is new.
   _UORA_PREV="${!:-none}"
+  # The braces hide "child setpgid": parent and child both set the group, and under load the child can be second.
   set -m
-  "$@" <"$in" >/dev/null 2>&1 &
+  { "$@" <"$in" >/dev/null 2>&1 & } 2>/dev/null
   _UORA_JOB=$!
-  ( set +m; sleep "$lim"; kill -KILL -- "-$_UORA_JOB" ) >/dev/null 2>&1 </dev/null &
+  { ( set +m; sleep "$lim"; kill -KILL -- "-$_UORA_JOB" ) >/dev/null 2>&1 </dev/null & } 2>/dev/null
   _UORA_DOG=$!
   _UORA_PREV=""
   set +m
@@ -481,19 +490,18 @@ _uora_fetch() {
 
 # Everything between the lock and the teardown. It leaves its outcome in _UORA_ST and _UORA_WHY.
 _uora_flow() {
-  local rc=0 ceil
+  local rc=0
   _ultra_oracle_browser_lock ego-lite "$_UORA_CAP" "$_UORA_CAP" "$_UORA_CUTOFF" "$_UORA_PID" "$_UORA_TAG" || rc=$?
   case "$rc" in
     0) ;;
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
     *) _uora_cut; return ;;
   esac
-  ceil="$(_ultra_oracle_sanitize_ceiling "${ULTRA_ORACLE_CAP_CEILING:-3600}")"
-  _uora_sweep "$ceil" files
+  _uora_sweep files
   _uora_browser || return
   _uora_call 45 open || { _uora_cut; return; }
   case "$_UORA_R" in "PAGE "*) _UORA_PAGE="${_UORA_R#PAGE }" ;; *) _uora_end error child-died; return ;; esac
-  _uora_sweep "$ceil" dirs
+  _uora_sweep dirs
   _uora_call 45 eval j-home || { _uora_cut; return; }
   [ "$_UORA_R" = READY ] || { _uora_home_err; return; }
   _uora_record "$_UORA_RD" '.phase = "submitting"' \
@@ -665,15 +673,21 @@ _uora_consult() {
   _uora_probe "$bin" "$cpath" || { _uora_early "$out" browser-unavailable; printf 'skipped:unavailable'; return 3; }
   run="$(_uora_new_run)" || { _uora_early "$out" internal "the run dir could not be created"; printf 'error'; return 1; }
   tag="${run%%$'\t'*}" rd="${run#*$'\t'}"
-  if ! _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err"; then
-    _uora_early "$out" input "$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err")"
-    _uora_cleanup "$rd"; printf 'error'; return 1
-  fi
-  deadline=$(( t0 + cap ))
+  deadline=$(( t0 + cap )) st=0
+  # In a subshell with a trap of its own, never the caller's: the core's traps are not set yet, and a cancel
+  # while the input is copied must not leave a prompt behind.
   # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
-  _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
-    '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' \
-    || { _uora_early "$out" internal "record.json could not be written"; _uora_cleanup "$rd"; printf 'error'; return 1; }
+  ( trap '_uora_cleanup "$rd"; exit 3' INT TERM HUP
+    _uora_stage "$rd/uora-$tag.txt" "$prompt" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"} 2>"$rd/stage.err" || exit 1
+    _uora_record "$rd" --arg h "$(_uora_sha256 "$rd/uora-$tag.txt")" --argjson d "$deadline" --argjson c "$cap" \
+      '. + {staged_sha256: $h, deadline: $d, cap: $c, phase: "setup"}' || exit 2 ) || st=$?
+  case "$st" in
+    0) ;;
+    1) _uora_early "$out" input "$(sed -n '1s/^ultra-oracle: //p' "$rd/stage.err")" ;;
+    3) _uora_early "$out" cancelled ;;
+    *) _uora_early "$out" internal "record.json could not be written" ;;
+  esac
+  [ "$st" = 0 ] || { _uora_cleanup "$rd"; printf 'error'; return 1; }
 
   if [[ "$mode" == background ]]; then
     # The existing disowned launcher (ultra-oracle.sh's background branch), unchanged in shape: fd 9 is

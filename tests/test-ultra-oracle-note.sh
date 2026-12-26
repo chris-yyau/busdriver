@@ -23,6 +23,13 @@ out="$(bash "$DIR/scripts/ultra-oracle-run.sh" council 0 "$T/prompt.txt" "$T/out
 case "$out" in "FAILED [skipped:unavailable] — "*"Sign in to ChatGPT in ego lite"*) pass "ultra-oracle-run.sh: rc 3 -> FAILED [skipped:unavailable] with the hint" ;;
   *) fail "run.sh rc 3: $out" ;; esac
 
+# ultra-oracle-run.sh: a consult refused before its dispatch keeps its hint too
+printf '{"ultraOracle":{"council":{"enabled":true},"timeoutCapSeconds":60}}\n' > "$HOME/.claude/busdriver.json"
+out="$(bash "$DIR/scripts/ultra-oracle-run.sh" council 0 "$T/prompt.txt" "$T/out/w5.md")"
+case "$out" in "FAILED [error] — The consult input was rejected: the timeout cap 60s"*) pass "ultra-oracle-run.sh: a refusal before dispatch carries its hint" ;;
+  *) fail "run.sh refused: $out" ;; esac
+printf '{"ultraOracle":{"council":{"enabled":true},"brainstorming":{"enabled":true}}}\n' > "$HOME/.claude/busdriver.json"
+
 # ultra-oracle-consult-run.sh: the token alone on stdout, NOTE on stderr
 uora_scenario 'j-archive=ERR archive 500'
 tok="$(bash "$DIR/scripts/ultra-oracle-consult-run.sh" --surface brainstorming --mode blocking --prompt-file "$T/prompt.txt" --out "$T/out/w2.md" 2>"$T/w2.err")"

@@ -24,7 +24,7 @@ _uora_hint() { # <reason> [<detail>]
     tab-cleanup) printf 'The ego lite space "uora %s" could not be closed; close it there.' "${2:-?}" ;;
     gone) printf 'The consult conversation no longer exists.' ;;
     send-held) printf 'ChatGPT appears not to have taken the send; %s records what the page showed. %s' "${2:-record.json}" "$_UORA_CHECK_CHAT" ;;
-    submit-uncertain) printf 'A send may have happened. %s If there is none, a ChatGPT notice may have held the send: send one Pro message in ego lite, dismiss the notice, and re-run the consult.' "$_UORA_CHECK_CHAT" ;;
+    submit-uncertain) printf 'A send may have happened; %s records the steps. %s If there is none, a ChatGPT notice may have held the send: send one Pro message in ego lite, dismiss the notice, and re-run the consult.' "${2:-record.json}" "$_UORA_CHECK_CHAT" ;;
     child-died) printf 'ego lite stopped answering before an answer was captured; re-run the consult.' ;;
     binding|schema|origin) printf "ChatGPT's page or answer did not match this consult (wrong model, attachment or page)." ;;
     not-home) printf "ChatGPT's page did not show its home composer. %s" "$_UORA_ENGLISH" ;;
@@ -78,7 +78,7 @@ _uora_finish() {
     rm -f -- "$out.tmp"
     case "$why" in
       auth|rate|server) det="$_UORA_HTTP" ;;
-      send-held) det="$rd/record.json" ;;
+      send-held|submit-uncertain) det="$rd/record.json" ;;
     esac
     h="$(_uora_hint "$why" "$det")"
     [ "$why" = upload ] && [ "$_UORA_NOREF" = 1 ] && h="$h $_UORA_ENGLISH"

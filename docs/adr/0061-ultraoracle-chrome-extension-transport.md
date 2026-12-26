@@ -2,6 +2,9 @@
 
 ## Status
 
+**Superseded (2026-12-26) by [ADR 0069](./0069-ultraoracle-ego-lite-transport.md).** The withdrawal of
+the `oracle` CLI stands; the guarded Chrome child is gone.
+
 **Accepted (2026-11-03).** Supersedes [ADR 0020](./0020-ultraoracle-attach-running-transport.md)
 and [ADR 0029](./0029-ultraoracle-inline-context-and-submit-watchdog.md). Amends
 [ADR 0007](./0007-ultraoracle-expert-witness-and-ultra-council.md). Adds amendment notes to

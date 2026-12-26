@@ -32,7 +32,8 @@ its flags, tokens, return codes and output files.
   changes something checks for the permit first, and the teardown removes it first.
 - **The lock is kept in one case:** an upload, send or notice press got no result, and the consult's
   space could not be closed. That call may still act on the draft all ChatGPT home pages share.
-- **The usage notice is answered,** once, on an exact match. The operator approved this.
+- **The usage notice is answered,** once, and only if it has the measured text and both measured
+  buttons. The operator approved this.
 - **ego lite and its Node helper are never signalled.** All sessions share them.
 
 ## Alternatives

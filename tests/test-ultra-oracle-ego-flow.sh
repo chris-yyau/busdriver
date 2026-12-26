@@ -218,6 +218,13 @@ uora_run blocking; unset -f mv
 chk "an unpublishable answer" error internal "is in ChatGPT's archive"
 [[ "$HINT" != *'not confirmed archived'* ]] || fail "the hint denies the archive"
 
+# A step that cannot be recorded is said out loud, and changes nothing else.
+eval "real$(declare -f _uora_record)"
+_uora_record() { [ "${3:-} ${4:-}" != "s j-send" ] || return 1; real_uora_record "$@"; }
+uora_run blocking; chk "a step missing from record.json -> still ok" ok ''
+[[ "$SAID" == *"missing the step j-send SENT"* ]] && pass "...and named on stderr" || fail "said: $SAID"
+eval "$(declare -f real_uora_record | sed '1s/^real//')"
+
 # --- publication order: the answer, notices, status, unlock and only then .rc
 uora_order_on; uora_run background 'j-archive=ERR archive 500'; got="$(uora_order)"
 [[ "$got" == *"OUT OUT.err OUT.hint record unlock OUT.rc " ]] && pass "publication order" || fail "order: $got"

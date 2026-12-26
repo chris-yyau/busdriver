@@ -539,6 +539,7 @@ describe('J-press', () => {
     ['two dialogs with text', { dialogs: [dialog(), dialog('Something else', [])] }],
     ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Got it', 'Got it'])] }],
     ['a disabled "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (disabled)'])] }],
+    ['no "Adjust effort" button', { dialogs: [dialog('Delete chat? Pro consumes usage faster', ['Got it'])] }],
     ['no "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort'])] }],
     ['no chip', { removes: [], dialogs: [dialog()] }],
     ['a foreign chip', { removes: [ME, 'photo.png'], dialogs: [dialog()] }],

@@ -10,9 +10,12 @@ type Env = Record<string, unknown>
 const uoraStep = new Function(STEP + '\nreturn uoraStep')() as (cfg: Env, env: Env) => Promise<void>
 const TAG = '0123456789abcdef', NAME = 'uora ' + TAG
 
-let rd = ''
-beforeEach(() => { rd = fs.mkdtempSync(path.join(os.tmpdir(), 'uora-step-')); fs.mkdirSync(rd + '/c'); fs.writeFileSync(rd + '/permit', '') })
-afterEach(() => { fs.rmSync(rd, { recursive: true, force: true }) })
+let base = '', rd = ''
+beforeEach(() => {
+  base = fs.mkdtempSync(path.join(os.tmpdir(), 'uora-step-')); rd = base + '/run-' + TAG
+  fs.mkdirSync(rd + '/c', { recursive: true }); fs.writeFileSync(rd + '/permit', ''); fs.mkdirSync(base + '/run-ffffffffffffffff')
+})
+afterEach(() => { fs.rmSync(base, { recursive: true, force: true }) })
 
 interface Space { name: string; ownership: string }
 // A fake ego lite: log holds every call that changes something, in order.
@@ -54,6 +57,11 @@ describe('step.js', () => {
     await uoraStep(cfg('open'), e.env)
     expect(result()).toBe('PAGE p2\n')
     expect(e.log).toEqual(['use uora ffffffffffffffff', 'finish uora ffffffffffffffff {"keep":[]}', 'create ' + NAME, 'goto p2 https://chatgpt.com/'])
+  })
+  it('open leaves the space of a run it does not know alone: another HOME holds its own lock', async () => {
+    const e = ego({ spaces: [{ name: 'uora 1111111111111111', ownership: 'agent' }] })
+    await uoraStep(cfg('open'), e.env)
+    expect(e.log).toEqual(['create ' + NAME, 'goto p2 https://chatgpt.com/'])
   })
   it('open goes on when a leftover will not close', async () => {
     const e = ego({ spaces: [{ name: 'uora ffffffffffffffff', ownership: 'agent' }], finishThrows: true })

@@ -257,7 +257,8 @@ _uora_log_flush() {
   [ -n "$_UORA_LOG_LAST" ] || return 0
   # shellcheck disable=SC2016  # single-quoted jq program: $names are jq variables, not shell ones.
   _uora_record "$_UORA_RD" --arg s "${_UORA_LOG_LAST%% *}" --arg r "${_UORA_LOG_LAST#* }" --argjson n "$_UORA_LOG_N" \
-    '.steps = ((.steps // []) + [{step: $s, result: $r, n: $n}])'
+    '.steps = ((.steps // []) + [{step: $s, result: $r, n: $n}])' \
+    || echo "ultra-oracle: record.json is missing the step $_UORA_LOG_LAST (x$_UORA_LOG_N)" >&2
   _UORA_LOG_LAST=""
 }
 

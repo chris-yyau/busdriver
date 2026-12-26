@@ -24,8 +24,9 @@
       if (location.pathname !== '/') return null;
       const ds = Array.from(document.querySelectorAll('[role=dialog]')).filter((d) => d.getClientRects().length > 0 && text(d));
       if (ds.length !== 1 || !text(ds[0]).includes('Pro consumes usage faster')) return null;
-      const bs = Array.from(ds[0].querySelectorAll('button')).filter((b) => text(b) === 'Got it');
-      return bs.length === 1 && !bs[0].disabled && ours() ? bs[0] : null;
+      const named = (n) => Array.from(ds[0].querySelectorAll('button')).filter((b) => text(b) === n);
+      const bs = named('Got it');
+      return bs.length === 1 && !bs[0].disabled && named('Adjust effort').length === 1 && ours() ? bs[0] : null;
     };
     // ---- end uora notice check ----
     const b = gotIt();

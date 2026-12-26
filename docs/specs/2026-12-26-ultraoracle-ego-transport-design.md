@@ -65,7 +65,7 @@ The call writes one result line to `<rd>/c/r.<n>` (0600, temp file then rename) 
 | Op | Does | Result line | Mutates |
 |---|---|---|---|
 | `ping` | nothing | `PONG` | no |
-| `open` | finishes leftover agent-owned spaces named `uora <16 hex>` (failure ignored), creates `uora <tag>`, opens a new page, goes to `https://chatgpt.com/` (30 s limit), returns the page label. It checks the permit again before each finish and before the create | `PAGE <label>`, the label matching `^p[0-9]+$` | yes |
+| `open` | finishes leftover agent-owned spaces named `uora <16 hex>` whose run dir is beside this one (failure ignored), creates `uora <tag>`, opens a new page, goes to `https://chatgpt.com/` (30 s limit), returns the page label. It checks the permit again before each finish and before the create | `PAGE <label>`, the label matching `^p[0-9]+$` | yes |
 | `eval` | evaluates one snippet in that page | the snippet's own; for J-facts one JSON object, checked with jq | J-send, J-press, J-archive only |
 | `upload` | evaluates J-input, which in one check requires ChatGPT's origin, the path `/` (`ERR signed-out` under `/auth`), the Pro button, J-home's composer rules and exactly one file input labelled "Attach files" inside that composer's form, with an id that is unique in the document and matches `^[A-Za-z0-9_:-]+$`, and returns `REF <id>`; then the permit is checked again and at once `setInputFiles('[id="…"]', [staged])`. No such input or several: `NOREF`. Any other failed check: J-home's `ERR` | `UPLOADED`, `NOREF` or `ERR <code>` | yes |
 | `get` | evaluates J-get, writes the answer to `<rd>/c/answer.<n>.json` (0600, temp file then rename) before its result file | `SAVED <bytes> <sha256>` or `ERR <code> [<http>]` | no |

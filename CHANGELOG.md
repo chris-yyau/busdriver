@@ -1,3 +1,10 @@
+## [7.0.2](https://github.com/chris-yyau/busdriver/compare/v7.0.1...v7.0.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** end a quoted here-document below a backslash as the shell does ([#1604](https://github.com/chris-yyau/busdriver/issues/1604)) ([#1616](https://github.com/chris-yyau/busdriver/issues/1616)) ([c10c5da](https://github.com/chris-yyau/busdriver/commit/c10c5da2649ef4ec9ba6d54ea52a64ec8d3fc1d8))
+
 ## [7.0.1](https://github.com/chris-yyau/busdriver/compare/v7.0.0...v7.0.1) (2026-12-27)
 
 

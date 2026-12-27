@@ -18,7 +18,7 @@
 #   10 the PR conflicts with its base (mergeable=CONFLICTING or mergeStateStatus=DIRTY)
 #   11 gh repo view or gh pr view failed, or its merge state did not parse
 #   12 the check query for the PR head commit failed or did not parse
-#   13 required checks still pending after 5 retries
+#   13 required checks still pending after 25 retries (about 40 minutes in all)
 #   14 REPO_DIR is empty, not an accessible directory, or not a checkout of OWNER/REPO; or the
 #      PR head's lock is not a regular file under a .github directory, is over 64 KiB, or
 #      cannot be listed, read or copied to a temporary directory
@@ -210,8 +210,12 @@ _check_head() {
     exit 17
   fi
 }
-# Six queries, five 60 s waits between them.
-for i in 1 2 3 4 5 6; do
+# A query, then up to PENDING_RETRIES rounds of a 60 s wait and another query. With the 900 s
+# watch that is 2,400 s: busdriver's required checks take up to about 2,135 s (#1280). The extra
+# time belongs here, not in the watch, which would also wait for checks that are not required.
+PENDING_RETRIES=25
+i=0
+while :; do
   if ! CHECKS_RAW=$(_read_checks) && ! CHECKS_RAW=$(_read_checks); then
     # gh's or jq's own error is on stderr, which is not redirected.
     echo "❌ cannot read the checks of PR #$PR_NUMBER's head $_pr_head (gh api graphql failed or its answer did not parse)"
@@ -225,14 +229,15 @@ for i in 1 2 3 4 5 6; do
   fi
   read -r _F PENDING _M _K <<<"$COUNTS"
   [ "${PENDING:-1}" -eq 0 ] && break
-  [ "$i" -eq 6 ] && break
+  [ "$i" -ge "$PENDING_RETRIES" ] && break
+  i=$((i + 1))
   _check_head
-  echo "⏳ $PENDING required checks still pending — waiting 60s (attempt $i/5)..." >&2
+  echo "⏳ $PENDING required checks still pending — waiting 60s (attempt $i/$PENDING_RETRIES)..." >&2
   sleep 60
 done
 _check_head
 if [ "${PENDING:-1}" -gt 0 ]; then
-  echo "❌ $PENDING required checks still pending after 5 retries. Cannot proceed."
+  echo "❌ $PENDING required checks still pending after $PENDING_RETRIES retries. Cannot proceed."
   exit 13
 fi
 

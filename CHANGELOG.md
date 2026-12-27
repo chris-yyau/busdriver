@@ -1,3 +1,10 @@
+## [7.1.1](https://github.com/chris-yyau/busdriver/compare/v7.1.0...v7.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **pr-grind:** let one check wait cover a full CI run ([#1280](https://github.com/chris-yyau/busdriver/issues/1280)) ([#1621](https://github.com/chris-yyau/busdriver/issues/1621)) ([9b8e04e](https://github.com/chris-yyau/busdriver/commit/9b8e04e918ff817ad4358904c8288cd47ae5072e))
+
 # [7.1.0](https://github.com/chris-yyau/busdriver/compare/v7.0.5...v7.1.0) (2026-12-27)
 
 

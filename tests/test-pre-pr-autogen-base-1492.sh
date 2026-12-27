@@ -70,6 +70,16 @@ fresh; setup topic; setup mkdir -p "$R/memory"; setup git -C "$R" mv hooks/gate.
 setup git -C "$R" -c user.email=t@t -c user.name=t -c commit.gpgSign=false commit -qm move
 expect block "a code file moved into memory/: its removal needs review"
 
+# A submodule marked ignore = all: git diff leaves its new commit out unless told otherwise.
+fresh
+setup git -C "$R" config -f "$R/.gitmodules" submodule.sub.path sub
+setup git -C "$R" config -f "$R/.gitmodules" submodule.sub.url ./sub
+setup git -C "$R" config -f "$R/.gitmodules" submodule.sub.ignore all
+bump() { git -C "$R" update-index --add --cacheinfo "160000,$1,sub"; }
+setup bump 1111111111111111111111111111111111111111; setup commit .gitmodules; setup pushed; setup topic
+setup bump 2222222222222222222222222222222222222222; setup commit memory/a.md
+expect block "a new submodule commit that .gitmodules hides: review needed"
+
 echo
 echo "PASS: $PASS  FAIL: $FAIL"
 [[ "$FAIL" -eq 0 ]]

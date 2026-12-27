@@ -378,7 +378,7 @@ for head in sys.stdin.buffer.read().rstrip(b"\n").split(b"\n"):
 
 # ── ~/.claude repo: auto-generated file bypass ────────────────────────
 # If all changes in the PR are auto-generated files, skip review. Listed from PR_BASE as the review
-# is: a local main can hold commits that were never pushed (#1492). --no-renames lists both names.
+# is: a local main can hold commits that were never pushed (#1492). --no-renames lists both names of a move.
 REPO_ROOT=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null || echo "")
 if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
     AUTO_GEN_PATHS=(
@@ -411,7 +411,7 @@ if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
             ALL_AUTO=false
             break
         fi
-    done < <(git -C "$REPO_DIR" diff --no-renames --name-only "${PR_BASE}...$HEAD_SHA" 2>/dev/null)
+    done < <(git -C "$REPO_DIR" --no-replace-objects diff --ignore-submodules=none --no-renames --name-only "${PR_BASE}...$HEAD_SHA" 2>/dev/null)
     if [ "$HAS_FILES" = true ] && [ "$ALL_AUTO" = true ]; then
         check_heads
         # The checkout may have moved while GitHub was asked: then the review below decides.

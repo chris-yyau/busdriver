@@ -45,8 +45,10 @@ def gate(cmd, tool="Bash"):
     r = subprocess.run(["bash", ROOT + "/hooks/gate-scripts/pre-implementation-gate.sh"], cwd=WORK,
                        input=json.dumps({"tool_name": tool, "cwd": WORK, "tool_input": inp}),
                        capture_output=True, text=True, timeout=60)
-    if r.returncode != 0:
-        return "error: exit %d %s" % (r.returncode, r.stderr[:200])
+    # A broken parser says so on stderr and allows. bash's own job-control race on macOS is no such sign.
+    noise = [x for x in r.stderr.splitlines() if x.strip() and "child setpgid" not in x]
+    if r.returncode != 0 or noise:
+        return "error: exit %d %s" % (r.returncode, noise[:3])
     try:      # an allow says nothing; anything but a block decision is no verdict
         return json.loads(r.stdout)["decision"] if r.stdout.strip() else "allow"
     except (ValueError, KeyError, TypeError):

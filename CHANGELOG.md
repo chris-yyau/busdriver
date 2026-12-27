@@ -1,3 +1,10 @@
+## [7.1.8](https://github.com/chris-yyau/busdriver/compare/v7.1.7...v7.1.8) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** let everyday read-only git options through a pending design review ([#1630](https://github.com/chris-yyau/busdriver/issues/1630)) ([#1634](https://github.com/chris-yyau/busdriver/issues/1634)) ([b26dae6](https://github.com/chris-yyau/busdriver/commit/b26dae621d84575992dc7bb8d586a33dd106dc91))
+
 ## [7.1.7](https://github.com/chris-yyau/busdriver/compare/v7.1.6...v7.1.7) (2026-12-27)
 
 

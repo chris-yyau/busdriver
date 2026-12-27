@@ -8813,8 +8813,8 @@ def _wrapper_chdir_in_prefix(seg, argv):
     if not argv:
         return False
     toks = toks_once(seg)
-    return any(_is_wrapper_chdir_opt(t)
-               for t in toks[:max(0, len(toks) - len(argv))])
+    return _may_move(seg, len(argv)) or any(_is_wrapper_chdir_opt(t)
+                                            for t in toks[:max(0, len(toks) - len(argv))])
 
 
 def _ref_op_operands(argv, raw_argv, sub_idx, sub):

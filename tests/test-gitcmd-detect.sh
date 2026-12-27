@@ -974,8 +974,9 @@ for c in ('uv add git commit', 'uv run --with git pytest commit', 'uv run pytest
 # These run the command in another directory, or with variables from a file, so the scope is one every gate refuses.
 for pre in ('uv run --directory /r', 'uv --directory=/r run', 'uv run --env-file .env', 'uv run --env-file=.env -q', 'direnv exec /x', 'direnv exec .. nice', 'poetry -C /r run', 'poetry --directory /r run', 'mise -C /r exec --', 'mise --cd=/r x --',
             'npx --workspace=app', 'npx --workspace app', 'npx -w app', 'npx -yw app', 'npx --workspaces', 'npx -ws', 'npx --workspace=false-x', 'npx -w=false', 'npx --cache /c -w app'):
-    check(f"wrap1584= moved {pre!r}", (g.git_commit(f'{pre} git commit', True)[::3], g.gh_pr(f'{pre} gh pr merge 1', 'merge', True)[::3]),
-          ((True, g._MOVED), (True, g._MOVED)))
+    check(f"wrap1584= moved {pre!r}", (g.git_commit(f'{pre} git commit', True)[::3], g.gh_pr(f'{pre} gh pr merge 1', 'merge', True)[::3],
+          g.git_ref_op(f'{pre} git merge topic', True)[::2][:2], g.git_ref_op(f'{pre} git pull', True)[::2][:2]),
+          ((True, g._MOVED), (True, g._MOVED), ('merge', [g.REF_OP_UNRESOLVABLE]), ('pull', [g.REF_OP_UNRESOLVABLE])))
 # A shell string: a whole program.
 for pre in ('flock /l -c', 'flock -n /l -c', 'flock -w 5 /l --command', 'FLOCK /l -c', 'sudo flock /l -c', 'timeout 5 flock /l -c',
             '(flock /l -c', 'if flock /l -c', 'A=b flock /l -c', 'npx -c', 'npx -p x --call', 'npx -yc', 'npx --cache /tmp/npm -c', 'npx --registry https://r.example -c', 'mise exec -c', 'mise x node@24 --command', 'uv run flock /l -c'):

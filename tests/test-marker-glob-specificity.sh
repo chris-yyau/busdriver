@@ -125,63 +125,49 @@ assert_block "python3 -m lease_slot" "module invocation -> BLOCK"
 assert_block "echo \"see $LIB/audit_append.py\" > /dev/null && python3 $LIB/audit_append.py" \
     "audit_append invocation -> BLOCK"
 
-echo "── C. crafted patterns must not buy a release ──"
-# The release rule is "a run of `*` and nothing else". Anything that AIMS at the helper
-# needs some character other than `*` to aim with, and any such character disqualifies it.
-# These are the evasions that broke the first draft, which asked whether the pattern also
-# matched an ordinary decoy filename: unioning alternatives satisfied both the decoy and
-# the helper.
-for evasion in \
-    '[lm][ea][ai]*.py' \
-    '[la]*.py' \
-    'l*t.py' \
-    '*slot.py' \
-    'lease*' \
-    '[a-z]*_*.py' \
-    '?ease_slot.py'
-do
-    assert_block "cat <<'EOF'
-it isn't
-EOF
-cd $LIB && python3 $evasion" "crafted: $evasion -> BLOCK"
+echo "── C. in unread text a glob counts only if it spells part of a helper (ADR 0072) ──"
+# Every pattern runs twice: behind a heredoc the parser cannot read, and as the operand of a
+# command it can. The second blocks whatever the pattern looks like; that check is untouched.
+unread() { printf "cat <<'EOF'\nit isn't\nEOF\ncd %s && python3 %s" "$LIB" "$1"; }
+for spelled in '*slot.py' 'lease*' '?ease_slot.py' '*_app*' 'audit_*.py'; do
+    assert_block "$(unread "$spelled")" "spells a helper: $spelled -> BLOCK"
 done
 
-# GENERATED, not hand-picked. A hand-written evasion list is exactly how the second draft
-# of this fix shipped a hole: every case someone thinks of tends to contain a letter, and
-# the evasion that broke it (`?????_????.??*`) contained none — it aimed with `_` and `.`
-# at the offsets of the helper's own name. So derive the family mechanically from the
-# helper names instead: replace every alphanumeric RUN with that many `?`, then decorate
-# with `*`. Each result matches its helper and carries no letter, and every one must block.
+# ALLOWED ON PURPOSE. These match a helper without spelling it: nobody writes them by accident,
+# and four rules that tried to catch them each missed one more while ordinary globs stayed
+# refused (#1632). The skeletons are generated from the helper names: every alphanumeric run
+# becomes that many `?`.
+crafted=('[lm][ea][ai]*.py' '[la]*.py' 'l*t.py' '[a-z]*_*.py'
+         '?????????????*' '*?????????????' '?*' '*?*' '??*')
 for helper in lease_slot.py audit_append.py; do
-    # python3, not sed: a `\n` in a sed REPLACEMENT is a GNU extension, so the same script
-    # emits a literal `n` under BSD sed and silently generates a weaker pattern set. This
-    # suite runs on both macOS (developer) and ubuntu (CI), and a test that quietly covers
-    # less on one of them is worse than no test. python3 is already a hard dependency here.
+    # python3, not sed: a `\n` in a sed REPLACEMENT is a GNU extension.
     skeleton=$(python3 -c \
         'import re,sys;print(re.sub(r"[A-Za-z0-9]+", lambda m: "?"*len(m.group()), sys.argv[1]))' \
         "$helper")
-    # Every decoration must still MATCH the helper, or the assertion is vacuous: a
-    # trailing `*?` demands one more character than the name has, so it matches nothing
-    # and `OK|` would be the correct answer rather than a bypass.
-    for shaped in "$skeleton" "$skeleton*" "*$skeleton" "${skeleton%??}*"; do
-        assert_block "cat <<'EOF'
-it isn't
-EOF
-cd $LIB && python3 $shaped" "generated skeleton: $shaped -> BLOCK"
-    done
+    crafted+=("$skeleton" "$skeleton*" "*$skeleton" "${skeleton%??}*")
+done
+for shaped in "${crafted[@]}"; do
+    assert_ok "$(unread "$shaped")" "accepted (ADR 0072): $shaped in unread text -> allowed"
+    assert_block "cd $LIB && python3 $shaped" "the same as a real operand: $shaped -> BLOCK"
 done
 
-# The ONLY pattern class that is released: a run of `*` and nothing else, which matches
-# every string that exists and so distinguishes the helper from nothing. Asserted so the
-# residual is visible rather than folklore. Each `?` above imposes a minimum length and is
-# therefore a narrowing, which is why the `*?`-family sits in the BLOCK list rather than
-# here — four successive drafts of a wider rule each shipped a bypass. If this last case
-# ever needs to block, the fix is command-position gating, not a wider release rule.
-for lenfloor in '?????????????*' '*?????????????' '?*' '*?*' '??*'; do
-    assert_block "cat <<'EOF'
-it isn't
-EOF
-cd $LIB && python3 $lenfloor" "length-floor wildcard: $lenfloor -> BLOCK"
+# A word of unclosed brackets must not make the scan super-linear: a hook that runs past its
+# 5 s timeout lets the command through.
+_c_word=$(printf '[%.0s' {1..32000})  # just under the size the scan refuses outright
+_c_start=$SECONDS
+_c_got=$(verdict "eval \"\$X\"; ls $_c_word")
+if [[ "$_c_got" == "OK|" ]] && (( SECONDS - _c_start < 3 )); then ok "32 KB of unclosed brackets is scanned in time"
+else no "32 KB of unclosed brackets is scanned in time" "$_c_got after $((SECONDS - _c_start))s"; fi
+
+# Ordinary commands of the kinds #1632 measured. None names a helper.
+# shellcheck disable=SC2016  # the text must reach the classifier literally
+for everyday in \
+    'python3 -I -c "import sys,json; t=sys.stdin.read(); print(json.loads(t))"; ls *.py' \
+    "find . -not -path './.git/*' -print0 | xargs -0 shasum | shasum" \
+    'rg -n "hash" --glob "*.py" src' \
+    'f() { echo "$1"; }; f a; ls docs/*.md scripts/[a-z]*.sh' \
+    'eval "$X"; ls ./*'; do
+    assert_ok "$everyday" "#1632 everyday: $everyday -> allowed"
 done
 
 for residual in '*' '**' '***'; do
@@ -194,8 +180,8 @@ done
 # ...and the boundary of that residual, which a third draft got wrong: taking the
 # BASENAME before the purity test released `<libdir>/*`, whose discarded directory is a
 # literal naming the folder both helpers live in. That is the "pruned directory" the
-# residual note assumes must come from outside the token — supplied inside it. A `/` is a
-# literal like any other, so a qualified glob is never released.
+# residual note assumes must come from outside the token — supplied inside it. So a glob
+# that names that folder is never released, ADR 0072 included.
 for qualified in "$LIB/*" "$LIB/**" "./$LIB/*" "/usr/../$LIB/*"; do
     assert_block "cat <<'EOF'
 it isn't
@@ -1304,8 +1290,11 @@ echo "── F. an empty ARRAY assignment is not a function definition (#813) �
 _F_GLOB='case "$x" in '"''"'|*[!0-9]*) x=900 ;; esac'
 assert_ok  "$_F_GLOB" "#813: the negated-class normalizer ALONE -> allowed"
 assert_ok  'PIDS=()'  "#813: an empty array assignment ALONE -> allowed"
-assert_block "$_F_GLOB
-_kt() { kill \$1; }" "#813: a REAL function definition + that glob still BLOCKS (accepted over-block)"
+assert_ok "$_F_GLOB
+_kt() { kill \$1; }" "#813: a REAL function definition + that glob -> allowed since ADR 0072"
+# From here on the glob only shows whether the definition was SEEN, so it has to spell part of a
+# helper: one that does not is allowed either way and would prove nothing.
+assert_ok 'lease_slo?.py' "#813: the witness glob ALONE -> allowed"
 
 # ...and the regression the fix closes. `PIDS=()` is an empty ARRAY ASSIGNMENT: bash, sh,
 # zsh, dash and ksh all reject `a=b() { ...; }` with a syntax or identifier error, so a word
@@ -1319,11 +1308,11 @@ assert_ok 'PIDS=()
 PIDS+=("$!")
 case "$v" in *[!0-9]*) v=0 ;; esac' "#813: the shipped array-then-append shape -> allowed"
 assert_ok 'A_1=( )
-*.py' "#813: spaced empty array literal is still an assignment"
+lease_slo?.py' "#813: spaced empty array literal is still an assignment"
 assert_ok 'arr+=()
-*.py' "#813: an append-form empty array literal is still an assignment"
+lease_slo?.py' "#813: an append-form empty array literal is still an assignment"
 assert_ok 'a[0]=()
-*.py' "#813: a subscripted empty array literal is still an assignment"
+lease_slo?.py' "#813: a subscripted empty array literal is still an assignment"
 
 # ANTI-FORGE. Only a STRICT assignment shape is released, and only where the raw text
 # actually spells one. zsh -- and zsh alone, verified running against bash/sh/dash/ksh --
@@ -1333,23 +1322,23 @@ assert_ok 'a[0]=()
 # though its dequoted copy now looks like an assignment. Anything that is not a valid
 # assignment -- a leading digit, an option flag, a path -- stays a name.
 assert_block "'a='() { :; }
-*.py"      "#813 anti-forge: zsh QUOTED assignment-shaped function name still BLOCKS"
+lease_slo?.py"      "#813 anti-forge: zsh QUOTED assignment-shaped function name still BLOCKS"
 assert_block '"a="() { :; }
-*.py'      "#813 anti-forge: double-quoted assignment-shaped function name still BLOCKS"
+lease_slo?.py'      "#813 anti-forge: double-quoted assignment-shaped function name still BLOCKS"
 assert_block 'a\=() { :; }
-*.py'      "#813 anti-forge: escaped assignment-shaped function name still BLOCKS"
+lease_slo?.py'      "#813 anti-forge: escaped assignment-shaped function name still BLOCKS"
 assert_block '1x=()
-*.py'      "#813 anti-forge: leading digit is not an identifier -> still a name"
+lease_slo?.py'      "#813 anti-forge: leading digit is not an identifier -> still a name"
 assert_block '--opt=()
-*.py'      "#813 anti-forge: an option flag is not an assignment -> still a name"
+lease_slo?.py'      "#813 anti-forge: an option flag is not an assignment -> still a name"
 assert_block 'a/b=()
-*.py'      "#813 anti-forge: a path is not an assignment -> still a name"
+lease_slo?.py'      "#813 anti-forge: a path is not an assignment -> still a name"
 # shellcheck disable=SC2016  # literal fixture text, expansion would change the input
 assert_block 'echo() { "$@"; }; echo sh -c x
-*.py'      "#813 anti-forge: the shadowing attack still BLOCKS"
+lease_slo?.py'      "#813 anti-forge: the shadowing attack still BLOCKS"
 # shellcheck disable=SC2016  # literal fixture text, expansion would change the input
 assert_block 'PIDS=(); eval "$Q"
-*.py'      "#813 anti-forge: an array literal does not launder eval in the same command"
+lease_slo?.py'      "#813 anti-forge: an array literal does not launder eval in the same command"
 
 # THE ARTIFACT THE TICKET IS ABOUT. Not a paraphrase: the Step 4 dispatch fence is lifted
 # out of skills/council/SKILL.md and assembled exactly as an ultra-council run assembles
@@ -1419,8 +1408,9 @@ _f_gen() {  # <command> <want:ok|block> <label>
     esac
 }
 # The glob is the payload every case carries: without it there is nothing for the
-# abandoned scan to match, so a released case would pass for the wrong reason.
-_F_PAYLOAD='*.py'
+# abandoned scan to match, so a released case would pass for the wrong reason. It spells part
+# of a helper, or the scan would not look at it (ADR 0072).
+_F_PAYLOAD='lease_slo?.py'
 for _f_name in PIDS _x A1 a_b__c; do            # valid identifiers -> assignment
   # shellcheck disable=SC2016  # literal subscript text, expansion would change the input
   for _f_sub in '' '[0]' '[i]' '[$n]'; do       # optional array subscript
@@ -1494,14 +1484,17 @@ else
     no "#935 canonical bd890 wrapper" "wrapper markers not found in skills/pr-grind/SKILL.md"
 fi
 # A pair, so the block is owed to the pipe alone: the same body without it is allowed.
-assert_block "if printf x | grep -q x; then case \$g in /*) true ;; *) false ;; esac; fi" \
+assert_block "if printf x | grep -q x; then case \$g in lease_slo?.py) true ;; *) false ;; esac; fi" \
     "#935 a fed pipe still keeps the then-body a receiver"
-assert_ok "if true; then case \$g in /*) true ;; *) false ;; esac; fi" \
+assert_ok "if true; then case \$g in lease_slo?.py) true ;; *) false ;; esac; fi" \
     "#935 the same then-body without the pipe is allowed"
-# #1075 is fixed in the wrapper, not the gate: the word plus a case arm still blocks.
-assert_block "X='hash'
+# #1075: the word drops the structured walk, so an arm that spells part of a helper blocks and
+# an ordinary one does not (ADR 0072).
+assert_ok "X='hash'
 case \$r in /*) printf 'R=%q\\n' \"\$r/lib\" >&2 ;; *) printf 'R=\\n' >&2 ;; esac" \
-    "#1075 'hash' beside a case /*) arm still blocks (gate unchanged)"
+    "#1075 'hash' beside a case /*) arm -> allowed since ADR 0072"
+assert_block "X='hash'
+case \$r in lease_slo?.py) true ;; esac" "#1075 'hash' still drops the structured walk"
 
 echo
 echo "════ marker-glob-specificity: $PASS passed, $FAIL failed ════"

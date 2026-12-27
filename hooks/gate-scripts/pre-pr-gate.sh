@@ -411,7 +411,8 @@ if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
             ALL_AUTO=false
             break
         fi
-    done < <(git -C "$REPO_DIR" --no-replace-objects diff --ignore-submodules=none --no-renames --name-only "refs/remotes/${PR_BASE}...$HEAD_SHA" 2>/dev/null)
+    done < <(git -C "$REPO_DIR" --no-replace-objects diff --ignore-submodules=none --no-renames --name-only "refs/remotes/${PR_BASE}...$HEAD_SHA" 2>/dev/null \
+        || printf '\n%s\n' "git diff failed")  # a name no entry matches: the list may be short
     if [ "$HAS_FILES" = true ] && [ "$ALL_AUTO" = true ]; then
         check_heads
         # The checkout may have moved while GitHub was asked: then the review below decides.

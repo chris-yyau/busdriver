@@ -85,6 +85,17 @@ setup bump 1111111111111111111111111111111111111111; setup commit .gitmodules; s
 setup bump 2222222222222222222222222222222222222222; setup commit memory/a.md
 expect block "a new submodule commit that .gitmodules hides: review needed"
 
+# A git that fails part-way through the list: the code file never gets printed.
+fresh; setup topic; setup commit memory/a.md; setup commit hooks/gate.sh
+setup mkdir "$TMP/bin"
+cat > "$TMP/bin/git" <<EOF
+#!/bin/bash
+case " \$* " in *" diff "*" --name-only "*) echo memory/a.md; exit 1 ;; esac
+exec "$(command -v git)" "\$@"
+EOF
+setup chmod +x "$TMP/bin/git"
+PATH="$TMP/bin:$PATH" expect block "git diff fails after printing part of the list: review needed"
+
 echo
 echo "PASS: $PASS  FAIL: $FAIL"
 [[ "$FAIL" -eq 0 ]]

@@ -36,7 +36,7 @@ dc4ee889f6dee24c7d7ae068f4bbcb0fc86ce0ca1e6ff23ee869c4663c1c6351  hooks/gate-scr
 f953cfb90da3b9bbf7d0009499aab419e67a8bf5b51d91a410afd317675a4ed4  hooks/gate-scripts/pre-commit-gate.sh
 91acb07d79893f5b65e732dfda824b45f728a72f865e11ac7351d3cb1937e08f  hooks/gate-scripts/pre-implementation-gate.sh
 7f37b620b982299f07a6dfb7d0558704f067083751dce884fd900e8634d54205  hooks/gate-scripts/pre-merge-gate.sh
-d0092bc859ede7a34e5790977db8783859907e9412f48c333a6fd44551ea4817  hooks/gate-scripts/pre-pr-gate.sh
+53d12eb9ad6ddf4c56d34cbe9d37cd15b9691d3b4695b5a791be9b42de00cc36  hooks/gate-scripts/pre-pr-gate.sh
 07e2831fac44af3744b1139354e59de25a65bc60c753412ac9e17d740d4c55b6  hooks/gate-scripts/ref-ff-gate.sh
 aed3f2fcbfae03c728dc634057496d272396cf393ffa5a82fc1ced47647f189d  scripts/hooks/block-no-verify.js
 1a16c203727a1471c700c0adc44c67fb7c29e78db24b61a2a46e469fb41d5fba  scripts/hooks/check-hook-enabled.js

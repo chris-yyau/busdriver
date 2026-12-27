@@ -99,13 +99,14 @@ for script, run in GATES:
     for c in ("echo $(date)", "git status", subst("date", 5)):
         got = hook(script, c)
         check(got == "allow", "%s allows %r" % (script, c), got)
-# pre-commit and pre-PR read only a command that names theirs, so deep text without it stays allowed.
-for script in ("pre-commit-gate.sh", "pre-pr-gate.sh"):
+# Each gate reads only a command that names what it looks for, so deep text without it stays
+# allowed: ref-ff-gate.sh looks for git (#1314).
+for script in ("pre-commit-gate.sh", "pre-pr-gate.sh", "ref-ff-gate.sh"):
     got = hook(script, subst("date", 9))
-    check(got == "allow", "%s: deep text naming no commit or create" % script, got)
-# ref-ff reads every Bash command, so it refuses one it cannot read to the end, whatever it holds.
-got = hook("ref-ff-gate.sh", subst("date", 9))
-check(got == "block #1508", "ref-ff-gate.sh: deep text with no merge", got)
+    check(got == "allow", "%s: deep text naming no command of its own" % script, got)
+# ref-ff refuses any git command it cannot read to the end: an alias may be a merge.
+got = hook("ref-ff-gate.sh", subst("git status", 9))
+check(got == "block #1508", "ref-ff-gate.sh: deep text naming git, with no merge", got)
 
 print("=== C. the detectors report the stop only when asked, from the walk they made ===")
 # What must hold at every depth: the command is found, or the stop is reported. A $'...' payload is

@@ -43,7 +43,7 @@ done <<'EOF'
 careful-guard.sh python3=2
 check-design-document.sh python3=1
 pre-implementation-gate.sh python3=2
-ref-ff-gate.sh python3=1
+ref-ff-gate.sh 
 EOF
 
 echo "-- starts after an ordinary call"

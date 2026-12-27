@@ -4855,6 +4855,8 @@ def _listed_opt_takes(base, o):
     if o.startswith('--fd'):
         return None
     if base in _RUNNERS:
+        if o == '-h' and base in ('uv', 'npx', 'bundle'):       # help, seen by running each. In a cluster
+            return None                                         # it may be a value (`uv run -ph`)
         _subs, vshort, vlong = _RUNNERS[base]
         if o.startswith('--'):
             return o in vlong

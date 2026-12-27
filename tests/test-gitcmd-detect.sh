@@ -972,6 +972,12 @@ for c in ('uv add git commit', 'uv run --with git pytest commit', 'uv run pytest
           'poetry add git commit', 'bundle install git commit', 'direnv allow git commit', 'mise use git commit', 'mise exec git commit',
           'npx eslint git commit', 'npx -p git eslint commit', 'npx commitlint --from origin/main', 'pipx run git commit', 'git add uv run'):
     check(f"wrap1584- {c!r}", g.git_commit(c)[0], False)
+# -h prints help and runs nothing. As an option's value, or after the command, it is not the runner's.
+for pre, runs in (('uv run -h', False), ('uv -h run', False), ('npx -h', False), ('bundle exec -h', False),
+                  ('uv run -ph', True), ('uv run -p -h', True), ('npx -ph', True), ('uv run nice', True)):
+    check(f"wrap1584 help {pre!r}", (g.git_commit(f'{pre} git commit -h', True)[0], g.gh_pr(f'{pre} gh pr merge 7', 'merge', True)[0],
+          g.gh_pr(f'{pre} gh pr create', 'create', True)[0], g.git_ref_op(f'{pre} git merge topic', True)[0], g.git_ref_op(f'{pre} git pull', True)[0]),
+          (True, True, True, 'merge', 'pull') if runs else (False, False, False, '', ''))
 # These run the command in another directory, or with variables from a file, so the scope is one every gate refuses.
 for pre in ('UV_ENV_FILE=f env -u UV_ENV_FILE uv run', 'UV_ENV_FILE=f mise x uv --', 'sudo -bp uv -- uv run -i URL',      # over-blocks kept
             'env --uns uv -C /r', 'sudo --prom uv -i', 'sudo -bp uv -i', 'sudo -bp uv -p uv -i', 'UV_ENV_FILE+=f uv run',

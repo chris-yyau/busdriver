@@ -396,13 +396,14 @@ esac
 # The parser reports a merge, a pull or an alias only for a word that spells git, or for an env
 # command it cannot read. The shell sees words where this sees raw text, and splitting a word is
 # free (`g''it merge topic`), so a substring test alone would miss it: _q is every character that
-# can sit inside a word and vanish (a backslash, either quote, and the n of an escaped newline),
+# can sit inside a word and vanish (a backslash, either quote, and the n of an escaped newline;
+# N too, so that env matches in either case around those),
 # and a substitution right after a letter (`g$()it`) counts as the word. A letter may also be
 # spelled as a backslash-u escape or in a $'…' or $"…" word. Any of these goes to the parser.
 # A parser that learns another spelling of git MUST widen this in the same PR:
 # tests/test-ref-ff-text-filter-1314.sh compares the two.
 _git_may_be_named() {
-    local LC_ALL=C _q='[\"'"'"'n]*' _s='([$][({]|`)' _rc=0   # C: an invalid UTF-8 byte ends a match
+    local LC_ALL=C _q='[\"'"'"'nN]*' _s='([$][({]|`)' _rc=0   # C: an invalid UTF-8 byte ends a match
     # shellcheck disable=SC1003  # '$\' is a dollar and a backslash
     case "$HOOK_DATA" in
         *'\u'*|*"\$'"*|*'$\'*|*[gG][iI][tT]*|*[eE][nN][vV]*) return 0 ;;

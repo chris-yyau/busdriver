@@ -51,12 +51,17 @@ def filtered(cmds, bash='/bin/bash', env=None):
 
 
 def parsed(c):
-    """What the gate would act on, 'deep' for a command nested past the depth bound, or None."""
+    """What the gate would act on, 'deep' for a command nested past the depth bound, 'error' for one
+    the parser gives up on (a line break in a cd target), or None."""
     deep = []
-    kind, _dir, ops, _cd, _n, _w, aliases = g.git_ref_op(c, with_untrusted_cd=True, truncated=deep)
-    if deep:
-        return 'deep'
-    return 'found' if kind or aliases or ops or g.git_words_unclear(c) else None
+    try:
+        kind, _dir, ops, _cd, _n, _w, aliases = g.git_ref_op(c, with_untrusted_cd=True, truncated=deep)
+        found = kind or aliases or ops or g.git_words_unclear(c)
+    except ValueError as e:
+        if str(e) != 'CR/LF in cd target':
+            raise
+        return 'error'
+    return 'deep' if deep else 'found' if found else None
 
 
 BASHES = ['/bin/bash'] + ([PATH_BASH] if os.path.realpath(PATH_BASH) != os.path.realpath('/bin/bash') else [])
@@ -70,6 +75,8 @@ print('== every spelling the parser reads as git, or refuses, reaches it')
 spelled = ['git merge x', 'GIT pull', '/usr/bin/git merge x', "g''it merge x", 'g""it merge x', 'gi' + BS + 't merge x', 'g' + BS + NL + 'it merge x',
            'g$()it merge x', 'g' + BT * 2 + 'it merge x', 'gi$( )t merge x', 'g"$()"it merge x', "$'git' merge x", "$'" + BS + "x67it' merge x", '$"git" merge x',
            'env timeout $T env', 'ENV timeout $T env', "e''nv timeout $T e''nv", 'en' + BS + NL + 'v timeout $T en' + BS + NL + 'v', 'e$()nv timeout $T e$()nv',
+           'en$()v timeout $T en$()v', 'EN$()v timeout $T EN$()v', 'eN' + BT * 2 + 'v timeout $T eN' + BT * 2 + 'v',
+           'e' + BS + NL + 'Nv timeout $T e' + BS + NL + 'Nv',
            'GIT_DIR=/x ls']
 missed = [c for b in BASHES for c, f in zip(spelled, filtered(spelled, b)) if f != 'parse']
 ok(not missed, f'all of {len(spelled)} {missed}')
@@ -103,9 +110,17 @@ LEAD = ['', '', 'sudo ', 'env ', 'env -i ', 'ENV ', 'env timeout $T env ', 'G_DI
 TAIL = [' merge x', ' pull', ' m', ' -C $D merge x', ' --git-dir=$D log', ' -c $C log', ' branch', ' merge x)', ' merge x"', ' merge x; }', ' merge x' + NL + 'E', ' "$S" x', ' "$()"', ' $ env']
 r = random.Random(1314)
 gap = lambda: ''.join(r.choice(GAPS) for _ in range(r.choice((0, 1, 1, 1, 2))))
+spell = lambda w: ''.join(r.choice(x + x.upper()) + gap() for x in w[:-1]) + r.choice(w[-1] + w[-1].upper())
 cmds = []
 for _ in range(24000):
-    word = r.choice('gG') + gap() + r.choice('iI') + gap() + r.choice('tT') if r.random() < .7 else ''.join(r.choice(['g', 'i', 't', 'gi', 'it', 'e', 'nv'] + GAPS) for _ in range(r.randint(1, 8)))
+    pick = r.random()
+    if pick < .5:
+        word = spell('git')
+    elif pick < .8:   # a launcher with an operand it cannot read, both ends spelled the same way
+        word = spell('env')
+        word += ' timeout $T ' + word
+    else:
+        word = ''.join(r.choice(['g', 'i', 't', 'gi', 'it', 'e', 'nv', 'E', 'N', 'V'] + GAPS) for _ in range(r.randint(1, 8)))
     c = ''.join(r.choice(LEAD) for _ in range(r.choice((0, 1, 1, 2)))) + word + r.choice(TAIL)
     cmds.append(c + r.choice([' && ', NL, ' | ']) + r.choice(LEAD) + 'ls' + r.choice(TAIL) if r.random() < .3 else c)
 got = filtered(cmds)
@@ -124,7 +139,7 @@ print('== CPU time at the 64 KB limit, each under 1 s')
 for b in BASHES:
     worst = (0, '')
     for unit in ('g', 'i', 'e', 'x', 'gi', 'en', 'g' + 'n' * 2000, 'e' + 'n' * 2000, 'en' + 'n' * 2000, 'e' + BS * 2000, 'en' + BS * 2000, 'gi' + BS * 2000, 'e' + 'n' * 60000, 'g' + 'n' * 60000,
-                 'gi' + 'n' * 60000, 'en' + BS * 20000, 'n', BS, 'n' + BS, 'e"', "en'", 'gn', '$', 'e$'):
+                 'gi' + 'n' * 60000, 'e' + 'N' * 60000, 'eN' + 'n' * 2000, 'eN', 'gN', 'en' + BS * 20000, 'n', BS, 'n' + BS, 'e"', "en'", 'gn', '$', 'e$'):
         data = b'"Bash"' + (unit * (65536 // len(unit) + 1)).encode()[:65530]
         a = resource.getrusage(resource.RUSAGE_CHILDREN)
         try:

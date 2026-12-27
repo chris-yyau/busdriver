@@ -209,10 +209,11 @@ or variable (`g?t`, `{g,x}it`, `$G`) were allowed before and still are.
 learns another spelling must widen the filter in the same PR.
 
 What is given up, only for a command with neither word: the block for more than six nested levels (#1508),
-the block after 4 seconds of parsing (#1513), the block for a payload that does not parse, and the block
-for a parser that is missing or does not load. Text at any depth is still in the payload, so a `git` below
-the sixth level is seen, and a broken parser still blocks every command that may name git. Kept for every
-call: missing python3, unreadable or empty stdin, and a payload over 64 KiB.
+the block after 4 seconds of parsing (#1513), the block for a payload that does not parse or a `cd`
+target with a line break in it, and the block for a parser that is missing or does not load. Text at any
+depth is still in the payload, so a `git` below the sixth level is seen, and a broken parser still blocks
+every command that may name git. Kept for every call: missing python3, unreadable or empty stdin, and a
+payload over 64 KiB.
 
 In 40,000 real commands 74% end at the filter, and the parser acted on none of those. Such a call costs
 about 23 ms CPU instead of 84. The alternative, a row in `sanitized-gate.sh` (ADR 0016), saves a further

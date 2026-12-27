@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATH_BASH="$(command -v bash)" || PATH_BASH=/bin/bash
 
 python3 -B - "$REPO_ROOT" "$PATH_BASH" <<'PY'
-import collections, itertools, json, os, random, re, resource, subprocess, sys, tempfile
+import collections, itertools, json, os, random, re, resource, shutil, subprocess, sys, tempfile
 
 REPO, PATH_BASH = sys.argv[1:3]
 GATE = REPO + '/hooks/gate-scripts/ref-ff-gate.sh'
@@ -83,6 +83,15 @@ if loc is None:
 for b in BASHES:
     r = subprocess.run([b, '-c', HARNESS], input=b"\xff g''it merge x \xff\0", capture_output=True, env={'LC_ALL': loc or 'C', 'PATH': os.environ['PATH']})
     ok(r.stdout == b'parse\n', f"{b}: beside an invalid UTF-8 byte, {loc or 'C'}")
+
+print('== a parser that does not load')
+with tempfile.TemporaryDirectory() as tmp:
+    broken = tmp + '/gate-scripts'
+    shutil.copytree(REPO + '/hooks/gate-scripts', broken, ignore=shutil.ignore_patterns('__pycache__'))
+    open(broken + '/lib/gitcmd_detect.py', 'w').write('raise ImportError\n')
+    out = [subprocess.run(['/bin/bash', broken + '/ref-ff-gate.sh'], input=payload(c), capture_output=True, cwd=tmp) for c in ('git status', 'ls -la')]
+ok(out[0].returncode == 0 and b'"decision":"block"' in out[0].stdout.replace(b' ', b''), 'still blocks a command that may name git')
+ok(out[1].returncode == 0 and out[1].stdout == b'', 'does not block one that cannot (ADR 0050 amendment)')
 
 print('== the filter against the parser')
 GAPS = ['', "''", '""', BS, BS + NL, '$()', BT * 2, '$( )', '$' + '{E}', '$E', '$(:)', '$@', '$*', '"$@"', '$1', '<()', '$(())', '$[]', '"$()"', '"' + BT * 2 + '"', "'$()'",

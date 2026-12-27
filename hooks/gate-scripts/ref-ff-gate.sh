@@ -408,6 +408,7 @@ _git_may_be_named() {
         *'\u'*|*"\$'"*|*'$\'*|*[gG][iI][tT]*|*[eE][nN][vV]*) return 0 ;;
     esac
     # No n in the run after e: n is also the next letter, and glibc is then quadratic.
+    # shellcheck disable=SC2319  # the status of the condition itself is what is wanted
     [[ "$HOOK_DATA" =~ [gG]${_q}[iI]${_q}[tT]|[eE][\\\"\']*[nN]${_q}[vV]|[gGiIeE]${_q}${_s} ]] || _rc=$?
     [[ "$_rc" -ne 1 ]]   # only status 1 says absent; 2 is a pattern bash rejects
 }

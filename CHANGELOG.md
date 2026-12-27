@@ -1,3 +1,17 @@
+## [7.0.2](https://github.com/chris-yyau/busdriver/compare/v7.0.1...v7.0.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** end a quoted here-document below a backslash as the shell does ([#1604](https://github.com/chris-yyau/busdriver/issues/1604)) ([#1616](https://github.com/chris-yyau/busdriver/issues/1616)) ([c10c5da](https://github.com/chris-yyau/busdriver/commit/c10c5da2649ef4ec9ba6d54ea52a64ec8d3fc1d8))
+
+## [7.0.1](https://github.com/chris-yyau/busdriver/compare/v7.0.0...v7.0.1) (2026-12-27)
+
+
+### Performance Improvements
+
+* **gates:** skip the ref-ff parser when git cannot be named ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1615](https://github.com/chris-yyau/busdriver/issues/1615)) ([286bb9a](https://github.com/chris-yyau/busdriver/commit/286bb9af96d66293ea536baa22e0ebcd8917973b)), closes [#1508](https://github.com/chris-yyau/busdriver/issues/1508) [#1513](https://github.com/chris-yyau/busdriver/issues/1513)
+
 # [7.0.0](https://github.com/chris-yyau/busdriver/compare/v6.5.57...v7.0.0) (2026-12-26)
 
 

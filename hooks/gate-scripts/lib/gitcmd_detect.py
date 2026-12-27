@@ -631,10 +631,25 @@ class _CaseInside(Exception):
     takes the whole grammar (#1133)."""
 
 
+# Lines joined to the next, unless there is nothing on them but the line continuations.
+_CONTINUED_RE = re.compile(r'(?:[^\\\n](?:\\\\)*|^(?:\\\\)+)\\\n(?:\\\n)*\Z', re.M)
+
+
+def _text_end(cmd, i, delim, own):
+    # Where the here-document text at i ends, and the index past its last line.
+    import shell_lex
+    end, past = shell_lex._heredoc_terminator(cmd, i, delim)
+    while own == 'bare' and end < past:
+        text = re.sub(r'(?m)^\t+', '', cmd[i:end]) if delim[1] else cmd[i:end]      # `<<-` drops the tabs
+        if not _CONTINUED_RE.search(text):
+            break
+        i, (end, past) = past, shell_lex._heredoc_terminator(cmd, past, delim)      # joined to the line above: no end
+    return end, past
+
+
 def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), last=None):
     """What _comments finds in the here-documents that start at `i`, and where they end. With
     `last`, where each line is last, one without an end is a shift in an index, not text."""
-    import shell_lex
     found, quoted = [], []
     for n, (delim, own) in enumerate(texts):        # its last line may look like a comment: `<<'#E'`
         if data and cmd.startswith(_GONE, i):       # its text was taken out, and its last line
@@ -642,7 +657,7 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             continue
         if last is not None and last.get(delim, -1) < i:
             continue
-        at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        at, (end, i) = i, _text_end(cmd, i, delim, own)
         if nested is not None:
             nested.append((at, end, own, by[n]))
         if data:
@@ -653,6 +668,12 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
                   for a, b, left in _comments(cmd[at:end], of, held, of != 'quoted', depth + 1)]
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
+            # Every reader joins a line that ends in a backslash to the next, here the end (#1604). Without it
+            # the text is read as any other; _NOTE, since what is left of that line may look like an end, and
+            # a blank below one backslash, since a shell this is fed to drops it; of more, some stay in the word.
+            if end < i and cmd.endswith('\\\n', at, end):
+                cut = at + len(cmd[at:end - 1].rstrip('\\'))
+                found.append((cut, end, ' ' * (end - cut == 2) + _NOTE + '\n'))
     return found, quoted, i
 
 
@@ -1050,9 +1071,10 @@ def _released(text):
 
 
 # Before what _masked hid, in hex and with its kind after it, one word for every reader. The text of
-# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `b`. `x`: the others.
+# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `u`. `x`: the others.
+# No hex digit, which with a letter of what comes after it would be read as more hex.
 _HID = os.urandom(8).hex()
-_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqbx])')
+_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqux])')
 _FED_RE = re.compile(r'\\[\\$`]|\$\(|`')
 _QUOTE_RE = re.compile(r'''\\[\s\S]?|\$?'|"''')
 
@@ -1368,7 +1390,7 @@ def _masked(cmd, inner=False, fed=0):
         return ''.join(out) + cmd[at:]
     for a, b, own, by in nested:
         if own:
-            hide.append((a, b - 1, 'r' if to_shell(by) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            hide.append((a, b - 1, 'r' if to_shell(by) else 'q' if own == 'quoted' else 'u'))      # its last newline stays
             misled = misled or _quote_at_end(cmd[a:b])
         elif "'" in cmd[a:b] or '"' in cmd[a:b]:
             hide.append((a, b, 'x'))
@@ -1682,7 +1704,7 @@ def _past_comments(pick, found=lambda r: r[0] if isinstance(r, tuple) else r, to
                 finally:
                     _drop[0], _b5[1] = was, read_was
             commented = '#' in cmd or _dollar_quoted(cmd)       # `$'\x23'` is a `#` too
-            again, last = commented, 0
+            again, last = commented or '<<' in cmd and '\\\n' in cmd, 0       # _comment_texts cuts there too
             try:
                 got = top(cmd, *rest, **kw)
             except ValueError as err:
@@ -1856,8 +1878,9 @@ def strip_continuations(cmd):
     separator, so its newline is kept (verified). This deliberately over-strips
     the two contexts where bash keeps backslash-newline literal — single-quoted
     spans and quoted heredoc bodies (`<<'EOF'`) — but that text is DATA bash never
-    executes, so mis-joining it can only make the detector OVER-fire on inert text
-    (a fail-CLOSED false positive), never miss an executed command. An earlier
+    executes, so mis-joining it makes the detector OVER-fire on inert text
+    (a fail-CLOSED false positive). It can also join the line that ENDS such a body to
+    the one before, which hides what comes after: _comment_texts cuts that backslash (#1604). An earlier
     quote-state machine that tried to honor those exemptions instead mis-tracked
     the quoting reset inside `$(...)` and let real nested-substitution evasions
     through (fail-OPEN) — strictly worse for a gate. So: bias to stripping, and
@@ -7034,7 +7057,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         fed.append(hidden)
                     elif x[-1] == 'x':
                         subst += _command_substitutions('"${%s}"' % hidden)
-                    elif x[-1] == 'b':
+                    elif x[-1] == 'u':
                         subst += _text_substitutions(hidden)
                 subst = _shown(subst)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a

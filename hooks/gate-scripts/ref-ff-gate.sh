@@ -387,19 +387,33 @@ if [ "${#HOOK_DATA}" -gt 65536 ]; then
     exit 0
 fi
 
-# Pre-filter on the TOOL NAME only. A content pre-filter (…*git*merge*…) is what
-# the sibling gates use, but it reads the payload as raw text while the shell
-# reads it as TOKENS, and the two disagree: `g''it merge topic` runs a merge and
-# contains no contiguous "git", so a content filter exits before the parser ever
-# sees it. Splitting a word is free, so no substring test survives it. The parser
-# below tokenizes properly (shlex joins the adjacent quotes back into `git`), so
-# the filter's whole job here is to skip non-Bash tools; everything else is the
-# parser's to decide. Cost is one python startup per Bash call, which the
-# pre-implementation gate already pays on this same matcher.
+# Pre-filter, before the parser's interpreter start (#1314, ADR 0050 amendment). Not a Bash call:
+# nothing to gate.
 case "$HOOK_DATA" in
     *\"Bash\"*) ;;
     *) exit 0 ;;
 esac
+# The parser reports a merge, a pull or an alias only for a word that spells git, or for an env
+# command it cannot read. The shell sees words where this sees raw text, and splitting a word is
+# free (`g''it merge topic`), so a substring test alone would miss it: _q is every character that
+# can sit inside a word and vanish (a backslash, either quote, and the n of an escaped newline;
+# N too, so that env matches in either case around those),
+# and a substitution right after a letter (`g$()it`) counts as the word. A letter may also be
+# spelled as a backslash-u escape or in a $'…' or $"…" word. Any of these goes to the parser.
+# A parser that learns another spelling of git MUST widen this in the same PR:
+# tests/test-ref-ff-text-filter-1314.sh compares the two.
+_git_may_be_named() {
+    local LC_ALL=C _q='[\"'"'"'nN]*' _s='([$][({]|`)' _rc=0   # C: an invalid UTF-8 byte ends a match
+    # shellcheck disable=SC1003  # '$\' is a dollar and a backslash
+    case "$HOOK_DATA" in
+        *'\u'*|*"\$'"*|*'$\'*|*[gG][iI][tT]*|*[eE][nN][vV]*) return 0 ;;
+    esac
+    # No n in the run after e: n is also the next letter, and glibc is then quadratic.
+    # shellcheck disable=SC2319  # the status of the condition itself is what is wanted
+    [[ "$HOOK_DATA" =~ [gG]${_q}[iI]${_q}[tT]|[eE][\\\"\']*[nN]${_q}[vV]|[gGiIeE]${_q}${_s} ]] || _rc=$?
+    [[ "$_rc" -ne 1 ]]   # only status 1 says absent; 2 is a pattern bash rejects
+}
+_git_may_be_named || exit 0
 
 # Positional, newline-delimited protocol — identical framing rules to
 # pre-commit-gate.sh, including its refusal of any emitted field containing a

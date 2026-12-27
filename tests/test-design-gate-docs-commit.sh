@@ -94,10 +94,18 @@ scope(){
             python3 -I "$SCOPE" "$2" "$2" .claude 2>/dev/null || printf 'REFUSE'
 }
 
+# The gate on a git-commit command. Same fixture HOME as scope(): the gate runs the
+# same helper, so a global gpg.ssh.program made it refuse the docs-only case.
+gate(){
+    payload "$1" "$2" \
+      | env HOME="$2/fakehome" XDG_CONFIG_HOME="$2/fakehome/.config" \
+            GIT_CONFIG_SYSTEM=/dev/null bash "$GATE"
+}
+
 # Gate verdict on a git-commit command.
 verdict(){
     local out
-    out="$(payload "$1" "$2" | bash "$GATE" 2>/dev/null)"
+    out="$(gate "$1" "$2" 2>/dev/null)"
     case "$out" in
         *"Design review required before committing"*) printf 'design-block' ;;
         *'"decision"'*) printf 'past-gate1' ;;
@@ -698,7 +706,7 @@ eq "armed + docs-only staged commit → past Gate 1" \
    "$(verdict "git commit -m 'docs: fix'" "$a")" "past-gate1"
 
 # (b) the carve-out must FALL THROUGH to Gate 2, not exit — litmus still runs.
-out="$(payload "git commit -m 'docs: fix'" "$a" | bash "$GATE" 2>/dev/null)"
+out="$(gate "git commit -m 'docs: fix'" "$a" 2>/dev/null)"
 case "$out" in
     *"Design review required"*) no "carve-out falls through to Gate 2" "still on Gate 1" ;;
     *'"decision"'*)             ok "carve-out falls through to Gate 2 (a later gate still decided)" ;;
@@ -706,7 +714,7 @@ case "$out" in
 esac
 
 # (c) announced on stderr — a gate that widens silently is unauditable.
-err="$(payload "git commit -m 'docs: fix'" "$a" | bash "$GATE" 2>&1 >/dev/null)"
+err="$(gate "git commit -m 'docs: fix'" "$a" 2>&1 >/dev/null)"
 case "$err" in
     *"#685"*) ok "carve-out is announced on stderr" ;;
     *)        no "carve-out is announced on stderr" "got: $err" ;;
@@ -726,7 +734,7 @@ git -C "$a" reset -q
 eq "armed + nothing staged → design-block" "$(verdict "git commit -m x" "$a")" "design-block"
 
 # (f) the block message must teach the two-step exit, or the loop still dead-ends.
-msg="$(payload "git add docs/plans/p.md && git commit -m x" "$a" | bash "$GATE" 2>/dev/null)"
+msg="$(gate "git add docs/plans/p.md && git commit -m x" "$a" 2>/dev/null)"
 case "$msg" in
     *"SEPARATE calls"*) ok "block message names the two-step exit" ;;
     *)                  no "block message names the two-step exit" "got: ${msg:0:200}" ;;

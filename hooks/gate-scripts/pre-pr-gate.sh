@@ -376,50 +376,6 @@ for head in sys.stdin.buffer.read().rstrip(b"\n").split(b"\n"):
     fi
 }
 
-# ── ~/.claude repo: auto-generated file bypass ────────────────────────
-# If all changes in the PR are auto-generated files, skip review. Listed from PR_BASE as the review
-# is: a local main can hold commits that were never pushed (#1492). --no-renames lists both names of a move.
-REPO_ROOT=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null || echo "")
-if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
-    AUTO_GEN_PATHS=(
-        "homunculus/"
-        "memory/"
-        "metrics/"
-        "plugins/blocklist.json"
-        "plugins/config.json"
-        "plugins/install-counts-cache.json"
-        "plugins/installed_plugins.json"
-        "plugins/known_marketplaces.json"
-        "scripts/auto-backup.log"
-        "session-aliases.json"
-        ".claude/bypass-log.jsonl"
-        "bypass-log.jsonl"
-    )
-    ALL_AUTO=true
-    HAS_FILES=false
-    while IFS= read -r changed_file; do
-        [ -z "$changed_file" ] && continue
-        HAS_FILES=true
-        is_auto=false
-        for pattern in "${AUTO_GEN_PATHS[@]}"; do
-            case "$pattern" in
-                */) case "$changed_file" in ${pattern}*) is_auto=true; break ;; esac ;;
-                *)  [ "$changed_file" = "$pattern" ] && is_auto=true && break ;;
-            esac
-        done
-        if [ "$is_auto" = false ]; then
-            ALL_AUTO=false
-            break
-        fi
-    done < <(git -C "$REPO_DIR" --no-replace-objects diff --ignore-submodules=none --no-renames --name-only "refs/remotes/${PR_BASE}...$HEAD_SHA" 2>/dev/null \
-        || printf '\n%s\n' "git diff failed")  # a name no entry matches: the list may be short
-    if [ "$HAS_FILES" = true ] && [ "$ALL_AUTO" = true ]; then
-        check_heads
-        # The checkout may have moved while GitHub was asked: then the review below decides.
-        [[ "$(git -C "$REPO_DIR" rev-parse --verify HEAD 2>/dev/null)" = "$HEAD_SHA" ]] && exit 0
-    fi
-fi
-
 # ── Dual-voice PR review enforcement ──────────────────────────────────
 # PR mode (litmus deep review) runs a Codex LEAD reviewer + ONE read-only Opus
 # Security/Bugs BACKSTOP. Deliberately no tier claim here: the reasoning tier

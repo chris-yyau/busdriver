@@ -612,7 +612,8 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             continue
         at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
         below = at
-        while own == 'bare' and end < i and _CONTINUED_RE.search(cmd, below, end):      # joined to the line above: no end
+        while own == 'bare' and end < i and _CONTINUED_RE.search(       # joined to the line above: no end
+                re.sub(r'(?m)^\t+', '', cmd[below:end]) if delim[1] else cmd[below:end]):       # `<<-` drops the tabs
             below, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
         if nested is not None:
             nested.append((at, end, own, by[n]))

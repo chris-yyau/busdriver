@@ -134,6 +134,13 @@ for above in ("a " + BS, "a" + BS + NL + BS, BS * 3, BS * 3 + NL + BS):
 for above in ("a", "a" + BS * 2, BS, BS + NL + BS):       # there it ends, and the commit runs
     c = "cat <<A <<'B'" + NL + above + NL + "A" + NL + A + BS + NL + "B" + NL + "git commit -m x"
     check(g.git_commit(c)[0], "%r" % c)
+TAB = chr(9)
+for above in (TAB + BS, "a" + NL + TAB * 2 + BS + NL + BS, TAB + BS * 2 + NL + TAB + BS):       # `<<-` drops the tabs, so there it ends
+    c = "cat <<-A <<'B'" + NL + above + NL + "A" + NL + A + BS + NL + "B" + NL + "git commit -m x"
+    check(g.git_commit(c)[0], "%r" % c)
+for opener, above in (("<<-A", "a" + BS + NL + TAB + BS), ("<<-A", TAB + "a" + BS), ("<<-A", TAB + BS * 3), ("<<A", TAB + BS)):
+    c = "cat " + opener + " <<'B'" + NL + above + NL + "A" + NL + A + BS + NL + "B" + NL + "git commit -m x" + NL + "A" + NL + "B" + NL + "true"
+    check(not g.git_commit(c)[0], "%r" % c)
 for one in ("A", "-tree", "git commit"):
     for two in ("B", "E F", "git commit"):
         opener = "cat <<'%s' <<'%s'" % (one, two) + NL

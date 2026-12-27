@@ -1,7 +1,8 @@
-// __tests__/ultra-oracle-snippets.test.ts — spec §11 "Snippet harness (vitest)".
+// __tests__/ultra-oracle-snippets.test.ts — the page snippets of the ego lite transport
+// (docs/specs/2026-12-26-ultraoracle-ego-transport-design.md, "Tests").
 // Each snippet file is one expression. It is evaluated in a fresh vm context whose
 // location/document/fetch/crypto are mocks. Timers and Date are vitest fake timers,
-// so 38 s polls run instantly.
+// so waits run instantly.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { webcrypto, createHash } from 'node:crypto'
@@ -9,31 +10,36 @@ import { execFileSync } from 'node:child_process'
 import vm from 'node:vm'
 import path from 'node:path'
 
-const DIR = path.join(__dirname, '../scripts/hooks/ultra-oracle-child')
+const DIR = path.join(__dirname, '../scripts/hooks/ultra-oracle-page')
 const TAG = '0123456789abcdef'
 const ID = '6a1f0c2e-1111-4222-8333-0000000c0de0'
-const GRAMMAR = /^(READY|ATTACHED|SENT|UORA_ID [0-9a-f-]{36}|NOID|PENDING|DONE|SAVED [0-9]+ [0-9a-f]{64}|ARCHIVED|ERR [a-z0-9_-]+( [0-9]{3})?)$/
-const src = (name: string) => readFileSync(path.join(DIR, `${name}.js`), 'utf8').split('__UORA_TAG__').join(TAG)
+const GRAMMAR = /^(READY|REF [A-Za-z0-9_:-]+|NOREF|ATTACHED|SENT|UORA_ID [0-9a-f-]{36}|NOTICE|HELD|NOID|PRESSED|NOPRESS|PENDING|DONE|SAVED [0-9]+ [0-9a-f]{64}|ARCHIVED|ERR [a-z0-9_-]+( [0-9]{3})?)$/
+const src = (name: string) => readFileSync(path.join(DIR, `${name}.js`), 'utf8').split('__UORA_TAG__').join(TAG).split('__UORA_ID__').join(ID)
 
 type Ctx = Record<string, unknown>
-async function run(name: string, ctx: Ctx): Promise<string> {
+async function runRaw(name: string, ctx: Ctx): Promise<string> {
   const sandbox = vm.createContext({
-    Date, setTimeout, clearTimeout, AbortController, TextEncoder, Blob,
-    crypto: webcrypto, URL: { createObjectURL: () => 'blob:x' }, ...ctx,
+    Date, setTimeout, clearTimeout, AbortController, TextEncoder, crypto: webcrypto, ...ctx,
   })
   const p = vm.runInContext(src(name), sandbox) as Promise<string>
   await vi.runAllTimersAsync()
-  const out = await p
-  expect(out).toMatch(GRAMMAR)
+  return p
+}
+async function run(name: string, ctx: Ctx): Promise<string> {
+  const out = await runRaw(name, ctx)
+  expect(name === 'j-get' ? out.split('\n')[0] : out).toMatch(GRAMMAR)   // J-get's answer follows its first line
   return out
 }
 
 const HOME = { origin: 'https://chatgpt.com', pathname: '/' }
 const CONV = { origin: 'https://chatgpt.com', pathname: `/c/${ID}` }
 
-interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean;
+interface Input { id: string; aria?: string; label?: string; outside?: boolean }
+interface DomOpts { model?: string; composer?: boolean; focusTakes?: boolean; insertTakes?: boolean; clickThrows?: boolean;
   send?: 'enabled' | 'disabled' | 'none' | 'outside'; removes?: string[]; progress?: boolean; draft?: string; paras?: number; other?: number
+  dialogs?: ReturnType<typeof dialog>[]; inputs?: Input[]
   loose?: string; editors?: number; brk?: 'end' | 'middle' | 'two'; brClass?: boolean; delBr?: boolean; readonly?: boolean }
+const mockInput = (i: Input) => ({ id: i.id, getAttribute: () => i.aria ?? null, labels: i.label ? [{ textContent: i.label }] : [] })
 // The composer's form: its Send button, upload progress and attachment chips.
 function mockForm(o: DomOpts, sendBtn: unknown) {
   // Read o at query time: some tests change it while the snippet runs.
@@ -45,7 +51,8 @@ function mockForm(o: DomOpts, sendBtn: unknown) {
   }
   return {
     querySelector: (s: string) => one[s]?.() ?? null,
-    querySelectorAll: (s: string) => (s === 'button[aria-label^="Remove "]' ? removes() : []),
+    querySelectorAll: (s: string) => (s === 'button[aria-label^="Remove "]' ? removes()
+      : s === 'input[type=file]' ? (o.inputs ?? []).filter((i) => !i.outside).map(mockInput) : []),
   }
 }
 // The editor's querySelectorAll: its paragraphs, its breaks (the filler class unless brClass is false; 'two' is a
@@ -79,10 +86,10 @@ function execCommand(o: DomOpts, ed: { textContent: string }, calls: { insert: n
   }
 }
 function dom(o: DomOpts = {}) {
-  const calls = { focus: 0, insert: 0, click: 0, download: [] as string[] }
-  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++ } }
+  const calls = { focus: 0, insert: 0, click: 0 }
+  const sendBtn = { disabled: o.send === 'disabled', click: () => { calls.click++; if (o.clickThrows) throw new Error('page') } }
   const form = mockForm(o, sendBtn)
-  const doc: Record<string, unknown> = { activeElement: null, body: { appendChild: () => {} } }
+  const doc: Record<string, unknown> = { activeElement: null }
   const P = { get textContent() { return o.loose ?? ed.textContent } }
   const ed = {
     textContent: o.draft ?? '',
@@ -99,10 +106,15 @@ function dom(o: DomOpts = {}) {
     s === '.ProseMirror' ? (o.composer === false ? null : ed)
     : s === 'button[aria-label="Select ChatGPT model"]' ? (o.model === undefined ? null : { textContent: o.model })
     : s === 'button[aria-label="Send"]' ? (o.send === 'outside' ? sendBtn : null) : null
-  doc.querySelectorAll = (s: string) => (s === '.ProseMirror' && o.composer !== false ? new Array(o.editors ?? 1).fill(ed) : [])
+  doc.querySelectorAll = (s: string) => {
+    if (s === '.ProseMirror') return o.composer === false ? [] : new Array(o.editors ?? 1).fill(ed)
+    if (s === '[role=dialog]') return o.dialogs ?? []
+    const id = /^\[id="(.*)"\]$/.exec(s)
+    if (id) return (o.inputs ?? []).filter((i) => i.id === id[1])
+    throw new Error(`mock: unmodelled selector ${s}`)
+  }
   doc.execCommand = execCommand(o, ed, calls)
   doc.getSelection = () => ({ anchorNode: ed, focusNode: ed, toString: () => ed.textContent })   // selectAll selects the whole composer
-  doc.createElement = () => { const a: Record<string, unknown> = { remove: () => {} }; a.click = () => { calls.download.push(String(a.download)) }; return a }
   return { doc, calls, ed }
 }
 
@@ -155,6 +167,9 @@ describe('J-home', () => {
   })
   it('ERR pro when the model control is missing', async () => {
     expect(await run('j-home', { location: HOME, document: dom({}).doc })).toBe('ERR pro')
+  })
+  it('ERR signed-out on the login page (F8)', async () => {
+    expect(await run('j-home', { location: { origin: HOME.origin, pathname: '/auth/login' }, document: dom({}).doc })).toBe('ERR signed-out')
   })
   it('ERR not-home off the home path', async () => {
     expect(await run('j-home', { location: CONV, document: dom({ model: 'Pro' }).doc })).toBe('ERR not-home')
@@ -224,7 +239,7 @@ describe('J-attached', () => {
   it('ATTACHED with the finished chip, an enabled Send and no progressbar', async () => {
     expect(await run('j-attached', { location: HOME, document: dom({ removes: [me], send: 'enabled' }).doc })).toBe('ATTACHED')
   })
-  it('PENDING after 38 s with no chip', async () => {
+  it('PENDING with no chip, after one check', async () => {
     expect(await run('j-attached', { location: HOME, document: dom({ send: 'enabled' }).doc })).toBe('PENDING')
   })
   it('PENDING while the upload is still in progress', async () => {
@@ -318,6 +333,11 @@ describe('J-send', () => {
     expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
     expect(d.calls).toMatchObject({ insert: 1, click: 1 })
     expect(d.ed.textContent).toBe(S)
+  })
+  it('a throw out of the click itself is still SENT, never a result that says nothing was sent', async () => {
+    const d = dom({ send: 'enabled', removes: OWN, clickThrows: true })
+    expect(await run('j-send', { location: HOME, document: d.doc })).toBe('SENT')
+    expect(d.calls.click).toBe(1)
   })
   it('a disabled Send button after inserting -> ERR send and the sentence is removed again', async () => {
     const d = dom({ removes: OWN, send: 'disabled' })
@@ -476,17 +496,131 @@ describe('J-id', () => {
   it('UORA_ID once the path is /c/<uuid>', async () => {
     expect(await run('j-id', { location: CONV, document: {} })).toBe(`UORA_ID ${ID}`)
   })
-  it('NOID after 30 s on the home path', async () => {
-    expect(await run('j-id', { location: HOME, document: {} })).toBe('NOID')
+  it('NOID on the interim path right after a send (F3), and on the home page with nothing left', async () => {
+    const at = (pathname: string) => ({ origin: HOME.origin, pathname })
+    expect(await run('j-id', { location: at('/c/local-chatgpt%3A' + ID), document: dom({}).doc })).toBe('NOID')
+    expect(await run('j-id', { location: HOME, document: dom({ draft: S }).doc })).toBe('NOID')
+  })
+  it('HELD while the consult chip is still in the form and no notice may be pressed', async () => {
+    expect(await run('j-id', { location: HOME, document: dom({ draft: S, removes: [ME] }).doc })).toBe('HELD')
+    expect(await run('j-id', { location: HOME, document: dom({ draft: S, removes: [ME], dialogs: [dialog('')] }).doc })).toBe('HELD')
+  })
+  it('NOTICE on the usage notice, without pressing it', async () => {
+    const n = dialog()
+    expect(await run('j-id', { location: HOME, document: dom({ draft: S, removes: [ME], dialogs: [n] }).doc })).toBe('NOTICE')
+    expect(n.pressed()).toEqual([])
+  })
+  it('an id wins over a notice', async () => {
+    expect(await run('j-id', { location: CONV, document: dom({ draft: S, removes: [ME], dialogs: [dialog()] }).doc })).toBe('UORA_ID ' + ID)
+  })
+})
+
+const ME = 'uora-' + TAG + '.txt'
+const S = 'Follow the instructions in the attached file.'
+// Element.checkVisibility: each of these two is looked at only when its option is asked for.
+const visible = (hiddenBy: string) => (o: Record<string, boolean> = {}) => !o[hiddenBy]
+// E30's notice: titled "Pro consumes usage faster", with "Adjust effort" and "Got it".
+function dialog(body = 'Pro consumes usage faster', buttons = ['Adjust effort', 'Got it'], shown = true, heading?: string | null) {
+  const pressed: string[] = []
+  const name = (b: string) => b.replace(/ \((disabled|hidden|hidden label|transparent)\)$/, '')
+  const bs = buttons.map((b) => ({ textContent: name(b), innerText: b.endsWith(' (hidden label)') ? '' : name(b), disabled: b.endsWith(' (disabled)'),
+    checkVisibility: visible(b.endsWith(' (hidden)') ? 'visibilityProperty' : b.endsWith(' (transparent)') ? 'opacityProperty' : ''), getClientRects: () => [{}], click: () => { pressed.push(b) } }))
+  return {
+    textContent: body + (body ? buttons.join('') : ''), innerText: body, pressed: () => pressed, checkVisibility: visible(''),
+    getClientRects: () => (shown ? [{}] : []), getAttribute: () => (heading === null ? 'label title' : null),
+    querySelectorAll: (s: string) => { if (s !== 'button') throw new Error('mock: ' + s); return bs },
+    querySelector: (s: string) => { if (s !== 'h1, h2') throw new Error('mock: ' + s); return heading === null ? null : { innerText: heading ?? body } },
+  }
+}
+
+describe('J-press', () => {
+  const press = async (o: DomOpts, location = HOME) => {
+    const d = dom({ draft: S, removes: [ME], ...o })
+    return [await run('j-press', { location, document: d.doc }), (o.dialogs ?? []).flatMap((x) => x.pressed())]
+  }
+  it('presses "Got it" once on E30\'s dialog, also beside an empty or a hidden dialog', async () => {
+    expect(await press({ dialogs: [dialog()] })).toEqual(['PRESSED', ['Got it']])
+    expect(await press({ dialogs: [dialog(''), dialog(), dialog('Hidden', ['Got it'], false)] })).toEqual(['PRESSED', ['Got it']])
+    expect(await press({ dialogs: [{ ...dialog('Hidden text only'), innerText: '' }, dialog()] })).toEqual(['PRESSED', ['Got it']])
+  })
+  it.each([
+    ['no dialog', { dialogs: [] }],
+    ['another text', { dialogs: [dialog('Delete chat?')] }],
+    ['two dialogs with text', { dialogs: [dialog(), dialog('Something else', [])] }],
+    ['two "Got it" buttons', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it', 'Got it'])] }],
+    ['two "Adjust effort" buttons', { dialogs: [dialog(undefined, ['Adjust effort', 'Adjust effort', 'Got it'])] }],
+    ['a transparent "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (transparent)'])] }],
+    ['a transparent dialog', { dialogs: [{ ...dialog(), checkVisibility: visible('opacityProperty') }] }],
+    ['a disabled "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (disabled)'])] }],
+    ['a hidden "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden)'])] }],
+    ['a "Got it" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort', 'Got it (hidden label)'])] }],
+    ['an "Adjust effort" button whose label is hidden', { dialogs: [dialog(undefined, ['Adjust effort (hidden label)', 'Got it'])] }],
+    ['a hidden "Adjust effort" button', { dialogs: [dialog(undefined, ['Adjust effort (hidden)', 'Got it'])] }],
+    ['the text in a hidden part only', { dialogs: [{ ...dialog(), innerText: 'Delete chat?' }] }],
+    ['a dialog with visibility: hidden', { dialogs: [{ ...dialog(), checkVisibility: visible('visibilityProperty') }] }],
+    ['no "Adjust effort" button', { dialogs: [dialog('Delete chat? Pro consumes usage faster', ['Got it'])] }],
+    ['no "Got it" button', { dialogs: [dialog(undefined, ['Adjust effort'])] }],
+    ['no chip', { removes: [], dialogs: [dialog()] }],
+    ['a foreign chip', { removes: [ME, 'photo.png'], dialogs: [dialog()] }],
+    ['an upload in progress', { progress: true, dialogs: [dialog()] }],
+    ['a second editor', { editors: 2, dialogs: [dialog()] }],
+    ['a changed sentence', { draft: S + ' And more.', dialogs: [dialog()] }],
+    ['a second paragraph', { paras: 2, dialogs: [dialog()] }],
+    ['a line break in the sentence', { brk: 'middle' as const, dialogs: [dialog()] }],
+  ])('%s -> NOPRESS, nothing pressed', async (_n, o) => {
+    expect(await press(o)).toEqual(['NOPRESS', []])
+  })
+  it('another path or origin presses nothing', async () => {
+    expect(await press({ dialogs: [dialog()] }, CONV)).toEqual(['NOPRESS', []])
+    expect(await press({ dialogs: [dialog()] }, { origin: 'https://evil.example', pathname: '/' })).toEqual(['ERR origin', []])
+  })
+})
+
+describe('J-input', () => {
+  const PRO = { model: 'Thinking effort / Pro' }
+  const FILES: Input[] = [{ id: '_r_o_', aria: 'Take a photo' }, { id: '_r_q_', aria: 'Attach photos or videos' }, { id: '_r_p_', aria: 'Attach photos' }, { id: '_r_n_', aria: 'Attach files' }]
+  const input = (o: DomOpts, location = HOME) => run('j-input', { location, document: dom({ ...PRO, inputs: FILES, ...o }).doc })
+  it('REF with the id of the one "Attach files" input (F9), by aria-label or by its label element', async () => {
+    expect(await input({})).toBe('REF _r_n_')
+    expect(await input({ inputs: [{ id: 'x', label: ' Attach files ' }] })).toBe('REF x')
+  })
+  it.each([
+    ['none', []],
+    ['two', [{ id: 'a', aria: 'Attach files' }, { id: 'b', aria: 'Attach files' }]],
+    ['one outside the form only', [{ id: 'a', aria: 'Attach files', outside: true }]],
+    ['an id used twice in the document', [{ id: 'a', aria: 'Attach files' }, { id: 'a', aria: 'Other', outside: true }]],
+    ['an id with a quote', [{ id: 'a"]', aria: 'Attach files' }]],
+    ['no id', [{ id: '', aria: 'Attach files' }]],
+  ])('%s -> NOREF', async (_n, inputs) => {
+    expect(await input({ inputs: inputs as Input[] })).toBe('NOREF')
+  })
+  it('applies J-home\'s rules in one check', async () => {
+    expect(await input({ model: 'Thinking effort / Standard' })).toBe('ERR pro')
+    expect(await input({ draft: 'my own notes' })).toBe('ERR draft')
+    expect(await input({ removes: ['photo.png'] })).toBe('ERR draft')
+    expect(await input({ readonly: true })).toBe('ERR not-home')
+    expect(await input({}, CONV)).toBe('ERR not-home')
+    expect(await input({}, { origin: HOME.origin, pathname: '/auth/login' })).toBe('ERR signed-out')
+  })
+})
+
+describe('J-facts', () => {
+  const facts = async (o: DomOpts) => JSON.parse(await runRaw('j-facts', { location: HOME, document: dom(o).doc }))
+  it('counts dialogs with text, chips and the sentence, and names the first dialog', async () => {
+    expect(await facts({ draft: S, removes: [ME], dialogs: [dialog(''), { ...dialog('Hidden'), checkVisibility: visible('visibilityProperty') }, dialog()] })).toEqual({ dialogs: 1, chips: 1, sentence: true, title: 'Pro consumes usage faster' })
+    expect(await facts({})).toEqual({ dialogs: 0, chips: 0, sentence: false, title: '' })
+    expect((await facts({ dialogs: [dialog('x', [], true, null)] })).title).toBe('label title')
+  })
+  it('cuts the title to 80 characters of the allowed set', async () => {
+    const title = (await facts({ dialogs: [dialog('x', [], true, 'A<b>"\n結論😀' + 'z'.repeat(200))] })).title
+    expect(title).toBe('Ab' + 'z'.repeat(78))
   })
 })
 
 describe('containment hygiene', () => {
   it('no snippet names a hook decision key or an exit code (tests/test-node-hook-containment.sh)', () => {
-    for (const n of ['j-home', 'j-attached', 'j-send', 'j-id', 'j-poll', 'j-get', 'j-archive']) {
-      let body = ''
-      try { body = src(n) } catch { continue } // the Task 3 files may not exist yet
-      expect(body).not.toMatch(/\bpermissionDecision\b|\bdecision\b|process\.exit|exitCode/)
+    for (const n of ['j-home', 'j-input', 'j-attached', 'j-send', 'j-id', 'j-press', 'j-facts', 'j-poll', 'j-get', 'j-archive', 'step']) {
+      expect(src(n)).not.toMatch(/\bpermissionDecision\b|\bdecision\b|process\.exit|exitCode/)
     }
   })
 })
@@ -526,9 +660,7 @@ function fetchMock(conversation: Resp, extra: { session?: Resp; patch?: Resp } =
 }
 function getCtx(c: Resp, extra = {}) {
   const fm = fetchMock(c, extra)
-  let blob: Blob | null = null
-  const d = dom({})
-  return { fm, d, ctx: { location: CONV, document: d.doc, fetch: fm.f, URL: { createObjectURL: (b: Blob) => { blob = b; return 'blob:x' } } }, blob: () => blob }
+  return { fm, ctx: { location: CONV, document: dom({}).doc, fetch: fm.f } }
 }
 
 describe('J-poll', () => {
@@ -545,7 +677,7 @@ describe('J-poll', () => {
     expect(await run('j-poll', getCtx({ status: 200, body: conv({ final: { status: 'in_progress' } }) }).ctx)).toBe('PENDING')
   })
   it.each([
-    [401, 'ERR auth 401'], [403, 'ERR auth 403'], [404, 'ERR gone'], [408, 'PENDING'], [429, 'ERR rate 429'],
+    [401, 'ERR auth 401'], [403, 'ERR auth 403'], [404, 'ERR gone'], [408, 'ERR timeout'], [429, 'ERR rate 429'],
     [400, 'ERR schema 400'], [422, 'ERR schema 422'], [500, 'ERR server 500'], [503, 'ERR server 503'], [302, 'ERR schema 302'],
   ])('HTTP %i -> %s', async (status, want) => {
     expect(await run('j-poll', getCtx({ status, body: {} }).ctx)).toBe(want)
@@ -561,16 +693,26 @@ describe('J-poll', () => {
     expect(await run('j-poll', getCtx({ status: 200, body: { mapping: { a: { message: { author: { role: 'assistant' } } } }, current_node: 'a' } }).ctx)).toBe('ERR schema')
     expect(await run('j-poll', getCtx({ status: 200, body: { mapping: { a: { message: { author: {}, content: {} } } }, current_node: 'a' } }).ctx)).toBe('ERR schema')
   })
-  it('a hung conversation fetch is aborted at its budget and J-poll reports PENDING (live r1)', async () => {
-    expect(await run('j-poll', getCtx({ status: 200, hang: true }).ctx)).toBe('PENDING')
+  it('a hung conversation fetch is aborted at the budget: ERR timeout, which the core treats as PENDING (live r1)', async () => {
+    const t0 = Date.now()
+    expect(await run('j-poll', getCtx({ status: 200, hang: true }).ctx)).toBe('ERR timeout')
+    expect(Date.now() - t0).toBeLessThanOrEqual(12000)
   })
-  it('a hung session fetch also reports PENDING from J-poll', async () => {
-    expect(await run('j-poll', getCtx({ status: 200, body: conv() }, { session: { status: 200, hang: true } }).ctx)).toBe('PENDING')
+  it('a hung session fetch is given up after 3 s', async () => {
+    const t0 = Date.now()
+    expect(await run('j-poll', getCtx({ status: 200, body: conv() }, { session: { status: 200, hang: true } }).ctx)).toBe('ERR timeout')
+    expect(Date.now() - t0).toBe(3000)
   })
-  it('J-get keeps a hung fetch terminal: ERR timeout, no download', async () => {
-    const g = getCtx({ status: 200, hang: true })
-    expect(await run('j-get', g.ctx)).toBe('ERR timeout')
-    expect(g.d.calls.download).toHaveLength(0)
+  it.each(['j-poll', 'j-get', 'j-archive'])('%s makes one check and ends inside 12 s when the last request hangs', async (name) => {
+    const slow = getCtx({ status: 200, body: conv() }, { patch: { status: 200, hang: true } })
+    const t0 = Date.now()
+    expect(await run(name, name === 'j-archive' ? slow.ctx : getCtx({ status: 200, hang: true }).ctx)).toBe('ERR timeout')
+    expect(Date.now() - t0).toBeLessThanOrEqual(12000)
+  })
+  it.each(['j-poll', 'j-get', 'j-archive'])('%s -> ERR binding, no fetch, when the tab shows another conversation', async (name) => {
+    const g = getCtx({ status: 200, body: conv() })
+    expect(await run(name, { ...g.ctx, location: { origin: HOME.origin, pathname: '/c/00000000-1111-4222-8333-000000000000' } })).toBe('ERR binding')
+    expect(g.fm.log).toHaveLength(0)
   })
   it('a rejected fetch -> ERR network', async () => {
     expect(await run('j-poll', getCtx({ status: 200, throws: true }).ctx)).toBe('ERR network')
@@ -590,26 +732,27 @@ const OTHER_ANSWERS = [
   { model_slug: 'gpt-6-profile' }, { thinking_effort: 'ultra' }, { model_slug: ['gpt-6-pro'] }]
 
 describe('J-get', () => {
-  it('SAVED with the UTF-8 byte count and SHA-256 of exactly the downloaded bytes (CJK + non-BMP)', async () => {
+  it('SAVED with the UTF-8 byte count and SHA-256 of exactly the bytes after the newline (CJK + non-BMP)', async () => {
     const g = getCtx({ status: 200, body: conv() })
     const out = await run('j-get', g.ctx)
-    const bytes = new Uint8Array(await (g.blob() as Blob).arrayBuffer())
-    expect(out).toBe(`SAVED ${bytes.length} ${createHash('sha256').update(bytes).digest('hex')}`)
-    const obj = JSON.parse(new TextDecoder().decode(bytes))
+    const [head, ...rest] = out.split('\n')
+    expect(rest).toHaveLength(1)
+    const bytes = Buffer.from(rest[0], 'utf8')
+    expect(head).toBe(`SAVED ${bytes.length} ${createHash('sha256').update(bytes).digest('hex')}`)
+    const obj = JSON.parse(rest[0])
     expect(Object.keys(obj).sort()).toEqual(['assistant_message_id', 'attachment', 'content_type', 'effort', 'end_turn', 'id', 'model', 'role', 'status', 'tag', 'text', 'user_message_id'])
     expect(obj).toMatchObject({ tag: TAG, id: ID, text: 'Verdict: sound — 結論 😀', attachment: `uora-${TAG}.txt`, model: 'gpt-6-pro', effort: '' })
-    expect(g.d.calls.download).toEqual([`uora-${TAG}.json`])
   })
   it.each(PRO_ANSWERS)('SAVED for Pro answer metadata %j', async (metadata) => {
     const g = getCtx({ status: 200, body: conv({ final: { metadata } }) })
-    expect(await run('j-get', g.ctx)).toMatch(/^SAVED /)
-    const obj = JSON.parse(await (g.blob() as Blob).text())
+    const out = await run('j-get', g.ctx)
+    expect(out).toMatch(/^SAVED /)
+    const obj = JSON.parse(out.split('\n')[1])
     expect(obj).toMatchObject({ model: metadata.model_slug, effort: metadata.thinking_effort ?? '' })
   })
-  it.each(OTHER_ANSWERS)('ERR binding, no download, for other answer metadata %j', async (metadata) => {
+  it.each(OTHER_ANSWERS)('ERR binding for other answer metadata %j', async (metadata) => {
     const g = getCtx({ status: 200, body: conv({ final: { metadata } }) })
     expect(await run('j-get', g.ctx)).toBe('ERR binding')
-    expect(g.d.calls.download).toHaveLength(0)
   })
   it.each([
     ['an intermediate assistant node', { currentIntermediate: true }, 'ERR binding'],
@@ -621,7 +764,6 @@ describe('J-get', () => {
   ])('%s -> %s', async (_n, o, want) => {
     const g = getCtx({ status: 200, body: conv(o as never) })
     expect(await run('j-get', g.ctx)).toBe(want)
-    expect(g.d.calls.download).toHaveLength(0)
   })
   it('a hidden user_editable_context node above the user message still binds', async () => {
     expect(await run('j-get', getCtx({ status: 200, body: conv({ hiddenCtx: true }) }).ctx)).toMatch(/^SAVED /)
@@ -629,11 +771,6 @@ describe('J-get', () => {
   it('a throwing crypto.subtle.digest still yields a grammar line', async () => {
     const g = getCtx({ status: 200, body: conv() })
     expect(await run('j-get', { ...g.ctx, crypto: { subtle: { digest: () => { throw new Error('leak me') } } } })).toBe('ERR schema')
-  })
-  it('a throwing anchor click still yields a grammar line', async () => {
-    const g = getCtx({ status: 200, body: conv() })
-    const doc = { ...g.d.doc, createElement: () => ({ click: () => { throw new Error('leak me') }, remove: () => {} }) }
-    expect(await run('j-get', { ...g.ctx, document: doc })).toBe('ERR schema')
   })
 })
 
@@ -692,7 +829,6 @@ describe('J-archive', () => {
     const c2 = conv(); delete (c2.mapping.u1 as Partial<Node>).parent
     const g2 = getCtx({ status: 200, body: c2 })
     expect(await run('j-get', g2.ctx)).toBe('ERR schema')
-    expect(g2.d.calls.download).toHaveLength(0)
   })
   it('a non-Pro answer at current_node archives nothing', async () => {
     const g = getCtx({ status: 200, body: conv({ final: { metadata: { model_slug: 'gpt-6' } } }) })
@@ -704,12 +840,15 @@ describe('J-archive', () => {
   })
 })
 
-describe('fetch helper block', () => {
-  it('is byte-identical in j-poll, j-get and j-archive', () => {
-    const block = (n: string) => { const s = src(n); return s.slice(s.indexOf('// ---- uora fetch helpers'), s.indexOf('// ---- end uora fetch helpers')) }
-    expect(block('j-get')).toBe(block('j-poll'))
-    expect(block('j-archive')).toBe(block('j-poll'))
-    expect(block('j-poll').length).toBeGreaterThan(500)
+describe('shared blocks', () => {
+  it.each([
+    ['uora fetch helpers', ['j-poll', 'j-get', 'j-archive']],
+    ['uora home check', ['j-home', 'j-input']],
+    ['uora notice check', ['j-id', 'j-press']],
+  ])('%s is byte-identical in %j', (name, files) => {
+    const block = (n: string) => { const s = src(n); return s.slice(s.indexOf('// ---- ' + name), s.indexOf('// ---- end ' + name)) }
+    expect(block(files[0]).length).toBeGreaterThan(500)
+    for (const f of files) expect(block(f)).toBe(block(files[0]))
   })
 })
 
@@ -720,7 +859,7 @@ describe('live fixtures (Task 7)', () => {
   const userId = (j: { mapping: Record<string, { message?: { author?: { role?: string } } }> }) =>
     Object.keys(j.mapping).find((k) => j.mapping[k].message?.author?.role === 'user')!
   it('the full live mapping binds unmodified', async () => {
-    expect(await run('j-get', getCtx({ status: 200, body: live() }).ctx)).toMatch(/^SAVED [0-9]+ [0-9a-f]{64}$/)
+    expect(await run('j-get', getCtx({ status: 200, body: live() }).ctx)).toMatch(/^SAVED [0-9]+ [0-9a-f]{64}\n\{/)
   })
   it('J-poll reports DONE on the live mapping (thoughts, code and tool nodes above the answer)', async () => {
     expect(await run('j-poll', getCtx({ status: 200, body: live() }).ctx)).toBe('DONE')

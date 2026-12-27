@@ -29,7 +29,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,28 +115,21 @@ jobs:
         # `--update`, and one set from outside means the runner is already
         # compromised. ADR 0016 / ADR 0049: the first hop is the caller's.
         run: env -i PATH=/usr/bin:/bin HOME="$HOME" /bin/bash scripts/gate-integrity.sh --check
-      - name: Lint UltraOracle Chrome transport
-        # The child's only state-changing-call allow (guard.sh) and the adapter libraries that
-        # classify its runs fail CLOSED; lint them as required checks, not via the soft
-        # scripts/hooks pass below (ADR 0061).
+      - name: Lint UltraOracle ego lite transport
+        # These libraries decide when a consult may send, when it must not repeat, and when the
+        # browser lock is released; lint them as required checks (ADR 0069).
         run: |
           shellcheck --severity=warning \
-            scripts/hooks/ultra-oracle-child/guard.sh \
-            tests/test-ultra-oracle-guard.sh \
-            tests/test-ultra-oracle-guard-record.sh \
-            scripts/lib/ultra-oracle-chrome.sh \
-            tests/test-ultra-oracle-child-render.sh \
+            scripts/lib/ultra-oracle.sh \
+            scripts/lib/ultra-oracle-ego.sh \
+            scripts/lib/ultra-oracle-verdict.sh \
+            tests/lib/fake-ego-browser.sh \
+            tests/lib/uora-test-env.sh \
+            tests/test-ultra-oracle-ego-flow.sh \
+            tests/test-ultra-oracle-ego-teardown.sh \
             tests/test-ultra-oracle-staging.sh \
             tests/test-ultra-oracle-lifecycle.sh \
-            tests/test-ultra-oracle-launch.sh \
-            tests/lib/fake-claude-chrome.sh \
-            tests/lib/uora-test-env.sh \
-            tests/test-ultra-oracle-fake.sh \
-            scripts/lib/ultra-oracle-verdict.sh \
-            tests/test-ultra-oracle-verdict.sh \
-            tests/test-ultra-oracle-chrome-flow.sh \
-            tests/test-ultra-oracle-chrome-phases.sh \
-            tests/test-ultra-oracle-chrome-timing.sh \
+            tests/test-ultra-oracle-lock.sh \
             tests/test-ultra-oracle-note.sh \
             tests/test-ultra-oracle-sweep.sh
       - name: Lint hook scripts (shell only)
@@ -165,7 +158,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,7 +193,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -229,7 +222,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,7 +276,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -321,7 +314,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -383,7 +376,7 @@ jobs:
       # (the job is advisory, so it won't block merge, but it stays visible).
       - name: Upload to Codecov
         continue-on-error: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork) || github.actor == 'dependabot[bot]' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage/lcov.info,./coverage-skill-comply.xml,./coverage-clv2.xml,./coverage-agent-self-evaluation.xml,./coverage-extract-review-json.xml,./coverage-parse-narrative.xml
@@ -448,7 +441,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -521,7 +514,7 @@ jobs:
       contents: read
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

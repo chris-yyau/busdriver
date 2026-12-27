@@ -118,7 +118,7 @@ r1prompt="$OUT_DIR/round1-prompt.txt"
   echo "--- QUESTION ---"; cat "$QUESTION_FILE" 2>/dev/null || true
   echo "--- INVENTORY ---"; cat "$inv"; } > "$r1prompt"
 r1out="$OUT_DIR/round1.json"
-# --slug is accepted and ignored by the Chrome transport (ADR 0061); it stays for the call shape.
+# --slug is accepted and ignored by the ego lite transport (ADR 0069); it stays for the call shape.
 # errexit-safe capture: ultra_oracle_consult RETURNS NON-ZERO for the typed tokens
 # error(1)/timeout(124)/skipped:unavailable(3). Under `set -e`, a bare st1=$(...) aborts
 # the wrapper HERE — before the status-check line — so it would exit WITHOUT printing the

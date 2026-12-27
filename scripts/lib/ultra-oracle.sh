@@ -1,6 +1,6 @@
 #!/bin/bash
-# ultra-oracle.sh — the ONLY surface that consults ChatGPT Pro (Layer-2). One guarded
-# `claude -p --chrome` child per consult drives the operator's signed-in Chrome (ADR 0061).
+# ultra-oracle.sh — the ONLY surface that consults ChatGPT Pro (Layer-2), through the operator's
+# signed-in ego lite browser (ADR 0069).
 # Fails CLOSED: prints ONE typed status token; callers MUST surface it, never
 # silently skip. Reuses resolve-cli.sh _portable_timeout + is_cli_available.
 # Harness-neutral; no bash-4-isms (no associative arrays / mapfile).
@@ -21,9 +21,9 @@ _ULTRA_ORACLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=/dev/null
 source "${_ULTRA_ORACLE_DIR}/ultra-oracle-config.sh"   # also transitively sources resolve-cli.sh
 # shellcheck source=/dev/null
-source "${_ULTRA_ORACLE_DIR}/ultra-oracle-chrome.sh"   # Chrome transport (ADR 0061); inert until the flip
+source "${_ULTRA_ORACLE_DIR}/ultra-oracle-ego.sh"   # the ego lite transport (ADR 0069)
 # shellcheck source=/dev/null
-source "${_ULTRA_ORACLE_DIR}/ultra-oracle-verdict.sh"   # post-exit audit and publication (ADR 0061)
+source "${_ULTRA_ORACLE_DIR}/ultra-oracle-verdict.sh"   # hints, acceptance and publication
 
 # _ultra_oracle_verdict_ok <file> -> 0 if the file holds a usable verdict.
 # A usable verdict must be more than a degenerate token. The oracle browser engine can
@@ -46,8 +46,8 @@ _ultra_oracle_verdict_ok() {
   [ "$nonws" -ge "$min" ]
 }
 
-# _ultra_oracle_diagnose_hint <err-file> -> the §6 operator sentence for the first reason in a
-# consult's .err (ADR 0061). Prints nothing for an unreadable or empty file.
+# _ultra_oracle_diagnose_hint <err-file> -> the operator sentence for the first reason in a
+# consult's .err. Prints nothing for an unreadable or empty file.
 _ultra_oracle_diagnose_hint() {
   local r
   [[ -r "$1" ]] || return 0
@@ -57,19 +57,18 @@ _ultra_oracle_diagnose_hint() {
 }
 
 # ---- concurrent-consult browser mutex (issue #477 Cause 2) --------------------------------
-# The Chrome transport drives ONE shared browser instance: the operator's Chrome, through the
-# Claude-in-Chrome extension (ADR 0061). Two consults at once — e.g. a
+# The transport drives ONE shared browser: the operator's ego lite (ADR 0069), whose ChatGPT home pages
+# share one draft. Two consults at once — e.g. a
 # council in one session and a plan-review in another, on the SAME machine — drive that same browser
 # concurrently; one hangs or harvests the other's tab. Serialize them with a portable, $HOME-anchored
 # file mutex (macOS ships no flock(1)). This serializes SAME-MACHINE consults, which is #477's scope
 # (a solo operator's overlapping council/plan-review); a serve shared across machines/accounts is a
-# KNOWN limitation the local lock can't cover — cross-client serialization is the serve's job (see the
-# remoteHost branch). cookiePath/copy-profile each launch their OWN Chrome, so there is nothing to
-# serialize. The lock is published ATOMICALLY WITH its
+# KNOWN limitation the local lock can't cover (so are sessions with different $HOMEs; ADR 0069) — cross-client serialization is the serve's job (see the
+# remoteHost branch). The lock is published ATOMICALLY WITH its
 # metadata via ln(1) — a hardlink from a fully-written temp file, which fails if the target exists
 # (O_EXCL) — so a visible lock ALWAYS carries valid holder metadata; there is no create-then-write
 # window that could wedge it. Acquire is a plain atomic `ln`; a dir that cannot support it is an
-# ERROR (the Chrome consult never runs unlocked, ADR 0061). ONLY the
+# ERROR (a consult never runs unlocked). ONLY the
 # owner ever removes its lock, and it does so nonce-checked — there is DELIBERATELY no auto-reclaim.
 # Why: no portable, suspension-safe liveness signal exists here. bash 3.2 exposes no $BASHPID, so a
 # disowned consult's real pid is unknowable ($$ is the parent wrapper's); and "the deadline passed" is
@@ -92,14 +91,22 @@ _ultra_oracle_lock_file() {
   h="$(printf '%s' "$1" | cksum 2>/dev/null | tr -dc '0-9')"; [[ -n "$h" ]] || h=0
   printf '%s/ultra-oracle.%s.lock' "$root" "$h"
 }
-_ultra_oracle_lock_recovery_line() { # <lockfile>
-  echo "ultra-oracle: gave up waiting for the Chrome consult lock $1. ONLY if no consult is still running — check that \`pgrep -fl -- '-p --chrome --model sonnet'\` prints nothing — remove it to unblock: rm -f '$1'" >&2
+_ultra_oracle_lock_recovery_line() { # <lockfile> [<why it is shown>]
+  local pid="" tag="" re='^[0-9a-f]{16}$'
+  [ -f "$1" ] && { read -r _ _ pid tag <"$1"; } 2>/dev/null   # a FIFO there would block the read
+  case "$pid" in ''|*[!0-9]*) pid='?' ;; esac
+  [[ "$tag" =~ $re ]] || tag='?'
+  echo "ultra-oracle: ${2:-gave up waiting for the consult lock}: $1 (pid $pid, run $tag). Its age proves nothing. To clear it: check that 'ps -p $pid' shows no process, delete $(_uora_base)/run-$tag/permit if it is there, close any 'uora $tag' space in ego lite, and then, ONLY if the lock still names pid $pid and run $tag, rm -f '$1'" >&2
 }
 _ultra_oracle_browser_lock() {
-  # <key> <wait-secs> <holder-cap> [<give-up-epoch>] -> rc 0 + "<lockfile>\t<nonce>"; rc 1 when not
-  # acquired in time (a waiter that gives up on a HELD lock prints the recovery line, spec §1);
+  # <key> <wait-secs> <holder-cap> [<give-up-epoch>] [<core pid>] [<run tag>] -> rc 0 with
+  # "<lockfile>\t<nonce>" in _UORA_LOCK_HANDLE; rc 1 when not acquired in time (a waiter that gives up on a
+  # HELD lock prints the recovery line). It runs in the caller's own shell, never in $( ), so a signal
+  # interrupts its wait, and it sets the handle BEFORE its ln, so a signal between the two cannot strand
+  # the lock (the unlock checks the nonce, so a handle for a lock never taken is harmless);
   # rc 2 when the lock dir cannot support atomic locking. <holder-cap> sizes the recorded deadline.
   local key="$1" wait="$2" hcap="$3" giveup="${4:-}" lf now waited=0 tmp nonce deadline
+  _UORA_LOCK_HANDLE=""
   case "$wait" in ''|*[!0-9]*) wait=600 ;; esac
   case "$hcap" in ''|*[!0-9]*|0) hcap=600 ;; esac
   case "$giveup" in *[!0-9]*) giveup="" ;; esac
@@ -108,7 +115,7 @@ _ultra_oracle_browser_lock() {
   tmp="$(mktemp "${lf}.XXXXXX" 2>/dev/null)" || tmp=""
   if [[ -z "$tmp" ]] || ! ln "$tmp" "${tmp}.lnk" 2>/dev/null; then
     [[ -n "$tmp" ]] && rm -f "$tmp" "${tmp}.lnk" 2>/dev/null
-    echo "ultra-oracle: the lock dir cannot support atomic locking — failing closed (a Chrome consult never runs unlocked)" >&2
+    echo "ultra-oracle: the lock dir cannot support atomic locking — failing closed (a consult never runs unlocked)" >&2
     return 2
   fi
   rm -f "$tmp" "${tmp}.lnk" 2>/dev/null
@@ -123,17 +130,19 @@ _ultra_oracle_browser_lock() {
     deadline=$(( now + hcap + 120 ))
     tmp="$(mktemp "${lf}.XXXXXX" 2>/dev/null)" \
       || { echo "ultra-oracle: the lock dir became unwritable — failing closed" >&2; return 2; }
-    if printf '%s %s' "$nonce" "$deadline" > "$tmp" 2>/dev/null && [[ -s "$tmp" ]] \
-       && ln "$tmp" "$lf" 2>/dev/null; then
+    _UORA_LOCK_HANDLE="$lf"$'\t'"$nonce"
+    if printf '%s %s %s %s\n' "$nonce" "$deadline" "${5:-}" "${6:-}" > "$tmp" 2>/dev/null && [[ -s "$tmp" ]] \
+       && [[ ! -d "$lf" ]] && ln "$tmp" "$lf" 2>/dev/null; then   # into a directory, ln would always succeed
       rm -f "$tmp" 2>/dev/null
-      printf '%s\t%s' "$lf" "$nonce"; return 0
+      return 0
     fi
+    _UORA_LOCK_HANDLE=""
     rm -f "$tmp" 2>/dev/null
     if [ "$waited" -ge "$wait" ]; then
       [[ -e "$lf" ]] && _ultra_oracle_lock_recovery_line "$lf"
       return 1
     fi
-    sleep 1; waited=$(( waited + 1 ))
+    _uora_nap 1; waited=$(( waited + 1 ))
   done
 }
 _ultra_oracle_browser_unlock() {
@@ -145,6 +154,7 @@ _ultra_oracle_browser_unlock() {
   local h="${1:-}" lf nonce cur
   lf="${h%%$'\t'*}"; nonce="${h#*$'\t'}"
   [[ -n "$lf" && "$nonce" != "$h" ]] || return 0     # no TAB -> empty/degraded handle -> nothing to do
+  [[ -f "$lf" && ! -L "$lf" ]] || return 0           # never ours, and a FIFO there would block the read
   cur="$(cat "$lf" 2>/dev/null)"; cur="${cur%% *}"
   [[ "$cur" == "$nonce" ]] && rm -f "$lf" 2>/dev/null
   return 0
@@ -155,5 +165,5 @@ _ultra_oracle_browser_unlock() {
 # Prints exactly one of: ok | skipped:unavailable | skipped:user | timeout | error | dispatched
 #
 # Every --context file is staged with the prompt into one private text file, under a basename-only
-# header, and uploaded as one attachment (spec 2026-11-01 §2). --slug is accepted and ignored.
-ultra_oracle_consult() { _uora_chrome_consult "$@"; }
+# header, and uploaded as one attachment. --slug is accepted and ignored.
+ultra_oracle_consult() { _uora_consult "$@"; }

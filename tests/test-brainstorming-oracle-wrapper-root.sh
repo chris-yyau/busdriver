@@ -1309,13 +1309,14 @@ else
 fi
 
 # ── Case 31: large prompt — the REAL wrapper stages it privately ───────────────
-# Runs scripts/ultra-oracle-consult-run.sh from this checkout with the fake Chrome-transport
-# claude on PATH (tests/lib/fake-claude-chrome.sh).
+# Runs scripts/ultra-oracle-consult-run.sh from this checkout with the fake ego-browser
+# on PATH (tests/lib/fake-ego-browser.sh).
 c31=$(newcase c31)
 mkdir -p "$c31/bin" "$c31/home/.claude"
 ( HOME="$c31/home"; uora_fake_home; uora_shims "$c31/bin"
-  uora_scenario $UORA_HAPPY )
-_pre31=("export BUSDRIVER_PLUGIN_ROOT='$ROOT'" "export HOME='$c31/home'" "export PATH='$c31/bin':\"\$PATH\"")
+  uora_scenario ) || exit 1   # the setup refuses to go on when the fake is not the one on PATH
+_pre31=("export BUSDRIVER_PLUGIN_ROOT='$ROOT'" "export HOME='$c31/home'" "export PATH='$c31/bin':\"\$UORA_PATH\"")
+UORA_PATH="$(uora_path_without_ego "$c31")" || exit 1; export UORA_PATH
 _why=""
 r_prep bash "$c31" "$c31/repo" "${_pre31[@]}" || _why+="prep "
 { printf 'Critique this approved design adversarially.\n\n'; head -c 4096 /dev/zero | tr '\0' 'y'; } > "$(pfp "$c31")"

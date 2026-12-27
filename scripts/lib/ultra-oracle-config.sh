@@ -19,7 +19,7 @@ ultra_oracle_config_get_user() { _read_user_config_value "$1" "$2"; }
 
 # _ultra_oracle_sanitize_ceiling <raw-value>
 # Internal helper: validate and sanitize an ULTRA_ORACLE_CAP_CEILING value.
-# Prints the safe ceiling (numeric, non-zero, < 19 digits); falls back to 3600 on
+# Prints the safe ceiling (numeric, non-zero, at most 72000); falls back to 3600 on
 # any invalid input. Shared by ultra_oracle_timeout_cap() and ultra_oracle_consult()
 # so the safety-critical ceiling logic cannot drift between the two call sites.
 _ultra_oracle_sanitize_ceiling() {
@@ -33,6 +33,7 @@ _ultra_oracle_sanitize_ceiling() {
   case "$ceil" in '') ceil=3600;; esac
   # 19+ digit value would overflow signed-64-bit arithmetic; reset to default.
   [ "${#ceil}" -ge 19 ] && ceil=3600
+  [ "$ceil" -le 72000 ] || ceil=72000   # 20 h: _uora_sweep takes a run that is a day old for dead
   printf '%s' "$ceil"
 }
 
@@ -80,7 +81,7 @@ ultra_oracle_surface_enabled() {
 }
 
 # _ultra_oracle_legacy_keys_notice -> one line naming every removed ultraOracle key still present in
-# USER config (spec 2026-11-01 §8), or nothing. It lists key NAMES only and never reads a value, so
+# USER config, or nothing. It lists key NAMES only and never reads a value, so
 # remoteToken is never touched. A missing config file counts as no keys.
 _ULTRA_ORACLE_REMOVED_KEYS='model browserModelStrategy chromeProfileDir cookiePath remoteHost remoteToken hideWindow attachRunning attachProfileDir'
 _ultra_oracle_legacy_keys_notice() {
@@ -89,6 +90,6 @@ _ultra_oracle_legacy_keys_notice() {
   while IFS= read -r k; do
     case " $_ULTRA_ORACLE_REMOVED_KEYS " in *" $k "*) found="${found:+$found, }$k" ;; esac
   done < <(/usr/bin/jq -r '(.ultraOracle // {}) | if type == "object" then keys[] else empty end' "$f" 2>/dev/null)
-  [ -n "$found" ] && printf 'ultraOracle settings no longer read since 4.0.0 (Chrome transport): %s. Delete them from %s.' "$found" "$f"
+  [ -n "$found" ] && printf 'ultraOracle settings no longer read since 4.0.0: %s. Delete them from %s.' "$found" "$f"
   return 0
 }

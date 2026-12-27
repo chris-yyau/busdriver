@@ -1,3 +1,23 @@
+# [7.0.0](https://github.com/chris-yyau/busdriver/compare/v6.5.57...v7.0.0) (2026-12-26)
+
+
+* feat!: move UltraOracle from Chrome to ego lite ([#1610](https://github.com/chris-yyau/busdriver/issues/1610)) ([#1612](https://github.com/chris-yyau/busdriver/issues/1612)) ([9d0e554](https://github.com/chris-yyau/busdriver/commit/9d0e554b77baff212b37f7342310d36db039d082))
+
+
+### BREAKING CHANGES
+
+* a consult needs ego lite 0.6.5 or later, signed in to ChatGPT
+with Pro selected and an English UI. Without it the token is skipped:unavailable.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+## [6.5.57](https://github.com/chris-yyau/busdriver/compare/v6.5.56...v6.5.57) (2026-12-25)
+
+
+### Bug Fixes
+
+* **hooks:** remove the spent PR review marker on real payloads ([#1608](https://github.com/chris-yyau/busdriver/issues/1608)) ([#1609](https://github.com/chris-yyau/busdriver/issues/1609)) ([7222530](https://github.com/chris-yyau/busdriver/commit/72225300e8bb7eff826bdb39019d09ef89d49367))
+
 ## [6.5.56](https://github.com/chris-yyau/busdriver/compare/v6.5.55...v6.5.56) (2026-12-25)
 
 

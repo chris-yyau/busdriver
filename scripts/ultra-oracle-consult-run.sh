@@ -28,7 +28,7 @@
 #     remaining args    forwarded verbatim to ultra_oracle_consult, e.g.
 #                       --mode blocking --prompt-file <p> --out <o>
 #                       [--context <glob>]... --slug <words>
-#                       (--context files are staged with the prompt into one uploaded text file; ADR 0061)
+#                       (--context files are staged with the prompt into one uploaded text file; ADR 0069)
 #
 # Prints ultra_oracle_consult's raw token on stdout; the verdict lands at --out.
 # stderr (the operator hint and any NOTE: line) flows to the terminal, as it did when

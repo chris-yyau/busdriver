@@ -30,13 +30,12 @@ tmp="$(mktemp -d)" && [ -n "$tmp" ] || { echo "FAIL: mktemp"; exit 1; }   # an e
 export HOME="$tmp"; mkdir -p "$tmp/.claude" "$tmp/bin"; cd "$tmp" || exit 1
 trap 'pkill -f "$tmp/" 2>/dev/null; rm -rf "$tmp"' EXIT INT TERM   # queued consults outlive the suite
 
-# The fake child sleeps before the answer step, so "child still running" is observable as "no .rc yet".
+# The fake browser takes its time over the answer, so "child still running" is observable as "no .rc yet".
 # shellcheck source=/dev/null
 . "$DIR/tests/lib/uora-test-env.sh"
 # shellcheck disable=SC2034  # T is read by uora_inproc
 T="$tmp"; export HOME="$tmp"; uora_fake_home; uora_shims "$tmp/bin"
-export PATH="$tmp/bin:$PATH"
-uora_scenario ctx nav home find recheck upload attached send id poll "{\"sleep\":$SLOW}" dl get archive close exit0
+uora_scenario "j-poll*=~$SLOW DONE"
 # shellcheck source=/dev/null
 source "$DIR/scripts/lib/ultra-oracle.sh"
 uora_inproc
@@ -104,7 +103,7 @@ n=0; while [ ! -f "$tmp/fd.md.rc" ] && [ "$n" -lt 100 ]; do sleep 0.2; n=$((n + 
 # SUBSHELL itself (e.g. the lock give-up recovery line) — the child's own stdout/stderr is captured
 # separately. The lock is free here (the layer-1 consult finished), so no
 # content lands in dispatch.err; a content assertion would be untestable by
-# construction, not a stronger guard. The timing suite covers the content.
+# construction, not a stronger guard. The ego-teardown suite covers the content.
 if [ -f "$tmp/fd.md.dispatch.err" ]; then
   echo "OK:   child stderr routed to \$out.dispatch.err (recovery pointer survives)"
 else
@@ -126,8 +125,8 @@ fi
 # browser mutex, which has NO auto-reclaim. `set -m` at the launch makes it a
 # process-group leader.
 #
-# The PGID probe reads the consult CORE's pid (<run dir>/core.pid), not the claude child's: the
-# launcher's own `set -m` makes the child a group leader whatever the dispatch does, so probing the
+# The PGID probe reads the consult CORE's pid (<run dir>/core.pid), not a browser call's: the
+# core's own `set -m` makes each call a group leader whatever the dispatch does, so probing the
 # child would pass even with the dispatch's `set -m` removed.
 _pg_out="$( bash -c '
   DIR="'"$DIR"'"; T="'"$tmp"'"
@@ -245,7 +244,7 @@ case "$_gag" in
 esac
 
 # ── Layer 2: golden-grep — the subshell redirect itself ──
-ADAPTER="$DIR/scripts/lib/ultra-oracle-chrome.sh"   # the Chrome transport holds the launcher line (ADR 0061)
+ADAPTER="$DIR/scripts/lib/ultra-oracle-ego.sh"   # the transport holds the launcher line (ADR 0069)
 # The `)` closes on the same line as the final statement, so anchor on the
 # redirect + `&` tail rather than the line start.
 _PAT='\) </dev/null >/dev/null 2>&9 &[[:space:]]*$'

@@ -111,13 +111,13 @@ See `.claude/busdriver.json` for per-role routing configuration.
 
 ## Optional Ultra-Oracle Advisory (opt-in, auxiliary — NOT a reviewer)
 
-When `ultraOracle.blueprintReview.enabled` is true in the operator's **USER config** `~/.claude/busdriver.json` (a repo-controlled project config CANNOT enable it — a branch must not be able to transmit the design to ChatGPT Pro without the reviewer's local opt-in), the loop dispatches a ChatGPT Pro "ultra-oracle" consult (through the operator's signed-in Chrome, ADR 0061) **in parallel** with Agy/Codex/Grok and injects its verdict into the arbiter prompt under a clearly labelled `OPTIONAL ULTRA-ORACLE ADVISORY` block.
+When `ultraOracle.blueprintReview.enabled` is true in the operator's **USER config** `~/.claude/busdriver.json` (a repo-controlled project config CANNOT enable it — a branch must not be able to transmit the design to ChatGPT Pro without the reviewer's local opt-in), the loop dispatches a ChatGPT Pro "ultra-oracle" consult (through the operator's ego lite browser, ADR 0069) **in parallel** with Agy/Codex/Grok and injects its verdict into the arbiter prompt under a clearly labelled `OPTIONAL ULTRA-ORACLE ADVISORY` block.
 
 - **NOT a coverage lens.** The reviewer count is always three. The advisory is auxiliary context only; the arbiter is instructed never to count it toward independent agreement or coverage.
 - **Visible best-effort (not blocking).** Unlike the brainstorming surface, a failed/timed-out consult here does NOT block the gate — the loop converges on the three reviewers and renders a loud `WARNING: ULTRA-ORACLE ADVISORY FAILED [...]` banner (visible, never silent). Hard-blocking a gate that already has three reviewers on a flaky experimental browser consult is the wrong trade-off.
-- **One child, no automatic recovery (ADR 0061).** A consult that fails after its send names the ChatGPT conversation id in the hint; the chat is left unarchived and may still finish there. Nothing retries automatically.
+- **One consult, no automatic recovery (ADR 0069).** A consult that fails after its send names the ChatGPT conversation id in the hint, if it learned one; the chat is left unarchived and may still finish there. Nothing is ever sent again automatically.
 - Default OFF. Operator escape: `.claude/skip-ultra-oracle.local`. It does NOT run in `--claude-only` mode.
-- **Data boundary:** ultra-oracle transmits the plan/design to ChatGPT Pro through the operator's signed-in Chrome (ADR 0061). Do not enable on repos with sensitive code. On a known failure the `WARNING: ULTRA-ORACLE ADVISORY FAILED [...]` banner carries the §6 operator sentence for it.
+- **Data boundary:** ultra-oracle transmits the plan/design to ChatGPT Pro through the operator's ego lite browser (ADR 0069). Do not enable on repos with sensitive code. On a known failure the `WARNING: ULTRA-ORACLE ADVISORY FAILED [...]` banner carries the operator sentence for it.
 
 ## Workflow
 

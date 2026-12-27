@@ -46,11 +46,15 @@ def head(r):
     return sh(r, 'git rev-parse HEAD').stdout.strip()
 
 
-def hook(r, command, cwd=None, **more):
+def hook(r, command, cwd=None, home=None, **more):
     payload = {'tool_name': 'Bash', 'tool_use_id': 'toolu_1', 'cwd': cwd or r, 'tool_input': {'command': command},
                'tool_response': {'stdout': '', 'stderr': ''}, 'duration_ms': 500, **more}
+    payload = {k: v for k, v in payload.items() if v is not None}
     argv = [a.replace('${CLAUDE_PLUGIN_ROOT}', ROOT) for a in (HOOK['command'], *HOOK['args'])]
-    return subprocess.run(argv, input=json.dumps(payload), capture_output=True, text=True, timeout=60, cwd=TMP)
+    env = None
+    if home:  # the registration takes HOME from the password database, so run the script itself
+        argv, env = ['/bin/bash', ROOT + '/hooks/gate-scripts/post-commit-consume-marker.sh'], dict(ENV, HOME=home)
+    return subprocess.run(argv, input=json.dumps(payload), capture_output=True, text=True, timeout=60, cwd=TMP, env=env)
 
 
 def marker(r):
@@ -123,6 +127,18 @@ try:
     old = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 300))
     fires('merge early in a five-minute call', r, f'GIT_COMMITTER_DATE={old} git merge topic && sleep 0', 'merge', duration_ms=310000)
 
+    fires('the same with no duration in the payload', repo('no-duration'), f'GIT_COMMITTER_DATE={old} git merge topic', 'merge', duration_ms=None)
+    fires('git merge in ~/.claude', repo('home/.claude'), 'git merge topic', 'merge', home=TMP + '/home')
+    r = repo('skip')
+    os.makedirs(r + '/.claude')
+    now = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    open(r + '/.claude/bypass-log.jsonl', 'w').write(json.dumps({'ts': now, 'event': 'skip-review-consumed', 'skip': 'litmus'}) + '\n')
+    had = log(r)
+    hook(r, 'git commit -qm x', tool_use_id=None)
+    ok(log(r) == had, 'no tool_use_id, a litmus skip just used: its git commit is not logged')
+    sh(r, 'git merge topic')
+    ok(head(r)[:7] in hook(r, 'git merge topic', tool_use_id=None).stdout, '... but a merge after it is told')
+
     print('== nothing to report')
     r = repo('ff')
     sh(r, 'git checkout -qb behind main~1')
@@ -190,6 +206,11 @@ try:
         sh(r, other)
         hook(r, 'git commit -q --allow-empty -m mine')
         ok(log(r) == [] and head(r)[:7] in hook(r, 'git merge topic').stdout, f'... nor when git printed nothing, overtaken by {other}')
+    r = repo('overtaken-no-id')
+    marker(r)
+    sh(r, 'git commit -q --allow-empty -m mine && git merge --no-commit topic; git merge --continue')
+    hook(r, 'git commit -q --allow-empty -m mine', tool_use_id=None)
+    ok(head(r)[:7] in hook(r, 'git merge topic', tool_use_id=None).stdout, '... nor when the payload has no tool_use_id')
     r = repo('marker')
     marker(r)
     fires('git merge while a review marker waits', r, 'git merge topic', 'merge')

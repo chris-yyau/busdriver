@@ -143,8 +143,9 @@ try:
             print(target_dir)
             print(cwd)
             print('')
-            # When the call began, less 5 s for the hook's own start.
-            print(int(time.time() - (ms / 1000 if isinstance(ms, (int, float)) else 0) - 5))
+            # When the call began, less 5 s for the hook's own start. A payload without the
+            # duration gets 10 minutes, the usual limit of a foreground call.
+            print(int(time.time() - (ms / 1000 if isinstance(ms, (int, float)) else 600) - 5))
         sys.exit(0)
 
     # Detect commit success using two strategies:
@@ -355,7 +356,7 @@ resolve_commit_shas() {
     # once cannot undo each other, and only to a plain file.
     local calls="$REPO_DIR/$STATE_DIR/commit-calls.local" made=$NAMED_SHA
     if [[ -z "$MADE_BY" && ! -L "$calls" && ( -f "$calls" || ! -e "$calls" ) ]]; then
-        if [[ -z "$made" ]] && head_is_this_calls merge; then made=$HEAD_SHA; fi
+        if [[ -z "$made" && "$_TUID" != "absent:" ]] && head_is_this_calls merge; then made=$HEAD_SHA; fi
         if [[ -n "$made" ]]; then
             mkdir -p "$REPO_DIR/$STATE_DIR"
             printf '%s\n' "$made" >> "$calls" || true
@@ -467,7 +468,8 @@ else
     # before commit runs, so we check the bypass log instead).
     # Compare timestamps to avoid stale entries suppressing real warnings.
     # Only for payloads with no tool_use_id (another harness), as before #898.
-    if [ "$_TUID" = "absent:" ] && [ -f "$REPO_DIR/$STATE_DIR/bypass-log.jsonl" ]; then
+    # Not for a merge, pull, cherry-pick or revert: a skip is only ever used by a git commit.
+    if [ -z "$MADE_BY" ] && [ "$_TUID" = "absent:" ] && [ -f "$REPO_DIR/$STATE_DIR/bypass-log.jsonl" ]; then
         _CUTOFF=$(date -u -v-120S +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) \
             || _CUTOFF=$(date -u -d '120 seconds ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) \
             || _CUTOFF=""
@@ -512,8 +514,8 @@ print(ts)
     fi
 
     # ~/.claude repo: only suppress if all staged files were auto-generated
-    # (mirrors the scoped bypass in pre-commit-gate.sh)
-    if [ "$REPO_DIR" = "$HOME/.claude" ]; then
+    # (mirrors the scoped bypass in pre-commit-gate.sh, which only a git commit meets)
+    if [ -z "$MADE_BY" ] && [ "$REPO_DIR" = "$HOME/.claude" ]; then
         _SUPPRESS=true
     fi
 

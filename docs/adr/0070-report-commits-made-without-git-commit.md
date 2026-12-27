@@ -61,6 +61,8 @@ cannot prove that.
   a merge call follows it.
 - A merge committed with `git commit --quiet` under a skip or the docs-only rule may be reported by the next
   merge call. That is true: litmus has no review of it.
+- In a harness that sends no `tool_use_id`, a reviewed merge committed with `git commit --quiet` may be reported
+  by the next merge call too: nothing ties the commit to the call.
 - A call holding "git" and one of the words after a space costs about 60 ms more. How many calls that is was
   not measured.
 

@@ -195,6 +195,30 @@ Non-FF merges and `merge -s ours` laundering (#622, #782); force-updates,
   file and a new write path, to close a hypothetical in repositories that do not
   exist yet. The empty-set block closes the same lever with no new state.
 
+## Amendment 2026-12-26 (#1314): a text filter before the parser
+
+The gate allows a Bash call without starting python when the raw payload cannot hold the word `git` or
+`env`, in any letter case, whole or in pieces. Quotes, backslashes, an escaped newline and a
+substitution right after a letter count as pieces. Any backslash-u escape, `$'…'` or `$"…"` word goes
+to the parser.
+
+Why this is safe: every merge, pull or alias the parser reports needs a command word that spells git, and
+the refusals it makes because it cannot read a launcher need one that spells env. Spellings by glob, brace
+or variable (`g?t`, `{g,x}it`, `$G`) were allowed before and still are.
+`tests/test-ref-ff-text-filter-1314.sh` compares the shipped filter with the shipped parser; a parser that
+learns another spelling must widen the filter in the same PR.
+
+What is given up, only for a command with neither word: the block for more than six nested levels (#1508),
+the block after 4 seconds of parsing (#1513), the block for a payload that does not parse or a `cd`
+target with a line break in it, and the block for a parser that is missing or does not load. Text at any
+depth is still in the payload, so a `git` below the sixth level is seen, and a broken parser still blocks
+every command that may name git. Kept for every call: missing python3, unreadable or empty stdin, and a
+payload over 64 KiB.
+
+In 40,000 real commands 74% end at the filter, and the parser acted on none of those. Such a call costs
+about 23 ms CPU instead of 84. The alternative, a row in `sanitized-gate.sh` (ADR 0016), saves a further
+10 ms or so but needs a second copy of the rule that tests calling this script directly would not run.
+
 ## Revisit trigger
 
 Any of:

@@ -1,3 +1,10 @@
+## [7.0.1](https://github.com/chris-yyau/busdriver/compare/v7.0.0...v7.0.1) (2026-12-27)
+
+
+### Performance Improvements
+
+* **gates:** skip the ref-ff parser when git cannot be named ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1615](https://github.com/chris-yyau/busdriver/issues/1615)) ([286bb9a](https://github.com/chris-yyau/busdriver/commit/286bb9af96d66293ea536baa22e0ebcd8917973b)), closes [#1508](https://github.com/chris-yyau/busdriver/issues/1508) [#1513](https://github.com/chris-yyau/busdriver/issues/1513)
+
 # [7.0.0](https://github.com/chris-yyau/busdriver/compare/v6.5.57...v7.0.0) (2026-12-26)
 
 

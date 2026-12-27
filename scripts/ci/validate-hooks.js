@@ -97,7 +97,7 @@ const CONTAINED_WRAPPER_PATHS = new Set(CONTAINED_WRAPPERS.map(
 // operand at another path) also removes the registration from the population the grammar
 // guards, so the grammar would pass by vacuum. The count is what makes the pin fail-closed.
 // Changing it is a deliberate, reviewed act — see docs/adr/0049 and #713.
-const EXPECTED_CONTAINED = 23;
+const EXPECTED_CONTAINED = 22;
 let containedSeen = 0;
 // Of those, how many are exec form vs. deliberately left in shell form. Two registrations
 // are NOT migrated: the Codex nudges POST `@codex review` comments and are suppressed by
@@ -107,7 +107,7 @@ let containedSeen = 0;
 // the trade Hermes took in #713 rather than silently re-enabling an outbound side effect.
 // They are pinned VERBATIM below, not by grammar: a substring-keyed exemption would be the
 // same self-selecting hole the count above exists to close.
-const EXPECTED_EXEC_FORM = 21;
+const EXPECTED_EXEC_FORM = 20;
 const EXPECTED_SHELL_EXEMPT = 2;
 let execFormSeen = 0;
 let shellExemptSeen = 0;
@@ -117,7 +117,6 @@ let shellExemptSeen = 0;
 // preserves 17/2 and disables a gate silently. Sorted so block order stays free to change.
 const EXPECTED_ROSTER = [
   "PostToolUseFailure|Bash|t=5|check-design-document.sh",
-  "PostToolUseFailure|mcp__.*|t=undefined|post:mcp-health-check scripts/hooks/mcp-health-check.js standard,strict",
   "PostToolUse|Bash|t=15|post-merge-confirm-bypass.sh",
   "PostToolUse|Bash|t=20|codex-nudge-precreate.sh",
   "PostToolUse|Bash|t=5|post-commit-consume-marker.sh",

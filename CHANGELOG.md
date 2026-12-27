@@ -1,3 +1,10 @@
+## [7.1.4](https://github.com/chris-yyau/busdriver/compare/v7.1.3...v7.1.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** list a ~/.claude PR's files from the remote base ([#1492](https://github.com/chris-yyau/busdriver/issues/1492)) ([#1624](https://github.com/chris-yyau/busdriver/issues/1624)) ([0e7f7b4](https://github.com/chris-yyau/busdriver/commit/0e7f7b4f747a4991b8210819bb83f52eaa4e8756))
+
 ## [7.1.3](https://github.com/chris-yyau/busdriver/compare/v7.1.2...v7.1.3) (2026-12-27)
 
 

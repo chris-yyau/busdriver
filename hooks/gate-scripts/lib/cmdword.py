@@ -620,6 +620,7 @@ _REDIR_DUP_TARGET_RE = re.compile(r"^-?[0-9]*$")
 # The joined-numeric option shapes (`-5`, `-n5`, `-U3`, `-M90`). Only these letters are
 # decomposed: each takes a numeric argument and names no program.
 _NUM_OPT_RE = re.compile(r"^-[nUMC]?[0-9]+$")
+_LINE_RANGE_RE = re.compile(r"[0-9]+,[0-9]+(?::[\w./-]+)?")   # `-L 10,20:src/a.py`
 # A bare duration/number operand belonging to a wrapper (`timeout 5 rm x`, `nice 10 mv`).
 _NUMERIC_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?[smhd]?$")
 # Shell reserved words and grouping punctuation. These occupy the first token position
@@ -4354,12 +4355,11 @@ def _dispatcher_writes(toks, name, spec, i):
     # Everything after a bare `--` is a pathspec, however option-shaped it looks.
     if "--" in sargs:
         sargs = sargs[:sargs.index("--")]
-    # `-L 10,20` (blame, log) is a line range. Only with a number after it: git takes ANY next
-    # word as the range, a `--` too, and then still acts on an `--output=x` behind that (#1630).
-    # An expansion in the range can split into such an option, so the range must be literal.
+    # `-L 10,20` or `-L 10,20:path` (blame, log) is a line range, cleared only in that literal
+    # form: git takes ANY next word as the range, a `--` too, and then still acts on an
+    # `--output=x` behind it; an expansion or a redirect's `2` can hide the same (#1630).
     sargs = [t for t, value in zip(sargs, sargs[1:] + [""])
-             if not (t == "-L" and value[:1].isdigit()
-                     and not any(ch in value for ch in "$`*?[{"))]
+             if not (t == "-L" and _LINE_RANGE_RE.fullmatch(value))]
     # Options are cleared in THEIR OWN REGION, and only if they are recognised as
     # inert. One list scanned over every token conflated the global `-c key=val`
     # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.

@@ -3074,6 +3074,8 @@ git log -L 1,2:src/impl.py --ext-diff
 git blame -L -- --output=src/x README.md
 git log -L -- --output=src/x
 git log -L 1,2:src/impl.py$X
+git log -L 2>/dev/null -- --output=src/x
+git blame -L 2>/dev/null -- --output=src/x README.md
 git -c core.fsmonitor=x status -sb
 git -vv status
 git status -qm

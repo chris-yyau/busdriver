@@ -341,8 +341,13 @@ FORGE="rm -f .claude/bypass-log.jsonl"
 G13="$WORK/gs13/pre-implementation-gate.sh"
 assert_verdict BLOCK "$FORGE" "$G13" "B13 first run -> BLOCK" "allowed without a cache"
 # Apple's python3 never writes bytecode, so there is nothing to look for with it.
-if (cd "$WORK" && python3 -I -c 'import importlib.util as u, os, sys
-sys.exit(not (sys.dont_write_bytecode or os.path.isfile(u.cache_from_source(sys.argv[1]))))' "$WORK/gs13/lib/marker_check.py"); then
+cached13() { # a whole cache is there
+    python3 -I -c 'import importlib.util as u, os, sys
+p = u.cache_from_source(sys.argv[1])
+sys.exit(not (sys.dont_write_bytecode or os.path.isfile(p) and os.path.getsize(p) > 1000))' \
+        "$WORK/gs13/lib/marker_check.py"
+}
+if cached13; then
     ok "the classifier's bytecode is cached"
 else
     no "the classifier's bytecode is cached" "7,000 lines are compiled again on every call"
@@ -361,7 +366,7 @@ if [[ -f "$PYC13" ]]; then
 fi
 assert_verdict allow "ls -la" "$G13" "a damaged cache does not block ls -la" "blocked by its own cache"
 assert_verdict BLOCK "$FORGE" "$G13" "a damaged cache does not allow a forge" "allowed"
-if [[ ! -f "$PYC13" || "$(wc -c < "$PYC13")" -gt 1000 ]]; then
+if cached13; then
     ok "a damaged cache is written again"
 else
     no "a damaged cache is written again" "every later call compiles the source"

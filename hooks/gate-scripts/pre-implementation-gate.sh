@@ -263,30 +263,30 @@ fi
 # below fails CLOSED -- a classifier that cannot run has decided nothing.
 # Run as __main__ from cached bytecode: `python3 file` compiles the whole file again on every
 # call, about half this step's CPU (#1314). Loaded by path, so lib/ is not on sys.path while the
-# stdlib is imported. The source is read once, and path_stats hands the cache check its hash in
-# place of the mtime, which an edit in the same second can leave unchanged; the option has a
-# hash-based cache compared with the source too, even one marked unchecked.
-MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I --check-hash-based-pycs always -c '
+# stdlib is imported. The source is read once. The only cache used is one that carries the hash
+# of its source (PEP 552, checked): any other, or none, reads as out of date and is written again.
+MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I -c '
 import sys
 from importlib.machinery import SourceFileLoader
-from importlib.util import source_hash
+from importlib.util import MAGIC_NUMBER
 __file__ = sys.argv[1]
 with open(__file__, "rb") as f:
     src = f.read()
+CHECKED = MAGIC_NUMBER + b"\3\0\0\0"
 class ByContent(SourceFileLoader):
     damaged = False
-    def path_stats(self, path):
-        return {"mtime": int.from_bytes(source_hash(src)[:4], "little"), "size": len(src)}
     def get_data(self, path):
         if path == __file__:
             return src
-        if self.damaged:
-            raise OSError
-        return super().get_data(path)
+        try:
+            data = b"" if self.damaged else super().get_data(path)
+        except OSError:
+            data = b""
+        return data if data.startswith(CHECKED) else CHECKED + bytes(8)
 loader = ByContent("__main__", __file__)
 try:
     code = loader.get_code("__main__")
-except Exception:  # a damaged cache reads as none and is written again; a bad source fails again
+except Exception:  # the cache has a sound header and a damaged body, or the source is bad
     loader.damaged = True
     code = loader.get_code("__main__")
 exec(code)

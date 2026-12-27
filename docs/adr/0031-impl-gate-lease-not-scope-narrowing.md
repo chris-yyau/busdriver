@@ -113,6 +113,13 @@ exit (deleting the gate's audit trail).
   false positives were training a bypass reflex (reword until the regex stops matching)
   that the gate exists to suppress.
 
+  *Extended 2026-12-28 (#1631).* The redirect check beside it dropped `'…'` before it looked for a `>`, but
+  read `"…"` as code, so `rg "<em>|<i>" src` was refused: about 57 calls in 21 days. A `>` in double quotes
+  is now text too, when the whole command is plain to read: no comment, backtick, heredoc, `$'…'` or
+  `"$(…)"`. Text a shell runs (`bash -c "… > f"`, `eval`, a pipe into `sh`) still blocks, because the
+  classifier reads it with either quote. **Accepted:** what the classifier does not read (`ssh host "… > f"`,
+  `trap "… > f" EXIT`, `python3 -c`) now passes in double quotes, as it already did in single quotes.
+
 ### Amendment to ADR 0006's wrapper residual
 
 ADR 0006 documented wrapper-hidden indirect writes (`sudo touch <marker>`) as an

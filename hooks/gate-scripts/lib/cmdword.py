@@ -5600,6 +5600,37 @@ def redirect_view(cmd):
         shell_lex._cmdword_on[0] = prev
 
 
+# One piece of a command whose quotes are plain to read: '…', "…" with no substitution in it, an
+# escape, a $ or # that opens nothing, or text with none of these. Each starts with its own
+# character, so a scan is linear.
+_PLAIN_PIECE_RE = re.compile(
+    r"""'[^']*'|"(?:[^"\\`$]|\\.|\$\{\w+\}|\$(?!(?:\\\n)*[({]))*"|\\.|\$(?!(?:\\\n)*')"""
+    r"""|(?<=[^\s;|&()<>])#|[^'"\\`$#]+""", re.S)
+
+
+def mask_quoted_gt(cmd):
+    """cmd with each > (and <) inside double quotes turned into _, for the gate's redirect check
+    (#1631, ADR 0031 item 4). The check drops '…' before it looks for a > but read "…" as code.
+
+    Safe because "…" with no substitution in it is one word of data, as '…' is, and text a shell
+    runs (bash -c, eval, a pipe into sh) is is_file_mod's to classify with either quote. Masked,
+    not dropped, so a quoted target is still a target. Only for a command that is plain pieces
+    from end to end: a comment, a backtick, $'…', a heredoc or "$(…)" may move where a quote
+    starts, so the command is returned as it is and a quoted > blocks as before."""
+    masked, bare, i = [], [], 0
+    while i < len(cmd):
+        m = _PLAIN_PIECE_RE.match(cmd, i)
+        if m is None:
+            return cmd
+        piece, i = m.group(0), m.end()
+        if piece[0] == _DQ:
+            piece = piece.replace(">", "_").replace("<", "_")
+        elif piece[0] != _SQ and piece != chr(92) + chr(10):
+            bare.append(piece)
+        masked.append(piece)
+    return cmd if "<<" in "".join(bare) else "".join(masked)
+
+
 def heredoc_frees(cmd):
     # _heredoc_frees as cmdword reads it, for the gate's raw redirect check (#1093).
     prev, shell_lex._cmdword_on[0] = shell_lex._cmdword_on[0], True

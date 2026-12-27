@@ -261,7 +261,27 @@ fi
 # `python3 -c` argument it grew past the Linux 131072-byte MAX_ARG_STRLEN cap and
 # execve began failing with E2BIG (#557). A file has no such limit. The fallback
 # below fails CLOSED -- a classifier that cannot run has decided nothing.
-MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I "$_GATE_LIBDIR/marker_check.py" 2>/dev/null || echo "BLOCK_CLASSIFIER_ERROR|exec")
+# Run as __main__ from cached bytecode: `python3 file` compiles the whole file again on every
+# call, about half this step's CPU (#1314). Loaded by path, so lib/ is not on sys.path while the
+# stdlib is imported. path_stats hands the cache check a hash of the source in place of its
+# mtime, which an edit in the same second can leave unchanged; the option has a hash-based cache
+# compared with the source too, even one marked unchecked.
+MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I --check-hash-based-pycs always -c '
+import sys
+from importlib.machinery import SourceFileLoader
+from importlib.util import source_hash
+class ByContent(SourceFileLoader):
+    def path_stats(self, path):
+        src = self.get_data(path)
+        return {"mtime": int.from_bytes(source_hash(src)[:4], "little"), "size": len(src)}
+__file__ = sys.argv[1]
+loader = ByContent("__main__", __file__)
+try:
+    code = loader.get_code("__main__")
+except Exception:  # a damaged cache: compile the source, which fails here too if it is the fault
+    code = loader.source_to_code(loader.get_data(__file__), __file__)
+exec(code)
+' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null || echo "BLOCK_CLASSIFIER_ERROR|exec")
 
 MARKER_ACTION="${MARKER_CHECK%%|*}"
 MARKER_TARGET="${MARKER_CHECK#*|}"

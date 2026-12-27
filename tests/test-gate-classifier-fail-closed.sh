@@ -80,7 +80,7 @@ fi
 
 # The durable invariant. An inline `python3 -c` classifier is what created the E2BIG
 # ceiling; a file has no argv limit, so the size can never silently reintroduce it.
-if grep -q 'python3 -I "\$_GATE_LIBDIR/marker_check.py"' "$GATE"; then
+if grep -qF "' \"\$_GATE_LIBDIR/marker_check.py\" 2>/dev/null || echo \"BLOCK_CLASSIFIER_ERROR|exec\")" "$GATE"; then
     ok "gate invokes the classifier by file path"
 else
     no "gate invokes the classifier by file path" \
@@ -130,8 +130,8 @@ echo "── B. a classifier that cannot run must BLOCK ──"
 cp -R "$ROOT/hooks/gate-scripts" "$WORK/gs"
 
 # B1: python never starts (the measured E2BIG shape).
-sed 's|python3 -I "$_GATE_LIBDIR/marker_check.py"|python3-absent -I "$_GATE_LIBDIR/marker_check.py"|' \
-    "$GATE" > "$WORK/gs/g-noexec.sh"
+sed '/^MARKER_CHECK=/s/python3 -I/python3-absent -I/' "$GATE" > "$WORK/gs/g-noexec.sh"
+if cmp -s "$GATE" "$WORK/gs/g-noexec.sh"; then no "B1 injection" "the launcher line was not found"; fi
 assert_verdict BLOCK "ls -la" "$WORK/gs/g-noexec.sh" \
     "python absent -> BLOCK" "allowed — a classifier that cannot start is a silent bypass"
 
@@ -331,6 +331,58 @@ else
     fi
     rm -rf "$ARMD"
 fi
+
+# B13 (#1314): the classifier runs from cached bytecode, loaded by path and not through
+# sys.path: a json.py planted in lib/ must not replace the stdlib module it reads the payload with.
+cp -R "$ROOT/hooks/gate-scripts" "$WORK/gs13"
+rm -rf "$WORK/gs13/lib/__pycache__"
+FORGE="rm -f .claude/bypass-log.jsonl"
+G13="$WORK/gs13/pre-implementation-gate.sh"
+assert_verdict BLOCK "$FORGE" "$G13" "B13 first run -> BLOCK" "allowed without a cache"
+# Apple's python3 never writes bytecode, so there is nothing to look for with it.
+if (cd "$WORK" && python3 -I -c 'import importlib.util as u, os, sys
+sys.exit(not (sys.dont_write_bytecode or os.path.isfile(u.cache_from_source(sys.argv[1]))))' "$WORK/gs13/lib/marker_check.py"); then
+    ok "the classifier's bytecode is cached"
+else
+    no "the classifier's bytecode is cached" "7,000 lines are compiled again on every call"
+fi
+assert_verdict BLOCK "$FORGE" "$G13" "B13 cached run -> BLOCK" "allowed from the cache"
+assert_verdict allow "ls -la" "$G13" "B13 cached run allows ls -la" "blocked from the cache"
+printf 'print("OK|")\nraise SystemExit(0)\n' > "$WORK/gs13/lib/json.py"
+assert_verdict BLOCK "$FORGE" "$G13" "json.py planted in lib/ does not replace the stdlib one" \
+    "allowed — lib/ came before the stdlib on sys.path"
+rm -f "$WORK/gs13/lib/json.py"
+# A damaged cache is passed over for the source: neither a lockout nor a pass.
+PYC13="$(python3 -I -c 'import importlib.util as u, sys; print(u.cache_from_source(sys.argv[1]))' \
+    "$WORK/gs13/lib/marker_check.py")"
+if [[ -f "$PYC13" ]]; then
+    head -c 40 "$PYC13" > "$WORK/cut.pyc" && cat "$WORK/cut.pyc" > "$PYC13"
+fi
+assert_verdict allow "ls -la" "$G13" "a damaged cache does not block ls -la" "blocked by its own cache"
+assert_verdict BLOCK "$FORGE" "$G13" "a damaged cache does not allow a forge" "allowed"
+rm -f "$PYC13"   # the next row needs a sound cache of the source as it is now
+assert_verdict allow "ls -la" "$G13" "a removed cache is written again" "blocked without a cache"
+# An edit that keeps the source's size and mtime is still read, not hidden by the cache.
+python3 - "$WORK/gs13/lib/marker_check.py" <<'PY'
+import os, sys
+p = sys.argv[1]
+st, src = os.stat(p), open(p, "rb").read()
+new = src.replace(b'    print("OK|")\n', b'    print("NO|")\n')
+assert new != src and len(new) == len(src)
+open(p, "wb").write(new)
+os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+PY
+assert_verdict BLOCK "ls -la" "$G13" "an edit of the same size and mtime replaces the cache" \
+    "the stale cache answered"
+
+# Nor by a cache marked "do not compare with the source" (PEP 552 unchecked hash).
+(cd "$WORK" && python3 -I -c 'import py_compile, sys
+open("old.py", "w").write("print(\"OK|\")\n")
+py_compile.compile("old.py", sys.argv[1], doraise=True,
+                   invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)' \
+    "$PYC13") || no "B13 unchecked cache" "the fixture was not written"
+assert_verdict BLOCK "ls -la" "$G13" "an unchecked-hash cache is compared with the source" \
+    "the planted cache answered"
 
 echo "── C. normal operation is unchanged ──"
 assert_verdict allow "ls -la" "$GATE" \

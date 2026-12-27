@@ -1,3 +1,10 @@
+## [7.1.5](https://github.com/chris-yyau/busdriver/compare/v7.1.4...v7.1.5) (2026-12-27)
+
+
+### Performance Improvements
+
+* **gates:** end careful-guard before python when its words are absent ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1627](https://github.com/chris-yyau/busdriver/issues/1627)) ([e10a0a2](https://github.com/chris-yyau/busdriver/commit/e10a0a2d6a1112fc3e55045957c7e21ce3811f5b))
+
 ## [7.1.4](https://github.com/chris-yyau/busdriver/compare/v7.1.3...v7.1.4) (2026-12-27)
 
 

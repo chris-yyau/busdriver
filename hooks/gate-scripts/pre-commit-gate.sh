@@ -976,9 +976,9 @@ fi
 # command the gate already classifies as `git commit`. A merge that creates
 # its own commit — `git merge -s ours <unreviewed>`, or `git merge --continue`
 # on a merge already in progress — never reaches here, because the fast
-# pre-filter matches on a `commit` token the command does not carry. That is
-# #622 (a conflict-free `git merge` commits without litmus ever firing), a
-# whole-command-surface gap that predates this block and is tracked there.
+# pre-filter matches on a `commit` token the command does not carry. Those
+# are reported after the fact by post-commit-consume-marker.sh, not blocked
+# (#622, ADR 0070).
 # The emptiness probe carries the same flags as the marker-hash command
 # above, for the same reason: repo-controlled config decides what "empty"
 # means otherwise. Measured — `diff.ignoreSubmodules=all` makes a staged

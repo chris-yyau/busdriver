@@ -69,8 +69,11 @@ esac
 # shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/resolve-repo-dir.sh"
 
-# Narrow to git commit specifically (not rebase-only or other git commands)
+# Narrow to git commit specifically (not rebase-only or other git commands), or to a command
+# that can make a commit without it (#622). Plain words after a space only: that part
+# is a notice, not a gate, and a pull request URL must not start the parser.
 # [Gg][Ii][Tt] / [Gg][Hh]: APFS runs GIT and GH as git and gh; subcommands stay exact (#1284).
+[[ "$HOOK_DATA" == *" merge"* || "$HOOK_DATA" == *" pull"* || "$HOOK_DATA" == *" cherry-pick"* || "$HOOK_DATA" == *" revert"* ]] ||
 case "$HOOK_DATA" in
     # An escape below \u0080 can spell an ASCII letter, quote, backslash or newline, in the
     # tool name too: the parser decides. Escaped non-ASCII text stays on the fast path.
@@ -104,7 +107,7 @@ import sys
 # controlled gitcmd_detect.py or shadowed stdlib (json.py) cannot run in the gate.
 sys.path[:] = [p for p in sys.path if p not in ('', '.')]
 try:
-    import json, re
+    import json, re, time
     from gitcmd_detect import git_commit
     d = json.load(sys.stdin)
     tool = d.get('tool_name', d.get('toolName', ''))
@@ -129,6 +132,20 @@ try:
     is_commit, target_dir, _amend = git_commit(cmd)
 
     if not is_commit:
+        # #622: a merge, pull, cherry-pick or revert makes its commit without git commit.
+        # Read as one, the same parser says whether the call runs it and in which directory.
+        ran, target_dir, _amend = git_commit(re.sub(
+            r'(?<=\s)(?:merge|pull|cherry-pick|revert)(?![^\s;&|()<>\x22\x27\x60\x5c])', 'commit', cmd))
+        # A path holding one of the words was rewritten too, and may now name another repository.
+        if ran and 'commit' not in target_dir:
+            ms = d.get('duration_ms')
+            print('other')
+            print(target_dir)
+            print(cwd)
+            print('')
+            # When the call began, less 5 s for the hook's own start. A payload without the
+            # duration gets 10 minutes, the usual limit of a foreground call.
+            print(int(time.time() - (ms / 1000 if isinstance(ms, (int, float)) else 600) - 5))
         sys.exit(0)
 
     # Detect commit success using two strategies:
@@ -181,12 +198,42 @@ HOOK_CWD=$(echo "$PARSE_RESULT" | sed -n '3p')
 NAMED_SHORT=$(echo "$PARSE_RESULT" | sed -n '4p')
 
 # Only consume if commit actually succeeded
-[ "$COMMIT_SUCCEEDED" != "yes" ] && exit 0
+[ "$COMMIT_SUCCEEDED" = yes ] || [ "$COMMIT_SUCCEEDED" = other ] || exit 0
 
 # Resolve to git repo root (cwd-anchored, consistent with the pre-commit gate so
 # the toplevel cd "$(git rev-parse --show-toplevel)" form consumes the marker in
 # the real repo, not a junk literal path; handles worktrees, subdirs).
 REPO_DIR=$(gate_repo_dir_lenient "$TARGET_DIR" "$HOOK_CWD")
+
+# #622: after a merge, pull, cherry-pick or revert, is HEAD a commit litmus has no record of?
+# Yes when git's newest reflog entry is recent and says one was made (not a fast-forward or a
+# checkout), and no git commit call left it (as for a merge reviewed with --no-commit).
+# MADE_BY is the reflog's word; a --continue is logged as "commit (merge)".
+# shortcut: a notice, not a gate. It reads one entry, so a call that moves HEAD again afterwards
+# is missed. That and its other limits are in ADR 0070; extend it if the log shows they matter.
+MADE_BY="" _SHA=""
+if [ "$COMMIT_SUCCEEDED" = other ]; then
+    SINCE=$(echo "$PARSE_RESULT" | sed -n '5p')
+    # %gd with --date=unix is HEAD@{<when the entry was written>}.
+    read -r _SHA _AT _SUBJECT <<< "$(git -C "$REPO_DIR" log -g -1 --no-show-signature --date=unix --format='%H %gd %gs' HEAD -- 2>/dev/null || true)"
+    _AT=${_AT#*@\{} _AT=${_AT%\}}
+    [[ "$_AT" =~ ^[0-9]+$ && "$SINCE" =~ ^[0-9]+$ && "$_AT" -ge "$SINCE" && "$_AT" -le $(($(date +%s) + 5)) ]] || exit 0
+    case "$_SUBJECT" in
+        "cherry-pick: fast-forward") exit 0 ;;
+        merge*": Merge made by "*) MADE_BY=merge ;;
+        pull*": Merge made by "*) MADE_BY=pull ;;
+        "cherry-pick: "*) MADE_BY=cherry-pick ;;
+        "revert: "*) MADE_BY=revert ;;
+        "commit (merge): "*|"commit (cherry-pick): "*) MADE_BY=commit ;;
+        *) exit 0 ;;
+    esac
+    # Only these two entries can come from a git commit call. The newest lines are enough: the
+    # entry is seconds old. The file grows 41 bytes per commit, as reviewed-commits.local does.
+    _CALLS="$REPO_DIR/$STATE_DIR/commit-calls.local"
+    if [[ "$MADE_BY" == commit && -f "$_CALLS" ]]; then
+        [[ $'\n'"$(tail -n 100 "$_CALLS" 2>/dev/null || true)"$'\n' != *$'\n'"$_SHA"$'\n'* ]] || exit 0
+    fi
+fi
 
 # The harness's tool_use_id, which the pre-commit gate keys its claims by.
 # "absent:" = the payload has no tool_use_id key (the colon is outside the id
@@ -199,7 +246,9 @@ _TUID=$(printf '%s' "$HOOK_DATA" | python3 -I -c 'import sys,json,re; d=json.loa
 # root commit; a merge never qualifies) and tree are what the pre-commit gate
 # recorded for the call. The
 # claim's name is a digest of the tool_use_id and those values, as written there.
-# They are read from the commit object's header, so a shallow boundary (whose
+# "head_is_this_calls merge" lets a merge qualify by its first parent and tree: enough to say
+# which call made it (#622), not to stamp it. They are read from the commit object's header,
+# so a shallow boundary (whose
 # parents git hides) or a replace ref cannot pass for a root commit.
 head_is_this_calls() {
     [[ -z "$NAMED_SHORT" || "$NAMED_SHA" == "$HEAD_SHA" ]] || return 1
@@ -207,7 +256,7 @@ head_is_this_calls() {
         return 0
     fi
     [[ -n "$_TUID" && -n "$HEAD_SHA" ]] || return 1
-    TUID="$_TUID" SHA="$HEAD_SHA" REPO="$REPO_DIR" CLAIM_DIR="$REPO_DIR/$STATE_DIR" python3 -I -c '
+    MERGE="${1:-}" TUID="$_TUID" SHA="$HEAD_SHA" REPO="$REPO_DIR" CLAIM_DIR="$REPO_DIR/$STATE_DIR" python3 -I -c '
 import hashlib, os, subprocess, sys
 e = os.environ
 p = subprocess.Popen(["git", "--no-replace-objects", "-C", e["REPO"], "cat-file", "commit", e["SHA"]],
@@ -224,14 +273,14 @@ for line in p.stdout:  # the header only; the message is never read
         tree = v.decode()
     elif k == b"parent":
         parents.append(v.decode())
-        if len(parents) > 1:
+        if len(parents) > 1 and not e["MERGE"]:
             break  # a merge: already disqualified
 # Stopping early may end git by SIGPIPE; a whole header is what counts.
 p.kill()
 p.stdout.close()
 p.wait()
 # A merge brings in history through parents the claim does not name: never bound.
-if not whole or tree is None or len(parents) > 1:
+if not whole or tree is None or (len(parents) > 1 and not e["MERGE"]):
     sys.exit(1)
 key = hashlib.sha256(("%s\n%s\n%s" % (e["TUID"], parents[0] if parents else "", tree)).encode()).hexdigest()
 claim = os.path.join(e["CLAIM_DIR"], "commit-base-claim-%s.local" % key)
@@ -275,7 +324,8 @@ stamp_head() {
 # when the output names another commit, several, or an ambiguous prefix.
 resolve_commit_shas() {
     # --verify keeps an unborn HEAD empty instead of the literal.
-    HEAD_SHA=$(git -C "$REPO_DIR" rev-parse --verify -q HEAD 2>/dev/null || true)
+    # For #622, the commit that was checked: HEAD may have moved since.
+    HEAD_SHA=${_SHA:-$(git -C "$REPO_DIR" rev-parse --verify -q HEAD 2>/dev/null || true)}
     NAMED_SHA=""
     if [[ "$NAMED_SHORT" =~ ^[0-9a-f]{4,64}$ ]]; then
         # --disambiguate lists every OBJECT with the prefix and never a ref, so a
@@ -290,7 +340,7 @@ resolve_commit_shas() {
     fi
     COMMIT_SHA=$HEAD_SHA
     MISMATCH=false
-    NOTE_FIELD=""
+    NOTE_FIELD=${MADE_BY:+",\"by\":\"$MADE_BY\""}
     if [[ -n "$NAMED_SHA" && "$NAMED_SHA" != "$HEAD_SHA" ]]; then
         MISMATCH=true
         NOTE_FIELD=",\"named\":\"$NAMED_SHA\""
@@ -301,11 +351,22 @@ resolve_commit_shas() {
     if [[ "$MISMATCH" == true ]]; then
         AUDIT_RECS+=$'\n'"commit-output-mismatch $NAMED_SHA ,\"head\":\"$HEAD_SHA\""
     fi
+    # What the #622 check above looks HEAD up in: the commit git printed or, after a quiet
+    # commit, HEAD when the gate's claim says this call made it. Appended, so hooks running at
+    # once cannot undo each other, and only to a plain file.
+    local calls="$REPO_DIR/$STATE_DIR/commit-calls.local" made=$NAMED_SHA
+    if [[ -z "$MADE_BY" && ! -L "$calls" && ( -f "$calls" || ! -e "$calls" ) ]]; then
+        if [[ -z "$made" && "$_TUID" != "absent:" ]] && head_is_this_calls merge; then made=$HEAD_SHA; fi
+        if [[ -n "$made" ]]; then
+            mkdir -p "$REPO_DIR/$STATE_DIR"
+            printf '%s\n' "$made" >> "$calls" || true
+        fi
+    fi
 }
 
 # Consume the marker — commit confirmed successful
 MARKER="$REPO_DIR/$STATE_DIR/litmus-passed.local"
-if [ -f "$MARKER" ]; then
+if [ -z "$MADE_BY" ] && [ -f "$MARKER" ]; then
     MARKER_CONTENT=$(cat "$MARKER" 2>/dev/null || echo "")
     rm -f "$MARKER"
     resolve_commit_shas
@@ -407,7 +468,8 @@ else
     # before commit runs, so we check the bypass log instead).
     # Compare timestamps to avoid stale entries suppressing real warnings.
     # Only for payloads with no tool_use_id (another harness), as before #898.
-    if [ "$_TUID" = "absent:" ] && [ -f "$REPO_DIR/$STATE_DIR/bypass-log.jsonl" ]; then
+    # Not for a merge, pull, cherry-pick or revert: a skip is only ever used by a git commit.
+    if [ -z "$MADE_BY" ] && [ "$_TUID" = "absent:" ] && [ -f "$REPO_DIR/$STATE_DIR/bypass-log.jsonl" ]; then
         _CUTOFF=$(date -u -v-120S +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) \
             || _CUTOFF=$(date -u -d '120 seconds ago' +%Y-%m-%dT%H:%M:%SZ 2>/dev/null) \
             || _CUTOFF=""
@@ -452,8 +514,8 @@ print(ts)
     fi
 
     # ~/.claude repo: only suppress if all staged files were auto-generated
-    # (mirrors the scoped bypass in pre-commit-gate.sh)
-    if [ "$REPO_DIR" = "$HOME/.claude" ]; then
+    # (mirrors the scoped bypass in pre-commit-gate.sh, which only a git commit meets)
+    if [ -z "$MADE_BY" ] && [ "$REPO_DIR" = "$HOME/.claude" ]; then
         _SUPPRESS=true
     fi
 
@@ -518,11 +580,18 @@ except Exception:
             done <<< "$AUDIT_RECS"
             _LOGGED=logged
         fi
+        if [[ -n "$MADE_BY" ]]; then
+            # Claude never sees the stderr of a hook that exits 0, so this one goes out as context.
+            [[ "$_LOGGED" != logged ]] || printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' \
+                "Litmus has no review of commit ${COMMIT_SHA:0:7} on record: git $([[ "$MADE_BY" == commit ]] && echo 'merge --continue or cherry-pick --continue' || echo "$MADE_BY") commits without the commit gate (#622). If the branch has no PR yet, the pre-PR review will cover it. If it has one and this commit holds conflict resolutions or other new content, run the litmus skill in PR mode before you push. Next time use --no-commit, or finish a stopped merge with git commit instead of --continue: the gate checks that."
+            exit 0
+        fi
         [[ "$_LOGGED" == logged ]] \
             && echo "⚠️  Commit ${COMMIT_SHA:0:7} was not reviewed by litmus (PreToolUse gate did not fire)." >&2
     fi
 fi
 
+[ -z "$MADE_BY" ] || exit 0
 # Reset circuit breaker (block counter)
 rm -f "$REPO_DIR/$STATE_DIR/.gate-block-count.local" 2>/dev/null || true
 

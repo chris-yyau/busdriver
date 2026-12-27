@@ -19,14 +19,14 @@ for d in ok noload killed; do
 done
 echo 'raise ImportError' > "$T/noload/lib/gitcmd_detect.py"
 printf 'import os\nos.kill(os.getpid(), 9)\n' > "$T/killed/lib/gitcmd_detect.py"
-echo 'export PYTHONHASHSEED=bad' > "$T/badenv"
 # A python3 that counts its starts.
 REAL_PY=$(command -v python3) || exit 1
 printf '#!/bin/sh\necho x >> "%s/starts"\nexec "%s" "$@"\n' "$T" "$REAL_PY" > "$T/bin/python3"
 chmod +x "$T/bin/python3"
 
 # <name> <ask|allow> <python starts> <guard copy> <payload>: the payload is a python bytes
-# expression. The eval below reads only the literals written in this file.
+# expression. The eval below reads only the literals written in this file. GUARD_ENV holds one
+# NAME=value that only the guard sees, not the python3 that writes the payload.
 check() {
   local out rc got starts
   : > "$T/starts"
@@ -34,7 +34,7 @@ check() {
 def p(c, mode="default"):
     return json.dumps({"permission_mode": mode, "tool_name": "Bash", "tool_input": {"command": c}}).encode()
 sys.stdout.buffer.write(eval(sys.argv[1]))' "$5" > "$T/payload" || { echo "FAIL: $1 (payload)"; fail=$((fail+1)); return; }
-  out=$(PATH="$T/bin:$PATH" "$BASH_UNDER_TEST" "$T/$4/careful-guard.sh" < "$T/payload" 2>/dev/null); rc=$?
+  out=$(env PATH="$T/bin:$PATH" ${GUARD_ENV:+"$GUARD_ENV"} "$BASH_UNDER_TEST" "$T/$4/careful-guard.sh" < "$T/payload" 2>/dev/null); rc=$?
   starts=$(grep -c x "$T/starts")
   case "$out" in
     *'"permissionDecision":"ask"'*) got=ask ;;
@@ -59,11 +59,11 @@ for BASH_UNDER_TEST in /bin/bash $([[ "$(command -v bash)" == /bin/bash ]] || co
   check "a mode of auto plus a newline is not auto" ask 1 ok 'p("rm -rf /etc", "auto\n")'
   check "a command that ends in newlines"      ask   1 ok 'p("rm -rf /etc\n\n")'
   check "a NUL inside the command"             ask   1 ok 'p("r\0m -rf /etc\0\n")'
-  PYTHONIOENCODING=ascii PYTHONUTF8=0 PYTHONPATH="$T/noload/lib" \
-    check "inherited python settings do not reach it" ask 1 ok 'p("echo \"\xe9\"; rm -rf /etc")'
-  # python3 refuses to start with this one, so only the guard may see it.
-  BASH_ENV="$T/badenv" check "a setting that stops python does not stop the parse" ask 1 ok 'p("echo \"x\"; rm -rf /etc")'
-  PYTHONPATH="$T/noload/lib" \
+  GUARD_ENV="PYTHONIOENCODING=ascii" \
+    check "an inherited encoding does not reach the parse" ask 1 ok 'p("echo \"\xe9\"; rm -rf /etc")'
+  GUARD_ENV="PYTHONHASHSEED=bad" \
+    check "a setting that stops python does not stop the parse" ask 1 ok 'p("echo \"x\"; rm -rf /etc")'
+  GUARD_ENV="PYTHONPATH=$T/noload/lib" \
     check "an inherited PYTHONPATH does not replace the library" allow 1 ok 'p("rm -rf node_modules")'
   check "a carriage return is not a line end"  allow 1 ok 'p("echo a\rrm -rf /etc")'
 

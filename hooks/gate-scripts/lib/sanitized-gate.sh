@@ -178,7 +178,8 @@ fi
 # BEGIN text-skip predicate (evaluated on its own by tests/test-shell-gate-text-skip-diff-1314.sh)
 _need=()
 case "$gate" in
-    pre-commit-gate.sh|post-commit-consume-marker.sh) _need=(git commit) ;;
+    pre-commit-gate.sh)                               _need=(git commit) ;;
+    post-commit-consume-marker.sh)                    _need=(git 'commit|merge') ;;
     pre-pr-gate.sh|post-pr-consume-marker.sh)         _need=(gh pr 'create|new') ;;
     pre-merge-gate.sh)                                _need=(gh pr merge) ;;
 esac
@@ -201,6 +202,8 @@ _has() {
         # No n in the first run: it is also the first letter, and glibc is then quadratic.
         new)    _glob=new            _re="n[\\\"']*e${_q}w" ;;
         'create|new') _has create || _has new; return ;;
+        # #622: plain words after a space, as in that hook's own filter.
+        'commit|merge') [[ "$_in" == *" merge"* || "$_in" == *" pull"* || "$_in" == *" cherry-pick"* || "$_in" == *" revert"* ]] || _has commit; return ;;
         *) return 0 ;;
     esac
     # shellcheck disable=SC2053  # a glob on purpose

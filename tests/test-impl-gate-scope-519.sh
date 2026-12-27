@@ -3055,6 +3055,11 @@ git grep -ln a -- src
 git grep -niE "a|b" -- src
 git blame -w -L 10,20 --porcelain -- src/impl.py
 git log --format=%H -L 1,2:src/impl.py --no-patch
+git log -L 10,+5:src/impl.py
+git log -L 10,20:src/@app/a+b.py
+git blame -L 10,+5 src/impl.py
+git blame -L 10, src/impl.py
+git blame -L ,20 src/impl.py
 git merge-base --is-ancestor A B
 git rev-parse --is-shallow-repository
 git rev-parse --git-common-dir
@@ -3074,6 +3079,11 @@ git log -L 1,2:src/impl.py --ext-diff
 git blame -L -- --output=src/x README.md
 git log -L -- --output=src/x
 git log -L 1,2:src/impl.py$X
+git log -L 10,$X -- src/impl.py
+git log -L 10,$(cat x) -- src/impl.py
+git log -L 10,`cat x` -- src/impl.py
+git log -L 10,{5,--output=src/x} -- src/impl.py
+git log -L 10,* -- src/impl.py
 git log -L 2>/dev/null -- --output=src/x
 git blame -L 2>/dev/null -- --output=src/x README.md
 git -c core.fsmonitor=x status -sb

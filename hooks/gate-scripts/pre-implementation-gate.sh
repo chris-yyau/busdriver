@@ -263,23 +263,32 @@ fi
 # below fails CLOSED -- a classifier that cannot run has decided nothing.
 # Run as __main__ from cached bytecode: `python3 file` compiles the whole file again on every
 # call, about half this step's CPU (#1314). Loaded by path, so lib/ is not on sys.path while the
-# stdlib is imported. path_stats hands the cache check a hash of the source in place of its
-# mtime, which an edit in the same second can leave unchanged; the option has a hash-based cache
-# compared with the source too, even one marked unchecked.
+# stdlib is imported. The source is read once, and path_stats hands the cache check its hash in
+# place of the mtime, which an edit in the same second can leave unchanged; the option has a
+# hash-based cache compared with the source too, even one marked unchecked.
 MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I --check-hash-based-pycs always -c '
 import sys
 from importlib.machinery import SourceFileLoader
 from importlib.util import source_hash
-class ByContent(SourceFileLoader):
-    def path_stats(self, path):
-        src = self.get_data(path)
-        return {"mtime": int.from_bytes(source_hash(src)[:4], "little"), "size": len(src)}
 __file__ = sys.argv[1]
+with open(__file__, "rb") as f:
+    src = f.read()
+class ByContent(SourceFileLoader):
+    damaged = False
+    def path_stats(self, path):
+        return {"mtime": int.from_bytes(source_hash(src)[:4], "little"), "size": len(src)}
+    def get_data(self, path):
+        if path == __file__:
+            return src
+        if self.damaged:
+            raise OSError
+        return super().get_data(path)
 loader = ByContent("__main__", __file__)
 try:
     code = loader.get_code("__main__")
-except Exception:  # a damaged cache: compile the source, which fails here too if it is the fault
-    code = loader.source_to_code(loader.get_data(__file__), __file__)
+except Exception:  # a damaged cache reads as none and is written again; a bad source fails again
+    loader.damaged = True
+    code = loader.get_code("__main__")
 exec(code)
 ' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null || echo "BLOCK_CLASSIFIER_ERROR|exec")
 

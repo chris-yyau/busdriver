@@ -922,9 +922,8 @@ Field rules:
 - Every finding must reference a specific file and line from the diff.
 - Do not report issues that linters or type checkers would catch (formatting, unused imports).
 - Do not re-report issues from the iteration_history that have already been fixed.
-- Maximum 10 issues per review. Prioritize by severity, then confidence.
+- Maximum 10 issues per review. Report ALL issues upfront — do not hold back findings for later iterations. Prioritize by severity, then confidence.
 - If all previous issues are fixed and no new issues found, return {"status": "PASS", "issues": []}.
-- Maximum 3 new issues per iteration to ensure convergence.
 - When reviewing shell scripts, check: unquoted variables, missing error handling, unsafe temp files, local outside functions, shasum vs sha256sum portability, mktemp -t portability, CWD/path safety, cleanup ordering before early exits, timeout fail-open, boolean normalization.
 - When reviewing documentation, verify: factual claims match code, examples are correct, counts match reality, no stale references.
 - When reviewing cross-commit changes, check: inconsistent naming, partial refactors, broken dependencies.
@@ -1017,9 +1016,8 @@ Field rules:
 - Every finding must reference a specific file and line from the diff.
 - Do not report issues that linters or type checkers would catch (formatting, unused imports).
 - Do not re-report issues from the iteration_history that have already been fixed.
-- Maximum 10 issues per review. Prioritize by severity, then confidence.
+- Maximum 10 issues per review. Report ALL issues upfront — do not hold back findings for later iterations. Prioritize by severity, then confidence.
 - If all previous issues are fixed and no new issues found, return {"status": "PASS", "issues": []}.
-- Maximum 3 new issues per iteration to ensure convergence.
 - When reviewing shell scripts, check: unquoted variables, missing error handling, unsafe temp files, local outside functions, shasum vs sha256sum portability, mktemp -t portability, CWD/path safety, cleanup ordering before early exits, timeout fail-open, boolean normalization.
 - When reviewing documentation, verify: factual claims match code, examples are correct, counts match reality, no stale references.
 - When reviewing CI/CD workflows (.github/workflows/*.yml, .gitlab-ci.yml):

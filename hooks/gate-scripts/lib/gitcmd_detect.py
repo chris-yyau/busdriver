@@ -7300,12 +7300,6 @@ _MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_t
 _RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
 
 
-def _runner_option(base, t):
-    """True when the tables know option word `t` as one of runner `base`'s that take a value."""
-    _subs, vshort, vlong = _RUNNERS.get(base, ((), '', ()))
-    return t.partition('=')[0] in vlong or (t[:1] == '-' and t[1:2] in tuple(vshort))
-
-
 def _may_move(seg, left):
     """True when a launcher ahead of the last `left` words of `seg` may run them in another
     directory. Where that is stays unread: a misread directory would have the gate check the
@@ -7315,7 +7309,7 @@ def _may_move(seg, left):
     if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
         return True
     words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
-    base, opt, seen, uv_moves, own = '', '', set(), False, True
+    base, opt, seen, uv_moves = '', '', set(), False
     room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
     while words:
         t = words.pop().lstrip('({')
@@ -7323,10 +7317,10 @@ def _may_move(seg, left):
             opt = ''                        # a value, whatever it spells: `env -u sudo`
             continue
         # An option the tables know is its own launcher's (`sudo env -i`), any other may be
-        # that of every launcher so far.
+        # that of every launcher so far. OVER-BLOCK KEPT (ADR 0068): a runner's own is too, so `env uv run
+        # --color never git commit` is refused, as `--c…` may be env's --chdir. Whose it is cannot be told
+        # where the runner's name may be a value (`sudo -bp uv -i`: uv is a prompt, -i is sudo's).
         names = (base,) if _option_known(base, t) else seen
-        if own and _runner_option(base, t):         # not env's: `env uv run --color never`
-            names = seen & _RUNNERS.keys()
         uv_moves = uv_moves or bool(_UV_MOVING_ENV.match(t))
         if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
             return True
@@ -7335,6 +7329,8 @@ def _may_move(seg, left):
         full = _env_canon_long(t)
         split = _env_S_payload(full, (full, *words[-1:]), 0) if 'env' in names else None
         if split is not None:               # its words take the place of the option
+            if base in _RUNNERS:
+                return True                 # or it is the runner's: `env --uns uv npx -pSgit --workspace app`
             room -= len(split) + 1
             inner = _env_S_tokenize(split) if room > 0 else None
             if inner is None:
@@ -7342,15 +7338,12 @@ def _may_move(seg, left):
             if _env_S_payload(full, (), 0) is None:
                 words.pop()                 # the string was the next word
             words += reversed(inner)
-        name, opt, before = _wrapper_base(t, True), t, opt
+        name, opt = _wrapper_base(t, True), t
         if room < full_room and name in _RUN_BY_LAUNCHER:
             return False                    # the command itself: what follows is its own
         if uv_moves and name == 'uv':
             return True
         if _is_launcher(name):
-            # `sudo -bp uv -i`: uv is a prompt, -i is sudo's. OVER-BLOCK KEPT (ADR 0068): the doubt lasts, so
-            # `sudo -bp uv -- uv run -i URL git commit` is refused too.
-            own = own and not _may_take_value(base, before)
             base = name
             seen.add(name)
     return False

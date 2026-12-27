@@ -1,3 +1,10 @@
+## [7.1.2](https://github.com/chris-yyau/busdriver/compare/v7.1.1...v7.1.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** stop the merge hook leaving .claude where the shell stands ([#1273](https://github.com/chris-yyau/busdriver/issues/1273)) ([#1628](https://github.com/chris-yyau/busdriver/issues/1628)) ([b27c1c8](https://github.com/chris-yyau/busdriver/commit/b27c1c830386bf5ed6b3b444c2660b98c10216f3))
+
 ## [7.1.1](https://github.com/chris-yyau/busdriver/compare/v7.1.0...v7.1.1) (2026-12-27)
 
 

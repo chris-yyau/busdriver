@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Litmus metrics must outlive the worktree that produced them (#1633).
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export LIB="$ROOT/skills/litmus/scripts/lib/log-metrics.sh"
+unset LITMUS_METRICS_FILE BUSDRIVER_STATE_DIR
+
+pass=0; fail=0
+check() { # <name> <expected> <actual>
+  if [[ "$2" == "$3" ]]; then echo "PASS: $1"; pass=$((pass + 1)); else echo "FAIL: $1 (want '$2', got '$3')"; fail=$((fail + 1)); fi
+}
+
+TMP=$(mktemp -d) && [[ -d "$TMP" ]] || { echo "FATAL: mktemp -d failed"; exit 1; }
+trap 'rm -rf "$TMP"' EXIT
+MAIN="$TMP/main dir"
+git init -q "$MAIN"
+mkdir "$MAIN/sub"; : > "$MAIN/sub/f"; git -C "$MAIN" add .
+git -C "$MAIN" -c user.email=t@t -c user.name=t commit -q -m init
+git -C "$MAIN" worktree add -q -b feature "$TMP/wt"
+FILE="$MAIN/.git/busdriver/review-metrics.jsonl"
+mkdir "$TMP/plain"
+
+# The callers run under set -e.
+log_in() { (cd "$1" && bash -ec 'source "$LIB"; log_review_metrics PASS 0 1 commit test "{}"; echo went-on' 2>/dev/null); }
+
+log_in "$TMP/wt" > /dev/null
+check "a worktree's review is recorded in the shared git directory" feature "$(jq -r .branch "$FILE" 2>/dev/null)"
+check "nothing is left in the worktree" no "$([[ -e "$TMP/wt/.claude" ]] && echo yes || echo no)"
+log_in "$MAIN" > /dev/null; log_in "$MAIN/sub" > /dev/null
+check "the report reads all of them from a worktree" "Total reviews: 3" \
+  "$(cd "$TMP/wt" && bash "$ROOT/scripts/litmus-metrics-report.sh" 2>/dev/null | grep '^Total reviews')"
+git -C "$MAIN" worktree remove "$TMP/wt"
+check "the records outlive the worktree" "gone 3" "$([[ -e "$TMP/wt" ]] || echo gone) $(jq -s length "$FILE" 2>/dev/null)"
+
+log_in "$TMP/plain" > /dev/null
+check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"
+rm -r "$MAIN/.git/busdriver"; : > "$MAIN/.git/busdriver"
+check "a record that cannot be written does not end the review" went-on "$(log_in "$MAIN")"
+
+echo ""
+echo "Results: $pass passed, $fail failed"
+[[ "$fail" -eq 0 ]]

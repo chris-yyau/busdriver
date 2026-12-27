@@ -467,14 +467,9 @@ check("wrap641- fallback does not fire behind a plain wrapper",
 #   the run-time-assembled-name class ADR 0006 accepts; closing it needs data-
 #   flow, not parsing.
 #
-#   `flock /tmp/l -c "git commit"` — flock's OWN -c hands a string to a shell
-#   without naming an interpreter, so discovery has no target to stop on. Same
-#   shape as `env -S`, which needed its own extractor; this one has not been
-#   reported and is not built here.
 WRAPPER_KNOWN_MISS = [
     'printf git | xargs -I{} {} commit -m x',
     'echo git | xargs -n1 -I@ @ commit -m x',
-    'flock /tmp/l -c "git commit -m x"',
     # `xargs` is not modelled as a wrapper AT ALL, so even its literal spellings
     # are misses. That is deliberate and is the narrower of two bad options.
     # xargs BUILDS a command line: argv comes from stdin and the result may run
@@ -780,8 +775,6 @@ for old in ('env -i', 'env -', 'env -u FOO', 'env A=b', 'sudo -n', 'sudo -u root
         check(f"wrap1544+ {new} {old}", (g.git_commit(f'{new} {old} git -C /o commit'),
               g.gh_pr(f'{new} {old} gh pr merge 7', 'merge')),
               (g.git_commit('git -C /o commit'), g.gh_pr('gh pr merge 7', 'merge')))
-for c in ("flock /l -c 'git commit'", "caffeinate -i flock /l -c 'git commit'"):    # a known miss, as on main
-    check(f"wrap1544~ flock's own shell string {c!r}", g.git_commit(c)[0], False)
 # Linear, by ratio so the machine's speed does not matter: 4 times the words, not 16 times the time.
 import time
 def took(c):
@@ -958,6 +951,45 @@ for c in ('setpriv --dump git commit', 'setpriv --list-caps git commit', 'system
           'systemd-run --job-mode=help git commit', 'systemd-run --output help git commit', 'systemd-run --user --js=help git commit',
           'xvfb-run --help git commit', 'chpst -Z git commit', 'dbus-run-session --help git commit'):
     check(f"wrap1574- {c!r}", g.git_commit(c)[0], False)
+# ── The everyday runners, and a launcher's own shell string (#1584) ───────────────────────
+RUNNERS = ('uv run', 'uv run --', 'uv run --with pre-commit --no-sync', 'uv run --with=x -p 3.12', 'uv run --group dev -v', 'uv -q run',
+           'poetry run', 'poetry -P /p run', 'poetry -n run --', 'bundle exec', 'bundle exec --gemfile=G', 'direnv exec .', 'direnv exec "$PWD"',
+           'mise exec --', 'mise x node@24 python@3.13 --', 'mise -E dev exec -j 4 --', 'npx', 'npx --yes', 'npx --no --', 'npx -p x',
+           'npx --cache /tmp/npm', 'npx --registry https://r.example -y', 'npx --loglevel silent', 'npx --workspaces=false', 'npx --ws=false',
+           'UV run', '/opt/bin/uv run', 'nice -n 5 uv run', 'uv run timeout 5', 'direnv exec . poetry run', 'CI=1 uv run')
+for pre in RUNNERS:
+    check(f"wrap1584+ {pre!r}", (g.git_commit(f'{pre} git -C /o commit -m x', True)[:2], g.gh_pr(f'{pre} gh pr merge 7', 'merge', True)[0],
+          g.gh_pr(f'{pre} gh pr create', 'create', True)[0], g.git_ref_op(f'{pre} git merge topic', True)[0],
+          g.git_commit(f"{pre} bash -c 'git commit'", True)[0], g.gh_pr_repo_override(f'{pre} env GH_REPO=o/r gh pr merge 1', 'merge')),
+          ((True, '/o'), True, True, 'merge', True, True))
+    check(f"wrap1584= names no other repo or directory {pre!r}", (g.gh_pr_repo_override(f'{pre} gh pr merge 1', 'merge'),
+          g.git_commit(f'{pre} git commit', True)[3]), (False, ''))
+    check(f"wrap1584- {pre!r} runs echo", (g.git_commit(f'{pre} echo git commit', True)[0],
+          g.gh_pr(f'{pre} echo gh pr merge 1', 'merge', True)[0]), (False, False))
+# Another subcommand, a value, a tool, a test run: none of these is a commit.
+for c in ('uv add git commit', 'uv run --with git pytest commit', 'uv run pytest -k "git commit"', 'uv pip install git commit', 'uv run --help git commit',
+          'poetry add git commit', 'bundle install git commit', 'direnv allow git commit', 'mise use git commit', 'mise exec git commit',
+          'npx eslint git commit', 'npx -p git eslint commit', 'npx commitlint --from origin/main', 'pipx run git commit', 'git add uv run'):
+    check(f"wrap1584- {c!r}", g.git_commit(c)[0], False)
+# These run the command in another directory, or with variables from a file, so the scope is one every gate refuses.
+for pre in ('uv run --directory /r', 'uv --directory=/r run', 'uv run --env-file .env', 'uv run --env-file=.env -q', 'direnv exec /x', 'direnv exec .. nice', 'poetry -C /r run', 'poetry --directory /r run', 'mise -C /r exec --', 'mise --cd=/r x --',
+            'npx --workspace=app', 'npx --workspace app', 'npx -w app', 'npx -yw app', 'npx --workspaces', 'npx -ws', 'npx --workspace=false-x', 'npx -w=false', 'npx --cache /c -w app'):
+    check(f"wrap1584= moved {pre!r}", (g.git_commit(f'{pre} git commit', True)[::3], g.gh_pr(f'{pre} gh pr merge 1', 'merge', True)[::3]),
+          ((True, g._MOVED), (True, g._MOVED)))
+# A shell string: a whole program.
+for pre in ('flock /l -c', 'flock -n /l -c', 'flock -w 5 /l --command', 'FLOCK /l -c', 'sudo flock /l -c', 'timeout 5 flock /l -c',
+            '(flock /l -c', 'if flock /l -c', 'A=b flock /l -c', 'npx -c', 'npx -p x --call', 'npx -yc', 'npx --cache /tmp/npm -c', 'npx --registry https://r.example -c', 'mise exec -c', 'mise x node@24 --command', 'uv run flock /l -c'):
+    check(f"wrap1584+ shell string {pre!r}", (g.git_commit(f"{pre} 'cd /o && git commit -m x'")[0], g.gh_pr(f"{pre} 'true; gh pr merge 1'", 'merge')[0],
+          g.gh_pr(f'{pre} "gh pr create"', 'create')[0], g.git_ref_op(f"{pre} 'git merge topic'", True)[0]), (True, True, True, 'merge'))
+    check(f"wrap1584- shell string {pre!r}", g.git_commit(f"{pre} 'echo git commit; npm test'")[0], False)
+for c in ("npx --call='git commit'", "mise exec --command='git commit'"):
+    check(f"wrap1584+ {c!r}", g.git_commit(c)[0], True)
+for c in ("echo flock /l -c 'git commit'", "flock /l echo -c 'git commit'", "npx eslint -c 'git commit'", "timeout 5 echo -c 'git commit'",
+          "mise exec -- echo -c 'git commit'"):
+    check(f"wrap1584- not its own string {c!r}", g.git_commit(c)[0], False)
+for pre in ('sudo -D /r flock /l -c', 'npx -w app -c', 'npx --workspace=app --call', 'npx --workspaces -c', 'mise -C /r exec -c', 'direnv exec /x flock /l -c'):
+    check(f"wrap1584= a moved shell string {pre!r}", (g.git_commit(f"{pre} 'git commit'", True)[3], g.gh_pr(f"{pre} 'gh pr merge 1'", 'merge', True)[3]), (g._MOVED, g._MOVED))
+
 # Known misses, pinned: these build or feed their command at run time.
 for c in ('watch gh pr merge 1',
           'script -q /dev/null gh pr merge 1', 'parallel gh pr merge ::: 1',

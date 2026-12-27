@@ -7346,7 +7346,9 @@ def _may_move(seg, left):
         if uv_moves and name == 'uv':
             return True
         if _is_launcher(name):
-            own = not _may_take_value(base, before)     # `sudo -bp uv -i`: uv is a prompt, -i is sudo's
+            # `sudo -bp uv -i`: uv is a prompt, -i is sudo's. OVER-BLOCK KEPT (ADR 0068): the doubt lasts, so
+            # `sudo -bp uv -- uv run -i URL git commit` is refused too.
+            own = own and not _may_take_value(base, before)
             base = name
             seen.add(name)
     return False

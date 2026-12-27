@@ -973,8 +973,8 @@ for c in ('uv add git commit', 'uv run --with git pytest commit', 'uv run pytest
           'npx eslint git commit', 'npx -p git eslint commit', 'npx commitlint --from origin/main', 'pipx run git commit', 'git add uv run'):
     check(f"wrap1584- {c!r}", g.git_commit(c)[0], False)
 # These run the command in another directory, or with variables from a file, so the scope is one every gate refuses.
-for pre in ('UV_ENV_FILE=f env -u UV_ENV_FILE uv run', 'UV_ENV_FILE=f mise x uv --',      # over-blocks kept
-            'env --uns uv -C /r', 'sudo --prom uv -i', 'sudo -bp uv -i', 'UV_ENV_FILE+=f uv run',
+for pre in ('UV_ENV_FILE=f env -u UV_ENV_FILE uv run', 'UV_ENV_FILE=f mise x uv --', 'sudo -bp uv -- uv run -i URL',      # over-blocks kept
+            'env --uns uv -C /r', 'sudo --prom uv -i', 'sudo -bp uv -i', 'sudo -bp uv -p uv -i', 'UV_ENV_FILE+=f uv run',
             'UV_WORKING_DIR=/r uv run', 'env UV_WORKING_DIRECTORY=/r uv run', 'UV_ENV_FILE=.env nice uv run', 'env uv run --directory /r', 'mise x uv -C /r --',
             'env -C /r uv run --color never', 'uv run --directory /r', 'uv --directory=/r run', 'uv run --env-file .env', 'uv run --env-file=.env -q', 'direnv exec /x', 'direnv exec /', 'direnv exec .. nice', 'poetry -C /r run', 'poetry --directory /r run', 'mise -C /r exec --', 'mise --cd=/r x --',
             'npx --workspace=app', 'npx --workspace app', 'npx -w app', 'npx -yw app', 'npx --workspaces', 'npx -ws', 'npx --workspace=false-x', 'npx -w=false', 'npx --cache /c -w app'):

@@ -292,7 +292,7 @@ try:
 except Exception:  # the cache has a sound header and a damaged body, or the source is bad
     loader.damaged = True
     code = loader.get_code("__main__")
-exec(code)
+exec(code, {"__name__": "__main__", "__file__": __file__})  # none of the names above, as from a file
 ' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null || echo "BLOCK_CLASSIFIER_ERROR|exec")
 
 MARKER_ACTION="${MARKER_CHECK%%|*}"

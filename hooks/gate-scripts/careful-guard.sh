@@ -92,12 +92,13 @@ AUTO_MODE=0
 _guard_scan() {
   local _lib
   _lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-  # shellcheck disable=SC2016  # python source: $ / backticks must not expand in bash
   # No -E: Apple's python3 neither reads nor writes its bytecode cache under it, and
   # compiling the library again on every command costs more than the start this function
-  # saves. So the inherited settings that could change the parse are set here instead;
-  # python reads an empty one as unset.
-  PYTHONPATH="$_lib" PYTHONHOME="" PYTHONIOENCODING="" PYTHONUTF8="" python3 -S -c '
+  # saves. Every inherited python setting is dropped here instead; both callers run this
+  # in a pipeline, so in a subshell.
+  unset "${!PYTHON@}"
+  # shellcheck disable=SC2016  # python source: $ / backticks must not expand in bash
+  PYTHONPATH="$_lib" python3 -S -c '
 import sys
 # -S + this scrub: `python3 -c` prepends the CWD to sys.path, so a repo shipping its own
 # json.py or gitcmd_detect.py would execute inside this hook -- and here it could emit the

@@ -19,6 +19,7 @@ for d in ok noload killed; do
 done
 echo 'raise ImportError' > "$T/noload/lib/gitcmd_detect.py"
 printf 'import os\nos.kill(os.getpid(), 9)\n' > "$T/killed/lib/gitcmd_detect.py"
+echo 'export PYTHONHASHSEED=bad' > "$T/badenv"
 # A python3 that counts its starts.
 REAL_PY=$(command -v python3) || exit 1
 printf '#!/bin/sh\necho x >> "%s/starts"\nexec "%s" "$@"\n' "$T" "$REAL_PY" > "$T/bin/python3"
@@ -60,6 +61,8 @@ for BASH_UNDER_TEST in /bin/bash $([[ "$(command -v bash)" == /bin/bash ]] || co
   check "a NUL inside the command"             ask   1 ok 'p("r\0m -rf /etc\0\n")'
   PYTHONIOENCODING=ascii PYTHONUTF8=0 PYTHONPATH="$T/noload/lib" \
     check "inherited python settings do not reach it" ask 1 ok 'p("echo \"\xe9\"; rm -rf /etc")'
+  # python3 refuses to start with this one, so only the guard may see it.
+  BASH_ENV="$T/badenv" check "a setting that stops python does not stop the parse" ask 1 ok 'p("echo \"x\"; rm -rf /etc")'
   PYTHONPATH="$T/noload/lib" \
     check "an inherited PYTHONPATH does not replace the library" allow 1 ok 'p("rm -rf node_modules")'
   check "a carriage return is not a line end"  allow 1 ok 'p("echo a\rrm -rf /etc")'

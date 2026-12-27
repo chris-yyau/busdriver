@@ -956,7 +956,8 @@ RUNNERS = ('uv run', 'uv run --', 'uv run --with pre-commit --no-sync', 'uv run 
            'poetry run', 'poetry -P /p run', 'poetry -n run --', 'bundle exec', 'bundle exec --gemfile=G', 'direnv exec .', 'direnv exec "$PWD"',
            'mise exec --', 'mise x node@24 python@3.13 --', 'mise -E dev exec -j 4 --', 'npx', 'npx --yes', 'npx --no --', 'npx -p x',
            'npx --cache /tmp/npm', 'npx --registry https://r.example -y', 'npx --loglevel silent', 'npx --workspaces=false', 'npx --ws=false',
-           'UV run', '/opt/bin/uv run', 'nice -n 5 uv run', 'uv run timeout 5', 'direnv exec . poetry run', 'CI=1 uv run')
+           'env uv run --color never', 'env uv run -C k=v', 'sudo uv run --config-file f', 'env npx --cache /c', 'UV_PROJECT=/p uv run', 'uv run --project /p',
+           'direnv exec ./', 'direnv exec .//', 'UV run', '/opt/bin/uv run', 'nice -n 5 uv run', 'uv run timeout 5', 'direnv exec . poetry run', 'CI=1 uv run')
 for pre in RUNNERS:
     check(f"wrap1584+ {pre!r}", (g.git_commit(f'{pre} git -C /o commit -m x', True)[:2], g.gh_pr(f'{pre} gh pr merge 7', 'merge', True)[0],
           g.gh_pr(f'{pre} gh pr create', 'create', True)[0], g.git_ref_op(f'{pre} git merge topic', True)[0],
@@ -972,7 +973,9 @@ for c in ('uv add git commit', 'uv run --with git pytest commit', 'uv run pytest
           'npx eslint git commit', 'npx -p git eslint commit', 'npx commitlint --from origin/main', 'pipx run git commit', 'git add uv run'):
     check(f"wrap1584- {c!r}", g.git_commit(c)[0], False)
 # These run the command in another directory, or with variables from a file, so the scope is one every gate refuses.
-for pre in ('uv run --directory /r', 'uv --directory=/r run', 'uv run --env-file .env', 'uv run --env-file=.env -q', 'direnv exec /x', 'direnv exec .. nice', 'poetry -C /r run', 'poetry --directory /r run', 'mise -C /r exec --', 'mise --cd=/r x --',
+for pre in ('UV_ENV_FILE=f env -u UV_ENV_FILE uv run', 'UV_ENV_FILE=f mise x uv --',      # over-blocks kept
+            'UV_WORKING_DIR=/r uv run', 'env UV_WORKING_DIRECTORY=/r uv run', 'UV_ENV_FILE=.env nice uv run', 'env uv run --directory /r', 'mise x uv -C /r --',
+            'env -C /r uv run --color never', 'uv run --directory /r', 'uv --directory=/r run', 'uv run --env-file .env', 'uv run --env-file=.env -q', 'direnv exec /x', 'direnv exec /', 'direnv exec .. nice', 'poetry -C /r run', 'poetry --directory /r run', 'mise -C /r exec --', 'mise --cd=/r x --',
             'npx --workspace=app', 'npx --workspace app', 'npx -w app', 'npx -yw app', 'npx --workspaces', 'npx -ws', 'npx --workspace=false-x', 'npx -w=false', 'npx --cache /c -w app'):
     check(f"wrap1584= moved {pre!r}", (g.git_commit(f'{pre} git commit', True)[::3], g.gh_pr(f'{pre} gh pr merge 1', 'merge', True)[::3],
           g.git_ref_op(f'{pre} git merge topic', True)[::2][:2], g.git_ref_op(f'{pre} git pull', True)[::2][:2]),

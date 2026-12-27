@@ -44,7 +44,8 @@ required checks behind it, and those do not confirm that review comments were ha
 - 27 open issues were closed as not planned. The list is in #1592.
 - Those gaps stay open. A merge written in one of those spellings skips the pre-merge gate.
 - #1584 is the first change under this rule: it adds the everyday runners (`uv run`, `npx` and others)
-  and leaves out the sandbox, namespace and scheduling launchers.
+  and leaves out the sandbox, namespace and scheduling launchers. It leaves out `pipx run` too, which
+  downloads what it runs and never runs the installed git.
 
 ## Revisit trigger
 

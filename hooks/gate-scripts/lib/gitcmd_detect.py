@@ -168,8 +168,8 @@ _RUNNERS = {
         '--proxy', '--https-proxy', '--noproxy', '--local-address', '--maxsockets', '--fetch-retries',
         '--fetch-retry-factor', '--fetch-retry-maxtimeout', '--fetch-retry-mintimeout', '--fetch-timeout')),
 }
-# Options whose value a launcher hands to a shell. flock's comes after its lock file.
-_SHELL_STRING_OPTS = {'flock': ('-c', '--command'), 'mise': ('-c', '--command'), 'npx': ('-c', '--call')}
+# Options whose value a runner hands to a shell. flock's comes after its lock file: see _listed_command.
+_SHELL_STRING_OPTS = {'mise': ('-c', '--command'), 'npx': ('-c', '--call')}
 # Of these, the ones that may run the command in another directory or environment, by options
 # (`chpst -C /x -e dir`, `setpriv --reset-env`) or by default (systemd-run: the service manager's),
 # as the variables they then count as setting. By name: what the gate reads from the caller's
@@ -4959,7 +4959,7 @@ def _listed_command(toks, i, sets, words, strings=None):
             if base == 'arch' and before == '-e':
                 sets.append(t)
             opt = before if before.startswith('--') else '-' + before[-1:]      # `npx -yc '…'`
-            if base in _RUNNERS and opt in _SHELL_STRING_OPTS.get(base, ()):
+            if opt in _SHELL_STRING_OPTS.get(base, ()):
                 strings.append(t)
                 return None
         elif not ended and _is_launcher_option(base, t):
@@ -4970,7 +4970,7 @@ def _listed_command(toks, i, sets, words, strings=None):
             if value is None or _asks_help(base, *t.partition('=')[::2]):
                 return None
             name, eq, string = t.partition('=')
-            if eq and base in _RUNNERS and name in _SHELL_STRING_OPTS.get(base, ()):
+            if eq and name in _SHELL_STRING_OPTS.get(base, ()):
                 strings.append(string)
                 return None
         elif subs:
@@ -4981,7 +4981,7 @@ def _listed_command(toks, i, sets, words, strings=None):
             continue                        # `node@24`
         elif operand:
             operand, ended = False, True    # the duration, the lock file or direnv's directory
-            if base == 'flock' and toks[i + 1:i + 2] and toks[i + 1] in _SHELL_STRING_OPTS[base]:
+            if base == 'flock' and toks[i + 1:i + 2] in (['-c'], ['--command']):
                 strings += toks[i + 2:i + 3]
                 return None
         elif base and _launcher_assignment(base, t, ended):
@@ -7290,8 +7290,17 @@ _MOVING_OPTS = {
     'mise': re.compile('-(?:[^EPjc-]*C|-cd)'),
     'npx': re.compile('(?!--?w(?:orkspace)?s=false$)-(?:[^pcCL-]*w|-workspace|-ws)'),     # npm runs it in the workspace
 }
+_UV_MOVING_ENV = re.compile('UV_(?:WORKING_DIR(?:ECTORY)?|ENV_FILE)=')     # uv reads these as --directory and --env-file
+# OVER-BLOCK KEPT, a known limit under ADR 0068: with one of them set, any word `uv` ahead of the command counts as uv
+# running (`UV_ENV_FILE=f mise x uv -- git commit`), also when a launcher drops the variable first (`env -u UV_ENV_FILE`).
 _MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
 _RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
+
+
+def _runner_option(base, t):
+    """True when the tables know option word `t` as one of runner `base`'s that take a value."""
+    _subs, vshort, vlong = _RUNNERS.get(base, ((), '', ()))
+    return t.partition('=')[0] in vlong or (t[:1] == '-' and t[1:2] in tuple(vshort))
 
 
 def _may_move(seg, left):
@@ -7303,7 +7312,7 @@ def _may_move(seg, left):
     if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
         return True
     words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
-    base, opt, seen = '', '', set()
+    base, opt, seen, uv_moves = '', '', set(), False
     room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
     while words:
         t = words.pop().lstrip('({')
@@ -7313,9 +7322,12 @@ def _may_move(seg, left):
         # An option the tables know is its own launcher's (`sudo env -i`), any other may be
         # that of every launcher so far.
         names = (base,) if _option_known(base, t) else seen
+        if _runner_option(base, t):         # not env's: `env uv run --color never`
+            names = seen & _RUNNERS.keys()
+        uv_moves = uv_moves or bool(_UV_MOVING_ENV.match(t))
         if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
             return True
-        if base == 'direnv' and t == 'exec' and words and words[-1].rstrip('/') not in ('.', '$PWD'):
+        if (base, t) == ('direnv', 'exec') and not re.fullmatch(r'(?:(?:\.|\$PWD)/*)?', ''.join(words[-1:])):
             return True                     # another directory's .envrc (#1584)
         full = _env_canon_long(t)
         split = _env_S_payload(full, (full, *words[-1:]), 0) if 'env' in names else None
@@ -7330,6 +7342,8 @@ def _may_move(seg, left):
         name, opt = _wrapper_base(t, True), t
         if room < full_room and name in _RUN_BY_LAUNCHER:
             return False                    # the command itself: what follows is its own
+        if uv_moves and name == 'uv':
+            return True
         if _is_launcher(name):
             base = name
             seen.add(name)

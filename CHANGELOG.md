@@ -1,3 +1,10 @@
+## [7.1.7](https://github.com/chris-yyau/busdriver/compare/v7.1.6...v7.1.7) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** let ordinary wildcards past the review-helper guard ([#1632](https://github.com/chris-yyau/busdriver/issues/1632)) ([#1636](https://github.com/chris-yyau/busdriver/issues/1636)) ([847bfd7](https://github.com/chris-yyau/busdriver/commit/847bfd7cbd2d4dc90b1768fd51ba9c22c2c4f81f))
+
 ## [7.1.6](https://github.com/chris-yyau/busdriver/compare/v7.1.5...v7.1.6) (2026-12-27)
 
 

@@ -32,8 +32,8 @@ Careful guard is advisory and raises a confirmation prompt instead of refusing. 
 
 | Gate | Trigger | What it blocks |
 |------|---------|---------------|
-| **Litmus (commit)** | `git commit` | Blocks the commit until code review passes |
-| **Litmus (PR)** | `gh pr create` | Blocks the PR until a Codex deep multi-lens pass **and** an independent read-only Opus Security/Bugs backstop both pass. The PR marker is refused without a fresh PASS backstop artifact matching `base...HEAD` |
+| **Litmus (commit)** | `git commit` | Blocks the commit until code review passes. A `git merge`, `git pull`, `git cherry-pick` or `git revert` can still create a commit without that command; the post-commit hook then records an `unreviewed-commit` and tells Claude (#622, [ADR 0070](docs/adr/0070-report-commits-made-without-git-commit.md)) |
+| **Litmus (PR)** | `gh pr create` | Blocks the PR until a Codex deep multi-lens pass **and** an independent read-only Opus Security/Bugs backstop both pass. The PR marker is refused without a fresh PASS backstop artifact matching `base...HEAD`. `--base` / `-B` may name only that default branch as written (`main`, not `origin/main`); `--head` / `-H` is allowed only when GitHub reports that branch identical to the checked-out commit (#1535, #1525) |
 | **Blueprint review** | Plan/design doc written | Blocks implementation code while plans are unreviewed |
 | **Pre-implementation** | `Write`/`Edit` of code files | Blocks writes while design docs lack `<!-- design-reviewed: PASS -->` |
 | **Pre-merge** | `gh pr merge` | Blocks the merge until pr-grind declares the PR clean at its live HEAD |
@@ -147,6 +147,12 @@ Council architect, skeptic, and the design-review arbiter are not configurable �
 A missing route CLI does not by itself drop the voice: resolution moves on to the route's next entry, then `defaults`, then the role's default CLI from the table above. A council voice drops — recorded as (unavailable) — only when resolution ends at `none`, which is what a council role resolves to when its default CLI is missing too. Brainstorming's Step 2.6 roles work the same way: a role that ends at `none` is reported as `not dispatched` and brainstorming continues without it. Append `"none"` as the terminal entry — `["agy", "none"]` — to stop there, keep the lens pure, and let the voice drop. Architect always runs in-context and Skeptic usually runs, so the council normally convenes with two or more voices even with no external CLIs installed — the second voice is guaranteed only when the Skeptic dispatch succeeds. The core commit pipeline always works.
 
 > **Migration note:** `roundtable.pragmatist` / `roundtable.critic` were renamed to `council.*`. Old keys are silently ignored.
+
+### UltraOracle (optional)
+
+A consult drives ChatGPT Pro in the operator's ego lite browser ([ADR 0069](docs/adr/0069-ultraoracle-ego-lite-transport.md)). It is advisory and gates nothing. Surfaces stay off until the USER file `$HOME/${BUSDRIVER_STATE_DIR:-.claude}/busdriver.json` sets `ultraOracle.brainstorming.enabled`, `ultraOracle.blueprintReview.enabled`, `ultraOracle.council.enabled`, or `ultraOracle.writingPlans.enabled`. A project `.claude/busdriver.json` cannot turn one on.
+
+A consult needs macOS, `ego-browser` 0.6.5 or later on `PATH`, ego lite signed in to ChatGPT with Pro selected, ChatGPT's UI in English, and `/usr/bin/jq` (macOS 15 or later ships it). Linux and CI return `skipped:unavailable`. Opt out with `${BUSDRIVER_STATE_DIR:-.claude}/skip-ultra-oracle.local`. Troubleshooting is in [docs/degraded-modes.md](docs/degraded-modes.md).
 
 ## Utility scripts
 

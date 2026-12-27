@@ -55,6 +55,14 @@ Resolution runs only after the command matched, so a Bash call that is not `git 
 
 The two Codex nudge hooks call the same resolver and exit 0 unless it returns `proceed`. A missing cwd skips the nudge. It does not block the tool call.
 
+A launcher that may run the command in another directory is the same `block-unresolvable` (#1381). The resolver names `env -C`, `sudo -D` / `-R` / `-i`, `chpst` and `systemd-run`; `chpst` and `systemd-run` count by name. The parser also treats `uv --directory` / `--env-file`, `poetry -C`, `mise -C` and `npx -w` as moving the command. Run it from the target repo without that launcher or option: `cd /repo && <command>`.
+
+## Pre-PR create selectors (#1535, #1525)
+
+`pre-pr-gate.sh` checks the review against the default branch (`origin/HEAD`, else `origin/main`). `LITMUS_PR_BASE` is for the reviewer only and does not change where `gh` opens the PR. `--base` / `-B` may name only that branch as written: `--base main` matches `origin/main`, `--base origin/main` does not. A variable, a second `--base`, or another branch blocks, because the PR could hold changes the review never covered.
+
+`--head` / `-H` opens the PR for the branch as GitHub has it. The gate asks GitHub whether that branch is identical to the commit checked out here; a local tracking ref is not enough. Push first, then run `gh pr create` from a checkout of that branch, in a command of its own. No GitHub answer, another command beside the create, or a branch name the shell would expand, blocks.
+
 ## Launch form (#713 / ADR 0049)
 
 Registrations that launch through `hooks/gate-scripts/lib/contained-launch.sh` use exec

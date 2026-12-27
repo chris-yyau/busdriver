@@ -14,7 +14,56 @@ set -euo pipefail
 # every Bash command. This is a warn/ask guard, not a fail-closed review gate.
 trap 'echo "{}"; exit 0' ERR
 
-INPUT=$(cat)
+# --- End here when the text cannot matter (#1314, ADR 0071) ---
+# Python costs about 40 ms on every Bash command, and most commands hold none of the text the
+# checks below look for. This filter reads the raw JSON payload. It gives up the warning on a
+# command name spelled with no letter of rm or truncate beside the glob, brace or substitution
+# that hides the rest. ADR 0071 lists those spellings.
+# A new check below MUST get a row here in the same PR, or it never runs:
+# tests/test-careful-guard-text-filter-1314.sh pins everything after the filter.
+# BEGIN text filter
+_text_may_matter() {
+  local LC_ALL=C _rc=0   # C: an invalid UTF-8 byte ends a match
+  # A letter may be written as a backslash-u escape or in a $'…' or $"…" word.
+  # shellcheck disable=SC1003  # '$\' is a dollar and a backslash
+  case "$INPUT" in *'\u'*|*"\$'"*|*'$\'*) return 0 ;; esac
+  case "$INPUT" in *[dD][rR][oO][pP]*)
+    case "$INPUT" in *[tT][aA][bB][lL][eE]*|*[dD][aA][tT][aA][bB][aA][sS][eE]*) return 0 ;; esac ;;
+  esac
+  case "$INPUT" in *git*)
+    case "$INPUT" in *push*|*reset*|*checkout*|*restore*|*clean*) return 0 ;; esac ;;
+  esac
+  # _q: what the shell drops from inside a word: a backslash, either quote, and the n of an
+  # escaped newline (N too, so that a run never stops at the N of TRUNCATE). _p has no n: it
+  # stands before the letter n, which takes the first one of a run itself.
+  local _q='[\"'"'"'nN]*' _p='[\"'"'"']*'
+  # A word starts after a non-word character, a JSON escape, $1, the \_ of env -S, or -S.
+  local _start='(^|[^A-Za-z0-9_]|\\[nrtbf_]|[$][0-9]|S)' _end='([^A-Za-z0-9_]|$)'
+  local _head="[tT](${_q}[rR](${_q}[uU](${_p}[nN](${_q}[cC](${_q}[aA](${_q}[tT])?)?)?)?)?)?"
+  local _tail="(((((([rR]${_q})?[uU]${_p})?[nN]${_q})?[cC]${_q})?[aA]${_q})?[tT]${_q})?[eE]"
+  local _re="[tT]${_q}[rR]${_q}[uU]${_p}[nN]${_q}[cC]${_q}[aA]${_q}[tT]${_q}[eE]"
+  _re="${_re}|${_start}[rR]${_q}[mM]${_end}"
+  _re="${_re}|${_start}([rR]|${_head})${_q}[\$\`*?[{@+!]"
+  _re="${_re}|[]*?)}\`]${_q}([mM]|${_tail})${_end}"
+  # shellcheck disable=SC2319  # the status of the match is what is wanted: 0, 1 or 2
+  [[ "$INPUT" =~ $_re ]] || _rc=$?
+  [[ "$_rc" -ne 1 ]]   # only status 1 says absent; 2 is a pattern bash rejects
+}
+# END text filter
+
+# As in lib/sanitized-gate.sh: status 1 with bytes is end of input. A larger payload, or one
+# with a NUL, is not whole: it goes on unfiltered. Without python3 the grep fallbacks see
+# every command.
+INPUT=""; _read_rc=0
+LC_ALL=C IFS= read -r -d '' -n 16385 INPUT || _read_rc=$?
+if [[ "$_read_rc" -eq 1 && -n "$INPUT" ]]; then
+  if command -v python3 &>/dev/null && ! _text_may_matter; then
+    echo '{}'
+    exit 0
+  fi
+else
+  INPUT="$INPUT$(cat)"
+fi
 CMD=""
 AUTO_MODE=0
 
@@ -25,22 +74,16 @@ AUTO_MODE=0
 # do. SQL DROP/TRUNCATE is the one pattern the classifier does not name, so it stays
 # live in EVERY mode.
 #
-# BE PRECISE ABOUT WHAT THIS BUYS. The stand-down is belt-and-braces plus a real cost
-# win; it is NOT what prevents a duplicate prompt, because in `auto` there was never
-# a prompt to duplicate. Measured across a live session per mode (hooks and settings
-# load at session START, so this can only be probed from a FRESH session in the mode
-# under test — probing in-session reads the old config and returns a false negative):
+# An `ask` from this guard takes effect in EVERY mode, `auto` included, so a warning kept
+# live in `auto` interrupts the operator. Probed from fresh sessions (hooks load at session
+# START, so probing in-session reads the old config):
 #
-#     mode      guard "ask"   hook block   operator prompt
-#     auto      DISCARDED     honored      suppressed
-#     bypass    HONORED       honored      delivered
-#     default   HONORED       honored      delivered
+#     2026-12-27, Claude Code 2.1.358, `claude -p`, auto: a command this guard asks about
+#       was denied with the guard's reason. The same command without the phrase ran.
+#     2026-07, PR #543, history: `auto` discarded the ask. `bypass` and `default` honored it.
 #
-# So in `auto`, emitting `ask` and standing down are behaviourally identical. What the
-# stand-down actually saves is the work: the python rm scanner (and its interpreter
-# spawn) is skipped on every Bash call. The load-bearing half of this block is the
-# other direction — `bypassPermissions` is where the guard's `ask` IS honored and no
-# classifier exists, so nothing there may ever stand down.
+# The stand-down leaves those patterns to the classifier. `bypassPermissions` has no
+# classifier, so nothing there may ever stand down.
 #
 # `bypassPermissions` gets no exemption: it has no classifier at all, so this guard is
 # the only thing left besides the rm -rf / and rm -rf ~ circuit breaker.

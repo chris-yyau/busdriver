@@ -425,7 +425,6 @@ else
     #     skip-review-consumed records (the Gate 1 design-lease claim, which is
     #     written before Gate 2 decides, and legacy lines without the field) do
     #     NOT suppress — they do not sanction a markerless commit (#895).
-    #   - ~/.claude repo with only auto-generated files (gate bypasses by design)
     #
     # NOT suppressed: release/version-bump commits. They are logged honestly —
     # they genuinely were not litmus-reviewed. Every emitter-side "this is a
@@ -511,12 +510,6 @@ print(ts)
                 _SUPPRESS=true
             fi
         fi
-    fi
-
-    # ~/.claude repo: only suppress if all staged files were auto-generated
-    # (mirrors the scoped bypass in pre-commit-gate.sh, which only a git commit meets)
-    if [ -z "$MADE_BY" ] && [ "$REPO_DIR" = "$HOME/.claude" ]; then
-        _SUPPRESS=true
     fi
 
     # Log the gate-miss atomically, at-most-once per SHA. A commit SHA is

@@ -605,48 +605,6 @@ if [ "$IS_AMEND" = "1" ] && ! gate_merge_in_progress "$REPO_DIR" && _amend_is_me
     fi
 fi
 
-# ── ~/.claude repo: scoped auto-generated file bypass ──────────────────────
-# Skip review gates ONLY when ALL staged files are auto-generated artifacts.
-# Hooks and skills that affect all projects still require review.
-REPO_ROOT=$(git -C "$REPO_DIR" rev-parse --show-toplevel 2>/dev/null || echo "")
-if [ "$REPO_ROOT" = "$HOME/.claude" ]; then
-    AUTO_GEN_PATHS=(
-        "homunculus/"
-        "memory/"
-        "metrics/"
-        "plugins/blocklist.json"
-        "plugins/config.json"
-        "plugins/install-counts-cache.json"
-        "plugins/installed_plugins.json"
-        "plugins/known_marketplaces.json"
-        "scripts/auto-backup.log"
-        "session-aliases.json"
-        ".claude/bypass-log.jsonl"
-        "bypass-log.jsonl"
-    )
-    ALL_AUTO=true
-    HAS_FILES=false
-    while IFS= read -r staged_file; do
-        [ -z "$staged_file" ] && continue
-        HAS_FILES=true
-        is_auto=false
-        for pattern in "${AUTO_GEN_PATHS[@]}"; do
-            case "$pattern" in
-                */) case "$staged_file" in ${pattern}*) is_auto=true; break ;; esac ;;
-                *)  [ "$staged_file" = "$pattern" ] && is_auto=true && break ;;
-            esac
-        done
-        if [ "$is_auto" = false ]; then
-            ALL_AUTO=false
-            break
-        fi
-    done < <(git -C "$REPO_DIR" diff --cached --name-only 2>/dev/null)
-    if [ "$HAS_FILES" = true ] && [ "$ALL_AUTO" = true ]; then
-        exit 0  # All staged files are auto-generated → skip review
-    fi
-    # Otherwise fall through to normal review gates
-fi
-
 # ── ACCEPTED RISK: TOCTOU gap for chained `git add && git commit` ─────
 # When Claude chains `git add && git commit` in one Bash call, PreToolUse
 # runs BEFORE `git add` executes, so `git diff --cached` is empty.

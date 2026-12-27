@@ -34,6 +34,13 @@ check "the report reads all of them from a worktree" "Total reviews: 3" \
 git -C "$MAIN" worktree remove "$TMP/wt"
 check "the records outlive the worktree" "gone 3" "$([[ -e "$TMP/wt" ]] || echo gone) $(jq -s length "$FILE" 2>/dev/null)"
 
+BUSDRIVER_STATE_DIR=.claude log_in "$MAIN" > /dev/null
+check "the default state directory, named, is still the default" 4 "$(jq -s length "$FILE" 2>/dev/null)"
+BUSDRIVER_STATE_DIR=state log_in "$MAIN" > /dev/null
+check "another state directory keeps its own log" "1 4" "$(jq -s length "$MAIN/state/review-metrics.jsonl" 2>/dev/null) $(jq -s length "$FILE" 2>/dev/null)"
+check "and the report reads that one" "Total reviews: 1" \
+  "$(cd "$MAIN" && BUSDRIVER_STATE_DIR=state bash "$ROOT/scripts/litmus-metrics-report.sh" 2>/dev/null | grep '^Total reviews')"
+
 log_in "$TMP/plain" > /dev/null
 check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"
 rm -r "$MAIN/.git/busdriver"; : > "$MAIN/.git/busdriver"

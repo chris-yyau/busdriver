@@ -11,11 +11,14 @@ STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
 #   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$lines"]
 #   lines: the size to record, when the review did not read the whole staged diff
 #
-# Output: appends one JSON line to <git common dir>/busdriver/review-metrics.jsonl
+# Output: appends one JSON line to <git common dir>/busdriver/review-metrics.jsonl, or to
+#         $STATE_DIR/review-metrics.jsonl when BUSDRIVER_STATE_DIR is customized or there is no repository
 #
 
 # Every worktree shares the git common dir, so a record outlives the worktree that made it (#1633).
-_metrics_dir=$(git rev-parse --git-common-dir 2>/dev/null) && _metrics_dir+=/busdriver || _metrics_dir=$STATE_DIR
+# A state directory other than the default keeps its own log.
+_metrics_dir=$STATE_DIR
+if [[ "$STATE_DIR" == .claude ]] && _git_dir=$(git rev-parse --git-common-dir 2>/dev/null); then _metrics_dir=$_git_dir/busdriver; fi
 METRICS_FILE="${LITMUS_METRICS_FILE:-$_metrics_dir/review-metrics.jsonl}"
 
 log_review_metrics() {

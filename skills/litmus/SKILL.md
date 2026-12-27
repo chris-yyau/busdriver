@@ -560,7 +560,7 @@ bash scripts/litmus-metrics-report.sh --raw
 ```
 
 **Environment variables:**
-- `LITMUS_METRICS_FILE=path` — override metrics file location (default: `busdriver/review-metrics.jsonl` in the git common directory)
+- `LITMUS_METRICS_FILE=path` — override metrics file location (default: `busdriver/review-metrics.jsonl` in the git common directory, or `review-metrics.jsonl` in a customized `BUSDRIVER_STATE_DIR`)
 
 ### Markdown Validation
 

@@ -265,6 +265,9 @@ fi
 # call, about half this step's CPU (#1314). Loaded by path, so lib/ is not on sys.path while the
 # stdlib is imported. The source is read once. The only cache used is one that carries the hash
 # of its source (PEP 552, checked): any other, or none, reads as out of date and is written again.
+# The cached code itself is trusted as python trusts every module's: this verdict already rests on
+# the cached code of shell_lex.py, which the classifier imports from the same directory. Whoever
+# can write there can edit either, and gate-integrity.sh --check compares both with their sources.
 MARKER_CHECK=$(printf '%s' "$INPUT" | python3 -I -c '
 import sys
 from importlib.machinery import SourceFileLoader

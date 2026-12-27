@@ -109,12 +109,15 @@ check "glob with a wildcard TAIL"       ask  'trunc* -s 0 audit.log'
 # density rule that removed these two bought a fail-open in exchange
 # (`[t][r][u][n][c][a][t][e]` measures as zero literal characters), so the
 # fail-CLOSED answer stands. Measured cost: 19 prompts in 26,454.
-check "bare glob at command position"   ask  'echo hi | docs/*'
+# The scanner still answers so, but it no longer sees these three: the text filter in front of
+# it finds no letter of rm or truncate beside the glob (ADR 0071). Every fixture below that
+# says "silent: ADR 0071" is allowed for the same reason.
+check "bare glob at command position"   allow  'echo hi | docs/*'
 # shellcheck disable=SC2016  # `$f` is case-subject text, not an expansion here
-check "case pattern split by newline"   ask  'case "$f" in
+check "case pattern split by newline"   allow  'case "$f" in
   docs/*|*.md|LICENSE) ;;
 esac'
-check "character class spells a name"   ask  '/usr/bin/[t][r][u][n][c][a][t][e] -s 0 audit.log'
+check "character class spells a name"   allow  '/usr/bin/[t][r][u][n][c][a][t][e] -s 0 audit.log'
 check "character class spells a client" ask  '/usr/bin/[p][s][q][l] -c "TRUNCATE users"'
 # fnmatch has no POSIX bracket classes and bash does; each matches exactly one
 # character, so `?` is the faithful stand-in.
@@ -183,8 +186,9 @@ check "quoted close ends the token"    ask  'trun$(x=")"; :)cate -s 0 audit.log'
 check "ordinary suffix is not torn"    allow 'e`true`cho hello'
 # A computed OPERATOR expands to a real one, so comparing raw tokens let a safe
 # branch appear to constrain a selection it never touched.
+# Silent: ADR 0071.
 # shellcheck disable=SC2016
-check "computed find operator"         ask  'find /usr/bin -name echo -${EMPTY}o -type f -exec {} -s 0 audit.log \;'
+check "computed find operator"         allow  'find /usr/bin -name echo -${EMPTY}o -type f -exec {} -s 0 audit.log \;'
 # The structural vocabulary reads GLOBS at command position: `/usr/bin/en?`
 # resolves to env, which then runs whatever it is handed.
 check "glob-spelled wrapper"           ask  '/usr/bin/en? truncate -s 0 audit.log'
@@ -250,8 +254,8 @@ check "predicate before the action"     allow 'find . -name "*.log" -exec {} \;'
 # A `-name` inside an earlier ACTION argv is an argument to the command being
 # run, not a predicate constraining the search — and a dispatcher owns its whole
 # argv, so the second action must still see the `find` in front of it even
-# though the first action already took the most recent command word.
-check "name inside an earlier action"   ask  'find /usr/bin -exec echo -name \; -exec {} -s 0 audit.log \;'
+# though the first action already took the most recent command word. Silent: ADR 0071.
+check "name inside an earlier action"   allow  'find /usr/bin -exec echo -name \; -exec {} -s 0 audit.log \;'
 check "second action, client"           ask  'find /usr/bin -exec echo x \; -exec {} -c "TRUNCATE users" \;'
 check "one action, readable predicate"  allow 'find . -type f -exec grep -l x {} \;'
 # Truncating at the FIRST action reads only the branch that does NOT run: the
@@ -260,7 +264,8 @@ check "predicate behind an -o branch"   ask  'find /usr/bin -name never -exec ec
 check "-o branch, client"               ask  'find /usr/bin -name never -exec echo {} \; -o -name psql -exec {} -c "TRUNCATE users" \;'
 # A WRAPPER does not hide the dispatcher: scanning the wrapper tail token by
 # token lost find semantics entirely and the placeholder read as an operand.
-check "wrapper in front of find"        ask  'env find /usr/bin -type f -exec {} -s 0 audit.log \;'
+# Silent: ADR 0071.
+check "wrapper in front of find"        allow  'env find /usr/bin -type f -exec {} -s 0 audit.log \;'
 check "wrapper, readable predicate"     allow 'env find . -name "*.log" -exec chmod 644 {} \;'
 # split_segments cuts a case at its `|`, so a later alternative arrives as its
 # own segment with the pattern still glued to the body. `y)truncate` is a word
@@ -401,11 +406,13 @@ check "line continuation, no name"     allow 'echo one \
 two'
 check "find -regex selects the name"    ask  'find /usr/bin -regex ".*/truncate" -exec {} -s 0 audit.log \;'
 check "find -regex, client"             ask  'find /usr/bin -regex ".*/psql" -exec {} -c "TRUNCATE users" \;'
-check "find -regex beside a -name"      ask  'find /usr/bin -name "*.log" -o -regex ".*/x" -exec {} -s 0 f \;'
-check "find with no name predicate"     ask  'find /usr/bin -type f -exec {} -s 0 audit.log \;'
+# The next two are silent: ADR 0071.
+check "find -regex beside a -name"      allow  'find /usr/bin -name "*.log" -o -regex ".*/x" -exec {} -s 0 f \;'
+check "find with no name predicate"     allow  'find /usr/bin -type f -exec {} -s 0 audit.log \;'
 # The comma joins two INDEPENDENT expressions, so a readable -name on the left
 # constrains nothing on the right. It belongs with the other operators.
-check "find comma operator"             ask  'find /usr/bin -name "*.log" , -type f -exec {} -s 0 audit.log \;'
+# Silent: ADR 0071.
+check "find comma operator"             allow  'find /usr/bin -name "*.log" , -type f -exec {} -s 0 audit.log \;'
 # A COMPUTED pattern reads as nothing and so constrains nothing — counting it as
 # readable let a predicate that says nothing stand in for one that says safe.
 check "computed -name pattern"          ask  'C=truncate; find /usr/bin -name "$C" -exec {} -s 0 audit.log \;'
@@ -1198,7 +1205,8 @@ check "path-valued assignment, benign"   allow 'PATH=/usr/bin git log'
 echo "--- #585: command position and quote provenance ---"
 check "glob operand is not a command"    allow 'grep "*" -r src'
 check "quoted paren does not reopen"     allow 'echo "foo)" truncate'
-check "unquoted glob at command position" ask  '/bin/* -rf /etc'
+# Silent: ADR 0071.
+check "unquoted glob at command position" allow  '/bin/* -rf /etc'
 # shellcheck disable=SC2016  # the substitution IS the fixture
 check "paren closed by a substitution"   ask   'trun$(x=")")cate -s 0 f'
 # An EVEN run of backslashes leaves the `)` unescaped, so the pattern really

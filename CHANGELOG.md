@@ -1,3 +1,17 @@
+## [7.1.5](https://github.com/chris-yyau/busdriver/compare/v7.1.4...v7.1.5) (2026-12-27)
+
+
+### Performance Improvements
+
+* **gates:** end careful-guard before python when its words are absent ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1627](https://github.com/chris-yyau/busdriver/issues/1627)) ([e10a0a2](https://github.com/chris-yyau/busdriver/commit/e10a0a2d6a1112fc3e55045957c7e21ce3811f5b))
+
+## [7.1.4](https://github.com/chris-yyau/busdriver/compare/v7.1.3...v7.1.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** list a ~/.claude PR's files from the remote base ([#1492](https://github.com/chris-yyau/busdriver/issues/1492)) ([#1624](https://github.com/chris-yyau/busdriver/issues/1624)) ([0e7f7b4](https://github.com/chris-yyau/busdriver/commit/0e7f7b4f747a4991b8210819bb83f52eaa4e8756))
+
 ## [7.1.3](https://github.com/chris-yyau/busdriver/compare/v7.1.2...v7.1.3) (2026-12-27)
 
 

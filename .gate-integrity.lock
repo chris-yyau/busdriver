@@ -1,4 +1,4 @@
-7bc97309202cc8f885e7ba49e92f4b4831ca1d13b1b5078312961ec8e606ef04  hooks/gate-scripts/careful-guard.sh
+ab565a2ff5b8c0042bb8a8980fa0dac179767fd9e361fc3a5892001e2d2e9c0f  hooks/gate-scripts/careful-guard.sh
 7a07506d8e684d108dcebe294ac4f934e1372c9763ca2d893930b9b4266089f9  hooks/gate-scripts/check-design-document.sh
 ef740d8a68033e0195211e9e4ae903ef062b118be66c26297341446ff739f60a  hooks/gate-scripts/codex-nudge-precreate.sh
 f1409302e706639772c3a3413af41d4e756bf531f6a98c1aab9caa6ebc7e25c4  hooks/gate-scripts/codex-nudge-premerge.sh
@@ -36,7 +36,7 @@ dc4ee889f6dee24c7d7ae068f4bbcb0fc86ce0ca1e6ff23ee869c4663c1c6351  hooks/gate-scr
 f953cfb90da3b9bbf7d0009499aab419e67a8bf5b51d91a410afd317675a4ed4  hooks/gate-scripts/pre-commit-gate.sh
 91acb07d79893f5b65e732dfda824b45f728a72f865e11ac7351d3cb1937e08f  hooks/gate-scripts/pre-implementation-gate.sh
 7f37b620b982299f07a6dfb7d0558704f067083751dce884fd900e8634d54205  hooks/gate-scripts/pre-merge-gate.sh
-af1f48cb812c4152cc0c8f61255cc2c44f3b4b73aa21c4ca021357d3adb396dd  hooks/gate-scripts/pre-pr-gate.sh
+53d12eb9ad6ddf4c56d34cbe9d37cd15b9691d3b4695b5a791be9b42de00cc36  hooks/gate-scripts/pre-pr-gate.sh
 07e2831fac44af3744b1139354e59de25a65bc60c753412ac9e17d740d4c55b6  hooks/gate-scripts/ref-ff-gate.sh
 aed3f2fcbfae03c728dc634057496d272396cf393ffa5a82fc1ced47647f189d  scripts/hooks/block-no-verify.js
 1a16c203727a1471c700c0adc44c67fb7c29e78db24b61a2a46e469fb41d5fba  scripts/hooks/check-hook-enabled.js

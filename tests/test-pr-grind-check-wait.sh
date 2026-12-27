@@ -277,8 +277,14 @@ run 7 o/r "$REPO"; expect "pending then pass" 0 'FAILED=0' 'PENDING=0'
 [ "$(sleeps)" = 1 ] && ok "one 60s wait before the pass" || no "one 60s wait before the pass" "sleeps=$(sleeps)"
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"
-run 7 o/r "$REPO"; expect "still pending after 5 retries is exit 13" 13
-[ "$(sleeps)" = 5 ] && ok "five waits before giving up" || no "five waits before giving up" "sleeps=$(sleeps)"
+run 7 o/r "$REPO"; expect "still pending after 25 retries is exit 13" 13 '❌ 1 required checks still pending after 25 retries. Cannot proceed.'
+[ "$(sleeps)" = 25 ] && ok "25 waits before giving up" || no "25 waits before giving up" "sleeps=$(sleeps)"
+# #1280: workers copy the Bash timeout that agents/pr-grinder.md documents. It must cover this
+# longest run plus 5 minutes for the queries and the grace wait, within the Bash tool's 60-minute limit.
+DOC_MS="$(sed -nE 's/^Run as one Bash call \(timeout at least ([0-9]+) ms:.*/\1/p' "$ROOT/agents/pr-grinder.md")"
+NEED_MS=$(( ($(cat "$FX/timeouts") + $(sleeps) * 60 + 300) * 1000 ))
+if [ "${DOC_MS:-0}" -ge "$NEED_MS" ] && [ "${DOC_MS:-0}" -le 3600000 ]; then ok "the documented Bash timeout covers the longest wait"
+else no "the documented Bash timeout covers the longest wait" "documented=${DOC_MS:-none} need=$NEED_MS"; fi
 
 fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"; echo 8 > "$FX/checks.1.rc"
 run 7 o/r "$REPO"; expect "a check query that exits non-zero is exit 12 even with rows printed" 12
@@ -295,9 +301,9 @@ echo "== one snapshot, and a query after the last wait"
 fresh "$LOCK" "$CLEAN"; row shellcheck pass > "$FX/checks.1"; row shellcheck pending > "$FX/checks.2"
 run 7 o/r "$REPO"; expect "counts come from the snapshot that showed nothing pending" 0 'FAILED=0' 'PENDING=0'
 [ "$(cat "$FX/calls")" = 1 ] && ok "one check query when nothing is pending" || no "one check query when nothing is pending" "calls=$(cat "$FX/calls")"
-fresh "$LOCK" "$CLEAN"; for n in 1 2 3 4 5; do row shellcheck pending > "$FX/checks.$n"; done; row shellcheck pass > "$FX/checks.6"
-run 7 o/r "$REPO"; expect "a check that passes during the fifth wait is seen" 0 'FAILED=0' 'PENDING=0'
-[ "$(sleeps)" = 5 ] && ok "five waits, then the sixth query" || no "five waits, then the sixth query" "sleeps=$(sleeps)"
+fresh "$LOCK" "$CLEAN"; row shellcheck pending > "$FX/checks.1"; row shellcheck pass > "$FX/checks.26"
+run 7 o/r "$REPO"; expect "a check that passes during the last wait is seen" 0 'FAILED=0' 'PENDING=0'
+[ "$(sleeps)" = 25 ] && ok "25 waits, then the 26th query" || no "25 waits, then the 26th query" "sleeps=$(sleeps)"
 
 echo "== helper missing"
 mkdir -p "$T/lone" && cp "$SCRIPT" "$T/lone/" || exit 1

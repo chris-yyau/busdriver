@@ -37,7 +37,6 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PostToolUse | `Edit` | `post-edit-format.js` | Auto-format JS/TS files after edits |
 | PostToolUse | `Edit` | `post-edit-console-warn.js` | Warn about console.log statements after edits |
 | PostToolUse | `mcp__plugin_claude-mem_mcp-search__.*` | `post-memory-recall-reminder.sh` | [REMINDER] Verify-before-assert nudge after claude-mem recall (stale-by-default LEAD, not ground truth) |
-| PostToolUseFailure | `mcp__.*` | `mcp-health-check.js` | Track failed MCP tool calls, mark unhealthy servers |
 | PostToolUseFailure | `Bash` | `check-design-document.sh` | [STATE] Flag design docs changed by a Bash call that exited non-zero (delivered to PostToolUseFailure, not PostToolUse) [#921] |
 | Stop | `*` | `session-end.js` | Persist session state after each response |
 | Stop | `*` | `cost-tracker.js` | Track token and cost metrics per session |

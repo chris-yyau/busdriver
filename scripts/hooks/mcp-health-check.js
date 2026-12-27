@@ -4,9 +4,8 @@
 /**
  * MCP health-check hook.
  *
- * Compatible with Claude Code's existing hook events:
- * - PreToolUse: probe MCP server health before MCP tool execution
- * - PostToolUseFailure: mark unhealthy servers, attempt reconnect, and re-probe
+ * PreToolUse only: probe MCP server health before MCP tool execution. A failed call does
+ * not mark its server: one 403 or rate limit would block every other call to it (#1318).
  *
  * The hook persists health state outside the conversation context so it
  * survives compaction and later turns.
@@ -31,13 +30,6 @@ const MAX_BACKOFF_MS = 10 * 60 * 1000;
 // Accept: text/event-stream; that still proves the endpoint is alive.
 const HEALTHY_HTTP_CODES = new Set([200, 201, 202, 204, 301, 302, 303, 304, 307, 308, 400, 401, 403, 405, 406]);
 const RECONNECT_STATUS_CODES = new Set([401, 403, 429, 503]);
-const FAILURE_PATTERNS = [
-  { code: 401, pattern: /\b401\b|unauthori[sz]ed|auth(?:entication)?\s+(?:failed|expired|invalid)/i },
-  { code: 403, pattern: /\b403\b|forbidden|permission denied/i },
-  { code: 429, pattern: /\b429\b|rate limit|too many requests/i },
-  { code: 503, pattern: /\b503\b|service unavailable|overloaded|temporarily unavailable/i },
-  { code: 'transport', pattern: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|timed? out|socket hang up|connection (?:failed|lost|reset|closed)/i }
-];
 
 function envNumber(name, fallback) {
   const value = Number(process.env[name]);
@@ -230,31 +222,6 @@ function markUnhealthy(state, serverName, now, failureCode, errorMessage) {
     nextRetryAt: now + nextRetryDelay,
     lastRestoredAt: previous.lastRestoredAt || null
   };
-}
-
-function failureSummary(input) {
-  const output = input.tool_output;
-  const pieces = [
-    typeof input.error === 'string' ? input.error : '',
-    typeof input.message === 'string' ? input.message : '',
-    typeof input.tool_response === 'string' ? input.tool_response : '',
-    typeof output === 'string' ? output : '',
-    typeof output?.output === 'string' ? output.output : '',
-    typeof output?.stderr === 'string' ? output.stderr : '',
-    typeof input.tool_input?.error === 'string' ? input.tool_input.error : ''
-  ].filter(Boolean);
-
-  return pieces.join('\n');
-}
-
-function detectFailureCode(text) {
-  const summary = String(text || '');
-  for (const entry of FAILURE_PATTERNS) {
-    if (entry.pattern.test(summary)) {
-      return entry.code;
-    }
-  }
-  return null;
 }
 
 function requestHttp(urlString, headers, timeoutMs) {
@@ -633,54 +600,6 @@ async function handlePreToolUse(rawInput, target, statePathValue, now) {
   return { rawInput, exitCode: shouldFailOpen() ? 0 : 2, logs };
 }
 
-async function handlePostToolUseFailure(rawInput, input, target, statePathValue, now) {
-  const logs = [];
-  const summary = failureSummary(input);
-  const failureCode = detectFailureCode(summary);
-
-  if (!failureCode) {
-    return { rawInput, exitCode: 0, logs };
-  }
-
-  const state = loadState(statePathValue);
-  markUnhealthy(state, target.server, now, failureCode, summary.slice(0, 500));
-  saveState(statePathValue, state);
-
-  logs.push(`[MCPHealthCheck] ${target.server} reported ${failureCode}; marking server unhealthy and attempting reconnect`);
-
-  const reconnect = attemptReconnect(target.server);
-  if (!reconnect.attempted) {
-    logs.push(`[MCPHealthCheck] ${target.server} reconnect skipped: ${reconnect.reason}`);
-    return { rawInput, exitCode: 0, logs };
-  }
-
-  if (!reconnect.success) {
-    logs.push(`[MCPHealthCheck] ${target.server} reconnect failed: ${reconnect.reason}`);
-    return { rawInput, exitCode: 0, logs };
-  }
-
-  const resolvedConfig = resolveServerConfig(target.server);
-  if (!resolvedConfig) {
-    logs.push(`[MCPHealthCheck] ${target.server} reconnect completed but no config was available for a follow-up probe`);
-    return { rawInput, exitCode: 0, logs };
-  }
-
-  const reprobe = await probeServer(target.server, resolvedConfig);
-  if (!reprobe.ok) {
-    logs.push(`[MCPHealthCheck] ${target.server} reconnect command ran, but health probe still failed: ${reprobe.reason}`);
-    return { rawInput, exitCode: 0, logs };
-  }
-
-  const refreshed = loadState(statePathValue);
-  markHealthy(refreshed, target.server, now, {
-    source: resolvedConfig.source,
-    restoredBy: 'post-failure-reconnect'
-  });
-  saveState(statePathValue, refreshed);
-  logs.push(`[MCPHealthCheck] ${target.server} connection restored`);
-  return { rawInput, exitCode: 0, logs };
-}
-
 async function main() {
   const { raw: rawInput, truncated } = await readRawStdin();
   const input = safeParse(rawInput);
@@ -705,13 +624,10 @@ async function main() {
     return;
   }
 
-  const eventName = process.env.CLAUDE_HOOK_EVENT_NAME || 'PreToolUse';
   const now = Date.now();
   const statePathValue = stateFilePath();
 
-  const result = eventName === 'PostToolUseFailure'
-    ? await handlePostToolUseFailure(rawInput, input, target, statePathValue, now)
-    : await handlePreToolUse(rawInput, target, statePathValue, now);
+  const result = await handlePreToolUse(rawInput, target, statePathValue, now);
 
   emitLogs(result.logs);
   process.stdout.write(result.rawInput);

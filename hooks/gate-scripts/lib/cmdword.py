@@ -221,6 +221,12 @@ _DISPATCHERS = {
             "-A", "--update", "-f", "--force", "--force-with-lease", "--set-upstream",
             "--tags", "--prune", "--dry-run", "--depth", "--recurse-submodules",
             "--no-ff", "--ff-only", "--track", "--no-track", "-S", "--gpg-sign",
+            # Spellings recorded in use (#1630). A joined short is listed WHOLE, and only
+            # when every letter in it is listed above: `_all_inert` does not decompose one.
+            "--heads", "--is-ancestor", "--is-shallow-repository",
+            "--git-common-dir", "--left-right", "--others", "--ignored",
+            "--exclude-standard", "--no-renames", "--no-patch",
+            "-sb", "-vv", "-nE", "-lE", "-ln", "-niE",
         )),
         "argflags": frozenset((
             "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
@@ -4348,6 +4354,10 @@ def _dispatcher_writes(toks, name, spec, i):
     # Everything after a bare `--` is a pathspec, however option-shaped it looks.
     if "--" in sargs:
         sargs = sargs[:sargs.index("--")]
+    # `-L 10,20` (blame, log) is a line range. Only with a number after it: git takes ANY next
+    # word as the range, a `--` too, and then still acts on an `--output=x` behind that (#1630).
+    sargs = [t for t, value in zip(sargs, sargs[1:] + [""])
+             if not (t == "-L" and value[:1].isdigit())]
     # Options are cleared in THEIR OWN REGION, and only if they are recognised as
     # inert. One list scanned over every token conflated the global `-c key=val`
     # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.

@@ -3041,6 +3041,43 @@ check "--filters runs a configured program" block \
 check "git log -5 stays a read" allow "$(bash_decision "git log -5")"
 check "git log -n5 stays a read" allow "$(bash_decision "git log -n5")"
 check "git diff -U3 stays a read" allow "$(bash_decision "git diff -U3")"
+# Everyday spellings refused for one unlisted option (#1630).
+while IFS= read -r c; do
+    check "#1630 stays a read: $c" allow "$(bash_decision "$c")"
+done <<'ROWS'
+git status -sb
+git status --short --ignored
+git branch -vv
+git ls-remote --heads origin
+git grep -nE "a|b" -- src
+git grep -lE "a|b" -- src
+git grep -ln a -- src
+git grep -niE "a|b" -- src
+git blame -w -L 10,20 --porcelain -- src/impl.py
+git log --format=%H -L 1,2:src/impl.py --no-patch
+git merge-base --is-ancestor A B
+git rev-parse --is-shallow-repository
+git rev-parse --git-common-dir
+git rev-list --left-right --count A...B
+git ls-files --others --ignored --exclude-standard src
+git diff --name-only --no-renames A B
+ROWS
+# ...and beside each kind, the neighbour that runs a program or writes a file still blocks.
+while IFS= read -r c; do
+    check "#1630 still a write: $c" block "$(bash_decision "$c")"
+done <<'ROWS'
+git status -sb --output=src/x
+git grep -nO a
+git grep -nEO a
+git grep -lOrm a
+git log -L 1,2:src/impl.py --ext-diff
+git blame -L -- --output=src/x README.md
+git log -L -- --output=src/x
+git -c core.fsmonitor=x status -sb
+git -vv status
+git worktree add -qm x
+git status -sb && rm -rf src
+ROWS
 # ── generated: exec-capable options by REGION ────────────────────
 _RG_FAIL=0 _RG_PASS=0
 _rg() {  # <expected> <command>

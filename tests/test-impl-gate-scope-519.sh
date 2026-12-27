@@ -3073,9 +3073,10 @@ git grep -lOrm a
 git log -L 1,2:src/impl.py --ext-diff
 git blame -L -- --output=src/x README.md
 git log -L -- --output=src/x
+git log -L 1,2:src/impl.py$X
 git -c core.fsmonitor=x status -sb
 git -vv status
-git worktree add -qm x
+git status -qm
 git status -sb && rm -rf src
 ROWS
 # ── generated: exec-capable options by REGION ────────────────────

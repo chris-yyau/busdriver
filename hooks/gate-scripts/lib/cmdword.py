@@ -4356,8 +4356,10 @@ def _dispatcher_writes(toks, name, spec, i):
         sargs = sargs[:sargs.index("--")]
     # `-L 10,20` (blame, log) is a line range. Only with a number after it: git takes ANY next
     # word as the range, a `--` too, and then still acts on an `--output=x` behind that (#1630).
+    # An expansion in the range can split into such an option, so the range must be literal.
     sargs = [t for t, value in zip(sargs, sargs[1:] + [""])
-             if not (t == "-L" and value[:1].isdigit())]
+             if not (t == "-L" and value[:1].isdigit()
+                     and not any(ch in value for ch in "$`*?[{"))]
     # Options are cleared in THEIR OWN REGION, and only if they are recognised as
     # inert. One list scanned over every token conflated the global `-c key=val`
     # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.

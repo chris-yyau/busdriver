@@ -19,7 +19,7 @@ REPO = sys.argv[1]
 TMP = os.path.realpath(tempfile.mkdtemp())
 atexit.register(shutil.rmtree, TMP, ignore_errors=True)
 WRAP = 'hooks/gate-scripts/lib/sanitized-gate.sh'
-WORDS = {'pre-commit-gate.sh': 'git commit', 'post-commit-consume-marker.sh': 'git commit', 'pre-pr-gate.sh': 'gh pr create new',
+WORDS = {'pre-commit-gate.sh': 'git commit', 'post-commit-consume-marker.sh': 'git merge', 'pre-pr-gate.sh': 'gh pr create new',
          'post-pr-consume-marker.sh': 'gh pr create new', 'pre-merge-gate.sh': 'gh pr merge'}
 BS, NL = chr(92), chr(10)
 count = [0, 0]
@@ -86,7 +86,7 @@ def generated():
     return data
 
 
-corpus = [payload('git status'), payload("g''it status")] + [generated() for _ in range(900)]
+corpus = [payload('git status'), payload("g''it status")] + [generated() for _ in range(1200)]
 for i, data in enumerate(corpus):
     write(f'{TMP}/corpus/{i}', data)
 

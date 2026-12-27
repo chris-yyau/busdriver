@@ -7362,6 +7362,7 @@ try:
         # blocks only redirect/tee/rm/touch/cp/mv/ln/install positions.
         "bypass-log.jsonl",
         "reviewed-commits.local",
+        "commit-calls.local",
         "design-review-needed.local",
     ]
 

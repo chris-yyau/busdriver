@@ -153,8 +153,9 @@ DRAINABLE="skip-litmus.local skip-design-review.local skip-pr-grind.local litmus
 # reviewed-commits.local is here for a DIFFERENT reason than the other three: no gate
 # in this repo reads it (post-commit-consume-marker.sh only appends to it), so removing
 # it tightens nothing and simply destroys the accumulated branch:SHA review records. It
-# fails the drain invariant from the other side.
-NEVER_DRAINABLE=".skip-design-review-lease.d bypass-log.jsonl design-review-needed.local reviewed-commits.local"
+# fails the drain invariant from the other side. commit-calls.local is read by that hook
+# (#622): a line in it silences the notice about an unreviewed merge.
+NEVER_DRAINABLE=".skip-design-review-lease.d bypass-log.jsonl design-review-needed.local reviewed-commits.local commit-calls.local"
 
 TRUNCATED=0
 LEGACY_OVERFLOW=0

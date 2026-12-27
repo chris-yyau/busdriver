@@ -11,7 +11,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PATH_BASH="$(command -v bash)" || PATH_BASH=/bin/bash
 
 python3 -B - "$REPO_ROOT" "$PATH_BASH" <<'PY'
-import hashlib, json, os, random, re, resource, shutil, subprocess, sys, tempfile
+import atexit, hashlib, json, os, random, re, resource, shutil, subprocess, sys, tempfile
 
 REPO, PATH_BASH = sys.argv[1:3]
 GUARD = REPO + '/hooks/gate-scripts/careful-guard.sh'
@@ -59,6 +59,7 @@ def filtered(raw, bash='/bin/bash', f=filt, env=None):
 
 
 tmp = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, tmp, ignore_errors=True)
 STARTS = tmp + '/starts'
 for d in ('count', 'broken', 'none'):
     os.mkdir(f'{tmp}/{d}')
@@ -213,7 +214,6 @@ for b in BASHES:
         worst = max(worst, (z.ru_utime + z.ru_stime - a.ru_utime - a.ru_stime if out in (b'skip\n', b'scan\n') else 99, unit[:8]))
     ok(worst[0] < 1, f'{b}: worst {worst[0]:.3f} s ({worst[1]!r})')
 
-shutil.rmtree(tmp)
 print(f'RESULT: {count[0]} passed, {count[1]} failed')
 sys.exit(1 if count[1] or not count[0] else 0)
 PY

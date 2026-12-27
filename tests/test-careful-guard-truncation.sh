@@ -132,7 +132,8 @@ check_cmd_dyn "deeper subst alone ends at the filter" allow "$(deep_subst 12)"
 check_cmd_dyn "deep subst warns (bound was hit)"  ask "$(deep_subst 7); git clean -n"
 check_cmd_dyn "deeper subst warns"                ask "$(deep_subst 12); git clean -n"
 # Shallow substitutions must stay silent — the bound is only hit when deep.
-check_cmd_dyn "shallow subst stays quiet"       allow "$(deep_subst 2)"
+# Beside the same filter word, so the scanner runs and the word itself does not warn.
+check_cmd_dyn "shallow subst stays quiet"       allow "$(deep_subst 2); git clean -n"
 # A payload hiding INSIDE a substitution must be caught. Codex's second finding:
 # walking substitution bodies at the parent's depth (rather than +1, as
 # _all_chunks does) cleared this — the eval chain went dark but nothing said so.

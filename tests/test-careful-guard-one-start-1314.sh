@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Test: careful-guard.sh reads the payload and scans the command in ONE python start (#1314).
+# Test: careful-guard.sh reads the payload and scans the command in ONE python start (#1314),
+# and in none when its text filter ends the call (ADR 0071).
 #
 # The two answers share one output: the auto token, the command, then the verdict line. These
 # checks hold what the split gave for free: a scanner that cannot run still leaves the command
@@ -51,7 +52,8 @@ sys.stdout.buffer.write(eval(sys.argv[1]))' "$5" > "$T/payload" || { echo "FAIL:
 SAFE='safe notruncate nosqlclient nosqlop nosqltable'
 for BASH_UNDER_TEST in /bin/bash $([[ "$(command -v bash)" == /bin/bash ]] || command -v bash); do
   echo "── $BASH_UNDER_TEST: one start for a command the parse reads ──"
-  check "a plain command"                      allow 1 ok 'p("ls -la")'
+  check "a plain command ends at the filter"   allow 0 ok 'p("ls -la")'
+  check "a harmless command the filter lets on" allow 1 ok 'p("git push origin x")'
   check "a safe artifact, so the scan ran"     allow 1 ok 'p("rm -rf node_modules")'
   check "a recursive delete"                   ask   1 ok 'p("rm -rf /etc")'
   check "auto stands the rm check down"        allow 1 ok 'p("rm -rf /etc", "auto")'
@@ -71,14 +73,16 @@ for BASH_UNDER_TEST in /bin/bash $([[ "$(command -v bash)" == /bin/bash ]] || co
   check "payload that is not JSON"             ask   2 ok 'p("rm -rf /etc", "auto")[:-1]'
   check "the grepped command gets a real scan" allow 2 ok 'p("rm -rf node_modules")[:-1]'
   check "an empty command does not keep auto"  ask   2 ok 'b"{\"permission_mode\":\"auto\",\"command\":\"rm -rf /etc\",\"tool_input\":{\"command\":\"\"}}"'
-  check "no command at all"                    allow 1 ok 'b"{}"'
+  check "no command at all ends at the filter" allow 0 ok 'b"{}"'
+  check "no command, past the filter"          allow 1 ok 'b"{\"cwd\":\"/truncate\"}"'
 
   for d in noload killed; do
     echo "── scanner $d: the command and the mode survive, the verdict does not ──"
     check "$d: the rm fallback warns on a safe artifact" ask   1 "$d" 'p("rm -rf node_modules")'
     check "$d: a quote before the rm"          ask   1 "$d" 'p("echo \"x\"; rm -rf node_modules")'
     check "$d: auto still stands rm down"      allow 1 "$d" 'p("rm -rf /etc", "auto")'
-    check "$d: a plain command"                allow 1 "$d" 'p("ls -la")'
+    check "$d: a plain command ends at the filter" allow 0 "$d" 'p("ls -la")'
+    check "$d: a harmless command past the filter" allow 1 "$d" 'p("git push origin x")'
     check "$d: a last line that spells a clean verdict" ask 1 "$d" "p('rm -rf /etc\\n$SAFE')"
     check "$d: the same, for truncate in auto" ask   1 "$d" "p('truncate -s 0 f\\n$SAFE', 'auto')"
   done

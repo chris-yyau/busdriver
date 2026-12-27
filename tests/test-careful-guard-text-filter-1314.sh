@@ -147,16 +147,20 @@ asks = sum(guard(payload(c, permission_mode='bypassPermissions'))[0] == 'ask' fo
 ok(asks >= 40, f'the guard itself asks for {asks} of the first 60, so these are real spellings')
 
 print('== the warnings ADR 0071 gives up: silent, and no Python start')
-deep = 'echo hi'
-for _ in range(7):
-    deep = f'echo $({deep})'
+def deep(n):
+    return 'echo $(' * n + 'echo hi' + ')' * n
+
+
 given_up = {
     'no letters at all': ['/bin/* -rf /etc', 'echo hi | docs/*', 'case "$f" in' + NL + '  docs/*|*.md|LICENSE) ;;' + NL + 'esac'],
     'letters only inside brackets': ['/usr/bin/[t][r][u][n][c][a][t][e] -s 0 f'],
     'a construct at both ends': ['/usr/bin/?runcat? -s 0 f', 'psql -c "?RUNCAT? users"'],
     'both halves inside constructs': ['{r,x}{m,y} -rf /etc', '[r]$@m -rf /etc'],
-    'find supplies the program': ['find /usr/bin -type f -exec {} -s 0 f ' + BS + ';'],
-    'nested more than six deep': [deep],
+    'find supplies the program': [c + ' -exec {} -s 0 f ' + BS + ';' for c in (
+        'find /usr/bin -type f', 'env find /usr/bin -type f', 'find /usr/bin -exec echo -name ' + BS + ';',
+        'find /usr/bin -name "*.log" -o -regex ".*/x"', 'find /usr/bin -name "*.log" , -type f',
+        'find /usr/bin -name echo -${EMPTY}o -type f')],
+    'nested more than six deep': [deep(7), deep(12)],
     'an extended glob with no letter beside it': ['!(foo) -rf /etc'],
     'a word joined to a substitution': ['log-$(basename x)'],
     'a launcher under another name': ['hash -p /usr/bin/env e; e echo hi', 'eval "sudo ls"'],
@@ -180,7 +184,7 @@ for b in BASHES:
     ok(guard(size(16385, 'ls'), b) == ('allow', 1), f'{b}: 16,385 bytes go on unfiltered')
     ok(guard(size(40000, 'rm -rf /etc'), b) == ('ask', 1), f'{b}: 40,000 bytes are read whole')
     ok(guard(payload('ls; rm -rf /etc').replace(b'ls;', b'ls\0;'), b)[0] == 'ask', f'{b}: a raw NUL before the words')
-    ok(guard(b'', b)[0] == 'allow', f'{b}: empty input is allowed')
+    ok(guard(b'', b) == ('allow', 1), f'{b}: empty input goes on unfiltered and is allowed')
     ok(guard(payload('confirm -rf x'), b, nopy) == ('ask', 0), f'{b}: with no python3 the grep fallback still sees every command')
     ok(guard(payload('rm -rf x'), b, f"{tmp}/broken:{os.environ['PATH']}")[0] == 'ask', f'{b}: a python3 that cannot start: rm still warns')
     ok(guard(payload('confirm -rf x'), b, f"{tmp}/broken:{os.environ['PATH']}") == ('allow', 0), f'{b}: a python3 that cannot start: a word that contains rm is given up')

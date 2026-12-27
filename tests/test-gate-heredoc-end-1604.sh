@@ -68,6 +68,7 @@ print("=== A. the command after the text is seen; bash 5 and zsh run it, main re
 HIDDEN = [doc(A + BS), doc("don't" + NL + "tail " + BS), doc('say "hi ' + BS), doc(A + BS * 3),
           doc(A + BS, 'cat <<"EOF"'), doc(A + BS, "cat <<" + BS + "EOF"), doc(A + BS, "cat <<-'EOF'"),
           doc(A + BS, "cat <<-'EOF'", chr(9) + "EOF"), doc(A + BS, "cat <<''", ""), doc(A + BS, "cat <<E'O'F"), doc(A + NL + "EOF" + BS), doc(A + NL + BS, "cat <<''", ""),
+          doc("it's " + BS + NL + '"q" ' + BS * 2, "cat <<E'O'F"),
           doc(A + BS, "cat <<'EOF' | sort"), doc(A + BS, "cat <<'EOF' " + BS + NL + "  -"),
           doc(A + BS, pre="B=" + D + "(", post=NL + ")" + NL), doc(A + BS, pre="cat <(", post=NL + ")" + NL),
           doc(A + BS, pre="{ ", post=NL + "}" + NL), doc(A + BS) + "# it's" + NL,
@@ -83,6 +84,18 @@ for c in ("bash <<'OUT'" + NL + HIDDEN[0] + "git commit -m x" + NL + "OUT",
           'bash -c "' + doc(A + BS * 2) + 'git commit -m x"', "bash -c '" + doc('say "hi ' + BS, 'cat <<"EOF"') + "git commit -m x'",
           HIDDEN[0] + "git 2>f commit -m x", HIDDEN[0] + "git " + BS + NL + "commit -m x"):
     check(g.git_commit(c)[0], "%r" % c)
+
+print("=== the last word of a text that a shell runs is whole ===")
+# In the `eval` one bash 5 and dash run `commit\`, since `$(` drops the last newline; zsh runs the commit.
+for opener, post in (("bash <<'EOF'", ""), ("sh <<" + BS + "EOF", ""), ("cat <<'EOF' | bash", ""), ("{ bash; } <<'EOF'", ""),
+                     ('eval "' + D + "(cat <<'EOF'", NL + ')"'), ("bash <(cat <<'EOF'", NL + ")")):
+    for pre in ("", "# don't" + NL, doc("don't", "cat <<'Q'", "Q"), doc(A + BS, "cat <<'Q'", "Q")):
+        got = [g.git_commit(doc(pre + "git commit" + BS, opener, post=post))[0], g.gh_pr(doc(pre + "gh pr merge" + BS, opener, post=post), "merge")[0],
+               g.gh_pr(doc(pre + "gh pr create" + BS, opener, post=post), "create")[0], g.git_ref_op(doc(pre + "git merge topic" + BS, opener, post=post))[0],
+               g.git_commit(doc(pre + "git commit -m x" + BS * 2, opener, post=post))[0]]
+        check(got == [True, True, True, "merge", True], "%r" % doc(pre + "git commit" + BS, opener, post=post), got)
+        got = [c for c in (doc(pre + "git commit" + BS * n, opener, post=post) for n in (2, 3)) if g.git_commit(c)[0]]
+        check(not got, "%r: a backslash that stays is of the word" % doc(pre + "git commit" + BS * 2, opener, post=post), got)
 
 print("=== B. it is read as after a text without the backslash ===")
 plain, hidden = doc("text"), HIDDEN[0]

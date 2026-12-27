@@ -625,9 +625,11 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
         if of == 'quoted':
             quoted += [(at + a, at + b, *how) for a, b, *how in held]
             # Every reader joins a line that ends in a backslash to the next, here the end (#1604). Without it
-            # the text is read as any other; _NOTE, since what is left of that line may look like an end.
+            # the text is read as any other; _NOTE, since what is left of that line may look like an end, and
+            # a blank below one backslash, since a shell this is fed to drops it; of more, some stay in the word.
             if end < i and cmd.endswith('\\\n', at, end):
-                found.append((at + len(cmd[at:end - 1].rstrip('\\')), end, _NOTE + '\n'))
+                cut = at + len(cmd[at:end - 1].rstrip('\\'))
+                found.append((cut, end, ' ' * (end - cut == 2) + _NOTE + '\n'))
     return found, quoted, i
 
 

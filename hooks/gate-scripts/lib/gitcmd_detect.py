@@ -37,6 +37,9 @@ Deliberately NOT handled (tracked as a scoped follow-up):
 These are fail-OPEN residuals accepted for the current threat model (stopping the
 agent from ROUTINE unreviewed commits). Revisit if the gate must resist a
 deliberate evader.
+
+A miss that needs a spelling no ordinary command uses is a known limit too, not a
+defect: ADR 0068 says when this reader is extended.
 """
 import collections
 import os
@@ -133,7 +136,40 @@ _ANY_WRAPPERS = _WRAPPERS | _OPERAND_WRAPPERS | _SCOPED_WRAPPERS
 # over-block is accepted, a redirection where an option wants its value (see _listed_command).
 # Out of the sets above for that reason: other scans read those.
 _LISTED_WRAPPERS = frozenset(('gtimeout', 'caffeinate', 'chronic', 'unbuffer', 'arch', 'setpriv', 'chpst',
-                               'eatmydata', 'xvfb-run', 'dbus-run-session', 'systemd-run'))
+                               'eatmydata', 'xvfb-run', 'dbus-run-session', 'systemd-run',
+                               'uv', 'poetry', 'bundle', 'direnv', 'mise', 'npx'))
+# Of these, the runners of a project's own tools (#1584): (subcommands that run the command, letters and
+# long names of the options that take a value). Any other option counts as a flag, so `uv run -m git
+# commit`, which runs Python, is blocked too. npx runs a git it finds in npm's global bin directory. pipx is
+# not here: it downloads what it runs, never the one on PATH. What this directory's .envrc or mise.toml
+# sets is not read, as it is not when their shell hooks load it: refusing `direnv exec . gh …` would stop
+# ordinary use. Another directory's .envrc is refused (see _may_move).
+_RUNNERS = {
+    'uv': (('run',), 'wifPpC', (
+        '--extra', '--no-extra', '--group', '--no-group', '--only-group', '--no-editable-package', '--env-file', '--with',
+        '--with-editable', '--with-requirements', '--package', '--python-platform', '--index', '--default-index',
+        '--index-url', '--extra-index-url', '--find-links', '--index-strategy', '--keyring-provider',
+        '--upgrade-package', '--upgrade-group', '--resolution', '--prerelease', '--prerelease-package', '--fork-strategy',
+        '--exclude-newer', '--exclude-newer-package', '--no-sources-package', '--reinstall-package', '--link-mode',
+        '--config-setting', '--config-settings-package', '--no-build-isolation-package', '--no-build-package',
+        '--no-binary-package', '--cache-dir', '--refresh-package', '--python', '--color', '--allow-insecure-host',
+        '--directory', '--project', '--config-file')),
+    'poetry': (('run',), 'CP', ('--directory', '--project')),
+    'bundle': (('exec',), 'r', ('--gemfile', '--retry')),
+    'direnv': (('exec',), '', ()),          # then a directory, whose .envrc it loads
+    'mise': (('exec', 'x'), 'CEPjc', ('--cd', '--env', '--profile', '--jobs', '--log-level', '--command')),   # then tools, then `--`
+    'npx': ((), 'pwcCL', (                  # npm's own options that take a value, bar those of its other commands
+        '--package', '--workspace', '--call', '--allow-scripts', '--allow-directory', '--allow-file', '--allow-git',
+        '--allow-remote', '--cache', '--registry', '--reg', '--replace-registry-host', '--prefix', '--userconfig',
+        '--globalconfig', '--location', '--loglevel', '--logs-dir', '--logs-max', '--script-shell', '--shell', '--node-options',
+        '--node-gyp', '--before', '--enjoy-by', '--min-release-age', '--min-release-age-exclude', '--tag', '--omit',
+        '--include', '--only', '--also', '--install-strategy', '--audit-level', '--os', '--cpu', '--libc', '--git',
+        '--umask', '--user-agent', '--heading', '--scope', '--otp', '--auth-type', '--ca', '--cafile', '--cert', '--key',
+        '--proxy', '--https-proxy', '--noproxy', '--local-address', '--maxsockets', '--fetch-retries',
+        '--fetch-retry-factor', '--fetch-retry-maxtimeout', '--fetch-retry-mintimeout', '--fetch-timeout')),
+}
+# Options whose value a runner hands to a shell. flock's comes after its lock file: see _listed_command.
+_SHELL_STRING_OPTS = {'mise': ('-c', '--command'), 'npx': ('-c', '--call')}
 # Of these, the ones that may run the command in another directory or environment, by options
 # (`chpst -C /x -e dir`, `setpriv --reset-env`) or by default (systemd-run: the service manager's),
 # as the variables they then count as setting. By name: what the gate reads from the caller's
@@ -4628,12 +4664,12 @@ def _env_fallback_has_split(toks, e):
             return False
     return False
 
-def _env_lead(toks, raws=None, listed=False):
+def _env_lead(toks, raws=None, listed=False, strings=None):
     """Index of the env that leads `toks`, past assignments and launchers (`command env`,
     `timeout 5 env`, `sudo -u root env`). None when anything else comes first: the word a
     launcher runs is read past its options (#1372), so `timeout 5 env -i env -S …` is
     followed and `timeout 5 printf env …` is not. `listed`: the env whose -S string a chain with a
-    _LISTED_WRAPPERS launcher runs (#1544), or None."""
+    _LISTED_WRAPPERS launcher runs (#1544), or None. `strings`: see _listed_command."""
     launcher, i = False, 0
     while i < len(toks):
         t = toks[i]
@@ -4651,7 +4687,7 @@ def _env_lead(toks, raws=None, listed=False):
             continue        # `if env -i env -S …`: a keyword ahead of the command word
         base = _wrapper_base(t, True)
         if listed:
-            ran = _listed_command(toks, i, [], raws or toks)
+            ran = _listed_command(toks, i, [], raws or toks, strings)
             return ran if ran is not None and _wrapper_base(toks[ran], True) == 'env' else None
         if base == 'env':
             return i
@@ -4841,6 +4877,14 @@ def _listed_opt_takes(base, o):
         return None
     if o.startswith('--fd'):
         return None
+    if base in _RUNNERS:
+        if o == '-h' and base in ('uv', 'npx', 'bundle'):       # help, seen by running each. In a cluster
+            return None                                         # it may be a value (`uv run -ph`)
+        _subs, vshort, vlong = _RUNNERS[base]
+        if o.startswith('--'):
+            return o in vlong
+        first = next((k for k, ch in enumerate(o) if ch in vshort), 0)
+        return first == len(o) - 1          # else the rest of the word is the value, or there is none
     if o.startswith('--') and '=' in o:
         known = _option_known(base, o) or _launcher_opt_takes(base, o.split('=', 1)[0])
         if not known:
@@ -4916,7 +4960,7 @@ def _asks_help(base, o, value):
         n.startswith(o) for n in ('--job-mode', '--output', '--json'))
 
 
-def _listed_command(toks, i, sets, words):
+def _listed_command(toks, i, sets, words, strings=None):
     """Index of the command that the launcher at toks[i], and every launcher it runs, ends up
     running, when a _LISTED_WRAPPERS one is among them. Each word counts as one, `$T` included.
     None when there is no such command or launcher, at an option in no table, at a launcher
@@ -4924,9 +4968,11 @@ def _listed_command(toks, i, sets, words):
     are dropped in another reading). `arch -d >log git commit` so counts as a commit, as `env -u
     >log git commit` always has: over-block kept, to see `arch -d '>x' git commit`. For `env -S`,
     whose string is the command, the index of env. `sets` collects the NAME=VALUE words the
-    launchers put in the environment. `words`: `toks` as spelled."""
+    launchers put in the environment. `words`: `toks` as spelled. `strings`, a list, collects the one
+    that a launcher hands to a shell (`flock /l -c 'git commit'`, #1584), and then there is no command."""
     base, at, seen, value, operand, ended = '', i, False, False, False, False
-    last = ''
+    last, subs, tools = '', (), False       # a runner's subcommand, then mise's tools up to `--`
+    strings = [] if strings is None else strings
     for i, t, made in _unbraced(toks, words, i):
         before, last = last, t
         if _REDIR_RE.match(t) and not value:
@@ -4937,6 +4983,10 @@ def _listed_command(toks, i, sets, words):
                 return None
             if base == 'arch' and before == '-e':
                 sets.append(t)
+            opt = before if before.startswith('--') else '-' + before[-1:]      # `npx -yc '…'`
+            if opt in _SHELL_STRING_OPTS.get(base, ()):
+                strings.append(t)
+                return None
         elif not ended and _is_launcher_option(base, t):
             if base == 'env' and (seen or made) and _env_S_payload(t, toks, i) is not None:
                 return None if made else at
@@ -4944,10 +4994,21 @@ def _listed_command(toks, i, sets, words):
             value = not ended and _listed_opt_takes(base, t)
             if value is None or _asks_help(base, *t.partition('=')[::2]):
                 return None
+            name, eq, string = t.partition('=')
+            if eq and name in _SHELL_STRING_OPTS.get(base, ()):
+                strings.append(string)
+                return None
+        elif subs:
+            if made or t not in subs:
+                return None                 # `uv add git`
+            subs, operand, tools = (), base == 'direnv', base == 'mise'
+        elif tools and not ended:
+            continue                        # `node@24`
         elif operand:
-            operand, ended = False, True    # the duration or the lock file
-            if toks[i + 1:i + 2] in (['-c'], ['--command']):
-                return None                 # flock runs a shell string
+            operand, ended = False, True    # the duration, the lock file or direnv's directory
+            if base == 'flock' and toks[i + 1:i + 2] in (['-c'], ['--command']):
+                strings += toks[i + 2:i + 3]
+                return None
         elif base and _launcher_assignment(base, t, ended):
             sets.append(t)
             ended = ended or base == 'env'
@@ -4959,7 +5020,20 @@ def _listed_command(toks, i, sets, words):
             sets += _ELSEWHERE_SETS.get(base, ())
             base = 'timeout' if base == 'gtimeout' else base
             operand, ended = base in _OPERAND_WRAPPERS, False
+            subs, tools = _RUNNERS.get(base, ((),))[0], False
     return None
+
+
+def _launcher_strings(seg):
+    """The strings that a launcher leading `seg` hands to a shell itself: `flock /l -c 'git commit'`,
+    `npx -c '…'`, `mise exec -c '…'` (#1584)."""
+    if not re.search('flock|npx|mise', seg, re.I):
+        return []
+    strings, toks = [], _tokenize(seg)
+    raws = _raw_tokens(seg)
+    toks, raws = _strip_leading_groups(toks, raws if raws is not None and len(raws) == len(toks) else None)
+    _env_lead(toks, raws, True, strings)
+    return strings
 
 
 def _is_option_word(w):
@@ -6628,6 +6702,7 @@ def _shell_payloads(cmd):
     for _op, seg in split_segments(cmd):
         out.extend(_env_split_string_payloads(_dollar_escapes_dropped(seg) if _drop[0] == 7 else seg))
         seg = _dollar_escapes_dropped(seg)
+        out.extend(_launcher_strings(seg))
         # TWO readings of the launcher run, for the reason _consumer_words
         # spells out above: wrapper-option arity is genuinely ambiguous
         # statically. `env -i bash -c '<s>'` has a NO-ARG option, while
@@ -7229,13 +7304,21 @@ def _commit_untrusted(cds, allow_cd, authoritative, tilde_c, nested_c):
     return _untrusted_cd(cds) if allow_cd else ''
 
 
-# How env (-C) and sudo (-D, -R, -i) spell an option that may run the command in another directory
-# (#1381), clusters and abbreviations included. chpst and systemd-run count by name, as
+# How env (-C), sudo (-D, -R, -i) and the runners spell an option that may run the command in another
+# directory (#1381, #1584), clusters and abbreviations included. chpst and systemd-run count by name, as
 # _ELSEWHERE_SETS marks them.
 _MOVING_OPTS = {
     'env': re.compile(r'-(?:[^uaPS-]*C|-c)'),
     'sudo': re.compile(r'-(?:[^acghprtuCTU-]*[DRi]|-ch|-login$)'),
+    'uv': re.compile('--directory|--env-file'),              # the file may set GH_REPO or GIT_DIR
+    'poetry': re.compile('-(?:[^P-]*C|-directory)'),
+    'mise': re.compile('-(?:[^EPjc-]*C|-cd)'),
+    'npx': re.compile('(?!--?w(?:orkspace)?s=false$)-(?:[^pcCL-]*w|-workspace|-ws)'),     # npm runs it in the workspace
 }
+_UV_MOVING_ENV = re.compile(r'UV_(?:WORKING_DIR(?:ECTORY)?|ENV_FILE)\+?=')     # uv reads these as --directory and --env-file
+# OVER-BLOCK KEPT, a known limit under ADR 0068: with one of them set, any word `uv` ahead of the command counts as uv
+# running (`UV_ENV_FILE=f mise x uv -- git commit`), also when a launcher drops the variable first (`env -u UV_ENV_FILE`).
+# One that an earlier command exports is not read, a known limit too.
 _MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
 _RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
 
@@ -7249,7 +7332,7 @@ def _may_move(seg, left):
     if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
         return True
     words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
-    base, opt, seen = '', '', set()
+    base, opt, seen, uv_moves = '', '', set(), False
     room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
     while words:
         t = words.pop().lstrip('({')
@@ -7257,13 +7340,20 @@ def _may_move(seg, left):
             opt = ''                        # a value, whatever it spells: `env -u sudo`
             continue
         # An option the tables know is its own launcher's (`sudo env -i`), any other may be
-        # that of every launcher so far.
+        # that of every launcher so far. OVER-BLOCK KEPT (ADR 0068): a runner's own is too, so `env uv run
+        # --color never git commit` is refused, as `--c…` may be env's --chdir. Whose it is cannot be told
+        # where the runner's name may be a value (`sudo -bp uv -i`: uv is a prompt, -i is sudo's).
         names = (base,) if _option_known(base, t) else seen
+        uv_moves = uv_moves or bool(_UV_MOVING_ENV.match(t))
         if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
             return True
+        if (base, t) == ('direnv', 'exec') and not re.fullmatch(r'(?:(?:\.|\$PWD)/*)?', ''.join(words[-1:])):
+            return True                     # another directory's .envrc (#1584)
         full = _env_canon_long(t)
         split = _env_S_payload(full, (full, *words[-1:]), 0) if 'env' in names else None
         if split is not None:               # its words take the place of the option
+            if base in _RUNNERS:
+                return True                 # or it is the runner's: `env --uns uv npx -pSgit --workspace app`
             room -= len(split) + 1
             inner = _env_S_tokenize(split) if room > 0 else None
             if inner is None:
@@ -7274,6 +7364,8 @@ def _may_move(seg, left):
         name, opt = _wrapper_base(t, True), t
         if room < full_room and name in _RUN_BY_LAUNCHER:
             return False                    # the command itself: what follows is its own
+        if uv_moves and name == 'uv':
+            return True
         if _is_launcher(name):
             base = name
             seen.add(name)
@@ -8757,8 +8849,8 @@ def _wrapper_chdir_in_prefix(seg, argv):
     if not argv:
         return False
     toks = toks_once(seg)
-    return any(_is_wrapper_chdir_opt(t)
-               for t in toks[:max(0, len(toks) - len(argv))])
+    return _may_move(seg, len(argv)) or any(_is_wrapper_chdir_opt(t)
+                                            for t in toks[:max(0, len(toks) - len(argv))])
 
 
 def _ref_op_operands(argv, raw_argv, sub_idx, sub):

@@ -42,6 +42,26 @@ for check in "${CHECKS[@]}"; do
   done
 done
 
+# A per-iteration cap on new findings makes the reviewer hold real ones back for the next
+# round, so each fix is followed by "new" findings that were there all along.
+for section in "PR" "COMMIT"; do
+  if [ "$section" = "PR" ]; then
+    text="$PR_PROMPT"
+  else
+    text="$COMMIT_PROMPT"
+  fi
+  if grep -qF "Report ALL issues upfront" <<<"$text"; then
+    ok "$section prompt asks for all findings upfront"
+  else
+    fail "$section prompt does not ask for all findings upfront"
+  fi
+  if grep -qiE "new issues per (iteration|review|round)" <<<"$text"; then
+    fail "$section prompt caps new findings per iteration"
+  else
+    ok "$section prompt has no per-iteration cap on new findings"
+  fi
+done
+
 echo ""
 echo "Results: $passed passed, $failed failed"
 [ "$failed" -eq 0 ] && exit 0 || exit 1

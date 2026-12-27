@@ -1,3 +1,10 @@
+## [7.1.6](https://github.com/chris-yyau/busdriver/compare/v7.1.5...v7.1.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** review a ~/.claude repository like any other ([#1623](https://github.com/chris-yyau/busdriver/issues/1623)) ([#1637](https://github.com/chris-yyau/busdriver/issues/1637)) ([30dc2ed](https://github.com/chris-yyau/busdriver/commit/30dc2ed90216de5391dc0cadf33aabc3ebb83974)), closes [#1492](https://github.com/chris-yyau/busdriver/issues/1492)
+
 ## [7.1.5](https://github.com/chris-yyau/busdriver/compare/v7.1.4...v7.1.5) (2026-12-27)
 
 

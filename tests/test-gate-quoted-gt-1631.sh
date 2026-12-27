@@ -81,7 +81,8 @@ print("=== C. quotes that are not plain to read: as before, so a quoted > blocks
 for c in ('echo "$(echo x > src/f)"', 'echo "`echo x > src/f`"', 'echo "${x:-$(echo x > src/f)}"', 'echo `echo "a>b"`',
           "echo $'it\\'s' \"a>b\"", 'echo "a>b" # x', 'cat <<E\n"a>b"\nE', 'echo "$\\\n(echo x > src/f)"',
           # zsh ends arithmetic at its )), whatever quote is open, so this writes src/f there.
-          'echo $(( "1 )) ; echo x > src/f ; (( "1 )) ; echo "a"', '(( i > 1 )); rg "<em>" src', 'echo $[1+1] "a>b"'):
+          'echo $(( "1 )) ; echo x > src/f ; (( "1 )) ; echo "a"', '(( i > 1 )); rg "<em>" src', 'echo $[1+1] "a>b"',
+          'echo "$[a"]"; echo x > src/f; echo ##"', 'echo "$\\\n[a"]"; echo x > src/f; echo ##"'):
     check(mask_quoted_gt(c) == c, "unchanged  %r" % c, mask_quoted_gt(c))
     got = gate(c)
     check(got == "block", "blocks  %r" % c, got)

@@ -3488,7 +3488,9 @@ def _spells_helper_part(word):
     guards stop accidents, not evasion (ADR 0068), and both helpers are safe by construction
     (#519). Do not add shapes here to catch crafted patterns.
     """
-    return "gate-scripts/lib/" in word or any(
+    # Folded: a re-cased folder is the same folder on APFS (#1196). The name part is not, because
+    # the shell matches a pattern against names case-sensitively.
+    return "gate-scripts/lib/" in _fold(word) or any(
         part[i:i + 3] in stem
         # `[^\[\]]`, not `[^\]]`: a run of unclosed `[` must stay linear, or the hook times out.
         for part in re.split(r"\[[^\[\]]*\]|[*?\[\]]", word)

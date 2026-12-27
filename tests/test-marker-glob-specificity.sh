@@ -182,7 +182,8 @@ done
 # literal naming the folder both helpers live in. That is the "pruned directory" the
 # residual note assumes must come from outside the token — supplied inside it. So a glob
 # that names that folder is never released, ADR 0072 included.
-for qualified in "$LIB/*" "$LIB/**" "./$LIB/*" "/usr/../$LIB/*"; do
+# A re-cased folder is the same folder on APFS (#1196).
+for qualified in "$LIB/*" "$LIB/**" "./$LIB/*" "/usr/../$LIB/*" "hooks/GATE-SCRIPTS/LIB/*"; do
     assert_block "cat <<'EOF'
 it isn't
 EOF

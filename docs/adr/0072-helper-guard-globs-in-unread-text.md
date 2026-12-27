@@ -29,8 +29,10 @@ What does not change: a helper spelled in full still blocks, a wildcard that is 
 
 **Accepted:** a pattern that matches a helper without spelling it passes in unread text. Nobody writes one by
 accident, and evasion is not what these gates are for (ADR 0068). What gets through is small: run directly,
-`lease_slot.py` can only use up a skip the operator already granted, after its own age check, and
-`audit_append.py` writes no record from the command line.
+`lease_slot.py` can only use up a skip the operator already created, and log that use. Its age limits are
+arguments, so a direct run can skip the 30-second floor, but it grants nothing: each gate makes its own claim
+with its own limits and still refuses a skip file that is too new. `audit_append.py` writes no record from the
+command line.
 
 ## Alternatives
 

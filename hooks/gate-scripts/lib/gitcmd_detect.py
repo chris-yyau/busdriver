@@ -7290,9 +7290,10 @@ _MOVING_OPTS = {
     'mise': re.compile('-(?:[^EPjc-]*C|-cd)'),
     'npx': re.compile('(?!--?w(?:orkspace)?s=false$)-(?:[^pcCL-]*w|-workspace|-ws)'),     # npm runs it in the workspace
 }
-_UV_MOVING_ENV = re.compile('UV_(?:WORKING_DIR(?:ECTORY)?|ENV_FILE)=')     # uv reads these as --directory and --env-file
+_UV_MOVING_ENV = re.compile(r'UV_(?:WORKING_DIR(?:ECTORY)?|ENV_FILE)\+?=')     # uv reads these as --directory and --env-file
 # OVER-BLOCK KEPT, a known limit under ADR 0068: with one of them set, any word `uv` ahead of the command counts as uv
 # running (`UV_ENV_FILE=f mise x uv -- git commit`), also when a launcher drops the variable first (`env -u UV_ENV_FILE`).
+# One that an earlier command exports is not read, a known limit too.
 _MOVED = '-launcher-chdir'      # no path starts with a dash, so gate_classify_target refuses it
 _RUN_BY_LAUNCHER = frozenset(('git', 'gh', *_INTERPRETERS))
 
@@ -7312,7 +7313,7 @@ def _may_move(seg, left):
     if _ELSEWHERE_SETS['chpst'][0] in _listed_env(seg, toks, 'git', 'gh', 'env'):
         return True
     words = toks[:max(0, len(toks) - left)][::-1]       # a stack: the next word is the last
-    base, opt, seen, uv_moves = '', '', set(), False
+    base, opt, seen, uv_moves, own = '', '', set(), False, True
     room = full_room = 8 * len(seg)         # split strings inside split strings, read again each time
     while words:
         t = words.pop().lstrip('({')
@@ -7322,7 +7323,7 @@ def _may_move(seg, left):
         # An option the tables know is its own launcher's (`sudo env -i`), any other may be
         # that of every launcher so far.
         names = (base,) if _option_known(base, t) else seen
-        if _runner_option(base, t):         # not env's: `env uv run --color never`
+        if own and _runner_option(base, t):         # not env's: `env uv run --color never`
             names = seen & _RUNNERS.keys()
         uv_moves = uv_moves or bool(_UV_MOVING_ENV.match(t))
         if any(n in _MOVING_OPTS and _MOVING_OPTS[n].match(t) for n in names):
@@ -7339,12 +7340,13 @@ def _may_move(seg, left):
             if _env_S_payload(full, (), 0) is None:
                 words.pop()                 # the string was the next word
             words += reversed(inner)
-        name, opt = _wrapper_base(t, True), t
+        name, opt, before = _wrapper_base(t, True), t, opt
         if room < full_room and name in _RUN_BY_LAUNCHER:
             return False                    # the command itself: what follows is its own
         if uv_moves and name == 'uv':
             return True
         if _is_launcher(name):
+            own = not _may_take_value(base, before)     # `sudo -bp uv -i`: uv is a prompt, -i is sudo's
             base = name
             seen.add(name)
     return False

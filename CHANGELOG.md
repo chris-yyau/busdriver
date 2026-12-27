@@ -1,3 +1,10 @@
+## [7.1.3](https://github.com/chris-yyau/busdriver/compare/v7.1.2...v7.1.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **litmus:** ask for all findings in one review, not three per round ([#1629](https://github.com/chris-yyau/busdriver/issues/1629)) ([d5b4f5a](https://github.com/chris-yyau/busdriver/commit/d5b4f5a65a6ccefef6386f7b2cec321795b1026a))
+
 ## [7.1.2](https://github.com/chris-yyau/busdriver/compare/v7.1.1...v7.1.2) (2026-12-27)
 
 

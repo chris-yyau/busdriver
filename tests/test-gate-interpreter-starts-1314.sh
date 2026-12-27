@@ -40,7 +40,7 @@ while read -r g want; do
     printf '%s' "$LS" | gate "$GATES" "$g" > /dev/null
     eq "$g" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $want"
 done <<'EOF'
-careful-guard.sh python3=2
+careful-guard.sh python3=1
 check-design-document.sh python3=1
 pre-implementation-gate.sh python3=2
 ref-ff-gate.sh 

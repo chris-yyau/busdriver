@@ -1,3 +1,10 @@
+## [7.0.5](https://github.com/chris-yyau/busdriver/compare/v7.0.4...v7.0.5) (2026-12-27)
+
+
+### Performance Improvements
+
+* **gates:** start python once in careful-guard ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1619](https://github.com/chris-yyau/busdriver/issues/1619)) ([f7faef9](https://github.com/chris-yyau/busdriver/commit/f7faef99c53cc78beaba24e3ef74a2b786039b75))
+
 ## [7.0.4](https://github.com/chris-yyau/busdriver/compare/v7.0.3...v7.0.4) (2026-12-27)
 
 

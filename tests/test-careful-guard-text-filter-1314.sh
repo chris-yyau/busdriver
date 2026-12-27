@@ -98,6 +98,7 @@ rows = ['truncate -s 0 f', 'TRUNCATE x', 'x-truncate-y', 'rm -rf /etc', 'RM -rf 
         "env -S 'A=1" + BS + "_rm -rf x'", "env -S 'A=1" + BS + "_r? -rf x'", "env -S 'A=1" + BS + "_tr* -s 0 f'",
         'rm\t-rf x', 'rm>o -rf x', 'rm"" -rf x', '(rm)', '/bin/rm -rf x', 'x=1;rm -rf x',
         'r? -rf x', 'r* -rf x', 'r[m] -rf x', 'r{m,x} -rf x', 'r$@m -rf x', 'r$(x)m -rf x', 'r' + BT + 'x' + BT + 'm -rf x', 'r@(m) -rf x', 'r+(m) -rf x', 'r!(x) -rf x',
+        'r' + BT + 'echo m' + BT + ' -rf x',
         "r''? -rf x", '"r"$@m -rf x', 't* -s 0 f', 'tr*cate -s 0 f', 'tru${E}ncate x', 'trunc[a]te x', 'trunca? x', 'truncat[[:alpha:]] x', "t''ru* -s 0 f",
         '?m -rf x', '[r]m -rf x', '{x,r}m -rf x', '$(x)m -rf x', BT + 'x' + BT + 'm -rf x', "?''m -rf x", '*cate -s 0 f', '*""cate x', '[t]runcate x', '?e x',
         '$"r"$"m" -rf x', 'echo $"hi"', "echo $'hi'", "$'" + BS + "x72m' -rf x", 'psql -c "drop table x"', 'psql -c "DROP  DATABASE x"',

@@ -3478,6 +3478,26 @@ def _bracket_prefix_hit(text):
     return None
 
 
+def _spells_helper_part(word):
+    """Does this glob SPELL part of a helper: 3 characters in a row of its name, or its folder?
+
+    ADR 0072 (#1632). Text whose structure the scan gave up on is mostly prose and data, and
+    there `*.py`, `./.git/*` and `[a-z]*` were taken for the helper: 129 refusals in 21 days,
+    about 127 of them of commands naming no helper. ACCEPTED: a pattern built to match a
+    helper without spelling it (`[lm][ea][ai]*.py`, `?????_????.??`) passes in such text. These
+    guards stop accidents, not evasion (ADR 0068), and both helpers are safe by construction
+    (#519). Do not add shapes here to catch crafted patterns.
+    """
+    # Folded: a re-cased folder is the same folder on APFS (#1196). The name part is not, because
+    # the shell matches a pattern against names case-sensitively.
+    return "gate-scripts/lib/" in _fold(word) or any(
+        part[i:i + 3] in stem
+        # `[^\[\]]`, not `[^\]]`: a run of unclosed `[` must stay linear, or the hook times out.
+        for part in re.split(r"\[[^\[\]]*\]|[*?\[\]]", word)
+        for i in range(len(part) - 2)
+        for stem in _MUTATING_MODULES)
+
+
 def _glob_helper_targeted(word, deep=None):
     """The helper this glob names SPECIFICALLY, or None -- _glob_helper minus the
     patterns that spell nothing at all.
@@ -3514,14 +3534,14 @@ def _glob_helper_targeted(word, deep=None):
     rule wider than the vagueness it was licensing. Matching EVERY string is the only
     version of that claim with nothing left over to argue about.
 
-    KNOWN over-block left standing: `*.py`, `*_*` and `*?*` in prose all still block. Only
-    the pure `*` run is released. That is the reported shape; every attempt to widen past
-    it has bought a bypass.
+    This function still releases only the pure `*` run: _split_conditionals asks it too, about
+    words that may be real operands. _abandoned_scan_probe asks _spells_helper_part first, a
+    wider release taken on purpose for unread text (ADR 0072), so there `*.py`, `*_*` and the
+    crafted patterns above pass.
 
-    SCOPE, and why this is not a general loosening of _glob_helper: this is used by
-    _abandoned_scan_probe ONLY. At the structured call sites (the `python3 -` operand and
-    the runner-module walk) the word is a resolved command OPERAND, where a bare `*` is a
-    real invocation vector -- `python3 *` in the helper directory runs one -- so those keep
+    SCOPE, and why this is not a general loosening of _glob_helper: at the structured call
+    sites (the `python3 -` operand and the runner-module walk) the word is a resolved command
+    OPERAND, where a bare `*` is a real invocation vector -- `python3 *` in the helper directory runs one -- so those keep
     asking _glob_helper directly. Measured, post-change: `cd <libdir> && python3 *`,
     `python3 *.py`, `python3 **`, `python3 ?????????????` and `python3 -m cProfile <lib>/*`
     all still block, because the interpreter is in command position and the walk reaches
@@ -5627,7 +5647,7 @@ def _abandoned_scan_probe(text):
                 + [(x, False) for v in _class_variants(text) for x in _shell_variants(v)])
     hit = next((h for v, d in families
                 for w in v.split() + _OPERATOR_SPLIT_RE.split(v)
-                if any(c in w for c in "*?[")
+                if any(c in w for c in "*?[") and _spells_helper_part(w)
                 for h in [_glob_helper_targeted(w, d)] if h), None)
     if hit:
         return hit

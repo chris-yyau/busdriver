@@ -83,8 +83,10 @@ assert_ok "HUMAN_ADMIN_COUNT=\"\${R%% *}\"; SOLE=\"\${R#* }\"; case \"\$HUMAN_AD
     "pr-grind completion.md approver-gap composer line"
 assert_ok "printf $P | case x in a) :;; *) :;; esac" "a fed * pattern under a literal subject is not a receiver"
 
-echo "== A': residuals that still block (the model abandons; today's reading)"
-assert_block "case \"\$X\" in
+# The model abandons these. The plain idiom passes since ADR 0072; the twin, whose arm spells
+# part of a helper, shows that the text is still read as unread.
+echo "== A': residuals the model abandons"
+assert_ok "case \"\$X\" in
   ''|*[!0-9]*)
     n=0
     ;;
@@ -92,8 +94,18 @@ assert_block "case \"\$X\" in
     n=1
     ;;
 esac" "patterns on their own lines"
-assert_block "X=abc; echo \\
+assert_block "case \"\$X\" in
+  ''|lease_slo?.py)
+    n=0
+    ;;
+  *)
+    n=1
+    ;;
+esac" "patterns on their own lines, one spelling a helper"
+assert_ok "X=abc; echo \\
   hi; case \"\$X\" in ''|*[!0-9]*) echo a ;; *) echo b ;; esac" "a line continuation anywhere in the command"
+assert_block "X=abc; echo \\
+  hi; case \"\$X\" in ''|lease_slo?.py) echo a ;; *) echo b ;; esac" "a line continuation, an arm spelling a helper"
 
 echo "== B: shapes that run a piped program keep blocking"
 # #1078: a subshell's case arms must not let a later `)` read as an unmodelled case-arm
@@ -309,7 +321,8 @@ for _w in "{" "if true; then" "for i in 1; do" "!" "time" "coproc"; do
 done
 
 echo "== pinned residual: any non-header word \`case\` abandons the model (today's reading)"
-assert_block "echo case; X=abc; case \"\$X\" in ''|*[!0-9]*) echo a;; *) echo b;; esac" "a stray case word keeps the over-block"
+assert_ok "echo case; X=abc; case \"\$X\" in ''|*[!0-9]*) echo a;; *) echo b;; esac" "a stray case word, the plain idiom (ADR 0072)"
+assert_block "echo case; X=abc; case \"\$X\" in ''|lease_slo?.py) echo a;; *) echo b;; esac" "a stray case word, an arm spelling a helper"
 
 echo "== #639 is out of scope and unchanged"
 assert_block "cat > /tmp/c.md <<'EOF'

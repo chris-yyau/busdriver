@@ -56,79 +56,7 @@ AUTO_MODE=0
 # INSIDE tool_input.command, so a raw-text match would let a crafted command disarm
 # the guard. No python3, unparseable input, or any other mode leaves AUTO_MODE=0 and
 # every check runs — over-warning stays the safe direction.
-# SINGLE PASS. The command extraction and the auto decision come from ONE python
-# invocation. Two passes cost a second interpreter spawn on EVERY Bash command
-# (measured by Codex on PR #543: ~1.54-1.61s vs ~1.02-1.06s at the parent commit,
-# against the 3s budget hooks.json gives this whole guard) — and splitting them is
-# also what let the two disagree (cubic, same PR): a malformed tool_input made
-# python bail on the command while the raw-text grep fallback still produced one,
-# so `auto` stood the guard down on a command python never validated. One parse
-# cannot contradict itself.
-#
-# Prefer python for correct JSON parsing (escaped quotes, multiline commands);
-# both tool_input and toolInput keys, dict or JSON-string payloads. The grep
-# fallback below covers python being absent — AUTO_MODE stays 0 on that path.
-if command -v python3 &>/dev/null; then
-  # shellcheck disable=SC2016  # python source: $ / backticks must not expand in bash
-  _GUARD_PAYLOAD=$(printf '%s' "$INPUT" | python3 -E -S -c '
-import sys
-# -E + -S + this scrub for the same reason the rm scanner below does it: `python3 -c`
-# prepends the CWD to sys.path, so a repo shipping its own json.py would execute
-# inside this hook -- and here it could emit the auto token and disarm the checks.
-# -E also drops PYTHONPATH, which could otherwise smuggle the CWD back in as an
-# ABSOLUTE path that this relative-only scrub would not catch.
-sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-import json
-try:
-    d = json.loads(sys.stdin.read() or "{}")
-    inp = d.get("tool_input", d.get("toolInput", {}))
-    if isinstance(inp, str):
-        inp = json.loads(inp or "{}")
-    cmd = inp.get("command") if isinstance(inp, dict) else None
-    shape_ok = isinstance(cmd, str)
-    # Line 1 is the auto token; the command follows verbatim and MUST come last,
-    # because it may itself be multiline. The mode is compared HERE rather than in
-    # bash: $( ) strips trailing newlines, so a permission_mode of "auto\n" would
-    # collapse to "auto" and stand the guard down. A non-str never equals "auto",
-    # so this also subsumes an isinstance check.
-    sys.stdout.write("1\n" if shape_ok and d.get("permission_mode") == "auto" else "0\n")
-    if shape_ok:
-        sys.stdout.write(cmd)
-except Exception:
-    pass
-' 2>/dev/null || true)
-  # $( ) stripped the trailing newline, so a token-only payload has no newline left.
-  if [[ "$_GUARD_PAYLOAD" == *$'\n'* ]]; then
-    [[ "${_GUARD_PAYLOAD%%$'\n'*}" == 1 ]] && AUTO_MODE=1
-    CMD=${_GUARD_PAYLOAD#*$'\n'}
-  elif [[ "$_GUARD_PAYLOAD" == 1 ]]; then
-    AUTO_MODE=1
-  fi
-fi
-
-# Grep fallback when Python is not available (AUTO_MODE stays 0 — see above)
-if [[ -z "$CMD" ]]; then
-  # Reset, do not merely leave at 0. The parse can SUCCEED and still land here:
-  # a valid but EMPTY tool_input.command satisfies the shape check, so the token
-  # may already be 1 while CMD is empty. The grep then takes the first "command"
-  # match anywhere in the payload — possibly from OUTSIDE tool_input — and that
-  # string was never validated by the parse the auto decision was made on.
-  # Measured (coderabbitai + cubic, PR #543), before this reset:
-  #   {"permission_mode":"auto","command":"rm -rf /etc","tool_input":{"command":""}}
-  #   auto -> {} (allowed)   default -> ask
-  # Whatever supplies CMD here did not come from the validated parse, so the auto
-  # decision cannot apply to it: run every check.
-  AUTO_MODE=0
-  CMD=$(printf '%s' "$INPUT" | grep -o '"command"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*:[[:space:]]*"//;s/"$//' || true)
-fi
-
-# No command extracted — allow
-if [[ -z "$CMD" ]]; then
-  echo '{}'
-  exit 0
-fi
-
-CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
+# The parse that decides this is the first step of _guard_scan below.
 
 # --- Recursive rm: judge EVERY rm in the chain, not just the last one ---
 # `rm -rf /etc && rm -rf node_modules` must warn about /etc even though the last
@@ -137,14 +65,23 @@ CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
 # every other check below (git reset --hard, DROP TABLE, ...).
 # Segment splitting is delegated to gitcmd_detect.split_segments (quote-aware);
 # the safe-artifact carve-out stays here because it is this guard's own policy.
-# Prints "<rm> <truncate>": rm is exactly "unsafe" or "safe", truncate exactly
-# "truncate" or "notruncate". ANY other output (including empty) means the
-# scanner itself did not run, which falls through to the grep fallbacks below.
-RM_VERDICT=""
-TRUNC_VERDICT=""
-SQL_VERDICT=""
-SQLOP_VERDICT=""
-SQLTAB_VERDICT=""
+#
+# SINGLE PASS. The command extraction, the auto decision and the scan are ONE python
+# invocation (#1314): an interpreter start is about 15 ms of CPU on EVERY Bash command.
+# Splitting the first two is also what let them disagree (cubic, PR #543): a malformed
+# tool_input made python bail on the command while the raw-text grep fallback still
+# produced one, so `auto` stood the guard down on a command python never validated.
+#
+# _guard_scan payload   stdin is the hook payload. Prints the auto token (1 or 0) on
+#                       line 1, then the command, then the verdict line.
+# _guard_scan command   stdin is a command. Prints the verdict line.
+#
+# The verdict line is "<rm> <truncate> <client> <keyword> <table>": rm is exactly
+# "unsafe" or "safe", truncate exactly "truncate" or "notruncate". Exit status 0 is the
+# only sign that it is there. The token and the command are sent BEFORE the library
+# loads, so a scanner that cannot run still leaves both for the grep fallbacks, and then
+# the last line is the command's own: it could spell a verdict, but not an exit status.
+#
 # Run the scanner whenever python3 is there, auto mode INCLUDED. Auto mode stands
 # down the rm CLASSIFIER, not the whole parser — the SQL and coreutils checks
 # below are deliberately ungated (see the note above the DROP arm), and gating the
@@ -152,16 +89,47 @@ SQLTAB_VERDICT=""
 # raw-grep fallbacks, and `psql -c TR"UNC"ATE\ users` walked past a check that the
 # unquoted spelling fails. The stand-down is applied to RM_VERDICT alone, after
 # the scan, so it stays a decision about one classifier rather than about sight.
-if command -v python3 &>/dev/null; then
-  _GUARD_LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-  # shellcheck disable=SC2016  # python source: $-expansion must not happen in bash
-  # ONE line, TWO verdicts: "<rm> <truncate>". Split below rather than spawning
-  # a second interpreter — see the SINGLE PASS note at the top of the file.
-  _SCAN_OUT=$(printf '%s' "$CMD" | PYTHONPATH="$_GUARD_LIB" python3 -S -c '
+_guard_scan() {
+  local _lib
+  _lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
+  # No -E: Apple's python3 neither reads nor writes its bytecode cache under it, and
+  # compiling the library again on every command costs more than the start this function
+  # saves. Every inherited python setting is dropped here instead; both callers run this
+  # in a pipeline, so in a subshell.
+  unset "${!PYTHON@}"
+  # shellcheck disable=SC2016  # python source: $ / backticks must not expand in bash
+  PYTHONPATH="$_lib" python3 -S -c '
 import sys
-# Drop CWD from sys.path (python3 -c prepends it ahead of PYTHONPATH) so a
-# repo-controlled gitcmd_detect.py or shadowed stdlib cannot run in the guard.
+# -S + this scrub: `python3 -c` prepends the CWD to sys.path, so a repo shipping its own
+# json.py or gitcmd_detect.py would execute inside this hook -- and here it could emit the
+# auto token and disarm the checks.
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
+if sys.argv[1] == "payload":
+    import json
+    try:
+        d = json.loads(sys.stdin.read() or "{}")
+        # Both tool_input and toolInput keys, dict or JSON-string payloads.
+        inp = d.get("tool_input", d.get("toolInput", {}))
+        if isinstance(inp, str):
+            inp = json.loads(inp or "{}")
+        _cmd = inp["command"]
+        # The mode is compared HERE rather than in bash: $( ) strips trailing newlines,
+        # so a permission_mode of "auto\n" would collapse to "auto" and stand the guard
+        # down. A non-str never equals "auto", so this also subsumes an isinstance check.
+        _auto = "1" if d.get("permission_mode") == "auto" else "0"
+        # The scan reads the text bash holds, as when bash piped it in: the bytes written
+        # and read back, without NULs and trailing newlines, which $( ) drops.
+        _cmd = _cmd.encode(sys.stdout.encoding, sys.stdout.errors).decode(
+            sys.stdin.encoding, sys.stdin.errors).replace("\0", "").rstrip("\n")
+        if not _cmd:
+            raise ValueError("no command")
+        # One write, so a command that cannot be encoded leaves no token behind.
+        sys.stdout.write(_auto + "\n" + _cmd + "\n")
+        sys.stdout.flush()
+    except Exception:
+        sys.exit(1)
+else:
+    _cmd = sys.stdin.read()
 import fnmatch
 import functools
 import re
@@ -2015,7 +1983,6 @@ def _verdicts(cmd):
     return unsafe(chunks, truncated), has_truncate(chunks), has_sql_client(chunks)
 
 
-_cmd = sys.stdin.read()
 # Bound the scan. _all_chunks expands nested command substitutions with an
 # exponential over-count (accepted in #426), and the #377 truncation collector
 # runs the boundary extractors on top — a pathologically deep `$(...)` command
@@ -2026,7 +1993,7 @@ _cmd = sys.stdin.read()
 # The alarm below MUST leave headroom under the hook timeout registered in
 # hooks/hooks.json for careful-guard.sh, or it buys nothing: this handler warns
 # only if the process survives to PRINT that verdict, and the outer timer starts
-# EARLIER - it covers command extraction and two Python startups before the
+# EARLIER - it covers a Python startup and the command extraction before the
 # alarm is even armed. With both set to 3s the outer kill always won, the hook
 # emitted no decision at all, and a payload slow enough to reach the documented
 # worst case was ALLOWED rather than warned. That mattered from the moment this
@@ -2157,16 +2124,56 @@ finally:
     except (ValueError, AttributeError):
         pass
 print(verdict, trunc, sqlc, sqlop, sqltab)
-' 2>/dev/null || true)
+' "$1" 2>/dev/null
+}
+
+RM_VERDICT=""
+TRUNC_VERDICT=""
+SQL_VERDICT=""
+SQLOP_VERDICT=""
+SQLTAB_VERDICT=""
+_SCAN_OUT=""
+if command -v python3 &>/dev/null; then
+  if _GUARD_PAYLOAD=$(printf '%s' "$INPUT" | _guard_scan payload); then
+    _SCAN_OUT=${_GUARD_PAYLOAD##*$'\n'}
+    _GUARD_PAYLOAD=${_GUARD_PAYLOAD%$'\n'*}
+  fi
+  if [[ "$_GUARD_PAYLOAD" == *$'\n'* ]]; then
+    [[ "${_GUARD_PAYLOAD%%$'\n'*}" == 1 ]] && AUTO_MODE=1
+    CMD=${_GUARD_PAYLOAD#*$'\n'}
+  fi
+fi
+
+# No command from the parse: python is absent, or the payload is not the shape it reads.
+if [[ -z "$CMD" ]]; then
+  # AUTO_MODE is still 0 here and must be. The grep takes the first "command" match
+  # anywhere in the payload — possibly from OUTSIDE tool_input — and that string was
+  # never validated by the parse the auto decision is made on.
+  # Measured (coderabbitai + cubic, PR #543), when an empty command kept the token:
+  #   {"permission_mode":"auto","command":"rm -rf /etc","tool_input":{"command":""}}
+  #   auto -> {} (allowed)   default -> ask
+  AUTO_MODE=0
+  CMD=$(printf '%s' "$INPUT" | grep -o '"command"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*:[[:space:]]*"//;s/"$//' || true)
+  # No command extracted — allow
+  if [[ -z "$CMD" ]]; then
+    echo '{}'
+    exit 0
+  fi
+  if command -v python3 &>/dev/null; then
+    _SCAN_OUT=$(printf '%s' "$CMD" | _guard_scan command) || _SCAN_OUT=""
+  fi
+fi
+
+CMD_LOWER=$(printf '%s' "$CMD" | tr '[:upper:]' '[:lower:]')
+
+if [[ -n "$_SCAN_OUT" ]]; then
   read -r RM_VERDICT TRUNC_VERDICT SQL_VERDICT SQLOP_VERDICT SQLTAB_VERDICT <<<"$_SCAN_OUT" || true
+fi
+if [[ "$AUTO_MODE" == 1 ]]; then
   # The auto-mode stand-down, applied to the ONE classifier it was written for.
   # "safe", not empty: an empty verdict means the scanner did not run, and the
   # recursive-rm grep fallback below is armed by exactly that.
-  # An `if`, not `[[ ]] &&`: under `set -e` a false test as the last command of
-  # this block returns non-zero, trips the ERR trap, and fails the guard OPEN.
-  if [[ "$AUTO_MODE" == 1 ]]; then
-    RM_VERDICT="safe"
-  fi
+  RM_VERDICT="safe"
 fi
 
 if [[ "$AUTO_MODE" == 0 && "$RM_VERDICT" != "unsafe" && "$RM_VERDICT" != "safe" ]]; then

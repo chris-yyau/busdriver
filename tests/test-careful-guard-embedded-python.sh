@@ -121,7 +121,7 @@ fi
 
 # The inner SIGALRM must leave headroom under the OUTER hook timeout, or the
 # scanner never gets to print the conservative verdict it arms the alarm for:
-# the outer timer starts earlier (command extraction, two Python startups) and
+# the outer timer starts earlier (a Python startup, command extraction) and
 # kills the hook before it emits that decision. Both were 3s, so the outer
 # always won and the scan produced nothing. A comment cannot hold this - the two
 # numbers sit in different files and only this assertion couples them.

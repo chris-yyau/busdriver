@@ -599,7 +599,7 @@ Both gates use the same skip file (`.claude/skip-litmus.local`) and both enforce
 7. **Split large commits** - If >800 weighted lines (override: `LITMUS_MAX_WEIGHTED_LINES`), split into logical commits FIRST. Merge commits can't be split — raise `LITMUS_MAX_TOTAL_LINES` (#514). PR mode skips size check.
 8. **Staged-only scope** - Reviews only `git diff --cached`, not unstaged/untracked files
 9. **Iteration memory** - Previous findings are injected into the next pass to prevent re-reporting
-10. **Convergence cap** - Max 3 new issues per iteration to ensure the loop converges
+10. **All findings upfront** - Each review reports everything it finds, up to 10 issues, instead of holding findings back for later iterations
 11. **Shell-aware review** - Prompt includes targeted checklists for shell scripting (portability, CWD safety, cleanup ordering, timeout fail-open, boolean normalization) and documentation accuracy (factual claims cross-referenced against code), added based on empirical coverage audit (19% baseline vs paid tools)
 
 ## Convergence System
@@ -615,7 +615,7 @@ The review loop uses three mechanisms to ensure convergence:
 **Convergence rules in prompt:**
 - Do NOT re-report fixed issues from previous iterations
 - Only report NEW issues not seen in any previous iteration
-- Maximum 3 new issues per iteration
+- Report all issues upfront, at most 10 per review
 - If all previous issues are fixed and no new issues found, return PASS
 
 History is cleared on PASS or on `init-review-loop.sh` (fresh start).

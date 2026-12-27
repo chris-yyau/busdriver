@@ -1,3 +1,10 @@
+# [7.1.0](https://github.com/chris-yyau/busdriver/compare/v7.0.5...v7.1.0) (2026-12-27)
+
+
+### Features
+
+* **gates:** report commits that git merge, pull, cherry-pick and revert make ([#622](https://github.com/chris-yyau/busdriver/issues/622)) ([#1622](https://github.com/chris-yyau/busdriver/issues/1622)) ([a52c009](https://github.com/chris-yyau/busdriver/commit/a52c00958bb4a08f3048e4c8930ccb482b2dc96c))
+
 ## [7.0.5](https://github.com/chris-yyau/busdriver/compare/v7.0.4...v7.0.5) (2026-12-27)
 
 

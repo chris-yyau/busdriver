@@ -216,9 +216,10 @@ assert_overblock "TERM= watch -x true \"\$HOME\"; cat $H" "a watch -x argument t
 assert_block "X='python3 $H'; bash --rcfile /dev/null -c \"\$X\"" "a run-time payload behind an option operand"
 assert_block "X='python3 $LIBDIR/${NAME%t.py}?.py'; bash -c \"\$X\"" "a run-time payload naming the helper through a ? glob"
 assert_block "X='python3 $LIBDIR/${NAME%t.py}?.py'; trap \"\$X\" EXIT" "a run-time trap handler naming the helper through a ? glob"
-# Accepted over-block, eval's: a vague glob beside a run-time payload is read as possibly
-# naming a helper (`*n*` matches audit_append.py).
-assert_overblock "X=true; bash -c \"\$X\"; ls -d *n* >/dev/null 2>&1" "a run-time payload beside a vague glob"
+# A vague glob beside a run-time payload is not evidence (ADR 0072); one that spells part of a
+# helper is, even as data: the accepted over-block, eval's.
+assert_ok "X=true; bash -c \"\$X\"; ls -d *n* >/dev/null 2>&1" "a run-time payload beside a vague glob"
+assert_overblock "X=true; bash -c \"\$X\"; ls -d *append* >/dev/null 2>&1" "a run-time payload beside a glob that spells a helper"
 
 echo "=== a named coproc ==="
 assert_block "coproc W { python3 $H; }; wait" "a named coproc running the helper"

@@ -137,9 +137,11 @@ for (gate, v, want), r in zip(jobs, got):
 for gate, cmd in (("pre-commit-gate.sh", "git commit -m x"), ("pre-pr-gate.sh", "gh pr create --fill"),
                   ("pre-merge-gate.sh", "gh pr merge 1 --squash")):
     for pre in ("gtimeout 5", "caffeinate -i", "chronic", "unbuffer", "arch -arm64", "setpriv --no-new-privs", "xvfb-run -a",
-                "dbus-run-session --", "chpst -u nobody", "eatmydata", "systemd-run --user"):
+                "dbus-run-session --", "chpst -u nobody", "eatmydata", "systemd-run --user", "uv run", "npx", "direnv exec ."):
         r = run(gate, pre + " " + cmd)
         check(r.startswith("block: "), "%s blocks  %r" % (gate, pre + " " + cmd), r)
+    r = run(gate, "flock /tmp/l -c '%s'" % cmd)        # a launcher's own shell string (#1584)
+    check(r.startswith("block: "), "%s blocks  flock -c %r" % (gate, cmd), r)
 # A vacuous pass (the detector read nothing) proves nothing.
 check(len(jobs) >= 150, "corpus size %d" % len(jobs))
 print("  %d spellings across %d gates" % (len(jobs), len(GATES)))

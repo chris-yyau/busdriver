@@ -1,3 +1,10 @@
+## [7.0.3](https://github.com/chris-yyau/busdriver/compare/v7.0.2...v7.0.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **gates:** read git and gh behind everyday runners and flock -c ([#1584](https://github.com/chris-yyau/busdriver/issues/1584)) ([#1617](https://github.com/chris-yyau/busdriver/issues/1617)) ([4d15eb7](https://github.com/chris-yyau/busdriver/commit/4d15eb7d4bea8a05b9ea2beac94d59731c1a24fb)), closes [#1592](https://github.com/chris-yyau/busdriver/issues/1592)
+
 ## [7.0.2](https://github.com/chris-yyau/busdriver/compare/v7.0.1...v7.0.2) (2026-12-27)
 
 

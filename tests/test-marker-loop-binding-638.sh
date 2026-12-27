@@ -70,6 +70,9 @@ assert_block 'for f in .claude/pr-backstop-verdict.local.json .claude/pr-codex-l
 done' \
     '#638 report: four artifacts in one loop list'
 
+# #622: a line in this record silences the notice about an unreviewed merge.
+assert_block 'echo 0123abc >> .claude/commit-calls.local' '#622: append to commit-calls.local'
+
 # The WRITE twin of the same binding — this is the threat the gate names.
 assert_block "for f in $M; do echo forged > \"\$f\"; done"   'for + redirect (the forge twin)'
 assert_block "for f in $M; do echo x | tee \"\$f\"; done"    'for + tee'
@@ -194,7 +197,7 @@ fi
 # The refusals are the load-bearing half: a drain that unlinks these is not a drain, it
 # is the bypass the gate exists to stop. reviewed-commits.local is refused for the OTHER
 # reason — no gate reads it, so removing it tightens nothing and destroys the records.
-for never in bypass-log.jsonl design-review-needed.local .skip-design-review-lease.d reviewed-commits.local; do
+for never in bypass-log.jsonl design-review-needed.local .skip-design-review-lease.d reviewed-commits.local commit-calls.local; do
     # Created only if absent — bypass-log.jsonl is the real audit log written above, and
     # truncating it here would be the test faking its own evidence.
     [ -e "$TMP/.claude/$never" ] || : >"$TMP/.claude/$never"

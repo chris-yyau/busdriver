@@ -131,6 +131,9 @@ def matching(bash):
                 bad = [f'{w[:k]}|{w[k:]} by {name}' for name, s in SPLITS.items() for k in range(1, len(w))
                        if not started(run(g, cmd(' '.join((*row[:i], w[:k] + s + w[k:], *row[i + 1:])))))]
                 ok(not bad, f'{w} split at every position still starts the gate {bad}')
+        if g.startswith('post-commit'):
+            for w in ('merge', 'pull', 'cherry-pick', 'revert'):
+                ok(started(run(g, cmd('git ' + w))) and skipped(run(g, cmd(w))), f'git {w}: one start, {w} without git: skipped')
         for w in ('GIT', 'Git', 'gIt') if 'git' in words else ('GH', 'Gh', 'gH'):
             ok(started(run(g, cmd(' '.join((w, *words[1:]))))), f'{w}: one start')
         esc = [cmd('x ' + ' '.join(words)).replace(b'x ' + words[0].encode(), b'x ' + (BS + 'u%04x' % ord(words[0][0]) + words[0][1:]).encode())]
@@ -252,7 +255,7 @@ try:
     # new filter and that nothing new must run on every call, then replace the digest.
     PIN = {
         'pre-commit-gate.sh': ('153d5e37da1923bc', '2e4e386d6b29b583'),
-        'post-commit-consume-marker.sh': ('416d5e8485862e6c', '618589c1f304cd92'),
+        'post-commit-consume-marker.sh': ('416d5e8485862e6c', '26f5a7f0890bd60e'),
         'pre-pr-gate.sh': ('f2e7bce4eb8a6894', '6268d6b579f04730'),
         'post-pr-consume-marker.sh': ('416d5e8485862e6c', '9e380358442554ea'),
         'pre-merge-gate.sh': ('8cf3d7e1234fc10b', '8bd06f0222c07aae'),

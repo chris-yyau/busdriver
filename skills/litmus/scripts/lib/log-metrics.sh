@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
+# Same constraint as run-review-loop.sh, so the report resolves the writer's file.
+case "$STATE_DIR" in ""|-*|/*|*..*|*[!a-zA-Z0-9._/-]*) STATE_DIR=".claude" ;; esac
 #
 # log-metrics.sh — Append litmus review outcomes to a persistent JSONL log.
 #
@@ -18,7 +20,11 @@ STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
 # Every worktree shares the git common dir, so a record outlives the worktree that made it (#1633).
 # A state directory other than the default keeps its own log.
 _metrics_dir=$STATE_DIR
-if [[ "$STATE_DIR" == .claude ]] && _git_dir=$(git rev-parse --git-common-dir 2>/dev/null); then _metrics_dir=$_git_dir/busdriver; fi
+# An inherited GIT_DIR or GIT_COMMON_DIR must not send the record to another repository.
+if [[ "$STATE_DIR" =~ ^(\./)*\.claude/*$ ]] \
+   && _git_dir=$(env -u GIT_DIR -u GIT_COMMON_DIR git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  _metrics_dir=$_git_dir/busdriver
+fi
 METRICS_FILE="${LITMUS_METRICS_FILE:-$_metrics_dir/review-metrics.jsonl}"
 
 log_review_metrics() {

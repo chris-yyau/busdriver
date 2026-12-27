@@ -41,6 +41,17 @@ check "another state directory keeps its own log" "1 4" "$(jq -s length "$MAIN/s
 check "and the report reads that one" "Total reviews: 1" \
   "$(cd "$MAIN" && BUSDRIVER_STATE_DIR=state bash "$ROOT/scripts/litmus-metrics-report.sh" 2>/dev/null | grep '^Total reviews')"
 
+check "a state directory the review refuses is the default for the report too" "Total reviews: 4" \
+  "$(cd "$MAIN" && BUSDRIVER_STATE_DIR=/elsewhere bash "$ROOT/scripts/litmus-metrics-report.sh" 2>/dev/null | grep '^Total reviews')"
+BUSDRIVER_STATE_DIR=./.claude/ log_in "$MAIN" > /dev/null
+check "another spelling of the default is still the default" 5 "$(jq -s length "$FILE" 2>/dev/null)"
+(cd "$MAIN" && bash -ec 'source "$LIB"; cd sub; log_review_metrics PASS 0 1 commit test "{}"' 2>/dev/null)
+check "a directory change after sourcing does not move the log" 6 "$(jq -s length "$FILE" 2>/dev/null)"
+git init -q "$TMP/other"
+GIT_DIR="$TMP/other/.git" log_in "$MAIN" > /dev/null; GIT_COMMON_DIR="$TMP/other/.git" log_in "$MAIN" > /dev/null
+check "an inherited git directory does not redirect the log" "8 no" \
+  "$(jq -s length "$FILE" 2>/dev/null) $([[ -e "$TMP/other/.git/busdriver" ]] && echo yes || echo no)"
+
 log_in "$TMP/plain" > /dev/null
 check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"
 rm -r "$MAIN/.git/busdriver"; : > "$MAIN/.git/busdriver"

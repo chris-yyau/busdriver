@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # Sets METRICS_FILE the way the writer does.
-# shellcheck source=../skills/litmus/scripts/lib/log-metrics.sh
+# shellcheck source=../skills/litmus/scripts/lib/log-metrics.sh disable=SC1091
 source "$(dirname "${BASH_SOURCE[0]}")/../skills/litmus/scripts/lib/log-metrics.sh"
 
 if [[ ! -f "$METRICS_FILE" ]]; then

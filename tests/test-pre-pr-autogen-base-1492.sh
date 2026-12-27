@@ -70,6 +70,11 @@ fresh; setup topic; setup mkdir -p "$R/memory"; setup git -C "$R" mv hooks/gate.
 setup git -C "$R" -c user.email=t@t -c user.name=t -c commit.gpgSign=false commit -qm move
 expect block "a code file moved into memory/: its removal needs review"
 
+# git reads a bare origin/main as the local branch of that name before the remote one.
+fresh; setup topic; setup commit hooks/gate.sh; setup git -C "$R" update-ref refs/heads/origin/main HEAD
+setup commit memory/a.md
+expect block "a local branch named origin/main holds a code commit: review needed"
+
 # A submodule marked ignore = all: git diff leaves its new commit out unless told otherwise.
 fresh
 setup git -C "$R" config -f "$R/.gitmodules" submodule.sub.path sub

@@ -72,10 +72,15 @@ check_unit "flat command" "COMPLETE" flat
 
 # ── e2e: the guard actually fires (and actually stays quiet) ─────────────────
 echo "── careful-guard end-to-end ──"
-verdict() { # <command> -> ask|allow
-  python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]}}))' "$1" \
-    | bash "$GUARD" \
-    | grep -q '"permissionDecision":"ask"' && echo ask || echo allow
+verdict() { # <command> -> ask|allow|ERROR. Only exactly {} is an allow.
+  local out
+  out=$(python3 -c 'import json,sys; print(json.dumps({"tool_input":{"command":sys.argv[1]}}))' "$1" \
+    | bash "$GUARD") || { echo "ERROR(rc)"; return; }
+  case "$out" in
+    *'"permissionDecision":"ask"'*) echo ask ;;
+    '{}') echo allow ;;
+    *) echo "ERROR(out=$out)" ;;
+  esac
 }
 nested() { # <depth>
   python3 -c '
@@ -119,8 +124,13 @@ print(c)' "$1"
 check_cmd_dyn() { # name expected <generator output>
   check "$1" "$2" "$(verdict "$3")"
 }
-check_cmd_dyn "deep subst warns (bound was hit)"  ask "$(deep_subst 7)"
-check_cmd_dyn "deeper subst warns"                ask "$(deep_subst 12)"
+# That is the scanner's answer. On its own such a command no longer reaches the scanner: the
+# text filter in front of it finds nothing to look for (ADR 0071). Beside one of the filter's
+# words it does.
+check_cmd_dyn "deep subst alone ends at the filter"   allow "$(deep_subst 7)"
+check_cmd_dyn "deeper subst alone ends at the filter" allow "$(deep_subst 12)"
+check_cmd_dyn "deep subst warns (bound was hit)"  ask "$(deep_subst 7); git clean -n"
+check_cmd_dyn "deeper subst warns"                ask "$(deep_subst 12); git clean -n"
 # Shallow substitutions must stay silent — the bound is only hit when deep.
 check_cmd_dyn "shallow subst stays quiet"       allow "$(deep_subst 2)"
 # A payload hiding INSIDE a substitution must be caught. Codex's second finding:

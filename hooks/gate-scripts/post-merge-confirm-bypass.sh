@@ -205,7 +205,7 @@ PENDING_FILE="$REPO_DIR/$STATE_DIR/.merge-bypass-pending.local"
 SKIP_FILE="$REPO_DIR/$STATE_DIR/skip-pr-grind.local"
 LOG_FILE="$REPO_DIR/$STATE_DIR/bypass-log.jsonl"
 
-mkdir -p "$REPO_DIR/$STATE_DIR" 2>/dev/null || true
+# $STATE_DIR is not created: every write below needs a claim that is already in it (#1273).
 
 log_event() {
     # Args: event_name [reason]. Other fields read from CLAIMED_* globals.

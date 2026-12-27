@@ -31,7 +31,7 @@ cb677149356eb682b513ef37c749bd2a87cdbf1206e4fb68e2785e05f8b14d5b  hooks/gate-scr
 1a5e350d77c7cce7dbda1d784a4ba19955889c1ba42693babd8b263ec8b54d49  hooks/gate-scripts/load-orchestrator.sh
 23e47be5cc7416edc800f7dd34c6210d50fba75e40b6863a14e14358b8770f8f  hooks/gate-scripts/no-verify-gate.sh
 80dfc428b6a2b8836df55b4f0a744061296a1bc09f07b7ebe18fd5284452eb92  hooks/gate-scripts/post-commit-consume-marker.sh
-8de533b56f45779e5168b50d0b22fe1d51a0e4fac58c85ab752685e1a67e9401  hooks/gate-scripts/post-merge-confirm-bypass.sh
+720cc2c8a0cd9a81a9da26db5185261b9240b60a0a6f422359698ade3504f1ca  hooks/gate-scripts/post-merge-confirm-bypass.sh
 dc4ee889f6dee24c7d7ae068f4bbcb0fc86ce0ca1e6ff23ee869c4663c1c6351  hooks/gate-scripts/post-pr-consume-marker.sh
 f953cfb90da3b9bbf7d0009499aab419e67a8bf5b51d91a410afd317675a4ed4  hooks/gate-scripts/pre-commit-gate.sh
 91acb07d79893f5b65e732dfda824b45f728a72f865e11ac7351d3cb1937e08f  hooks/gate-scripts/pre-implementation-gate.sh

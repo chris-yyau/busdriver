@@ -141,6 +141,13 @@ for above in (TAB + BS, "a" + NL + TAB * 2 + BS + NL + BS, TAB + BS * 2 + NL + T
 for opener, above in (("<<-A", "a" + BS + NL + TAB + BS), ("<<-A", TAB + "a" + BS), ("<<-A", TAB + BS * 3), ("<<A", TAB + BS)):
     c = "cat " + opener + " <<'B'" + NL + above + NL + "A" + NL + A + BS + NL + "B" + NL + "git commit -m x" + NL + "A" + NL + "B" + NL + "true"
     check(not g.git_commit(c)[0], "%r" % c)
+for rest in ("echo x", "echo r", "ls -r"):       # an unquoted text that never ends, up to a letter that marks what is hidden
+    c = "cat <<A <<'B'" + NL + "'" + BS + NL + "A" + NL + "B" + NL + rest
+    try:
+        got = g.git_commit(c)[0]
+    except ValueError as error:
+        got = error
+    check(got is False, "%r" % c, got)
 for one in ("A", "-tree", "git commit"):
     for two in ("B", "E F", "git commit"):
         opener = "cat <<'%s' <<'%s'" % (one, two) + NL

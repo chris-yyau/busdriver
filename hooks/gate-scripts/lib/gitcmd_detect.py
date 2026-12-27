@@ -599,10 +599,21 @@ class _CaseInside(Exception):
 _CONTINUED_RE = re.compile(r'(?:[^\\\n](?:\\\\)*|^(?:\\\\)+)\\\n(?:\\\n)*\Z', re.M)
 
 
+def _text_end(cmd, i, delim, own):
+    # Where the here-document text at i ends, and the index past its last line.
+    import shell_lex
+    end, past = shell_lex._heredoc_terminator(cmd, i, delim)
+    while own == 'bare' and end < past:
+        text = re.sub(r'(?m)^\t+', '', cmd[i:end]) if delim[1] else cmd[i:end]      # `<<-` drops the tabs
+        if not _CONTINUED_RE.search(text):
+            break
+        i, (end, past) = past, shell_lex._heredoc_terminator(cmd, past, delim)      # joined to the line above: no end
+    return end, past
+
+
 def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), last=None):
     """What _comments finds in the here-documents that start at `i`, and where they end. With
     `last`, where each line is last, one without an end is a shift in an index, not text."""
-    import shell_lex
     found, quoted = [], []
     for n, (delim, own) in enumerate(texts):        # its last line may look like a comment: `<<'#E'`
         if data and cmd.startswith(_GONE, i):       # its text was taken out, and its last line
@@ -610,11 +621,7 @@ def _comment_texts(cmd, i, texts, kind, depth, data=False, nested=None, by=(), l
             continue
         if last is not None and last.get(delim, -1) < i:
             continue
-        at, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
-        below = at
-        while own == 'bare' and end < i and _CONTINUED_RE.search(       # joined to the line above: no end
-                re.sub(r'(?m)^\t+', '', cmd[below:end]) if delim[1] else cmd[below:end]):       # `<<-` drops the tabs
-            below, (end, i) = i, shell_lex._heredoc_terminator(cmd, i, delim)
+        at, (end, i) = i, _text_end(cmd, i, delim, own)
         if nested is not None:
             nested.append((at, end, own, by[n]))
         if data:
@@ -1028,9 +1035,10 @@ def _released(text):
 
 
 # Before what _masked hid, in hex and with its kind after it, one word for every reader. The text of
-# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `b`. `x`: the others.
+# a here-document: `r` if a shell may run it, `q` if nothing in it is live, or `u`. `x`: the others.
+# No hex digit, which with a letter of what comes after it would be read as more hex.
 _HID = os.urandom(8).hex()
-_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqbx])')
+_HID_RE = re.compile(_HID + '([0-9a-f]*)([rqux])')
 _FED_RE = re.compile(r'\\[\\$`]|\$\(|`')
 _QUOTE_RE = re.compile(r'''\\[\s\S]?|\$?'|"''')
 
@@ -1346,7 +1354,7 @@ def _masked(cmd, inner=False, fed=0):
         return ''.join(out) + cmd[at:]
     for a, b, own, by in nested:
         if own:
-            hide.append((a, b - 1, 'r' if to_shell(by) else 'q' if own == 'quoted' else 'b'))      # its last newline stays
+            hide.append((a, b - 1, 'r' if to_shell(by) else 'q' if own == 'quoted' else 'u'))      # its last newline stays
             misled = misled or _quote_at_end(cmd[a:b])
         elif "'" in cmd[a:b] or '"' in cmd[a:b]:
             hide.append((a, b, 'x'))
@@ -6974,7 +6982,7 @@ def _all_chunks(cmd, _depth=0, _truncated=None, _decode=False, _handed=False, _l
                         fed.append(hidden)
                     elif x[-1] == 'x':
                         subst += _command_substitutions('"${%s}"' % hidden)
-                    elif x[-1] == 'b':
+                    elif x[-1] == 'u':
                         subst += _text_substitutions(hidden)
                 subst = _shown(subst)
             # A `bash -c`/`eval` argument, or an unquoted here-document body, may have lost a

@@ -5604,7 +5604,7 @@ def redirect_view(cmd):
 # escape, a $ or # that opens nothing, or text with none of these. Each starts with its own
 # character, so a scan is linear.
 _PLAIN_PIECE_RE = re.compile(
-    r"""'[^']*'|"(?:[^"\\`$]|\\.|\$\{\w+\}|\$(?!(?:\\\n)*[({]))*"|\\.|\$(?!(?:\\\n)*')"""
+    r"""'[^']*'|"(?:[^"\\`$]|\\.|\$\{\w+\}|\$(?!(?:\\\n)*[({]))*"|\\.|\$(?!(?:\\\n)*['[])"""
     r"""|(?<=[^\s;|&()<>])#|[^'"\\`$#]+""", re.S)
 
 
@@ -5615,8 +5615,10 @@ def mask_quoted_gt(cmd):
     Safe because "…" with no substitution in it is one word of data, as '…' is, and text a shell
     runs (bash -c, eval, a pipe into sh) is is_file_mod's to classify with either quote. Masked,
     not dropped, so a quoted target is still a target. Only for a command that is plain pieces
-    from end to end: a comment, a backtick, $'…', a heredoc or "$(…)" may move where a quote
-    starts, so the command is returned as it is and a quoted > blocks as before."""
+    from end to end: a comment, a backtick, $'…', a heredoc, "$(…)" or arithmetic (zsh ends it at
+    its )) whatever quote is open) may move where a quote starts, so the command is returned as
+    it is and a quoted > blocks as before. By intent this over-reads: `$$[1]` and `\\((` count as
+    arithmetic too. That only keeps a block the check always gave; do not add shapes to free them."""
     masked, bare, i = [], [], 0
     while i < len(cmd):
         m = _PLAIN_PIECE_RE.match(cmd, i)
@@ -5628,7 +5630,8 @@ def mask_quoted_gt(cmd):
         elif piece[0] != _SQ and piece != chr(92) + chr(10):
             bare.append(piece)
         masked.append(piece)
-    return cmd if "<<" in "".join(bare) else "".join(masked)
+    bare = "".join(bare)
+    return cmd if any(x in bare for x in ("<<", "((")) else "".join(masked)
 
 
 def heredoc_frees(cmd):

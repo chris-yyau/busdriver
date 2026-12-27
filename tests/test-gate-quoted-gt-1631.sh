@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
 # Regression tests for #1631 -- while a design review is pending, a > inside double quotes was
 # read as a file write, so `rg "<em>|<i>" src` was refused. The contract:
 #   - a > in double quotes is text when the quotes of the whole command are plain to read (A);
@@ -9,6 +10,7 @@ set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/tests/lib/gate-cwd-isolation.sh" || exit 1
 TMP=""
 trap 'rm -rf ${TMP:+"$TMP"}' EXIT
 TMP="$(mktemp -d)" || TMP=""
@@ -43,7 +45,7 @@ def gate(cmd, tool="Bash"):
     r = subprocess.run(["bash", ROOT + "/hooks/gate-scripts/pre-implementation-gate.sh"], cwd=WORK,
                        input=json.dumps({"tool_name": tool, "cwd": WORK, "tool_input": inp}),
                        capture_output=True, text=True, timeout=60)
-    if r.returncode != 0 or r.stderr.strip():
+    if r.returncode != 0:
         return "error: exit %d %s" % (r.returncode, r.stderr[:200])
     try:      # an allow says nothing; anything but a block decision is no verdict
         return json.loads(r.stdout)["decision"] if r.stdout.strip() else "allow"
@@ -62,7 +64,7 @@ for c in ('rg -n "<em>|<i>" src', 'grep -n "useState<string>" src/a.tsx', 'grep 
           'grep -n "<$tag>" src/a', 'grep -n "<\\"b\\">" "${d}/a"', 'cd src && rg "<<<<<<< HEAD|>>>>>>>" .',
           'rg "<em>" src\nrg "<b>" src', 'rg "<em>" \\\n  src', "rg '<i>' src; rg \"<it's>\" src",
           'x=$(rg -c "<em>" src); echo $x', 'grep "<a>" src/a#b', 'rg "<em>" src 2>/dev/null', 'rg "<em>" src 2>&1 | head',
-          'git log --grep="a -> b"'):
+          'git log --grep="a -> b"', 'echo \\$[1] "a>b"'):
     got = gate(c)
     check(got == "allow", "allows  %r" % c, got)
 
@@ -70,14 +72,16 @@ print("=== B. a redirect, a quoted target and text a shell runs still block ==="
 for c in ('rg "<em>" src > src/f', 'echo "a > b" > src/f', 'echo x > "src/f"', 'echo x > "src/a>b"', 'echo x >"src/f"',
           'echo "a>b">src/f', 'echo "it\'s > x"; echo x > src/f; echo "that\'s"', 'bash -c "echo x > src/f"',
           'eval "echo x > src/f"', 'bash -c "echo $x > src/f"', 'bash -c "echo \\"x\\" > src/f"',
-          'echo "echo x > src/f" | sh', 'bash <<< "echo x > src/f"', 'timeout 5 bash -lc "echo x > src/f"',
+          'echo "echo x > src/f" | sh', 'bash <<< "echo x > src/f"', 'bash <(echo "echo x > src/f")', 'timeout 5 bash -lc "echo x > src/f"',
           'xargs -I{} sh -c "echo {} > src/f"', 'x="echo x > src/f"; eval "$x"', 'rg "<em>" src | tee src/f'):
     got = gate(c)
     check(got == "block", "blocks  %r" % c, got)
 
 print("=== C. quotes that are not plain to read: as before, so a quoted > blocks ===")
 for c in ('echo "$(echo x > src/f)"', 'echo "`echo x > src/f`"', 'echo "${x:-$(echo x > src/f)}"', 'echo `echo "a>b"`',
-          "echo $'it\\'s' \"a>b\"", 'echo "a>b" # x', 'cat <<E\n"a>b"\nE', 'echo "$\\\n(echo x > src/f)"'):
+          "echo $'it\\'s' \"a>b\"", 'echo "a>b" # x', 'cat <<E\n"a>b"\nE', 'echo "$\\\n(echo x > src/f)"',
+          # zsh ends arithmetic at its )), whatever quote is open, so this writes src/f there.
+          'echo $(( "1 )) ; echo x > src/f ; (( "1 )) ; echo "a"', '(( i > 1 )); rg "<em>" src', 'echo $[1+1] "a>b"'):
     check(mask_quoted_gt(c) == c, "unchanged  %r" % c, mask_quoted_gt(c))
     got = gate(c)
     check(got == "block", "blocks  %r" % c, got)

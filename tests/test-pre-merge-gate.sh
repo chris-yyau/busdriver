@@ -2422,6 +2422,28 @@ else
     printf "  FAIL  command-prefixed merge not recognized (got=%s)\n" "$_pmcb_real"; FAIL=$((FAIL + 1))
 fi
 
+# #1273: with the shell left in the design-token directory, a state directory made there read as a
+# broken token and blocked every session. Without a waiting claim the hook has nothing to write.
+echo ""
+echo "── post-merge-confirm-bypass creates no state directory (#1273) ──"
+_pmcb_tmp=$(mktemp -d)
+git init -q "$_pmcb_tmp"
+_pmcb_tokens="$_pmcb_tmp/.git/busdriver/design-review-needed.local.d"
+mkdir -p "$_pmcb_tokens"
+for _pmcb_cmd in 'gh pr merge 5' 'echo gh pr merge 5'; do
+    TOTAL=$((TOTAL + 1))
+    _pmcb_rc=0
+    jq -n --arg c "$_pmcb_cmd" --arg d "$_pmcb_tokens" \
+        '{tool_name: "Bash", cwd: $d, tool_input: {command: $c}, tool_response: {stdout: "", stderr: ""}}' \
+        | env -u BUSDRIVER_STATE_DIR bash "$PMCB" >/dev/null 2>&1 || _pmcb_rc=$?
+    if [[ "$_pmcb_rc" == 0 && -z "$(ls -A "$_pmcb_tokens")" ]]; then
+        printf "  PASS  '%s' leaves the token directory empty\n" "$_pmcb_cmd"; PASS=$((PASS + 1))
+    else
+        printf "  FAIL  '%s' (rc=%s) left: %s\n" "$_pmcb_cmd" "$_pmcb_rc" "$(ls -A "$_pmcb_tokens")"; FAIL=$((FAIL + 1))
+    fi
+done
+rm -rf "$_pmcb_tmp"
+
 # ═══════════════════════════════════════════════════════════════════════
 # RESULTS
 # ═══════════════════════════════════════════════════════════════════════

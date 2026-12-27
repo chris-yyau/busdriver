@@ -78,9 +78,11 @@ ok(len(real) >= 15, f'the parser itself finds or refuses {len(real)} of them')
 raw = subprocess.run(['/bin/bash', '-c', HARNESS], input=payload('git merge x').replace(b'git', BS.encode() + b'u0067it') + b'\0', capture_output=True).stdout
 ok(raw == b'parse\n', 'a letter written as a backslash-u escape')
 loc = next((x for x in ('en_US.UTF-8', 'C.UTF-8', 'C.utf8', 'en_US.utf8') if x in subprocess.run(['locale', '-a'], capture_output=True, text=True).stdout.split()), None)
+if loc is None:
+    print('  note: no UTF-8 locale here, so an invalid byte is only tried in C')
 for b in BASHES:
     r = subprocess.run([b, '-c', HARNESS], input=b"\xff g''it merge x \xff\0", capture_output=True, env={'LC_ALL': loc or 'C', 'PATH': os.environ['PATH']})
-    ok(loc is not None and r.stdout == b'parse\n', f'{b}: beside an invalid UTF-8 byte, {loc}')
+    ok(r.stdout == b'parse\n', f"{b}: beside an invalid UTF-8 byte, {loc or 'C'}")
 
 print('== the filter against the parser')
 GAPS = ['', "''", '""', BS, BS + NL, '$()', BT * 2, '$( )', '$' + '{E}', '$E', '$(:)', '$@', '$*', '"$@"', '$1', '<()', '$(())', '$[]', '"$()"', '"' + BT * 2 + '"', "'$()'",
@@ -116,9 +118,12 @@ for b in BASHES:
                  'gi' + 'n' * 60000, 'en' + BS * 20000, 'n', BS, 'n' + BS, 'e"', "en'", 'gn', '$', 'e$'):
         data = b'"Bash"' + (unit * (65536 // len(unit) + 1)).encode()[:65530]
         a = resource.getrusage(resource.RUSAGE_CHILDREN)
-        p = subprocess.run([b, '-c', HARNESS], input=data + b'\0', capture_output=True)
+        try:
+            out = subprocess.run([b, '-c', HARNESS], input=data + b'\0', capture_output=True, timeout=30).stdout
+        except subprocess.TimeoutExpired:
+            out = b''
         z = resource.getrusage(resource.RUSAGE_CHILDREN)
-        worst = max(worst, (z.ru_utime + z.ru_stime - a.ru_utime - a.ru_stime if p.stdout in (b'skip\n', b'parse\n') else 99, unit[:6]))
+        worst = max(worst, (z.ru_utime + z.ru_stime - a.ru_utime - a.ru_stime if out in (b'skip\n', b'parse\n') else 99, unit[:6]))
     ok(worst[0] < 1, f'{b}: worst {worst[0]:.3f} s ({worst[1]!r})')
 
 print(f'RESULT: {count[0]} passed, {count[1]} failed')

@@ -52,6 +52,18 @@ GIT_DIR="$TMP/other/.git" log_in "$MAIN" > /dev/null; GIT_COMMON_DIR="$TMP/other
 check "an inherited git directory does not redirect the log" "8 no" \
   "$(jq -s length "$FILE" 2>/dev/null) $([[ -e "$TMP/other/.git/busdriver" ]] && echo yes || echo no)"
 
+# Git before 2.31 prints an unknown --path-format back as text and still succeeds.
+mkdir "$TMP/bin"; REAL_GIT=$(command -v git); export REAL_GIT
+cat > "$TMP/bin/git" <<'EOF'
+#!/usr/bin/env bash
+args=()
+for a in "$@"; do case "$a" in --path-format=*) printf '%s\n' "$a" ;; *) args+=("$a") ;; esac; done
+exec "$REAL_GIT" "${args[@]}"
+EOF
+chmod +x "$TMP/bin/git"
+PATH="$TMP/bin:$PATH" log_in "$MAIN/sub" > /dev/null
+check "a git without --path-format records in the shared log too" 9 "$(jq -s length "$FILE" 2>/dev/null)"
+
 log_in "$TMP/plain" > /dev/null
 check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"
 rm -r "$MAIN/.git/busdriver"; : > "$MAIN/.git/busdriver"

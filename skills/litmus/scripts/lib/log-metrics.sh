@@ -22,7 +22,8 @@ case "$STATE_DIR" in ""|-*|/*|*..*|*[!a-zA-Z0-9._/-]*) STATE_DIR=".claude" ;; es
 _metrics_dir=$STATE_DIR
 # An inherited GIT_DIR or GIT_COMMON_DIR must not send the record to another repository.
 if [[ "$STATE_DIR" =~ ^(\./)*\.claude/*$ ]] \
-   && _git_dir=$(env -u GIT_DIR -u GIT_COMMON_DIR git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+   && _git_dir=$(env -u GIT_DIR -u GIT_COMMON_DIR git rev-parse --git-common-dir 2>/dev/null) \
+   && _git_dir=$(CDPATH='' cd -- "$_git_dir" && pwd -P); then  # not --path-format: it needs git 2.31
   _metrics_dir=$_git_dir/busdriver
 fi
 METRICS_FILE="${LITMUS_METRICS_FILE:-$_metrics_dir/review-metrics.jsonl}"

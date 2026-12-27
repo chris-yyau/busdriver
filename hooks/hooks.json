@@ -481,25 +481,6 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "mcp__.*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/contained-launch.sh",
-            "args": [
-              "closed",
-              "PATH=/usr/bin:/bin",
-              "CLAUDE_PLUGIN_ROOT=${CLAUDE_PLUGIN_ROOT}",
-              "/bin/bash",
-              "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/sanitized-node.sh",
-              "post:mcp-health-check",
-              "scripts/hooks/mcp-health-check.js",
-              "standard,strict"
-            ]
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {

@@ -43,9 +43,7 @@
 #
 # Re-imported vars (see ADR 0016): CLAUDE_PLUGIN_ROOT locates this wrapper + the
 # runner (Claude-set, authoritative over the settings `env` block); HOME for tools
-# that need it (re-derived from passwd below); CLAUDE_HOOK_EVENT_NAME because a
-# contained hook may branch Pre- vs Post-event on it (Claude-set per event, not the
-# settings-env injection channel).
+# that need it (re-derived from passwd below).
 set -euo pipefail
 
 # ── Disposition ────────────────────────────────────────────────────────────

@@ -172,10 +172,10 @@ START
   │     # Same substitution convention as `<PR_NUMBER>` / `<owner>` / `<repo>`
   │     # template values used throughout this SKILL.md — Claude substitutes the
   │     # literal value at run time before executing the bash.
-  └── Initialize (after a Shipping refusal, "Grinding again" in references/completion.md
-                   keeps every value instead): PRIOR_COMMIT_SHA=none, PRIOR_ATTEMPTS=[],
+  └── Initialize: PRIOR_COMMIT_SHA=none, PRIOR_ATTEMPTS=[],
                    fix_round=0, wait_round=0,
                    round_number=0,
+                   # "Grinding again" (references/completion.md) keeps every value of this list.
                    # round_number is pre-incremented at the TOP of each loop
                    # iteration (before dispatch), so the first dispatch receives
                    # ROUND=1, the second ROUND=2, etc. It is the N in

@@ -85,7 +85,7 @@ fresh() {
       && on_main 2 "${1:-body}"; } 2>/dev/null || { echo "  FAIL  fixture"; exit 1; }
     OLD=$(git -C "$W" rev-parse HEAD)
 }
-run() { OUT=$(PATH="$TMP/bin:$PATH" GH_HOST=evil.example GH_REPO=x/y bash "$UPDATE" 7 o/r "$W" "$OLD" 2>/dev/null); RC=$?; }
+run() { OUT=$(PATH="$TMP/bin:$PATH" GH_HOST=evil.example GH_REPO=x/y bash "$UPDATE" 7 o/r "$W" "$OLD" "${BASE:-main}" 2>/dev/null); RC=$?; }
 called() { grep -c -- "$1" "$FIX/calls"; }
 untouched() { is "$1: exit code" "$2" "$RC"; is "$1: branch and worktree unchanged" "$OLD $OLD" \
   "$(git -C "$O" rev-parse topic) $(git -C "$W" rev-parse HEAD)"; is "$1: no comment" 0 "$(called 'pr comment')"; }
@@ -132,7 +132,7 @@ echo "── refusals ──"
 # Someone checks main out just before the worktree moves.
 fresh; setup git -C "$W" branch -q main origin/main
 shim "case \"\$*\" in 'merge --ff-only '*) '$(command -v git)' checkout -q main ;; esac"
-PATH="$FIX/bin:$PATH" run; is "main checked out meanwhile" 1 "$RC"; is "main checked out meanwhile: no comment" 0 "$(called 'pr comment')"
+PATH="$FIX/bin:$PATH" run; is "main checked out meanwhile" 1 "$RC"; is "main checked out meanwhile: the PR branch keeps its commit" "$OLD" "$(git -C "$W" rev-parse topic)"; is "main checked out meanwhile: no comment" 0 "$(called 'pr comment')"
 case "$OUT" in *"; it is on main at "*) ok "...and the message names it" ;; *) bad "...and the message names it ($OUT)" ;; esac
 # shellcheck disable=SC2016  # the shim's own arguments
 fresh; shim 'case "$1 $2" in "merge-tree --write-tree") exit 129 ;; esac'
@@ -150,6 +150,9 @@ fresh; printf 'main\nrelease\n' > "$FIX/base"; run; untouched "another base befo
 is "another base before the update: no update" 0 "$(called update-branch)"
 fresh; printf 'BEHIND\nBLOCKED\n' > "$FIX/status"; run; untouched "no longer behind before the update" 1
 is "no longer behind before the update: no update" 0 "$(called update-branch)"
+fresh; echo CLEAN > "$FIX/status"; BASE=release run; untouched "a base this grind did not check, not behind" 1
+fresh; BASE=release run; untouched "a base this grind did not check" 1
+is "a base this grind did not check: no update" 0 "$(called update-branch)"
 fresh; : > "$FIX/refuse"; run; untouched "GitHub refuses" 1
 case "$OUT" in "error: the branch update request failed, "*"gh: refused (HTTP 422) ") ok "GitHub refuses: its answer is quoted" ;; *) bad "GitHub refuses: its answer is quoted ($OUT)" ;; esac
 fresh; : > "$FIX/stuck"; run; untouched "the head never moves" 1
@@ -186,7 +189,7 @@ is "an ignored file the base starts to track: exit code" 1 "$RC"
 is "an ignored file the base starts to track: kept" secret "$(cat "$W/env.local")"
 fresh; : > "$FIX/nocomment"; run; is "a failed comment is an error" 1 "$RC"
 case "$OUT" in "error: the branch update was requested, but the comment"*) ok "...that says the branch was updated" ;; *) bad "...that says the branch was updated ($OUT)" ;; esac
-for a in "0 o/r /w $OLD" "7x o/r /w $OLD" "7 o /w $OLD" "7 o/r w $OLD" "7 o/r /w ${OLD:0:8}" "7 o/r /w"; do
+for a in "0 o/r /w $OLD main" "7x o/r /w $OLD main" "7 o /w $OLD main" "7 o/r w $OLD main" "7 o/r /w ${OLD:0:8} main" "7 o/r /w $OLD"; do
     # shellcheck disable=SC2086  # the words are the arguments
     PATH="$TMP/bin:$PATH" bash "$UPDATE" $a >/dev/null 2>&1; is "bad arguments: ${a%% [0-9a-f]*[0-9a-f]}" 2 "$?"
 done

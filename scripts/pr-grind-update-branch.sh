@@ -4,7 +4,7 @@
 # is only behind its base, merge the base into it on GitHub, bring the worktree to the new
 # head and ask Kody for a review, so the grind can go round again without the operator.
 #
-# Usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD>
+# Usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD> <BASE_BRANCH>
 # It never rebases, never pushes, never merges the PR. Prints one line:
 #   exit 0  updated: head=<40 hex> base=<40 hex> updates=<n>/3
 #   exit 3  not behind: <mergeStateStatus>       nothing was changed
@@ -14,9 +14,9 @@
 set -uo pipefail
 LIMIT=3
 
-usage() { echo "usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD>" >&2; exit 2; }
-[ "$#" -eq 4 ] || usage
-PR=$1 REPO=$2 WT=$3 OLD=$4
+usage() { echo "usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD> <BASE_BRANCH>" >&2; exit 2; }
+[ "$#" -eq 5 ] && [ -n "$5" ] || usage
+PR=$1 REPO=$2 WT=$3 OLD=$4 BASE=$5
 case "$PR" in '' | 0* | *[!0-9]*) usage ;; esac
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
 case "$WT" in /*) ;; *) usage ;; esac
@@ -52,12 +52,13 @@ STATUS=$(field mergeStateStatus)
 [ "$(field state)" = OPEN ] || fail "PR $PR is not open"
 [ "$(field isCrossRepository)" = false ] || fail "PR $PR comes from a fork"   # Step 0 refuses those too
 [ "$(field headRefOid)" = "$OLD" ] || fail "the PR head moved from the reviewed head $OLD"
+[ "$(field baseRefName)" = "$BASE" ] || fail "PR $PR no longer targets $BASE, the base of this grind"
 case "$STATUS" in
   BEHIND) ;;
   "" | UNKNOWN) fail "GitHub does not say whether PR $PR is behind" ;;
   *) echo "not behind: $STATUS"; exit 3 ;;
 esac
-BRANCH=$(field headRefName) BASE=$(field baseRefName)
+BRANCH=$(field headRefName)
 on_branch "$OLD" || fail "the worktree is not on $BRANCH at the reviewed head $OLD"
 clean || fail "the worktree has uncommitted changes"
 # origin must be the PR's own repository, by the rule the dispatcher pushes by (#890): not a fork or a mirror.
@@ -102,7 +103,7 @@ if [ "$(git log -1 --format=%P "$NEW")" != "$OLD $FLOOR" ] || ! git merge-base -
   fail "$DONE $NEW is not a merge of the current $BASE into the reviewed head"
 fi
 # Someone's own merge of the same two commits may hold more than git makes of them.
-if [ "$(git merge-tree --write-tree "$OLD" "$FLOOR")" != "$(git rev-parse "$NEW^{tree}")" ]; then
+if ! WANT=$(git merge-tree --write-tree "$OLD" "$FLOOR") || ! GOT=$(git rev-parse "$NEW^{tree}") || [ -z "$WANT" ] || [ "$WANT" != "$GOT" ]; then
   fail "$DONE $NEW holds changes that merging $BASE does not explain"
 fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed after $NEW"; fi

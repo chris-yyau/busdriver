@@ -991,7 +991,8 @@ BC_MISSING=""
 if [[ -n "$BC_GREEN" && -n "$BC_STEP" && -n "$BC_ROUTE" && "$BC_GREEN" -lt "$BC_STEP" && "$BC_STEP" -lt "$BC_ROUTE" ]]; then
   BC_TEXT=$(sed -n "${BC_STEP},${BC_ROUTE}p" "$SKILL_COMPLETION_DOC")
   # shellcheck disable=SC2016  # literal backticks being searched for
-  for _w in 'scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>"' \
+  for _w in 'scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>" "<full 40-char HEAD_FULL_SHA from the classification block>"' \
+            "'<PR_BASE_BRANCH>'" \
             'skipped only with `--no-merge`' 'run NOTHING below this step' \
             '`BASE_SHA` = the printed `base`' '`wait_round` = 0'; do
     grep -qF -- "$_w" <<<"$BC_TEXT" || BC_MISSING="$BC_MISSING [$_w]"

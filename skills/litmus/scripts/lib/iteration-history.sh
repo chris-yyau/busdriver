@@ -292,11 +292,12 @@ lineage_key() {
   case "${#root}" in 40|64) ;; *) return 1 ;; esac
   # Not --short: that prints heads/<branch> once a tag has the branch's name (#1333). Records written
   # under such a key are not matched: a one-time reset, accepted in
-  # docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md. A branch literally named heads/<x> gets
-  # a leading ":", which no ref name can hold, so it never picks those records up.
+  # docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md. A branch literally named heads/<x> or
+  # refs/<x> (git's two longer spellings) gets a leading ":", which no ref name can hold, so it never
+  # picks those records up.
   branch=$(export PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1; /usr/bin/env git symbolic-ref --quiet HEAD 2>/dev/null) || return 1
   case "$branch" in
-    refs/heads/heads/?*) branch=:${branch#refs/heads/} ;;
+    refs/heads/heads/?*|refs/heads/refs/?*) branch=:${branch#refs/heads/} ;;
     refs/heads/?*) branch=${branch#refs/heads/} ;;
     *) return 1 ;;
   esac

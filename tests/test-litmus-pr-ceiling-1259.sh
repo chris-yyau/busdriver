@@ -411,8 +411,10 @@ check "the key is still <root>@feature" '[ "${K##*@}" = feature ] && [ "$(LIB li
 LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
 rc=0; RUN_PR || rc=$?
 check "the attempts spent before the tag still count: refused, nothing dispatched" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && [ "$(reviews)" = 0 ]'
-git checkout -q -b heads/feature
-check "a branch named heads/feature does not take the key old records gave feature with a tag" '[ "$(LIB lineage_key)" = "${K%@*}@:heads/feature" ]'
+for b in heads/feature refs/heads/feature; do
+    git update-ref "refs/heads/$b" HEAD; git symbolic-ref HEAD "refs/heads/$b"
+    check "a branch named $b does not take a key old records could give feature" '[ "$(LIB lineage_key)" = "${K%@*}@:$b" ]'
+done
 git update-ref refs/other/x HEAD; git symbolic-ref HEAD refs/other/x
 check "a HEAD outside refs/heads/ has no key" '[ "$(git symbolic-ref HEAD)" = refs/other/x ] && ! LIB lineage_key'
 

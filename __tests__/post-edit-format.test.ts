@@ -37,12 +37,12 @@ describe.skipIf(process.platform === 'win32')('post-edit-format', () => {
 
   /** Edits src/a.ts in `dir` and returns what the stand-in formatters were asked to do. */
   function edit(dir: string, sessionProject?: string): string {
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${path.join(tmp, 'path')}:${process.env.PATH}` }
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PLUGIN_ROOT: REPO_ROOT, PATH: `${path.join(tmp, 'path')}:${process.env.PATH}` }
     for (const name of ['CLAUDE_PROJECT_DIR', 'CLAUDE_PACKAGE_MANAGER', 'ECC_HOOK_PROFILE', 'ECC_DISABLED_HOOKS', 'ECC_DRY_RUN']) delete env[name]
     if (sessionProject !== undefined) env.CLAUDE_PROJECT_DIR = sessionProject
     const input = JSON.stringify({ tool_name: 'Edit', tool_input: { file_path: path.join(dir, 'src', 'a.ts') } })
     const r = spawnSync(process.execPath, [RUNNER, 'post:edit:format', 'scripts/hooks/post-edit-format.js', 'standard,strict'], {
-      input, env, encoding: 'utf8'
+      input, env, encoding: 'utf8', cwd: dir // so a fallback to the hook's own cwd would format the file
     })
     expect(r.status).toBe(0)
     return fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8') : ''

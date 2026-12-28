@@ -1,3 +1,10 @@
+## [7.1.12](https://github.com/chris-yyau/busdriver/compare/v7.1.11...v7.1.12) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** find the write's directory in the classifier's process ([#1647](https://github.com/chris-yyau/busdriver/issues/1647)) ([94b2b4e](https://github.com/chris-yyau/busdriver/commit/94b2b4ed4e13bbb202813b24412603b8fdc34250)), closes [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314)
+
 ## [7.1.11](https://github.com/chris-yyau/busdriver/compare/v7.1.10...v7.1.11) (2026-12-28)
 
 

@@ -185,7 +185,8 @@ done
 BF="$TMP/body.md"
 { echo text > "$BF" && mkfifo "$TMP/fifo" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink" &&
     dd if=/dev/zero of="$TMP/big.md" bs=1048576 count=1 2>/dev/null &&
-    dd if=/dev/zero of="$TMP/fits.md" bs=1048575 count=1 2>/dev/null; } || { echo "  FAIL  body files"; exit 1; }
+    dd if=/dev/zero of="$TMP/fits.md" bs=1048575 count=1 2>/dev/null &&
+    echo text > "$TMP/é.md"; } || { echo "  FAIL  body files"; exit 1; }
 echo "=== A2. a body file that is there, named by its whole path, is allowed ==="
 for c in \
     "gh pr create --base main --head topic --title 'fix: x' --body-file $BF" \
@@ -207,6 +208,12 @@ for c in \
     "gh pr create --head topic --title t --body-file $BF --body-file $TMP/fifo" \
     "gh pr create --head topic --title t --body-file $TMP" \
     "gh pr create --head topic --title t --body-file $TMP/missing.md" \
+    "gh pr create --head topic --title t --body-file $R/../body.md" \
+    "gh pr create --head topic --title t --body-file /proc/self/cwd/f" \
+    "gh pr create --head topic --title t --body-file $TMP/é.md" \
+    "gh pr create --head topic --title t --body-file \"'$BF'\" # don't" \
+    "# don't
+gh pr create --head topic --title t --body-file \"'$BF'\"" \
     "gh pr create --head topic --title t --body-file /dev/stdin" \
     "gh pr create --head topic --title t --body-file $TMP/big.md" \
     "gh pr create --head topic --title t --body-file $BF"'"$X"' \

@@ -10424,8 +10424,9 @@ def _cluster_reads_file(t, it, heredoc):
     return False
 
 
-# A whole path with nothing in it that a shell would expand.
-_WHOLE_PATH_RE = re.compile(r'/[\w./@:+,=-]+')
+# A whole path with nothing in it that a shell would expand, and no `..`. Not under /dev, /proc or /sys:
+# such a file may be another one for gh than for the gate, or hold a reader back.
+_WHOLE_PATH_RE = re.compile(r'(?!/(?:dev|proc|sys)/)(?:/(?!\.\.?(?:/|$))[\w.@:+,=-]+)+', re.ASCII)
 _FIND = '/usr/bin/find'
 
 

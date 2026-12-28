@@ -7372,10 +7372,50 @@ def _write_extras(cmd):
     return out, complete
 
 
+def _design_target(d):
+    """"<tool> <abspath>" when payload d writes, by its path, a design document; else "". The
+    grammar mirrors the detector (check-design-document.sh) VERBATIM: a mismatch would deadlock a
+    review on the doc it waits for."""
+    try:
+        tool = d.get("tool_name", d.get("toolName", ""))
+        if tool not in ("Write", "Edit", "MultiEdit"):
+            return ""
+        inp = d.get("tool_input", d.get("toolInput", {}))
+        if isinstance(inp, str):
+            inp = json.loads(inp)
+        if not isinstance(inp, dict):
+            return ""
+        fp = inp.get("file_path", inp.get("filePath", ""))
+        if not fp and tool == "MultiEdit":
+            eds = inp.get("edits", [])
+            if isinstance(eds, list) and eds and isinstance(eds[0], dict):
+                fp = eds[0].get("file_path", eds[0].get("filePath", ""))
+        if not fp:
+            return ""
+        cwd = d.get("cwd") or "."
+        norm = os.path.normpath(fp if os.path.isabs(fp) else os.path.join(cwd, fp))
+        sd = os.environ.get("BUSDRIVER_STATE_DIR", ".claude")
+        if not (re.search(r"(^|/)(PLAN|DESIGN|ARCHITECTURE)[^/]*\.md$", norm, re.I)
+                or re.search(r"(^|/)(" + re.escape(sd) + r"|docs)/([^/]+/)*(plans|specs)/.*\.md$", norm)):
+            return ""
+        # The abspath is the payload-cwd-resolved `norm` (NOT the raw fp): the gate's
+        # _design_prearm_or_block re-resolves via gate_marker_norm_path (cd+pwd -P), which for a
+        # RELATIVE fp would use the gate PROCESS cwd — a possibly different repo.
+        # The tool lets the pre-arm mirror the detector: a Write RE-ARMS even a reviewed doc
+        # (a rewrite re-opens review), while an Edit/MultiEdit of a reviewed doc is left alone.
+        out = tool + " " + norm
+        out.encode(sys.stdout.encoding, sys.stdout.errors)  # a path that cannot be printed is none
+        return out
+    except Exception:
+        return ""
+
+
 def write_anchor(d):
-    """Print where the command in payload d writes, for the gate's pending-review check, which
-    explains the choice. Called by the gate after an OK verdict, in this process: a second
-    interpreter costs more than the work (#1314). Nothing here changes the verdict."""
+    """Print where payload d writes, for the gate's pending-review check, which explains the
+    choice, and the design document it writes, if any. Called by the gate after an OK verdict, in
+    this process: a second interpreter costs more than the work (#1314). Nothing here changes the
+    verdict."""
+    design = _design_target(d)
     try:
         from gitcmd_detect import effective_cwd
     except Exception:
@@ -7415,11 +7455,12 @@ def write_anchor(d):
             except BaseException:
                 extras, complete = [], False
         # Output: the extra-anchor count ("+" after it when the scan was cut short), one
-        # extra per line, then the primary anchor, which may hold any byte.
-        sys.stdout.write("%d%s\n%s%s" % (len(extras), "" if complete else "+",
-                                         "".join(a + "\n" for a in extras), anchor))
+        # extra per line, then the primary anchor, "\n///" and the design document. Either path
+        # may hold any byte, a newline too, but normpath leaves no "///" in the anchor.
+        sys.stdout.write("%d%s\n%s%s\n///%s" % (len(extras), "" if complete else "+",
+                                                "".join(a + "\n" for a in extras), anchor, design))
     except Exception:
-        sys.stdout.write("0+\n.")
+        sys.stdout.write("0+\n.\n///" + design)
 
 
 ALLOWED = False

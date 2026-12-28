@@ -297,13 +297,15 @@ exec(code, gate)
 if gate["ALLOWED"]:
     gate["write_anchor"](gate["d"])
 ' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null) || MARKER_CHECK="BLOCK_CLASSIFIER_ERROR|exec"
-# After an OK, write_anchor() adds "<N>[+]\n<extra>\n...<primary>": where the command writes, used
-# further down. "+" means the scan is incomplete: _MK_PARTIAL, so no skip lease vouches for the
-# command. A reply that is not whole stays where it is, and the check for a well-formed verdict
-# blocks it; so does a python that failed after its OK.
+# After an OK, write_anchor() adds "<N>[+]\n<extra>\n...<primary>\n///<design>": where the
+# command writes, and "<tool> <path>" of a design document it writes, both used further down.
+# "+" means the scan is incomplete: _MK_PARTIAL, so no skip lease vouches for the command. A reply
+# that is not whole stays where it is, and the check for a well-formed verdict blocks it; so does a
+# python that failed after its OK.
 _MK_ANCHOR="."
 _MK_EXTRA=""
 _MK_PARTIAL=1
+_DESIGN_FP=""
 _MK_REPLY=$'^OK[|]\n([0-9]+)([+]?)\n'
 if [[ "$MARKER_CHECK" =~ $_MK_REPLY ]]; then
     _MK_N="${BASH_REMATCH[1]}"
@@ -313,10 +315,15 @@ if [[ "$MARKER_CHECK" =~ $_MK_REPLY ]]; then
         _MK_REST="${_MK_REST#*$'\n'}"
         _MK_N=$((_MK_N - 1))
     done
-    if [[ "$_MK_N" -eq 0 && -n "$_MK_REST" ]]; then
-        _MK_ANCHOR="$_MK_REST"
+    # A directory whose name ends in a newline is refused: $() used to drop that newline, and the
+    # review of another directory was checked.
+    if [[ "$_MK_N" -eq 0 && "$_MK_REST" == ?*$'\n'///* && "$_MK_REST" != *$'\n\n'///* ]]; then
+        _MK_ANCHOR="${_MK_REST%%$'\n'///*}"
+        _DESIGN_FP="${_MK_REST:${#_MK_ANCHOR}+4}"
         [[ -n "${BASH_REMATCH[2]}" ]] || _MK_PARTIAL=0
-        MARKER_CHECK='OK|'
+        case "$_DESIGN_FP" in
+            "" | "Write "?* | "Edit "?* | "MultiEdit "?*) MARKER_CHECK='OK|' ;;
+        esac
     fi
 elif [[ "$MARKER_CHECK" == 'OK|' ]]; then
     MARKER_CHECK="BLOCK_CLASSIFIER_ERROR|partial"
@@ -528,50 +535,10 @@ fi
 # fast-reject below would allow it WITHOUT arming (the arm would fall to the PostToolUse
 # detector, which cannot block — the residual we close). So detect a Write/Edit/MultiEdit
 # design-doc target here and arm-or-block it up front. The doc's own write is always
-# exempt from the impl-block, so this branch exits after arming either way. The grammar
-# mirrors the detector (check-design-document.sh) VERBATIM — a mismatch would deadlock a
-# review on the doc it waits for. Bash-redirect design-doc creation is NOT handled here
-# (stays PostToolUse best-effort — documented residual).
-_DESIGN_FP=""
-# A JSON "Write", "Edit" or "MultiEdit" is spelled out or holds a backslash-u escape.
-if [[ "$INPUT" == *Write* || "$INPUT" == *Edit* || "$INPUT" == *'\u'* ]]; then
-# shellcheck disable=SC2016  # python3 -c program; $ and quotes are literal code
-_DESIGN_FP="$(printf '%s' "$INPUT" | python3 -I -c '
-import sys
-sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-import json, os, re
-try:
-    d = json.load(sys.stdin)
-    tool = d.get("tool_name", d.get("toolName", ""))
-    if tool not in ("Write", "Edit", "MultiEdit"):
-        raise SystemExit
-    inp = d.get("tool_input", d.get("toolInput", {}))
-    if isinstance(inp, str):
-        inp = json.loads(inp)
-    if not isinstance(inp, dict):
-        raise SystemExit
-    fp = inp.get("file_path", inp.get("filePath", ""))
-    if not fp and tool == "MultiEdit":
-        eds = inp.get("edits", [])
-        if isinstance(eds, list) and eds and isinstance(eds[0], dict):
-            fp = eds[0].get("file_path", eds[0].get("filePath", ""))
-    if not fp:
-        raise SystemExit
-    cwd = d.get("cwd") or "."
-    norm = os.path.normpath(fp if os.path.isabs(fp) else os.path.join(cwd, fp))
-    sd = os.environ.get("BUSDRIVER_STATE_DIR", ".claude")
-    if (re.search(r"(^|/)(PLAN|DESIGN|ARCHITECTURE)[^/]*\.md$", norm, re.I)
-            or re.search(r"(^|/)(" + re.escape(sd) + r"|docs)/([^/]+/)*(plans|specs)/.*\.md$", norm)):
-        # Emit "<tool> <abspath>". The abspath is the payload-cwd-resolved `norm` (NOT the
-        # raw fp): _design_prearm_or_block re-resolves via gate_marker_norm_path (cd+pwd -P),
-        # which for a RELATIVE fp would use the gate PROCESS cwd — a possibly different repo.
-        # The tool lets the pre-arm mirror the detector: a Write RE-ARMS even a reviewed doc
-        # (a rewrite re-opens review), while an Edit/MultiEdit of a reviewed doc is left alone.
-        sys.stdout.write(tool + " " + norm)
-except Exception:
-    pass
-' 2>/dev/null || true)"
-fi
+# exempt from the impl-block, so this branch exits after arming either way. The grammar is
+# in _design_target() (lib/marker_check.py), whose answer came with the classifier's verdict
+# above. Bash-redirect design-doc creation is NOT handled here (stays PostToolUse
+# best-effort — documented residual).
 if [ -n "$_DESIGN_FP" ]; then
     # "<tool> <abspath>" — tool is the first word, abspath the rest (may contain spaces).
     _DF="${_DESIGN_FP#* }"; _DT="${_DESIGN_FP%% *}"

@@ -11,8 +11,9 @@
  * For Biome, uses `check --write` (format + lint in one pass) to
  * avoid a redundant second invocation from quality-gate.js.
  *
- * Prefers the local node_modules/.bin binary over npx to skip
- * package-resolution overhead (~200-500ms savings per invocation).
+ * The formatter and its config are code from the edited file's checkout, so it
+ * runs only inside the project the session was opened in, and only when it is
+ * already installed there (ADR 0076).
  *
  * Fails silently if no formatter is found or installed.
  */
@@ -24,6 +25,7 @@ const path = require('path');
 const UNSAFE_PATH_CHARS = /[&|<>^%!;`()$]/;
 
 const { findProjectRoot, detectFormatter, resolveFormatterBin } = require('../lib/resolve-formatter');
+const { isWithinRoot } = require('../lib/path-safety');
 
 const MAX_STDIN = 1024 * 1024; // 1MB limit
 
@@ -41,8 +43,11 @@ function run(rawInput) {
 
     if (filePath && /\.(ts|tsx|js|jsx)$/.test(filePath)) {
       try {
+        // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- only makes the path absolute; isWithinRoot below bounds the project.
         const resolvedFilePath = path.resolve(filePath);
         const projectRoot = findProjectRoot(path.dirname(resolvedFilePath));
+        // Both: a linked directory can hold the file elsewhere, and the root can be above the session's project.
+        if (![resolvedFilePath, projectRoot].every(p => isWithinRoot(p, process.env.CLAUDE_PROJECT_DIR))) return rawInput;
         const formatter = detectFormatter(projectRoot);
         if (!formatter) return rawInput;
 
@@ -51,7 +56,7 @@ function run(rawInput) {
 
         // Biome: `check --write` = format + lint in one pass
         // Prettier: `--write` = format only
-        const args = formatter === 'biome' ? [...resolved.prefix, 'check', '--write', resolvedFilePath] : [...resolved.prefix, '--write', resolvedFilePath];
+        const args = formatter === 'biome' ? ['check', '--write', resolvedFilePath] : ['--write', resolvedFilePath];
 
         if (process.platform === 'win32' && resolved.bin.endsWith('.cmd')) {
           // Windows: .cmd files require shell to execute. Guard against

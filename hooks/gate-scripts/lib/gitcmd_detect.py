@@ -10433,11 +10433,11 @@ _FIND = '/usr/bin/find'
 def _is_small_file(path):
     """Whether `path` is a regular file under 1 MB (GitHub takes a body of 64 KB), looked at and not opened.
     False after 1 s: a look at a network mount that hangs cannot be interrupted, and a hook killed at its
-    timeout lets the command through. So a child looks. One that hangs is killed but not waited for, as it may
-    end only when the mount answers; the gate ends soon after, and init reaps it."""
+    timeout lets the command through. So a child looks. One that hangs is killed, but not waited for beyond a
+    moment, as it may end only when the mount answers."""
     import subprocess
     try:
-        child = subprocess.Popen([_FIND, '-L', path, '-maxdepth', '0', '-type', 'f', '-size', '-2048'],
+        child = subprocess.Popen([_FIND, '-L', path, '-maxdepth', '0', '-type', 'f', '-size', '-1048576c'],
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return False
@@ -10445,7 +10445,11 @@ def _is_small_file(path):
         return child.communicate(timeout=1)[0] == os.fsencode(path) + b'\n'
     except subprocess.TimeoutExpired:
         child.kill()
-        return False
+    try:
+        child.wait(timeout=0.1)
+    except subprocess.TimeoutExpired:
+        pass        # stuck in the kernel; it blocks as any other timeout does
+    return False
 
 
 def _prompt_body(flag, v, heredoc):

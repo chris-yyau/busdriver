@@ -195,6 +195,8 @@ for c in \
     "gh pr create -H topic -t t -F $BF" \
     "gh pr create -dF$BF -t t -H topic" \
     "gh pr create --head topic --title t --body-file $TMP/fits.md" \
+    "gh pr create --head topic --title t --body-file $BF # don't" \
+    "gh pr create --head topic --title \"\$(echo \"it's\")\" --body-file $BF" \
     "gh pr create --head topic --title t --body-file $TMP/link.md"; do
     expect allow "$R" "$c"
 done
@@ -214,6 +216,7 @@ for c in \
     "gh pr create --head topic --title t --body-file \"'$BF'\" # don't" \
     "# don't
 gh pr create --head topic --title t --body-file \"'$BF'\"" \
+    "gh pr create --head topic --title \"\$(echo case x in esac \"'\")\" --body-file \"'$BF'\"" \
     "gh pr create --head topic --title t --body-file /dev/stdin" \
     "gh pr create --head topic --title t --body-file $TMP/big.md" \
     "gh pr create --head topic --title t --body-file $BF"'"$X"' \

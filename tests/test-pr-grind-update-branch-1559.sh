@@ -126,7 +126,17 @@ echo "── still updated ──"
 fresh; : > "$FIX/hollow"; run; is "an answer without a head is read again" 0 "$RC"
 fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$RC"
 
+shim() { mkdir "$FIX/bin"; printf '#!/bin/bash\n%s\nexec "%s" "$@"\n' "$1" "$(command -v git)" > "$FIX/bin/git"; chmod +x "$FIX/bin/git"; }
+
 echo "── refusals ──"
+# Someone checks main out just before the worktree moves.
+fresh; setup git -C "$W" branch -q main origin/main
+shim "case \"\$*\" in 'merge --ff-only '*) '$(command -v git)' checkout -q main ;; esac"
+PATH="$FIX/bin:$PATH" run; is "main checked out meanwhile" 1 "$RC"; is "main checked out meanwhile: no comment" 0 "$(called 'pr comment')"
+case "$OUT" in *"; it is on main at "*) ok "...and the message names it" ;; *) bad "...and the message names it ($OUT)" ;; esac
+# shellcheck disable=SC2016  # the shim's own arguments
+fresh; shim 'case "$1 $2" in "merge-tree --write-tree") exit 129 ;; esac'
+PATH="$FIX/bin:$PATH" run; untouched "an old git" 1; is "an old git: no update" 0 "$(called update-branch)"
 fresh; echo MERGED > "$FIX/state"; run; untouched "a merged PR" 1
 fresh; echo true > "$FIX/fork"; run; untouched "a PR from a fork" 1
 is "a PR from a fork: no update" 0 "$(called update-branch)"

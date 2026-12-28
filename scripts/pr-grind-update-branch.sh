@@ -63,6 +63,9 @@ clean || fail "the worktree has uncommitted changes"
 # origin must be the PR's own repository, by the rule the dispatcher pushes by (#890): not a fork or a mirror.
 _bd890_endpoint_matches_pr "$(git remote get-url origin)" "github.com/$(_bd890_lc "$REPO")" || fail "origin is not $REPO on github.com"
 
+# The check of the merge below needs git 2.38; find out before anything is changed.
+git merge-tree --write-tree "$OLD" "$OLD" >/dev/null 2>&1 || fail "this git has no merge-tree --write-tree (git 2.38 or newer is needed)"
+
 # Counted on GitHub, so a new /pr-grind run cannot reset it. Updates made by hand count too.
 # GitHub lists 250 commits at most: past that, a merge commit could be missing from the count.
 N=$(gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[].parents | if type == "array" then length else -1 end' \
@@ -103,8 +106,10 @@ if [ "$(git merge-tree --write-tree "$OLD" "$FLOOR")" != "$(git rev-parse "$NEW^
   fail "$DONE $NEW holds changes that merging $BASE does not explain"
 fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed after $NEW"; fi
+# shortcut: a checkout switched in the instant after on_branch moves that branch instead. A fast-forward
+# loses nothing and the message names the branch; lock the worktree if two processes ever share one.
 if ! on_branch "$OLD" || ! clean || ! git merge --ff-only --no-overwrite-ignore -q "$NEW" || ! on_branch "$NEW" || ! clean; then
-  fail "$DONE the worktree could not move cleanly from $OLD to $NEW on $BRANCH"
+  fail "$DONE the worktree could not move cleanly from $OLD to $NEW on $BRANCH; it is on $(git symbolic-ref -q --short HEAD || echo 'no branch') at $(git rev-parse HEAD)"
 fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed again while the worktree moved to $NEW"; fi
 # A push from here on is caught by the next round: its check wait compares the worktree with the PR head.

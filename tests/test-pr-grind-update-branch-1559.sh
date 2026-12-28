@@ -128,6 +128,8 @@ fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$R
 
 shim() { mkdir "$FIX/bin"; printf '#!/bin/bash\n%s\nexec "%s" "$@"\n' "$1" "$(command -v git)" > "$FIX/bin/git"; chmod +x "$FIX/bin/git"; }
 
+fresh; setup git -C "$W" config branch.topic.mergeOptions '--squash --no-ff --no-commit'; run; is "merge options set for the branch are ignored" 0 "$RC"
+
 echo "── refusals ──"
 # Someone checks main out just before the worktree moves.
 fresh; setup git -C "$W" branch -q main origin/main

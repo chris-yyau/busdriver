@@ -175,7 +175,7 @@ START
   └── Initialize: PRIOR_COMMIT_SHA=none, PRIOR_ATTEMPTS=[],
                    fix_round=0, wait_round=0,
                    round_number=0,
-                   # "Grinding again" (references/completion.md) keeps every value of this list.
+                   # "Grinding again" (references/completion.md) says which of these values it keeps.
                    # round_number is pre-incremented at the TOP of each loop
                    # iteration (before dispatch), so the first dispatch receives
                    # ROUND=1, the second ROUND=2, etc. It is the N in

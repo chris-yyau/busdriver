@@ -308,16 +308,18 @@ _MK_REPLY=$'^OK[|]\n([0-9]+)([+]?)\n'
 if [[ "$MARKER_CHECK" =~ $_MK_REPLY ]]; then
     _MK_N="${BASH_REMATCH[1]}"
     _MK_REST="${MARKER_CHECK#"${BASH_REMATCH[0]}"}"
-    while [ "$_MK_N" -gt 0 ] && [[ "$_MK_REST" == *$'\n'* ]]; do
+    while [[ "$_MK_N" -gt 0 && "$_MK_REST" == *$'\n'* ]]; do
         _MK_EXTRA="$_MK_EXTRA${_MK_REST%%$'\n'*}"$'\n'
         _MK_REST="${_MK_REST#*$'\n'}"
         _MK_N=$((_MK_N - 1))
     done
-    if [ "$_MK_N" -eq 0 ] && [ -n "$_MK_REST" ]; then
+    if [[ "$_MK_N" -eq 0 && -n "$_MK_REST" ]]; then
         _MK_ANCHOR="$_MK_REST"
-        [ -n "${BASH_REMATCH[2]}" ] || _MK_PARTIAL=0
+        [[ -n "${BASH_REMATCH[2]}" ]] || _MK_PARTIAL=0
         MARKER_CHECK='OK|'
     fi
+elif [[ "$MARKER_CHECK" == 'OK|' ]]; then
+    MARKER_CHECK="BLOCK_CLASSIFIER_ERROR|partial"
 fi
 
 MARKER_ACTION="${MARKER_CHECK%%|*}"

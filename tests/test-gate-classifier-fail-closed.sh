@@ -407,6 +407,7 @@ allow|gives a directory|print("0", d["cwd"], sep="\n")
 BLOCK|dies|sys.stdout.flush(); os._exit(3)
 BLOCK|dies after a whole reply|print("0", d["cwd"], sep="\n", flush=True); os._exit(3)
 BLOCK|prints another verdict|print("BLOCK_CLASSIFIER_ERROR", "ValueError", sep=chr(124))
+BLOCK|says nothing|pass
 BLOCK|prints a bare count|print("0")
 BLOCK|promises more than it gives|print("2", "/a", d["cwd"], sep="\n")
 allow|gives a scan cut short|print("1+", "/a", d["cwd"], sep="\n")

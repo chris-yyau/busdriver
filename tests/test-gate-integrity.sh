@@ -34,6 +34,31 @@ assert() {  # assert <rc:0/1> <message>
 # it. That maintenance IS the control — see the script header.
 "$GATE_INTEGRITY" --check >/dev/null 2>&1
 assert $? "the live tree matches .gate-integrity.lock (run --update after any gate-script edit)"
+# The gates run these modules from cached bytecode, which --check compares byte for byte with its
+# own compile. The name of a class inside a function or a class ("f.<locals>.C", "A.B") is a string
+# python does not intern, so its bytes there change from one compile to the next and the row above
+# fails at random.
+_nested="$(python3 -I -c '
+import ast, os, sys
+scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+seen = 0
+for top in sys.argv[1:]:
+    for d, _, names in os.walk(top):
+        for n in names:
+            if n.endswith(".py"):
+                seen += 1
+                with open(os.path.join(d, n), "rb") as f:
+                    tree = ast.parse(f.read())
+                for outer in ast.walk(tree):
+                    if isinstance(outer, scopes):
+                        for c in ast.walk(outer):
+                            if isinstance(c, ast.ClassDef) and c is not outer:
+                                print("%s:%d class %s" % (n, c.lineno, c.name))
+print("scanned" if seen else "found no modules")
+' "$REPO_ROOT/hooks/gate-scripts" "$REPO_ROOT/scripts/hooks")"
+_ok=1
+[[ "$_nested" == "scanned" ]] && _ok=0
+assert "$_ok" "no locked python module defines a class inside a function or a class (${_nested//$'\n'/; })"
 
 # ── Fixture: an isolated copy of the two locked directories ───────────────────
 # A copy, never the live worktree: every case below mutates the tree on purpose.

@@ -1,3 +1,17 @@
+## [7.3.2](https://github.com/chris-yyau/busdriver/compare/v7.3.1...v7.3.2) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** run the design effect check from python's cache ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1650](https://github.com/chris-yyau/busdriver/issues/1650)) ([dc1bf7e](https://github.com/chris-yyau/busdriver/commit/dc1bf7efb54ac442e50bc5951a7ebad5d513db09))
+
+## [7.3.1](https://github.com/chris-yyau/busdriver/compare/v7.3.0...v7.3.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **hooks:** format only with an installed formatter in the session's project ([#1649](https://github.com/chris-yyau/busdriver/issues/1649)) ([f3e6d6f](https://github.com/chris-yyau/busdriver/commit/f3e6d6f111fa5ecac4d4fe0ea66e208c9327d653))
+
 # [7.3.0](https://github.com/chris-yyau/busdriver/compare/v7.2.1...v7.3.0) (2026-12-28)
 
 

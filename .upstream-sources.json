@@ -416,7 +416,8 @@
     {
       "path": "scripts/hooks/post-edit-format.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "runs only an installed formatter, only inside the session's project (ADR 0076); upstream formats anywhere and falls back to npx",
       "upstream_path": "scripts/hooks/post-edit-format.js"
     },
     {
@@ -676,7 +677,8 @@
     {
       "path": "scripts/lib/resolve-formatter.js",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
+      "custom_reason": "runs only an installed formatter, only inside the session's project (ADR 0076); upstream formats anywhere and falls back to npx",
       "upstream_path": "scripts/lib/resolve-formatter.js"
     },
     {

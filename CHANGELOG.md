@@ -1,3 +1,10 @@
+# [7.3.0](https://github.com/chris-yyau/busdriver/compare/v7.2.1...v7.3.0) (2026-12-28)
+
+
+### Features
+
+* **pr-grind:** update a branch that is behind its base ([#1559](https://github.com/chris-yyau/busdriver/issues/1559)) ([#1646](https://github.com/chris-yyau/busdriver/issues/1646)) ([f7ceb79](https://github.com/chris-yyau/busdriver/commit/f7ceb7910867639000df193fab70c5aa9c99385a))
+
 ## [7.2.1](https://github.com/chris-yyau/busdriver/compare/v7.2.0...v7.2.1) (2026-12-28)
 
 

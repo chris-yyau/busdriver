@@ -81,7 +81,7 @@ git merge-tree --write-tree "$OLD" "$OLD" >/dev/null 2>&1 || fail "this git has 
 TIP=$(tip "$BASE") || fail "$BASE could not be fetched"
 # Counted in the PR's commits, so a new /pr-grind run cannot reset it. Updates made by hand count too.
 [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "a shallow clone cannot count the merge commits of PR $PR"
-N=$(git rev-list --merges --count "$OLD" --not "$TIP") || fail "cannot count the merge commits of PR $PR"
+{ N=$(git rev-list --merges --count "$OLD" --not "$TIP") && [[ "$N" =~ ^[0-9]+$ ]]; } || fail "cannot count the merge commits of PR $PR"
 if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
 
 if ! settled || ! same "$OLD" || [ "$(field mergeStateStatus)" != BEHIND ]; then fail "PR $PR changed before the branch update"; fi

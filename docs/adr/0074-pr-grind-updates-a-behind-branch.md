@@ -33,8 +33,8 @@ session did it by hand.
    to wait. The message no longer offers an admin merge: the step runs before Shipping routing, so that
    could have skipped Shipping.
 5. A `BEHIND` refusal from the kicker, or `behind` from the merge watch, means the base moved after the step.
-   The session runs `/pr-grind` again with the same flags and counters instead of asking the operator to. An agent-config PR keeps the
-   operator-only ADR 0054 D4 escape.
+   The session runs `/pr-grind` again with the same flags and counters instead of asking the operator to.
+   An agent-config PR keeps the operator-only ADR 0054 D4 escape.
 6. `--no-merge` skips the step: it asks for a report, not for changes to the PR.
 
 ADR 0055 rejected this because it "needs loop re-entry, a recomputed BASE_SHA, worktree sync and probe

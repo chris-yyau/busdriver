@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Arm the design-review gate on a Bash call's EFFECT, not its spelling (#921).
 
-    python3 -I design_effect.py <libdir>   < hook payload
+    main([<libdir>])   < hook payload
+
+check-design-document.sh imports it, and runs it as a script when its cache does not load.
 
 The payload picks the half: `snap` for a PreToolUse Bash call, `diff` for any other event
 on one; a call to another tool does nothing. The PreToolUse half prints `pre-call`.

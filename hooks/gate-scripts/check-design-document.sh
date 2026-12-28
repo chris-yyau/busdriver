@@ -26,16 +26,11 @@ case "$STATE_DIR" in ""|.|/*|*/|./*|*/.|*//*|*/./*|*..*|*[!a-zA-Z0-9._/-]*) STAT
 export BUSDRIVER_STATE_DIR="$STATE_DIR"
 trap 'exit 0' ERR
 
-# Shared marker helpers (gate_marker_arm / gate_marker_relpath — Task 2).
-# Guard the source explicitly: the `trap 'exit 0' ERR` above would otherwise turn
-# a missing/unreadable resolver into a silent exit-0 that arms nothing and warns
-# nothing (fail-open). Warn, then keep the pre-existing disabled-gate behavior.
-_LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-# shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
-if ! source "$_LIBDIR/resolve-repo-dir.sh"; then
-  echo "WARNING: design-review marker helpers unavailable; no marker was armed." >&2
-  exit 0
-fi
+# hooks.json names this file by its full path, so its directory needs no process (#1314).
+case "${BASH_SOURCE[0]}" in
+  /*) _LIBDIR="${BASH_SOURCE[0]%/*}/lib" ;;
+  *) _LIBDIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib" ;;
+esac
 
 # Consume stdin
 INPUT=$(cat 2>/dev/null || true)
@@ -48,7 +43,18 @@ INPUT=$(cat 2>/dev/null || true)
 # A JSON "Bash" is spelled out or holds a backslash-u escape, so other payloads skip this.
 if [[ "$INPUT" == *Bash* || "$INPUT" == *'\u'* ]]; then
   _EFF_RC=0
-  _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I "$_LIBDIR/design_effect.py" "$_LIBDIR")" || _EFF_RC=$?
+  # Imported, so python runs its cached code (ADR 0074); a cache that does not load must not
+  # end the check, so the source is run instead.
+  _EFF_OUT="$(printf '%s' "$INPUT" | python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+try:
+    import design_effect
+except Exception:
+    import runpy
+    runpy.run_path(sys.argv[1] + "/design_effect.py", run_name="__main__")
+sys.exit(design_effect.main(sys.argv[1:]))
+' "$_LIBDIR")" || _EFF_RC=$?
   if [[ "$_EFF_RC" -ne 0 ]]; then
     echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
     # It may have died before saying which half this is; the rest is for after the call only.
@@ -67,6 +73,16 @@ fi
 # A design doc's name ends in .md, in any case: a payload with neither that nor an escape that
 # could spell it names none.
 case "$INPUT" in *.[Mm][Dd]* | *'\u'*) ;; *) exit 0 ;; esac
+
+# Shared marker helpers (gate_marker_arm / gate_marker_relpath — Task 2).
+# Guard the source explicitly: the `trap 'exit 0' ERR` above would otherwise turn
+# a missing/unreadable resolver into a silent exit-0 that arms nothing and warns
+# nothing (fail-open). Warn, then keep the pre-existing disabled-gate behavior.
+# shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
+if ! source "$_LIBDIR/resolve-repo-dir.sh"; then
+  echo "WARNING: design-review marker helpers unavailable; no marker was armed." >&2
+  exit 0
+fi
 
 # Extract file_path and tool_name from JSON input using Python (robust parsing)
 # For Write/Edit: uses file_path from tool input

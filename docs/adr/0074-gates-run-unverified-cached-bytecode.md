@@ -31,6 +31,9 @@ damaged files, not against someone who writes a matching header over other code.
 `gate-integrity.sh --check` reports it. Hooks do not run that check. A cache whose code is damaged but still
 loads can also give a wrong answer.
 
+`design_effect.py` runs from its cache on the same terms as the other library modules (#1314). If that cache
+does not load, `check-design-document.sh` runs the source.
+
 ## Alternatives
 
 - **A checksum stored beside the cache.** Rejected: whoever can rewrite the cache can rewrite the checksum.

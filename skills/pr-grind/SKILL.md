@@ -936,7 +936,7 @@ COMPLETION:
   ├── Branch currency (scripts/pr-grind-update-branch.sh, ADR 0074; skipped with --no-merge):
   │   exit 0 → the branch was BEHIND and is updated: take the printed BASE_SHA, reset the
   │   wait budget and go back to the LOOP; exit 3 → not behind, continue; exit 4 → 3 updates
-  │   used, BAIL policy; anything else → BAIL env.
+  │   used, BAIL policy; exit 2 → fix the arguments and re-run; anything else → BAIL env.
   ├── Shipping routing (scripts/needs-shipping.py, ADR 0054; runs even with --no-merge):
   │   stdout `merge`/exit 0 → continue below; exit 10 → rm both markers, post one
   │   Shipping kick unless --no-merge (scripts/shipping-kick.py, ADR 0055), report

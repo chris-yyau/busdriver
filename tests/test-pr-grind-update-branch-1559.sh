@@ -162,6 +162,9 @@ fresh; setup mkdir "$W/sub"; W="$W/sub"; run; untouched "a directory inside the 
 is "a directory inside the worktree: no update" 0 "$(called update-branch)"
 fresh; : > "$FIX/edited"; run; untouched "an edit just before the update" 1
 is "an edit just before the update: no update" 0 "$(called update-branch)"
+for m in MERGE_HEAD CHERRY_PICK_HEAD; do
+    fresh; echo "$OLD" > "$W/.git/$m"; run; untouched "an open $m" 1; is "an open $m: no update" 0 "$(called update-branch)"
+done
 fresh; echo edit >> "$W/topic.txt"; run; untouched "a worktree with changes" 1
 is "a worktree with changes: no update" 0 "$(called update-branch)"
 fresh; git -C "$S" rev-parse main > "$FIX/older"; setup on_main 3 2>/dev/null; run

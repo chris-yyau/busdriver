@@ -46,7 +46,12 @@ tip() {
   s=$(git ls-remote origin "refs/heads/$1" | awk -v r="refs/heads/$1" '$2 == r { print $1 }') && [[ "$s" =~ ^[0-9a-f]{40}$ ]] \
     && git fetch --no-tags --no-write-fetch-head -q origin "$s" && echo "$s"
 }
-clean() { local c; c=$(git status --porcelain --untracked-files=no) && [ -z "$c" ]; }
+# No changes, and no merge or cherry-pick left open: git merge would refuse after GitHub changed the branch.
+clean() {
+  local c m p
+  c=$(git status --porcelain --untracked-files=no) && [ -z "$c" ] || return 1
+  m=$(git rev-parse --git-path MERGE_HEAD) && p=$(git rev-parse --git-path CHERRY_PICK_HEAD) && [ ! -e "$m" ] && [ ! -e "$p" ]
+}
 
 # shellcheck source=scripts/lib/push-dest-id.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/push-dest-id.sh" || fail "cannot load push-dest-id.sh"

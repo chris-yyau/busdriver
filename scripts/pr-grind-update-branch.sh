@@ -81,6 +81,7 @@ TIP=$(tip "$BASE") || fail "$BASE could not be fetched"
 { N=$(git rev-list --merges --count "$OLD" --not "$TIP") && [[ "$N" =~ ^[0-9]+$ ]]; } || fail "cannot count the merge commits of PR $PR"
 if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
 
+T=$(git config --type=bool --default=false --get merge.verifySignatures) && [ "$T" = false ] || fail "merge.verifySignatures is on or unreadable, so this worktree may refuse GitHub's commit"
 # Try the merge here first: the worktree must be able to take it, or GitHub is ahead of it afterwards.
 WANT=$(git merge-tree --write-tree "$OLD" "$TIP" 2>/dev/null) || fail "$BASE cannot be merged here (a conflict, or a git older than 2.38)"
 git read-tree -n -m -u "$OLD" "$WANT" 2>/dev/null || fail "a file in the worktree is in the way of the merge"

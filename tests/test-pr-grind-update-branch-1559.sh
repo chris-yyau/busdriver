@@ -215,6 +215,10 @@ fresh; echo t > "$W/ENV"; setup git -C "$W" add ENV; setup git -C "$W" commit -q
 rm "$W/ENV"; ln -s nowhere "$W/env"; setup git -C "$W" update-index --assume-unchanged ENV; echo /env >> "$W/.git/info/exclude"; setup git -C "$W" config core.ignoreCase false
 setup git -C "$S" checkout -q main; echo x > "$S/env"; setup git -C "$S" add env; setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
 untouched "an ignored file next to a tracked one in other case" 1; is "an ignored file next to a tracked one in other case: says why" "error: a file in the worktree is in the way of the merge: env" "$OUT"; is "an ignored file next to a tracked one in other case: no update" 0 "$(called update-branch)"
+for v in true maybe; do
+    fresh; setup git -C "$W" config merge.verifySignatures "$v"; run; untouched "merge.verifySignatures=$v" 1
+    is "merge.verifySignatures=$v: no update" 0 "$(called update-branch)"
+done
 fresh; shim 'case "$1" in diff-tree) exit 1 ;; esac'; PATH="$FIX/bin:$PATH" run; untouched "added files that cannot be listed" 1
 is "added files that cannot be listed: no update" 0 "$(called update-branch)"
 fresh; setup git -C "$S" checkout -q main; setup git -C "$S" mv main.txt MAIN.txt; setup git -C "$S" commit -qm case; setup git -C "$S" push -q "$O" main; run

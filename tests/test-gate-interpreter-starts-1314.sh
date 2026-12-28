@@ -147,6 +147,54 @@ printf '["Bash"]' | gate "$GATES" check-design-document.sh > /dev/null
 eq "...and so is one that is not an object, without a traceback" \
     "$(grep -c 'unparseable hook payload' "$T/err")|$(grep -c Traceback "$T/err")" "1|0"
 
+echo "-- the effect check runs from python's cache, and without it when the cache is bad"
+effect_arms() { # <label> <gate dir>: a doc that a call wrote is armed, and nothing warns
+    rm -rf "$T/home/.claude" "$T/repo/.git/busdriver" "$T/repo/docs/plans/c.md"
+    payload PreToolUse Bash '{"command":"./gen"}' | gate "$2" check-design-document.sh > /dev/null
+    local pre; pre="$(cat "$T/err")"
+    echo x > "$T/repo/docs/plans/c.md"
+    payload PostToolUse Bash '{"command":"./gen"}' | gate "$2" check-design-document.sh > /dev/null
+    eq "$1" "$(tokens)|$pre$(grep -v '^Design document' "$T/err")" "1|"
+    rm -rf "$T/home/.claude" "$T/repo/.git/busdriver" "$T/repo/docs/plans/c.md"
+}
+git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+cp -R "$GATES" "$T/cached"
+rm -rf "$T/cached/lib/__pycache__"
+effect_arms "no cache yet" "$T/cached"
+PYC="$(find "$T/cached/lib/__pycache__" -name 'design_effect.*.pyc' 2>/dev/null)"
+# Apple's python3 never writes bytecode, so there is nothing to look for with it.
+if [[ -z "$PYC" ]] && python3 -I -c 'import sys; sys.exit(not (sys.dont_write_bytecode or sys.pycache_prefix))'; then
+    echo "  skip python writes no cache beside the source"
+else
+    eq "the first call leaves one cache" "$(grep -c . <<< "$PYC")" 1
+    effect_arms "from the cache" "$T/cached"
+    for body in '' 'not code'; do
+        python3 -I -c 'import sys
+h = open(sys.argv[1], "rb").read(16)
+open(sys.argv[1], "wb").write(h + sys.argv[2].encode())' "$PYC" "$body"
+        eq "fixture: the cache now ends in '$body'" "$?|$(wc -c < "$PYC" | tr -d ' ')" "0|$((16 + ${#body}))"
+        effect_arms "a sound header, then '$body'" "$T/cached"
+    done
+    rm -f "$PYC"
+    effect_arms "written again" "$T/cached"
+    echo 'raise SystemExit(4)' >> "$T/cached/lib/design_effect.py"
+    payload PreToolUse Bash '{"command":"ls"}' | gate "$T/cached" check-design-document.sh > /dev/null
+    eq "an edited source is not answered from the old cache" "$(grep -c 'rc=4' "$T/err")" 1
+fi
+
+echo "-- the shell helpers are loaded only for a payload that can name a document"
+cp -R "$GATES" "$T/nohelp"
+rm "$T/nohelp/lib/resolve-repo-dir.sh"
+effect_arms "without them, the effect check still arms" "$T/nohelp"
+payload PostToolUse Write '{"file_path":"src/a.js","content":"x"}' | gate "$T/nohelp" check-design-document.sh > /dev/null
+eq "...a Write of a script needs none" "$(cat "$T/err")" ""
+payload PostToolUse Write '{"file_path":"docs/plans/a.md","content":"x"}' | gate "$T/nohelp" check-design-document.sh > /dev/null
+eq "...and a Write of a document warns" "$(grep -c 'marker helpers unavailable' "$T/err")" 1
+payload PostToolUse Write "{\"file_path\":\"$T/repo/docs/plans/a.md\",\"content\":\"x\"}" \
+    | (cd "$GATES" && bash check-design-document.sh > /dev/null)
+eq "started by its bare name, the gate finds its library" "$(tokens)" 1
+rm -rf "$T/repo/.git/busdriver"
+
 echo "-- git starts of the effect check"
 shim git "$(command -v git)"
 chmod +x "$T/shim/git"

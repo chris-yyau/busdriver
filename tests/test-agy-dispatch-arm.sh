@@ -200,7 +200,7 @@ fi
 ags_log="$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl"
 if ! { mkdir -p "${ags_log%/*}" && : >> "$ags_log"; } 2>/dev/null; then
   echo "SKIP: $ags_log cannot be written; agy-prose hash check not exercised"
-elif ! /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
+elif ! /usr/bin/env -i /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
   echo "SKIP: no system perl with Digest::SHA on this host; agy-prose hash check not exercised"
 elif python3 - "$ags_log" "/${prose_tmp##*/}/" <<'PY'
 import hashlib, json, sys

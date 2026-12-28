@@ -314,7 +314,7 @@ run_codex() {
     "$RUN_BASH" "$DISPATCH" --cli codex --timeout 20 --prompt p 2>/dev/null
 }
 # dispatch.sh hashes with the system perl only; a host without it logs null.
-if ! /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
+if ! /usr/bin/env -i /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
   echo "  SKIP: no system perl with Digest::SHA on this host; non-null output_sha256 checks not exercised"
 else
   sha_matches file && ok "a successful run logs the sha256 of its output file" \

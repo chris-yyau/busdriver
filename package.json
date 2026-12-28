@@ -1,6 +1,6 @@
 {
   "private": true,
-  "version": "7.3.0",
+  "version": "7.3.1",
   "name": "busdriver",
   "description": "Unified workflow orchestrator for Claude Code",
   "scripts": {

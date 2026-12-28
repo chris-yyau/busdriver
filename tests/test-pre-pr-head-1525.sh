@@ -218,6 +218,24 @@ for c in \
     "cp $TMP/fifo $BF; gh pr create --head topic --title t --body-file $BF"; do
     expect block:head "$R" "$c"
 done
+# A look at the file that hangs, as on a dead network mount, must block and not outlast the hook. The
+# output is captured, as the gate does, so a child that held it open would be waited for.
+# The stub leaves its pid, which shows that it ran and lets the test see that it was killed.
+if ! { printf '#!/bin/sh\necho $$ > "$0.pid"\nexec sleep 20\n' > "$TMP/hang" && chmod +x "$TMP/hang"; }; then
+    echo "  FAIL  hang"; exit 1
+fi
+SECONDS=0
+got=$(PYTHONPATH="$ROOT/hooks/gate-scripts/lib" python3 -S -c '
+import sys
+import gitcmd_detect as g
+g._TEST_PROGRAM = sys.argv[1]
+print(g.gh_pr_create_has_company("gh pr create --head topic -t t -F " + sys.argv[2]))' "$TMP/hang" "$BF")
+HUNG=$(cat "$TMP/hang.pid" 2>/dev/null)
+if [[ "$got" = "True" && "$SECONDS" -lt 10 && -n "$HUNG" ]] && ! kill -0 "$HUNG" 2>/dev/null; then
+    PASS=$((PASS + 1)); echo "  ok    a look that hangs blocks after ${SECONDS} s, and is killed"
+else
+    FAIL=$((FAIL + 1)); echo "  FAIL  a look that hangs: got '$got' after ${SECONDS} s, pid '$HUNG'"
+fi
 
 SEP=$(printf '\342\200\250')   # U+2028, which git allows in a branch name: not a line break
 NBSP=$(printf '\302\240')      # nor is a no-break space a blank

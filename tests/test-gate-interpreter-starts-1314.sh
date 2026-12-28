@@ -42,7 +42,7 @@ while read -r g want; do
 done <<'EOF'
 careful-guard.sh 
 check-design-document.sh python3=1
-pre-implementation-gate.sh python3=2
+pre-implementation-gate.sh python3=1
 ref-ff-gate.sh 
 EOF
 

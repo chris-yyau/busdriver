@@ -147,6 +147,33 @@ printf '["Bash"]' | gate "$GATES" check-design-document.sh > /dev/null
 eq "...and so is one that is not an object, without a traceback" \
     "$(grep -c 'unparseable hook payload' "$T/err")|$(grep -c Traceback "$T/err")" "1|0"
 
+echo "-- the redirect parser starts only for a command that can name a document to write"
+# No snapshot was taken, so only the parser can arm here; the output names a document.
+while IFS='|' read -r want c; do
+    rm -rf "$T/repo/.git/busdriver"
+    payload PostToolUse Bash "{\"command\":\"$c\"},\"tool_response\":{\"stdout\":\"docs/plans/a.md\"}" \
+        | gate "$GATES" check-design-document.sh > /dev/null
+    n="$(grep -c python3 "$T/log")"
+    eq "$c" "$([[ "$n" -eq 1 ]] && echo skipped || echo ran) $(tokens)" "$want"
+done <<'EOF'
+skipped 0|ls docs/plans
+skipped 0|cat docs/plans/a.md
+skipped 0|ls 2>/dev/null
+skipped 0|cp a.txt b.txt
+ran 0|cat docs/plans/a.md 2>/dev/null
+ran 1|echo x > docs/plans/b.md
+ran 1|echo x >>docs/plans/b.md
+ran 1|echo x >'docs/plans/b.md'
+ran 1|echo x >\nPLAN.MD
+ran 1|echo x \u003e docs/plans/b\u002emd
+ran 1|tee docs/plans/b.md
+ran 1|tee\t-a docs/plans/b.md
+ran 1|cp a.txt docs/plans/b.md
+ran 1|/bin/cp a.txt\ndocs/plans/b.md
+ran 1|mv\na.txt docs/plans/b.md
+EOF
+rm -rf "$T/repo/.git/busdriver"
+
 echo "-- the effect check runs from python's cache, and without it when the cache is bad"
 effect_arms() { # <label> <gate dir>: a doc that a call wrote is armed, and nothing warns
     rm -rf "$T/home/.claude" "$T/repo/.git/busdriver" "$T/repo/docs/plans/c.md"

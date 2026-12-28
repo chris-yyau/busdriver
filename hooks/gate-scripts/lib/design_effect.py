@@ -17,7 +17,8 @@ marker_ops functions the shell helpers delegate to, so classification, token for
 PASS handling cannot diverge from the Write/Edit path.
 
 Non-blocking by design: warnings go to stderr, and the caller never turns an exit status
-into a block. Spec: docs/specs/2026-10-22-issue-921-design-gate-bash-effect-design.md.
+into a block. `diff` exits NO_TARGET when the caller's redirect parser has nothing to find.
+Spec: docs/specs/2026-10-22-issue-921-design-gate-bash-effect-design.md.
 """
 import sys
 
@@ -40,6 +41,7 @@ PRUNE_AGE_S = 24 * 3600
 MAX_BODY_BYTES = 4 * 1024 * 1024
 MAX_BATCH_BYTES = 4 * MAX_BODY_BYTES  # one revision read; past it, a failed read
 OVERSIZE = "oversize:"  # a revision blob past MAX_BODY_BYTES, never fetched
+NO_TARGET = 10  # the exit status of a `diff` whose command names no document to write
 HEAD_UNKNOWN = "unknown"  # the pre-call HEAD lookup failed (not an unborn HEAD)
 _START = time.monotonic()
 
@@ -803,6 +805,13 @@ def cmd_diff(payload, cmd, state_dir, mo):
         warn("deadline passed; armed without classification: " + ", ".join(late))
 
 
+def may_name_target(cmd):
+    """False only when check-design-document.sh's redirect parser cannot find a document in
+    `cmd`: each target it takes follows a `>`, tee, cp or mv, and a document ends in .md."""
+    return bool(re.search(r"\.md", cmd, re.IGNORECASE)
+                and re.search(r">|\btee\s|\b(?:cp|mv)\s", cmd))
+
+
 def main(argv):
     if len(argv) != 1:
         return 2
@@ -829,7 +838,7 @@ def main(argv):
         warn("deadline passed before the {} finished".format(half))
     except Exception as e:
         warn("{} failed: {}".format(half, e))
-    return 0
+    return 0 if half == "snap" or may_name_target(cmd) else NO_TARGET
 
 
 if __name__ == "__main__":

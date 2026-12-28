@@ -126,6 +126,8 @@ shim() { mkdir "$FIX/bin"; printf '#!/bin/bash\n%s\nexec "%s" "$@"\n' "$1" "$(co
 
 fresh; setup git -C "$W" config log.showSignature true; shim 'case "$*" in "ls-remote "*) echo "$OLD" > "$W/.git/FETCH_HEAD" ;; esac'
 OLD=$OLD PATH="$FIX/bin:$PATH" run; is "FETCH_HEAD is not used" "0 $OLD" "$RC $(cat "$W/.git/FETCH_HEAD")"
+fresh; for h in post-merge reference-transaction; do printf '#!/bin/sh\necho hook\n' > "$W/.git/hooks/$h"; chmod +x "$W/.git/hooks/$h"; done
+run; is "a hook that prints does not change the output" "0 1" "$RC $(grep -c . <<<"$OUT")"
 fresh; setup git -C "$W" config branch.topic.mergeOptions '--squash --no-ff --no-commit --verify-signatures'; run; is "merge options set for the branch are ignored" 0 "$RC"
 
 echo "── refusals ──"
@@ -140,6 +142,11 @@ PATH="$FIX/bin:$PATH" run; untouched "an old git" 1; is "an old git: no update" 
 fresh; echo MERGED > "$FIX/state"; run; untouched "a merged PR" 1
 fresh; echo true > "$FIX/fork"; run; untouched "a PR from a fork" 1
 is "a PR from a fork: no update" 0 "$(called update-branch)"
+for r in 'exit 0' 'exit 1' 'echo x; exit 0'; do
+    fresh; shim "case \"\$*\" in 'rev-list --merges '*) $r ;; esac"
+    PATH="$FIX/bin:$PATH" run; untouched "a merge count that is no number ($r)" 1
+    is "a merge count that is no number ($r): no update" 0 "$(called update-branch)"
+done
 fresh; git -C "$W" rev-parse HEAD > "$W/.git/shallow"; run; untouched "a shallow clone" 1
 is "a shallow clone: no update" 0 "$(called update-branch)"
 fresh; printf 'main\nrelease\n' > "$FIX/base"; run; untouched "another base before the update" 1

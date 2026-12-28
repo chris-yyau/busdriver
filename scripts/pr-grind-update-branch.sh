@@ -114,7 +114,7 @@ fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed after $NEW"; fi
 # shortcut: a checkout switched in the instant after on_branch moves that branch instead. A fast-forward
 # loses nothing and the message names the branch; lock the worktree if two processes ever share one.
-if ! on_branch "$OLD" || ! clean || ! NONE='' git --config-env="branch.$BRANCH.mergeOptions=NONE" merge --ff-only --no-overwrite-ignore -q "$NEW" || ! on_branch "$NEW" || ! clean; then
+if ! on_branch "$OLD" || ! clean || ! NONE='' git --config-env="branch.$BRANCH.mergeOptions=NONE" merge --ff-only --no-overwrite-ignore -q "$NEW" >/dev/null || ! on_branch "$NEW" || ! clean; then
   fail "$DONE the worktree could not move cleanly from $OLD to $NEW on $BRANCH; it is on $(git symbolic-ref -q --short HEAD || echo 'no branch') at $(git rev-parse HEAD)"
 fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed again while the worktree moved to $NEW"; fi

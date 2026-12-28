@@ -838,8 +838,14 @@ log_event() {
             _logged_out="$_fdest"
         fi
     fi
-    printf '{"ts":"%s","cli":"%s","mode":"%s","status":"%s","duration":%s,"prompt_len":%d,"output_file":"%s"}\n' \
-        "$ts" "$1" "$MODE" "$2" "$3" "${#PROMPT}" "$_logged_out" >> "$LOG_FILE" 2>/dev/null || true
+    # Lets a later reader check that output_file is unchanged (#1420); null when there is
+    # no file or no hash tool.
+    local _sha
+    _sha=$(sha256sum 2>/dev/null < "$_logged_out") || _sha=$(shasum -a 256 2>/dev/null < "$_logged_out") || _sha=""
+    _sha="${_sha%% *}"
+    if [[ "$_sha" =~ ^[0-9a-f]{64}$ ]]; then _sha="\"$_sha\""; else _sha=null; fi
+    printf '{"ts":"%s","cli":"%s","mode":"%s","status":"%s","duration":%s,"prompt_len":%d,"output_file":"%s","output_sha256":%s}\n' \
+        "$ts" "$1" "$MODE" "$2" "$3" "${#PROMPT}" "$_logged_out" "$_sha" >> "$LOG_FILE" 2>/dev/null || true
 }
 
 # Work-tree fingerprint for a readonly agy dispatch (#854). The guard workspace below is

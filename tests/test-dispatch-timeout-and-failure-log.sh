@@ -298,6 +298,40 @@ else
   ok "a successful run is not archived"
 fi
 
+# ── 6b. The entry carries a sha256 of the file it names (#1420), so a consumer that
+#      reads output_file later can tell it still holds what the CLI wrote.
+sha_matches() {
+  python3 - "$TEST_LOGROOT/homunculus/dispatch-log.jsonl" "$1" <<'PY'
+import hashlib, json, sys
+row = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+data = open(row["output_file"], "rb").read()
+want = None if sys.argv[2] == "null" else hashlib.sha256(data).hexdigest()
+sys.exit(not (data and "output_sha256" in row and row["output_sha256"] == want))
+PY
+}
+run_codex() {
+  PATH="$BASE_PATH" BUSDRIVER_STATE_DIR="$TEST_STATE" BUSDRIVER_CLI_RETRIES=0 BUSDRIVER_CLI_RETRY_DELAY=0 \
+    "$RUN_BASH" "$DISPATCH" --cli codex --timeout 20 --prompt p 2>/dev/null
+}
+sha_matches file && ok "a successful run logs the sha256 of its output file" \
+  || bad "output_sha256 is missing or does not match the output file"
+mk_codex_fail; run_codex >/dev/null
+sha_matches file && ok "a failed run logs the sha256 of the archived copy it names" \
+  || bad "output_sha256 does not match the archived copy"
+# Without a working hash tool the field is null and the run is otherwise unaffected.
+mk_codex_ok
+for _t in shasum sha256sum; do printf '#!/bin/sh\nprintf junk\nexit 1\n' > "$STUB/$_t"; chmod +x "$STUB/$_t"; done
+_out="$(run_codex)"; _rc=$?
+[[ "$_rc" -eq 0 && "$_out" == *CODEX_OK* ]] && sha_matches null \
+  && ok "no working hash tool: output_sha256 is null and the answer still arrives" \
+  || bad "a failing hash tool broke the run or logged a bad hash (rc=$_rc)"
+printf '#!/bin/sh\nexec "%s" -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + \\"  -\\")"\n' \
+  "$(command -v python3)" > "$STUB/shasum"
+run_codex >/dev/null
+sha_matches file && ok "a failing sha256sum falls back to shasum" \
+  || bad "output from a failed sha256sum spoiled the fallback hash"
+rm -f "$STUB/shasum" "$STUB/sha256sum"
+
 # ── 7. Static: the archive is restricted to error/timeout. `skipped` (#594) is
 #      deterministic — its reason is a fixed message this script wrote — so
 #      archiving it would add noise without adding evidence.

@@ -6,7 +6,7 @@
 (blueprint-review PASS, FULL 3/3, round 3). It replaced a first draft that flipped
 pr-grind's global default to "never merge".
 
-Amended by ADR 0055 (pr-grind kicks Cursor cloud Shipping itself) and ADR 0074 (a branch that is behind its
+Amended by ADR 0055 (pr-grind kicks Cursor cloud Shipping itself) and ADR 0075 (a branch that is behind its
 base is updated before the routing, so the Shipping path gets it too).
 
 ## Context

@@ -1,4 +1,4 @@
-# ADR 0074 — pr-grind updates a branch that is behind its base
+# ADR 0075 — pr-grind updates a branch that is behind its base
 
 **Status:** Accepted (2026-12-28, #1559, approved by the maintainer).
 **Amends:** ADR 0054 (branch currency is now handled before the routing), ADR 0055 (its rejected alternative "pr-grind updates BEHIND branches and re-enters the loop",

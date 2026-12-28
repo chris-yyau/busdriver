@@ -33,7 +33,7 @@ three review rounds of a key-by-key design each found another execution point (s
 `docs/specs/2026-10-13-shipping-hook-mcp-command-tripwire-design.md`).
 
 Amended (2026-12-28, #1559): the revisit trigger on base churn fired. pr-grind now updates a `BEHIND`
-branch itself and grinds the new head, at most 3 times per PR (ADR 0074). The alternative below and the
+branch itself and grinds the new head, at most 3 times per PR (ADR 0075). The alternative below and the
 #986 consequence that kept it rejected are superseded.
 
 ## Context

@@ -74,6 +74,7 @@ ident_case "PR named by URL: the URL verbatim" \
 ident_case "an empty URL still reaches the helper (it is the only validator)" \
   "[--pr-number][12][--invocation-url][]" 12 ""
 case "$OUT" in *"PR_BRANCH=feat/x"*) ok "  ...after printing PR_BRANCH= for the wrapper" ;; *) no "  ...after printing PR_BRANCH= for the wrapper" "$OUT" ;; esac
+case "$OUT" in *"PR_BASE_BRANCH=main"*) ok "  ...and PR_BASE_BRANCH= for the branch-currency step" ;; *) no "  ...and PR_BASE_BRANCH= for the branch-currency step" "$OUT" ;; esac
 case "$OUT" in *WORKTREE_DIR=*|*BASE_SHA=*) no "  ...and stops before resolving a worktree" "$OUT" ;; *) ok "  ...and stops before resolving a worktree" ;; esac
 [ "$(grep -c . "$GH_LOG")" = 1 ] && grep -q '^GH_HOST=github.com pr view 12 --json ' "$GH_LOG" \
   && ok "one gh pr view, pinned to github.com" || no "one gh pr view, pinned to github.com" "$(cat "$GH_LOG" 2>/dev/null)"

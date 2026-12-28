@@ -32,6 +32,10 @@ base-directory prefix put the path in the text that is scanned). Presence trips,
 three review rounds of a key-by-key design each found another execution point (spec
 `docs/specs/2026-10-13-shipping-hook-mcp-command-tripwire-design.md`).
 
+Amended (2026-12-28, #1559): the revisit trigger on base churn fired. pr-grind now updates a `BEHIND`
+branch itself and grinds the new head, at most 3 times per PR (ADR 0075). The alternative below and the
+#986 consequence that kept it rejected are superseded.
+
 ## Context
 
 ADR 0054 stops `/pr-grind` at "Ready for Shipping" in opted-in repos, and nothing then

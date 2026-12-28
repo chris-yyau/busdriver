@@ -73,6 +73,40 @@ if [ "${FAILED:-1}" -gt 0 ] || [ "${PENDING:-1}" -gt 0 ] || [ "${KEPT:-0}" -eq 0
 fi
 ```
 
+**Branch currency (ADR 0075; REQUIRED before Shipping routing, skipped only with `--no-merge`; its own Bash call, timeout 600000 ms):**
+
+Branch protection can require the head branch to be up to date with its base, and `main` often moves while a PR is being ground. This step brings the branch up to date, and the grind then goes round again on the new head. It runs before Shipping routing because Shipping cannot land a `BEHIND` PR either (#986, #1559). `<WORKTREE_DIR>` and `<PR_BASE_BRANCH>` are the literals Step 0 printed; a base name that contains `'` → BAIL `env` instead of running it.
+```bash
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>" "<full 40-char HEAD_FULL_SHA from the classification block>" '<PR_BASE_BRANCH>'
+```
+It prints one line. Route on the exit code:
+- **0** `updated: head=<40 hex> base=<40 hex> updates=<n>/3`: GitHub merged the base into the branch, the worktree is at the new head, and Kody was asked to review it. Every ack and check above was for the old head, so run NOTHING below this step. Tell the operator in one line that the branch was updated, then change the dispatcher state and go back to the top of the LOOP in SKILL.md for a full round:
+  - `BASE_SHA` = the printed `base`. The old value would put commits from `main` in this PR's range (ADR 0036).
+  - `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none`, `PRIOR_CODEX_ACK` = `none`, `DOWNGRADED_BOTS` empty: a release granted for the old head does not carry over.
+  - `PRIOR_ATTEMPTS` gains one line: `Branch update <n>/3: <old head> -> <new head>`.
+  - Everything else keeps its value, `fix_round` and `COMPLETION_REENTRY_HEADS` included.
+- **3** `not behind: <S>`: nothing was changed. Continue with Shipping routing. A conflict (`DIRTY`) or a missing approval (`BLOCKED`) is handled by the steps below, as before.
+- **4** `limit: <n> merge commits on the PR`: the branch already holds 3 or more updates, counted in the PR's own commits, so a new `/pr-grind` run does not reset it and updates made by hand count. Run the Shipping block below, which removes both markers on every root, then BAIL with `RESULT_BAIL_CATEGORY=policy` and print the message below.
+- **2**: bad arguments; fix the substitution and re-run.
+- **1** `error: <reason>`, or anything else: run the same Shipping block, then BAIL with `RESULT_BAIL_CATEGORY=env` and quote the line as data. When the line says `is not open`, the PR was merged or closed meanwhile: say so and suggest no re-run. When it says `the branch update was requested` or `the branch update request failed`, or when no line was printed at all (the call was stopped, for example by its timeout), the PR head may be new. When the line says `is not a merge of` or `holds changes`, pr-grind could not confirm that the new head is the update it asked for: tell the operator to look at that commit and decide whether to keep it, and suggest no re-run before that. Otherwise tell the operator to fix the cause the line names and to look at the PR. If it was merged or closed, nothing more is needed. If its newest commit only merges the base, they comment `@kody review --force` unless that comment was already made after that commit; any other newest commit needs no comment. Then, with `NO_WORKTREE=1`, they first bring the local PR branch to the PR head (Step 0 cannot move a checked-out branch). In either worktree mode, they re-run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` with the flags this run was given. On exit 4 or 1, when the Shipping block itself fails, say so as well (a marker may still be there), but keep this step's category and its message or quoted line.
+
+**Operator-decision message** (exit 4 only):
+```text
+pr-grind: PR is functionally clean (CI green, bots ack HEAD, threads resolved),
+but it is behind its base and already holds 3 or more merge commits, the limit
+for automatic updates. Branch protection requires it to be up to date.
+
+Options:
+  [update-merge]  gh pr update-branch <PR_NUMBER> -R <owner>/<repo>
+                    # one more update. Then comment
+                    # `@kody review --force` on the PR (a plain
+                    # `@kody start-review` skips a merge-only commit), and
+                    # re-run /pr-grind <PR_NUMBER>. A branch that is checked
+                    # out must be brought to the PR head first. If main moves
+                    # again, you get this message again.
+  [wait]          exit; land it when the base branch is quiet
+```
+
 **Shipping routing (REQUIRED on every clean completion, `--no-merge` included; run BEFORE the marker write, as its own Bash call):**
 
 ADR 0054, amended by ADR 0055. A repo opts into Cursor Cloud Shipping by carrying a `.cursor/skills/verify-*/` directory in the tree of its base branch's live tip. In an opted-in repo, a PR that touches anything outside the built-in skip list (docs, root `*.md`, tests; agent-config paths such as `.cursor/`, `.claude/`, `.codex/`, `.agents/`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.mcp.json` are never skipped, and neither is a file those agent-config files import with `@path` (#936); a JSON, JSONC, TOML or YAML file in an agent directory or any `.mcp.json` (`.cursor/environment.json` exempt), a `hooks`, `mcpServers`, `lspServers`, `monitors` or `settings` key or unreadable frontmatter in agent Markdown, a `!` command in a skill or command body, or a `!` or backtick in a skill or command path, makes every path agent config (#950)) is landed by Shipping, not by pr-grind. Repos that have not opted in, busdriver included, get `merge` and continue exactly as before. Run at the AMBIENT session cwd, with no `cd`. Pass `<REVIEWED_HEAD>` inline as the third argument, the same 40-char HEAD_FULL_SHA the marker block below uses. The classifier compares it to the PR's live head, so a short or wrong SHA exits 1. Run it with a Bash timeout of 1800000 ms: its import walk can take up to 600s, about 1560s in all (#936).
@@ -81,7 +115,7 @@ ADR 0054, amended by ADR 0055. A repo opts into Cursor Cloud Shipping by carryin
 ```
 Branch on **stdout and exit code together**. Exit 10 is an expected outcome, not an error:
 - **stdout `merge`, exit 0:** continue to the marker write below and then the default-merge or `--no-merge` path, unchanged.
-- **stdout `shipping mergeStateStatus=<S> base_ref=<name> base_tip=<40-hex> skills=<a,b|-> agent_config_edited=<0|1> files_incomplete=<0|1> author=<login|-> cross_repo=<0|1>`, exit 10** (exactly these eight fields, in this order, on one line): run the Shipping block below as its own Bash call, then the Shipping kick below, print the completion output with the Ready-for-Shipping line, and **stop**. Do NOT write or copy the clean marker, and do NOT run Branch-Currency Detection, Approver-Gap Detection, any merge block, or the `--no-merge` block. `--no-merge` does not override this; it only skips the kick.
+- **stdout `shipping mergeStateStatus=<S> base_ref=<name> base_tip=<40-hex> skills=<a,b|-> agent_config_edited=<0|1> files_incomplete=<0|1> author=<login|-> cross_repo=<0|1>`, exit 10** (exactly these eight fields, in this order, on one line): run the Shipping block below as its own Bash call, then the Shipping kick below, print the completion output with the Ready-for-Shipping line, and **stop** (unless the kick's follow-up says to grind again). Do NOT write or copy the clean marker, and do NOT run Approver-Gap Detection, any merge block, or the `--no-merge` block. `--no-merge` does not override this; it only skips the kick.
 - **anything else** (any other exit code, a missing interpreter, or stdout that does not match the exit code): run the Shipping block below to remove any marker, then BAIL with `RESULT_BAIL_CATEGORY=env` and surface the classifier's `error:` line. Never merge.
 
 **Shipping block: remove both markers and clean up the worktree.** This is NOT the `--no-merge` block, which writes and copies the marker; never use that block as a template here. A non-zero exit from this block is handled as the catch-all BAIL `env`.
@@ -159,7 +193,7 @@ It prints exactly one line and never the comment body. Report that line verbatim
 |---|---|---|
 | 0 | `kicked:` | none |
 | 1 | `error:` | none; the line says what to do |
-| 2 | `not kicked: mergeStateStatus=BEHIND` | `the cloud agent cannot update a branch (#986): run gh pr update-branch <PR_NUMBER> -R <owner>/<repo> yourself, comment @kody review --force on the PR (Kody skips a merge-only head), then re-run /pr-grind on the new head`; when the line ends `; also: agent-config`, print the operator-only D4 escape below, with its BEHIND step, instead of the re-run (step 5 refuses BEHIND before step 8 can name it) |
+| 2 | `not kicked: mergeStateStatus=BEHIND` | `the base moved after the branch-currency step: grinding again`, then grind again ("Grinding again" below): that step updates the branch (ADR 0075). When the line ends `; also: agent-config`, do not grind again: print the operator-only D4 escape below, with its BEHIND step (step 5 refuses BEHIND before step 8 can name it) |
 | 2 | `not kicked: mergeStateStatus=` (any other) | `fix that (conflict, draft, failing check or uncomputed status), then re-run /pr-grind to evaluate the remaining gates` |
 | 2 | `not kicked: protection precondition` | `fix that, then re-run /pr-grind` |
 | 3 | `not eligible:` naming `author` or `cross-repo` | `security refusal: review this PR yourself before landing it by any route` |
@@ -172,6 +206,8 @@ It prints exactly one line and never the comment body. Report that line verbatim
 
 Whenever the line contains `agent-config` (the token or the `; also: agent-config` suffix), also print `this PR edits agent configuration: review it before landing it by any route`.
 
+**Grinding again:** the `BEHIND` row above and the merge watch's `behind` line below have you run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` yourself, from the checkout this run started in. The URL makes Step 0 refuse a checkout of another repository (#890). It continues this grind: give it every flag this run was given, and keep every value of the Initialize list in SKILL.md (budgets, `PRIOR_*`, totals, `COMPLETION_REENTRY_HEADS`) instead of initializing it, except `BASE_SHA`, which Step 0 prints anew. If the PR head is no longer `<REVIEWED_HEAD>`, also set `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none`, `PRIOR_CODEX_ACK` = `none` and `DOWNGRADED_BOTS` empty. A `wait_round` already at `MAX_WAIT` goes one lower, so that the round can run. When Step 0 stops because the checked-out branch is not at the PR head, that BAIL stands: tell the operator to bring the branch to the PR head and run `/pr-grind` again. Grind again at most once per `<REVIEWED_HEAD>`: when `BEHIND` or `behind` comes back for a head that was already ground again, the branch was not updated, so stop and report both lines.
+
 **Shipping merge watch (kicker exit 0 `kicked:` or exit 4 `already kicked:` only).** Shipping merges the PR from the cloud, so nothing in the session learns about it and the operator's branch and worktree go stale. After printing the Ready line, start the watcher with the Bash tool's `run_in_background`, at the AMBIENT session cwd. Do not wait on it; the session gets one notification when it exits.
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/shipping-merge-watch.sh" "<owner>/<repo>" <PR_NUMBER>
@@ -183,7 +219,7 @@ It polls every 60s for up to 90 min (measured kick-to-merge: 6.9-12.5 min across
   ```
   Print its lines verbatim and ask whether to run them; they start with `!` so the operator can paste them. It offers anything only when the local branch tip is the PR head or behind it, which proves the branch belongs to this PR and holds no later work; otherwise it prints one `note:` line instead, which you report as is. When it does offer, it prints `worktree remove` for a linked worktree (which refuses a dirty tree), `switch <base>` when the branch is checked out in the main repo root, and `branch -D` (`-D` because a squash merge leaves the branch unmerged by ancestry; it is the same unguarded delete `gh pr merge --delete-branch` runs, so a commit made on the branch after the offer is lost with it, and git still refuses a branch any worktree has checked out). The steps are joined with `&&` on one line, so the branch is not deleted if the worktree step fails. A `warning:` line before `worktree remove` means the worktree holds ignored files (a `.env`, a `.claude/*.local` skip file) that the remove deletes; repeat it to the operator. No output means nothing is left to clean.
 - `closed <PR>`: report that the PR was closed without merging. No cleanup offer.
-- `behind <PR>`: the base moved after the kick and the cloud agent cannot update a branch (#986), so Shipping cannot land it (#1099). Print the follow-up from the kicker table's exit-2 `not kicked: mergeStateStatus=BEHIND` row: run `gh pr update-branch <PR_NUMBER> -R <owner>/<repo>`, comment `@kody review --force`, then re-run /pr-grind on the new head. No cleanup offer.
+- `behind <PR>`: the base moved after the kick and the cloud agent cannot update a branch (#986), so Shipping cannot land it (#1099). Tell the operator, then grind again ("Grinding again" above): its branch-currency step updates the branch and the new head gets its own kick (ADR 0075). No cleanup offer.
 - `timeout <PR> ...`: report that Shipping had not merged it within 90 min and give the PR URL. No cleanup offer.
 - anything else: report the line verbatim.
 
@@ -326,159 +362,6 @@ done
 [ "$WD_FAIL" = 0 ] || exit 1
 ```
 
-**Branch-Currency Detection (run BEFORE approver-gap):**
-
-After CI is green and bots ack HEAD, GitHub may still reject the merge because branch protection requires the head branch to be up-to-date with the base. This is a different structural gap from approver-count: it surfaces as `mergeStateStatus=BEHIND` and the raw failure is `Pull request is not mergeable: the head branch is not up to date with the base branch`. Detect it up front so the operator sees a tailored decision message instead of a raw `gh pr merge` failure.
-
-**The detection is scoped narrowly:** only `mergeStateStatus=BEHIND` qualifies. Other mergeStateStatus values (`BLOCKED`, `DIRTY`, `UNSTABLE`, `UNKNOWN`) surface via their existing paths (approver-gap detection, failing-required-checks, merge-conflict, etc.). Branch-currency is the specific case where the PR is functionally ready BUT lags behind base; the fix is "incorporate base into the PR branch," which has three legitimate paths.
-
-```bash
-PR=<PR_NUMBER>
-MERGE_STATE_STATUS=$(gh pr view "$PR" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null || echo "")
-case "$MERGE_STATE_STATUS" in
-  BEHIND)
-    # Surface decision with three operator options below; do NOT auto-pick.
-    # Excluded from MAX_FIX/MAX_WAIT accounting — nothing to fix, nothing to wait for.
-    # pr-grind BAILs with RESULT_BAIL_CATEGORY=policy (same enum as approver-gap;
-    # `policy` covers all dispatcher-emitted structural-blocker bails).
-    ;;
-  CLEAN|UNSTABLE|HAS_HOOKS|"")
-    # Pass through — proceed to Approver-Gap Detection below.
-    # UNSTABLE = advisory check failing (e.g., CodeScene); not branch-currency.
-    # Empty (mergeStateStatus query failed) = degrade-to-attempt; the merge
-    # will surface its own error if base-currency is actually the blocker.
-    ;;
-  *)
-    # BLOCKED / DIRTY / etc. — surface via existing approver-gap or
-    # failing-checks paths. Do not BAIL here; let the downstream
-    # detection blocks handle their specific cases.
-    ;;
-esac
-echo "MERGE_STATE_STATUS=$MERGE_STATE_STATUS"
-```
-
-**Decision tree** (based on `MERGE_STATE_STATUS`):
-
-- **`CLEAN` / `UNSTABLE` / `HAS_HOOKS` / empty** → fall through to Approver-Gap Detection below.
-- **`BEHIND`** → BAIL with `RESULT_BAIL_CATEGORY=policy` and surface the operator-decision message (template below). Excluded from MAX_FIX/MAX_WAIT accounting — nothing to fix, nothing to wait for.
-- **`BLOCKED` / `DIRTY` / other** → fall through; handled by approver-gap or failing-checks paths.
-
-**Operator-decision message template** (rendered to stdout on BAIL when `MERGE_STATE_STATUS=BEHIND`). Two variants keyed on `AUDIT_WORKFLOW_PRESENT` — same conditional framing as the approver-gap path:
-
-**When `AUDIT_WORKFLOW_PRESENT=1`:**
-
-```text
-pr-grind: PR is functionally clean (CI green, bots ack HEAD, threads resolved)
-but base branch (<base>) has advanced since the PR branched. Branch protection
-requires the head branch to be up-to-date with the base before merge.
-
-Options:
-  [update-merge]  gh pr update-branch <PR_NUMBER>
-                    # creates a merge commit bringing base into the PR branch.
-                    # No force-push, so no SHA is *rewritten* — but HEAD MOVES
-                    # to the merge commit, so every HEAD-pinned ack strands on
-                    # the parent until its bot re-reviews the new HEAD. Triggers
-                    # a CI re-run + bot re-review; plan for 1-2 additional
-                    # wait-rounds. Cleanest correctness path when bots re-review
-                    # merge commits.
-                    # Kody (ADR 0058) skips a merge commit with no effective
-                    # changes, and Tier K refuses a skip, so kody-ai stays
-                    # `stale` on the merge HEAD. After update-branch, comment
-                    # `@kody review --force` on the PR (a plain
-                    # `@kody start-review` skips again), then re-run pr-grind.
-                    # kody-ai is NOT eligible for the ADR 0012 stale→none
-                    # downgrade (compulsory), so without the comment the grind
-                    # bails at --max-wait.
-                    # devin-ai-integration stays DROPPED from the ack registry
-                    # (ADR 0035) — a review-once-at-create bot whose stranded clean
-                    # reviews needed the Case-4 whitelist (ADR 0027, now removed).
-                    # cursor (Bugbot) is DROPPED again (ADR 0047 / ADR 0035):
-                    # dashboard-disabled and ungated; stranded-clean Case 4 stays deleted.
-                    # [update-rebase] avoids the merge-commit skip (Kody
-                    # reviews the rebased HEAD on push) at the cost of 3-5
-                    # wait-rounds.
-  [update-rebase] gh pr update-branch <PR_NUMBER> --rebase
-                    # rebases PR onto base. Force-push, rewrites published
-                    # SHAs, invalidates ack-ledger entries (all bots stale).
-                    # Triggers full re-review cycle. Cleaner history but
-                    # reignites grind — 3-5 rounds likely. Pick when bot
-                    # configurations dislike merge commits OR when the PR
-                    # history matters for downstream reviewers.
-  [admin]         gh pr merge <PR_NUMBER> --squash --delete-branch --admin --match-head-commit <REVIEWED_HEAD>
-                    # head guard (#427). <REVIEWED_HEAD> is substituted by the
-                    # dispatcher — same convention as <PR_NUMBER> — with the
-                    # classified HEAD_FULL_SHA. Do NOT emit $(git rev-parse HEAD):
-                    # that re-derives at merge time and blesses a post-
-                    # classification commit, defeating the guard.
-                    # admin-merge bypasses the up-to-date requirement.
-                    # Defensible when the PR is small + conflict-free and
-                    # the base advance was unrelated. Runs outside pr-grind
-                    # and writes NO entry to .claude/bypass-log.jsonl. Same
-                    # audit posture as the approver-gap [admin] command path.
-                    # verify: gh pr view <PR_NUMBER> --json state -q .state
-                    # (retry up to 3x with 2s backoff — `gh pr merge
-                    #  --delete-branch` can exit non-zero on a worktree-
-                    #  checkout conflict even after the remote merge succeeded;
-                    #  trust the API state, not the merge exit code)
-  [wait]          exit; manually update later
-```
-
-**When `AUDIT_WORKFLOW_PRESENT=0`**, demote `[admin]` to last position and prepend a no-audit-trail warning (consistent with the approver-gap path):
-
-```text
-pr-grind: PR is functionally clean (CI green, bots ack HEAD, threads resolved)
-but base branch (<base>) has advanced since the PR branched. Branch protection
-requires the head branch to be up-to-date with the base before merge.
-⚠️  This repo has NO bypass-audit.yml — an admin-merge here would leave NO
-audit trail. Strongly consider [update-merge] or [update-rebase].
-
-Options:
-  [update-merge]  gh pr update-branch <PR_NUMBER>
-                    # creates a merge commit bringing base into the PR branch.
-                    # No force-push, so no SHA is *rewritten* — but HEAD MOVES
-                    # to the merge commit, so every HEAD-pinned ack strands on
-                    # the parent until its bot re-reviews the new HEAD. Triggers
-                    # a CI re-run + bot re-review; plan for 1-2 additional
-                    # wait-rounds. Cleanest correctness path when bots re-review
-                    # merge commits.
-                    # Kody (ADR 0058) skips a merge commit with no effective
-                    # changes, and Tier K refuses a skip, so kody-ai stays
-                    # `stale` on the merge HEAD. After update-branch, comment
-                    # `@kody review --force` on the PR (a plain
-                    # `@kody start-review` skips again), then re-run pr-grind.
-                    # kody-ai is NOT eligible for the ADR 0012 stale→none
-                    # downgrade (compulsory), so without the comment the grind
-                    # bails at --max-wait.
-                    # devin-ai-integration stays DROPPED from the ack registry
-                    # (ADR 0035) — a review-once-at-create bot whose stranded clean
-                    # reviews needed the Case-4 whitelist (ADR 0027, now removed).
-                    # cursor (Bugbot) is DROPPED again (ADR 0047 / ADR 0035):
-                    # dashboard-disabled and ungated; stranded-clean Case 4 stays deleted.
-                    # [update-rebase] avoids the merge-commit skip (Kody
-                    # reviews the rebased HEAD on push) at the cost of 3-5
-                    # wait-rounds.
-  [update-rebase] gh pr update-branch <PR_NUMBER> --rebase
-                    # rebases PR onto base. Force-push, rewrites published
-                    # SHAs, invalidates ack-ledger entries (all bots stale).
-                    # Triggers full re-review cycle. Cleaner history but
-                    # reignites grind — 3-5 rounds likely. Pick when bot
-                    # configurations dislike merge commits OR when the PR
-                    # history matters for downstream reviewers.
-  [wait]          exit; manually update later
-  [admin]         gh pr merge <PR_NUMBER> --squash --delete-branch --admin --match-head-commit <REVIEWED_HEAD>
-                    # head guard (#427). <REVIEWED_HEAD> is substituted by the
-                    # dispatcher — same convention as <PR_NUMBER> — with the
-                    # classified HEAD_FULL_SHA. Do NOT emit $(git rev-parse HEAD):
-                    # that re-derives at merge time and blesses a post-
-                    # classification commit, defeating the guard.
-                    (no audit trail — proceed only with explicit operator authorization)
-                    # verify: gh pr view <PR_NUMBER> --json state -q .state
-                    # (retry up to 3x with 2s backoff — trust the API state,
-                    #  not the merge exit code)
-```
-
-After the operator picks `[update-merge]` or `[update-rebase]`, pr-grind should be re-invoked on the same PR — the new HEAD will trigger fresh bot reviews and (probably) a short wait-round sequence to convergence. After `[update-merge]`, comment `@kody review --force` first: Kody skips a merge-only HEAD, and `kody-ai` stays `stale` until it reviews it (ADR 0058). After `[admin]`, the PR is merged; pr-grind exits clean.
-
 **Approver-Gap Detection (run BEFORE the merge attempt):**
 
 After CI is green, threads are resolved, and bot acks are HEAD, GitHub may still reject the merge because branch protection demands `required_approving_review_count >= 1` human APPROVED reviews the author cannot self-provide. The dispatcher detects this structural gap up front so the operator sees a tailored decision message instead of a raw `gh pr merge` failure.
@@ -500,6 +383,8 @@ printf '%s\n' "$GAP_DECISION_JSON"
 - **`no-gap`** → fall through to the normal `gh pr merge` path below.
 - **`surface-decision`** → BAIL with `RESULT_BAIL_CATEGORY=policy` and surface the operator-decision message (template below). Excluded from MAX_FIX/MAX_WAIT accounting. The `audit_workflow_present` field in the JSON controls whether `[admin]` appears as the first/default option.
 - **`auto-admin-merge`** → run the auto-admin merge block below: it re-derives the decision, logs to `.claude/bypass-log.jsonl`, and runs `gh pr merge <PR> --squash --delete-branch --admin`. Two triggers can reach this decision: `trigger=flag` (operator passed `--admin-on-approver-gap` per-invocation) or `trigger=solo-admin-auto` (operator placed `.claude/pr-grind-auto-admin-solo.local` AND remains the sole human admin — see the solo-admin auto-detect in `scripts/approver-gap-compose.sh`). Both require the baseline gates: CI/bots clean (asserted by caller) AND author has admin/maintain AND `bypass-audit.yml` exists. Fail-CLOSED on any missing condition. `scripts/approver-gap-admin.sh` selects the bypass-log `event` value from the trigger so explicit vs. structural bypasses are distinguishable in forensics.
+
+**Before the auto-admin merge, run the branch-currency step again** with the same `<REVIEWED_HEAD>`: `--admin` skips the up-to-date rule too, and the base may have moved since. Exit 3: go on to the merge. Any other exit code: route as in that step, and do not merge.
 
 **Auto-admin merge** (decision `auto-admin-merge` only; ONE Bash call). `scripts/approver-gap-admin.sh authorize` re-runs the composer in its own process, so the merge never acts on a decision carried over from another Bash call. It refuses unless the decision is `auto-admin-merge` with trigger `flag` or `solo-admin-auto`, then appends the bypass-log entry (append-only JSONL, gitignored under `.claude/`; its fields are in the script). Only its exit 0 lets the typed merge run. Like the marker write and the default merge, this block runs at the AMBIENT session cwd with no `cd`: the pre-merge gate reads the clean marker from there, and `settle` invalidates or drains it at that same root. Only the composer, the audit entry's HEAD and the codex-retrigger GC use `<WORKTREE_DIR>`, and the bypass log goes to the main repo's `.claude/`. `settle` then confirms `MERGED` through `gh pr view` (three tries — `--delete-branch` can fail locally after the remote merge landed): on success it drains the spent clean marker and GCs the codex-retrigger markers; otherwise it removes the clean marker so a later plain `gh pr merge` cannot ride it, and exits 1.
 
@@ -579,6 +464,8 @@ Options:
 
 **The contract:** `gh pr merge ... || true` (do not fail on non-zero exit) → `gh pr view --json state` with 3-attempt 2s-backoff retry as the authoritative source. Use the block below verbatim.
 </EXTREMELY-IMPORTANT>
+
+**If the merge block below ends `not merged after 3 attempts` and `gh pr merge` said the head branch is not up to date with the base branch,** the base moved after the branch-currency step. If the block printed a `⚠️` line, the clean marker may still be there: BAIL `env` and quote that line. Otherwise run the branch-currency step again with the same `<REVIEWED_HEAD>` and route on its exit code; on exit 3, BAIL `env`.
 
 **Default: merge, then clean up the worktree (skip cleanup with `--no-worktree`). Run this as its own Bash tool call — DO NOT prefix it with the marker-write block above; see the `<EXTREMELY-IMPORTANT>` block immediately preceding "Write the pr-grind-clean marker" for why:**
 ```bash
@@ -817,9 +704,10 @@ PR #<N> is clean after <rounds> round(s).
 
 **Default:** append `- Merged.`
 
-**With `--no-merge`:** append `- Ready for merge.`
+**With `--no-merge`:** the branch-currency step did not run, so first read `GH_HOST=github.com gh pr view <PR_NUMBER> -R <owner>/<repo> --json mergeStateStatus -q .mergeStateStatus`; then append one line. `BEHIND`: `- Clean, but the branch is behind its base and GitHub may refuse the merge: run /pr-grind without --no-merge to update it.` `CLEAN`, `UNSTABLE` or `HAS_HOOKS`: `- Ready for merge.` Anything else: `- Clean, but GitHub's merge state is <what it printed, or "unreadable">, so it may refuse the merge.`
 
 **With Shipping routing (exit 10), on any invocation (default or `--no-merge`):** this supersedes the Default and `--no-merge` lines above, so append neither `- Merged.` nor `- Ready for merge.`. Instead append:
 - `- Ready for Shipping: this repo opted in (base tip has .cursor/skills/verify-*). Busdriver did not merge and wrote no clean marker. Kick: <the kicker's line, or "auto-kick skipped: --no-merge; the operator may kick Shipping by hand">`
 - Then the follow-up chosen in "Shipping kick" above, if any.
+- With `--no-merge`, when the classifier's line said `mergeStateStatus=BEHIND`: `- The branch is behind its base, so Shipping cannot land it yet: run /pr-grind without --no-merge to update it.`
 

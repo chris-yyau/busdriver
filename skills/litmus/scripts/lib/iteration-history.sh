@@ -290,11 +290,10 @@ lineage_key() {
          /usr/bin/env git rev-list --max-parents=0 HEAD 2>/dev/null | /usr/bin/env sort | /usr/bin/env head -1) || return 1
   case "$root" in *[!0-9a-f]*|"") return 1 ;; esac
   case "${#root}" in 40|64) ;; *) return 1 ;; esac
-  # Not --short: that prints heads/<branch> once a tag has the branch's name (#1333). Records written
-  # under such a key are not matched: a one-time reset, accepted in
-  # docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md. A branch literally named heads/<x> or
-  # refs/<x> (git's two longer spellings) gets a leading ":", which no ref name can hold, so it never
-  # picks those records up.
+  # Not --short: once a tag has the branch's name, that prints heads/<branch> or the full ref (#1333).
+  # Deliberately no migration: records written under those keys, attempts and passes alike, count for
+  # no branch from here on (docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md). So a branch
+  # literally named heads/<x> or refs/<x> gets a leading ":", which no ref name can hold.
   branch=$(export PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1; /usr/bin/env git symbolic-ref --quiet HEAD 2>/dev/null) || return 1
   case "$branch" in
     refs/heads/heads/?*|refs/heads/refs/?*) branch=:${branch#refs/heads/} ;;

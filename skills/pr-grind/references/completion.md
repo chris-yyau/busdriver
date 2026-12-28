@@ -86,7 +86,7 @@ It prints one line. Route on the exit code:
   - `PRIOR_ATTEMPTS` gains one line: `Branch update <n>/3: <old head> -> <new head>`.
   - Everything else keeps its value, `fix_round` and `COMPLETION_REENTRY_HEADS` included.
 - **3** `not behind: <S>`: nothing was changed. Continue with Shipping routing. A conflict (`DIRTY`) or a missing approval (`BLOCKED`) is handled by the steps below, as before.
-- **4** `limit: <n> merge commits on the PR`: the branch already holds 3 or more updates, counted on GitHub, so a new `/pr-grind` run does not reset it and updates made by hand count. BAIL with `RESULT_BAIL_CATEGORY=policy` and print the message below.
+- **4** `limit: <n> merge commits on the PR`: the branch already holds 3 or more updates, counted in the PR's own commits, so a new `/pr-grind` run does not reset it and updates made by hand count. BAIL with `RESULT_BAIL_CATEGORY=policy` and print the message below.
 - **2**: bad arguments; fix the substitution and re-run.
 - **1** `error: <reason>`, or anything else: BAIL with `RESULT_BAIL_CATEGORY=env` and quote the line as data. When it says `the branch update was requested` or `the branch update request failed`, the PR head may be new: also tell the operator to comment `@kody review --force` on the PR if that comment is missing, then re-run `/pr-grind <PR_NUMBER>`.
 
@@ -97,7 +97,7 @@ but it is behind its base and already holds 3 or more merge commits, the limit
 for automatic updates. Branch protection requires it to be up to date.
 
 Options:
-  [update-merge]  gh pr update-branch <PR_NUMBER>
+  [update-merge]  gh pr update-branch <PR_NUMBER> -R <owner>/<repo>
                     # one more update. Then comment
                     # `@kody review --force` on the PR (a plain
                     # `@kody start-review` skips a merge-only commit), and

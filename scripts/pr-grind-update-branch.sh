@@ -67,16 +67,14 @@ _bd890_endpoint_matches_pr "$(git remote get-url origin)" "github.com/$(_bd890_l
 # The check of the merge below needs git 2.38; find out before anything is changed.
 git merge-tree --write-tree "$OLD" "$OLD" >/dev/null 2>&1 || fail "this git has no merge-tree --write-tree (git 2.38 or newer is needed)"
 
-# Counted on GitHub, so a new /pr-grind run cannot reset it. Updates made by hand count too.
-# GitHub lists 250 commits at most: past that, a merge commit could be missing from the count.
-N=$(gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[].parents | if type == "array" then length else -1 end' \
-  | awk '!/^(0|[1-9][0-9]*)$/ || NR >= 250 { bad = 1; exit } $1 >= 2 { n++ } END { if (bad || !NR) exit 1; print n + 0 }') \
-  || fail "cannot count the merge commits of PR $PR"
-if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
-
 if ! git fetch --no-tags -q origin "refs/heads/$BASE" || ! TIP=$(git rev-parse FETCH_HEAD); then
   fail "$BASE could not be fetched"
 fi
+# Counted in the PR's commits, so a new /pr-grind run cannot reset it. Updates made by hand count too.
+[ "$(git rev-parse --is-shallow-repository)" = false ] || fail "a shallow clone cannot count the merge commits of PR $PR"
+N=$(git rev-list --merges --count "$OLD" --not "$TIP") || fail "cannot count the merge commits of PR $PR"
+if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
+
 if ! settled || ! same "$OLD" || [ "$(field mergeStateStatus)" != BEHIND ]; then fail "PR $PR changed before the branch update"; fi
 if ! on_branch "$OLD" || ! clean; then fail "the worktree changed before the branch update"; fi
 # The pinned head makes GitHub refuse if anyone pushed meanwhile. GitHub cannot pin the base: a PR
@@ -109,7 +107,7 @@ fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed after $NEW"; fi
 # shortcut: a checkout switched in the instant after on_branch moves that branch instead. A fast-forward
 # loses nothing and the message names the branch; lock the worktree if two processes ever share one.
-if ! on_branch "$OLD" || ! clean || ! git merge --ff-only --no-squash --no-overwrite-ignore -q "$NEW" || ! on_branch "$NEW" || ! clean; then
+if ! on_branch "$OLD" || ! clean || ! NONE='' git --config-env="branch.$BRANCH.mergeOptions=NONE" merge --ff-only --no-overwrite-ignore -q "$NEW" || ! on_branch "$NEW" || ! clean; then
   fail "$DONE the worktree could not move cleanly from $OLD to $NEW on $BRANCH; it is on $(git symbolic-ref -q --short HEAD || echo 'no branch') at $(git rev-parse HEAD)"
 fi
 if ! view || ! same "$NEW"; then fail "$DONE the PR changed again while the worktree moved to $NEW"; fi

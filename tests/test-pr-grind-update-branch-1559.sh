@@ -29,6 +29,8 @@ called() { grep -c 'update-branch' "$FIX/calls"; }
 head=$(git -C "$O" rev-parse topic)
 case "$*" in
   "pr view 7 -R o/r --json "*)
+    # The second read is the one just before the update.
+    [ ! -e "$FIX/edited" ] || [ "$(grep -c 'pr view' "$FIX/calls")" != 2 ] || echo edit >> "$W/topic.txt"
     s=$(sed -n 1p "$FIX/status" 2>/dev/null); [ -z "$s" ] || sed -i.bak 1d "$FIX/status"
     if [ -z "$s" ]; then if git -C "$O" merge-base --is-ancestor main topic; then s=CLEAN; else s=BEHIND; fi; fi
     b=$(sed -n 1p "$FIX/base" 2>/dev/null); [ -z "$b" ] || sed -i.bak 1d "$FIX/base"
@@ -41,13 +43,6 @@ case "$*" in
     if [ -e "$FIX/after" ] && [ "$(git -C "$O" rev-list --merges --count main..topic)" = 1 ] && [ ! -e "$FIX/late" ]; then
       git -C "$O" update-ref refs/heads/topic "$(git -C "$O" commit-tree topic^{tree} -p topic -m later)"; rm "$FIX/after"
     fi ;;
-  "api repos/o/r/pulls/7/commits --paginate --jq "*)
-    [ ! -e "$FIX/nocount" ] || exit 1
-    [ ! -e "$FIX/edited" ] || echo edit >> "$W/topic.txt"
-    { if [ -e "$FIX/count" ]; then cat "$FIX/count"
-      elif [ -e "$FIX/many" ]; then jq -n '[range(250) | {parents: [{}]}]'
-      else git -C "$O" rev-list --parents main..topic | jq -Rn '[inputs | {parents: (split(" ")[1:] | map({sha: .}))}]'; fi
-    } | jq -r "$5" ;;
   "api -X PUT repos/o/r/pulls/7/update-branch -f expected_head_sha=$head")
     [ ! -e "$FIX/refuse" ] || { echo "gh: refused (HTTP 422)"; exit 1; }
     [ ! -e "$FIX/stuck" ] || exit 0
@@ -128,12 +123,12 @@ fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$R
 
 shim() { mkdir "$FIX/bin"; printf '#!/bin/bash\n%s\nexec "%s" "$@"\n' "$1" "$(command -v git)" > "$FIX/bin/git"; chmod +x "$FIX/bin/git"; }
 
-fresh; setup git -C "$W" config branch.topic.mergeOptions '--squash --no-ff --no-commit'; run; is "merge options set for the branch are ignored" 0 "$RC"
+fresh; setup git -C "$W" config branch.topic.mergeOptions '--squash --no-ff --no-commit --verify-signatures'; run; is "merge options set for the branch are ignored" 0 "$RC"
 
 echo "── refusals ──"
 # Someone checks main out just before the worktree moves.
 fresh; setup git -C "$W" branch -q main origin/main
-shim "case \"\$*\" in 'merge --ff-only '*) '$(command -v git)' checkout -q main ;; esac"
+shim "case \"\$*\" in *' merge --ff-only '*) '$(command -v git)' checkout -q main ;; esac"
 PATH="$FIX/bin:$PATH" run; is "main checked out meanwhile" 1 "$RC"; is "main checked out meanwhile: the PR branch keeps its commit" "$OLD" "$(git -C "$W" rev-parse topic)"; is "main checked out meanwhile: no comment" 0 "$(called 'pr comment')"
 case "$OUT" in *"; it is on main at "*) ok "...and the message names it" ;; *) bad "...and the message names it ($OUT)" ;; esac
 # shellcheck disable=SC2016  # the shim's own arguments
@@ -142,12 +137,8 @@ PATH="$FIX/bin:$PATH" run; untouched "an old git" 1; is "an old git: no update" 
 fresh; echo MERGED > "$FIX/state"; run; untouched "a merged PR" 1
 fresh; echo true > "$FIX/fork"; run; untouched "a PR from a fork" 1
 is "a PR from a fork: no update" 0 "$(called update-branch)"
-fresh; : > "$FIX/nocount"; run; untouched "merge commits that cannot be counted" 1
-is "merge commits that cannot be counted: no update" 0 "$(called update-branch)"
-for count in '[]' '[{}]' '[{"parents":[{}]},{"parents":null}]' '[{"parents":"ab"}]'; do
-    fresh; echo "$count" > "$FIX/count"; run; untouched "a count GitHub garbles ($count)" 1
-    is "a count GitHub garbles ($count): no update" 0 "$(called update-branch)"
-done
+fresh; git -C "$W" rev-parse HEAD > "$W/.git/shallow"; run; untouched "a shallow clone" 1
+is "a shallow clone: no update" 0 "$(called update-branch)"
 fresh; printf 'main\nrelease\n' > "$FIX/base"; run; untouched "another base before the update" 1
 is "another base before the update: no update" 0 "$(called update-branch)"
 fresh; printf 'BEHIND\nBLOCKED\n' > "$FIX/status"; run; untouched "no longer behind before the update" 1
@@ -158,8 +149,6 @@ is "a base this grind did not check: no update" 0 "$(called update-branch)"
 fresh; : > "$FIX/refuse"; run; untouched "GitHub refuses" 1
 case "$OUT" in "error: the branch update request failed, "*"gh: refused (HTTP 422) ") ok "GitHub refuses: its answer is quoted" ;; *) bad "GitHub refuses: its answer is quoted ($OUT)" ;; esac
 fresh; : > "$FIX/stuck"; run; untouched "the head never moves" 1
-fresh; : > "$FIX/many"; run; untouched "more commits than GitHub lists" 1
-is "more commits than GitHub lists: no update" 0 "$(called update-branch)"
 fresh; setup git -C "$W" commit -q --allow-empty -m local; run; is "a worktree at another commit" 1 "$RC"
 is "a worktree at another commit: no update" 0 "$(called update-branch)"
 for url in git@github.com:x/r.git https://ghe.example/o/r "$O"; do

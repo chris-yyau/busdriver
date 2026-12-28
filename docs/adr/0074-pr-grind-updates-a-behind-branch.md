@@ -28,7 +28,7 @@ session did it by hand.
    never rebases, pushes or merges the PR.
 3. The dispatcher then runs the loop again on the new head: every required check and every reviewer
    counts again. Nothing carries over from the old head.
-4. At most **3 updates per PR**. The count is the number of merge commits GitHub lists on the PR, so a new run
+4. At most **3 updates per PR**. The count is the number of merge commits in the PR's range, so a new run
    cannot reset it, and updates made by hand count. After that the operator is asked to update once more or
    to wait. The message no longer offers an admin merge: the step runs before Shipping routing, so that
    could have skipped Shipping.
@@ -39,7 +39,7 @@ session did it by hand.
 
 ADR 0055 rejected this because it "needs loop re-entry, a recomputed BASE_SHA, worktree sync and probe
 state, and it keyed on `baseRefOid`". The loop has had a re-entry since #1363. The script does the sync and
-finds the new base itself, from the live base branch. There is no probe state: the count is on GitHub.
+finds the new base itself, from the live base branch. There is no probe state: the count is in the PR's commits.
 
 ## Alternatives
 

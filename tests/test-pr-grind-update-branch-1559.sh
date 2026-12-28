@@ -120,9 +120,12 @@ fresh; printf 'UNKNOWN\nUNKNOWN\nUNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; untou
 echo "── still updated ──"
 fresh; : > "$FIX/hollow"; run; is "an answer without a head is read again" 0 "$RC"
 fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$RC"
+fresh; setup git -C "$O" update-ref refs/tags/refs/heads/main topic; run; is "a tag whose name ends in refs/heads/main" 0 "$RC"
 
 shim() { mkdir "$FIX/bin"; printf '#!/bin/bash\n%s\nexec "%s" "$@"\n' "$1" "$(command -v git)" > "$FIX/bin/git"; chmod +x "$FIX/bin/git"; }
 
+fresh; setup git -C "$W" config log.showSignature true; shim 'case "$*" in "ls-remote "*) echo "$OLD" > "$W/.git/FETCH_HEAD" ;; esac'
+OLD=$OLD PATH="$FIX/bin:$PATH" run; is "FETCH_HEAD is not used" "0 $OLD" "$RC $(cat "$W/.git/FETCH_HEAD")"
 fresh; setup git -C "$W" config branch.topic.mergeOptions '--squash --no-ff --no-commit --verify-signatures'; run; is "merge options set for the branch are ignored" 0 "$RC"
 
 echo "── refusals ──"

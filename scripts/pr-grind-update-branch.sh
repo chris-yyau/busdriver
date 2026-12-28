@@ -40,6 +40,12 @@ settled() {
   done
 }
 same() { [ "$(field state) $(field baseRefName) $(field headRefName) $(field headRefOid)" = "OPEN $BASE $BRANCH $1" ]; }
+# The tip of a branch on origin, fetched. By its id: another fetch here may rewrite FETCH_HEAD.
+tip() {
+  local s
+  s=$(git ls-remote origin "refs/heads/$1" | awk -v r="refs/heads/$1" '$2 == r { print $1 }') && [[ "$s" =~ ^[0-9a-f]{40}$ ]] \
+    && git fetch --no-tags --no-write-fetch-head -q origin "$s" && echo "$s"
+}
 clean() { local c; c=$(git status --porcelain --untracked-files=no) && [ -z "$c" ]; }
 
 # shellcheck source=scripts/lib/push-dest-id.sh
@@ -67,9 +73,7 @@ _bd890_endpoint_matches_pr "$(git remote get-url origin)" "github.com/$(_bd890_l
 # The check of the merge below needs git 2.38; find out before anything is changed.
 git merge-tree --write-tree "$OLD" "$OLD" >/dev/null 2>&1 || fail "this git has no merge-tree --write-tree (git 2.38 or newer is needed)"
 
-if ! git fetch --no-tags -q origin "refs/heads/$BASE" || ! TIP=$(git rev-parse FETCH_HEAD); then
-  fail "$BASE could not be fetched"
-fi
+TIP=$(tip "$BASE") || fail "$BASE could not be fetched"
 # Counted in the PR's commits, so a new /pr-grind run cannot reset it. Updates made by hand count too.
 [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "a shallow clone cannot count the merge commits of PR $PR"
 N=$(git rev-list --merges --count "$OLD" --not "$TIP") || fail "cannot count the merge commits of PR $PR"
@@ -90,14 +94,12 @@ for i in {1..31}; do
 done
 DONE="the branch update was requested, but"
 [ "$NEW" != "$OLD" ] || fail "$DONE the PR head had not moved after 31 reads, 2 seconds apart"
-if ! git fetch --no-tags -q origin "refs/heads/$BRANCH" || [ "$(git rev-parse FETCH_HEAD)" != "$NEW" ]; then
-  fail "$DONE $BRANCH could not be fetched at $NEW"
-fi
+[ "$(tip "$BRANCH")" = "$NEW" ] || fail "$DONE $BRANCH could not be fetched at $NEW"
 # The old base would put main's own commits, and their Grind-PR lines, in this PR's range (ADR 0036).
-if ! git fetch --no-tags -q origin "refs/heads/$BASE" || ! FLOOR=$(git merge-base FETCH_HEAD "$NEW"); then
+if ! FLOOR=$(tip "$BASE") || ! FLOOR=$(git merge-base "$FLOOR" "$NEW"); then
   fail "$DONE the new merge base with $BASE could not be found"
 fi
-if [ "$(git log -1 --format=%P "$NEW")" != "$OLD $FLOOR" ] || ! git merge-base --is-ancestor "$TIP" "$FLOOR"; then
+if [ "$(git rev-list --parents -n 1 "$NEW")" != "$NEW $OLD $FLOOR" ] || ! git merge-base --is-ancestor "$TIP" "$FLOOR"; then
   fail "$DONE $NEW is not a merge of the current $BASE into the reviewed head"
 fi
 # Someone's own merge of the same two commits may hold more than git makes of them.

@@ -42,8 +42,16 @@ while read -r g want; do
 done <<'EOF'
 careful-guard.sh 
 check-design-document.sh python3=1
-pre-implementation-gate.sh python3=2
+pre-implementation-gate.sh python3=1
 ref-ff-gate.sh 
+EOF
+while IFS='|' read -r tool input; do
+    payload PreToolUse "$tool" "$input" | gate "$GATES" pre-implementation-gate.sh > "$T/out"
+    eq "pre-implementation-gate.sh: $tool $input" "exit ${PIPESTATUS[1]}, $(starts)|$(cat "$T/out")" "exit 0, python3=1|"
+done <<'EOF'
+Write|{"file_path":"src/a.js","content":"x"}
+Edit|{"file_path":"src/a.js","old_string":"x","new_string":"y"}
+Bash|{"command":"echo Edit"}
 EOF
 
 echo "-- starts after an ordinary call"

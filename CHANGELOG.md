@@ -1,3 +1,24 @@
+## [7.2.1](https://github.com/chris-yyau/busdriver/compare/v7.2.0...v7.2.1) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** find a design document's path in the classifier's process ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1648](https://github.com/chris-yyau/busdriver/issues/1648)) ([8aa90e1](https://github.com/chris-yyau/busdriver/commit/8aa90e1a7f60955ead1e7e0211e8aa959ad8bae4))
+
+# [7.2.0](https://github.com/chris-yyau/busdriver/compare/v7.1.12...v7.2.0) (2026-12-28)
+
+
+### Features
+
+* **dispatch-cli:** log a sha256 of the saved output ([#1420](https://github.com/chris-yyau/busdriver/issues/1420)) ([#1645](https://github.com/chris-yyau/busdriver/issues/1645)) ([0a07794](https://github.com/chris-yyau/busdriver/commit/0a07794f173a9531be4bf8a76d8ee94dfa70e394))
+
+## [7.1.12](https://github.com/chris-yyau/busdriver/compare/v7.1.11...v7.1.12) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** find the write's directory in the classifier's process ([#1647](https://github.com/chris-yyau/busdriver/issues/1647)) ([94b2b4e](https://github.com/chris-yyau/busdriver/commit/94b2b4ed4e13bbb202813b24412603b8fdc34250)), closes [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314) [#1314](https://github.com/chris-yyau/busdriver/issues/1314)
+
 ## [7.1.11](https://github.com/chris-yyau/busdriver/compare/v7.1.10...v7.1.11) (2026-12-28)
 
 

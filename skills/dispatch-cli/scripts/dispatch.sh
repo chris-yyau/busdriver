@@ -838,8 +838,16 @@ log_event() {
             _logged_out="$_fdest"
         fi
     fi
-    printf '{"ts":"%s","cli":"%s","mode":"%s","status":"%s","duration":%s,"prompt_len":%d,"output_file":"%s"}\n' \
-        "$ts" "$1" "$MODE" "$2" "$3" "${#PROMPT}" "$_logged_out" >> "$LOG_FILE" 2>/dev/null || true
+    # Lets a later reader check that output_file is unchanged (#1420); null when there is
+    # no file or no system perl. An absolute path: PATH is repo-injectable, so it could forge the
+    # hash. Time-limited: a stalled read must not hold back a finished answer.
+    local _sha
+    # shellcheck disable=SC2016  # $ARGV is perl's
+    _sha=$(/usr/bin/env -i /usr/bin/perl -MDigest::SHA -e 'alarm 10; print Digest::SHA->new(256)->addfile($ARGV[0], "b")->hexdigest' "$_logged_out" 2>/dev/null) \
+        || _sha=""
+    if [[ "$_sha" =~ ^[0-9a-f]{64}$ ]]; then _sha="\"$_sha\""; else _sha=null; fi
+    printf '{"ts":"%s","cli":"%s","mode":"%s","status":"%s","duration":%s,"prompt_len":%d,"output_file":"%s","output_sha256":%s}\n' \
+        "$ts" "$1" "$MODE" "$2" "$3" "${#PROMPT}" "$_logged_out" "$_sha" >> "$LOG_FILE" 2>/dev/null || true
 }
 
 # Work-tree fingerprint for a readonly agy dispatch (#854). The guard workspace below is

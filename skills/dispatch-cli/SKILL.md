@@ -400,6 +400,8 @@ the OS reaps and a reboot wipes, so a failure's only diagnostic used to disappea
 before anyone read it. The archive keeps the **last** 64KB: a CLI appends its
 fatal error after its normal output, so capping from the front would preserve
 everything except the failure cause.
+`output_sha256` is the hash of the file `output_file` names, or `null` if there is
+no file or it could not be hashed.
 
 ## Reading code is not a dispatch
 

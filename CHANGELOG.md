@@ -1,3 +1,10 @@
+## [7.3.3](https://github.com/chris-yyau/busdriver/compare/v7.3.2...v7.3.3) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** skip the redirect parser when a command names no document ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1653](https://github.com/chris-yyau/busdriver/issues/1653)) ([546e12a](https://github.com/chris-yyau/busdriver/commit/546e12ab5385e90cca293d952d0a93490a5bba3a))
+
 ## [7.3.2](https://github.com/chris-yyau/busdriver/compare/v7.3.1...v7.3.2) (2026-12-28)
 
 

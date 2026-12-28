@@ -197,8 +197,13 @@ for c in \
     "gh pr create --head topic --title t --body-file $TMP/fits.md" \
     "gh pr create --head topic --title t --body\"-file\" $BF" \
     "gh pr create --head topic --title t -\"F\" $BF" \
-    "gh pr create --head topic --title t --body-file $BF # don't" \
-    "gh pr create --head topic --title \"\$(echo \"it's\")\" --body-file $BF" \
+    "gh pr create --head topic --title 100% --body-file $BF" \
+    "gh pr create --head topic --title fix#1552 --body-file $BF" \
+    "gh pr create --head topic --title fix\\ it --body-file $BF" \
+    "gh pr create --head topic --title \"say \\\"hi\\\" for \\\$5\" --body-file $BF" \
+    "gh pr create --head topic --title 'it'\\''s \`x\` \$X' --body-file $BF" \
+    "gh pr create --head topic --title t \\
+  --body-file $BF" \
     "gh pr create --head topic --title t --body-file $TMP/link.md"; do
     expect allow "$R" "$c"
 done
@@ -212,6 +217,9 @@ for c in \
     "gh pr create --head topic --title t --body-file $BF --body-file $TMP/fifo" \
     "gh pr create --head topic --title t --body-file $TMP" \
     "gh pr create --head topic --title t --body-file $TMP/missing.md" \
+    "gh pr create --head topic --title t --body-file $BF # don't" \
+    "gh pr create --head topic --title \"\$(echo \"it's\")\" --body-file $BF" \
+    "gh pr create --head topic --title \"\$(echo \"it's\")\" -t \"\${E#'}\" --body-file \"'$BF'\" -t \"\${E#'}\"" \
     "gh pr create --head topic --title t --body-file $R/../body.md" \
     "gh pr create --head topic --title t --body-file /proc/self/cwd/f" \
     "gh pr create --head topic --title t --body-file $TMP/é.md" \

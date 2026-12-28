@@ -10361,7 +10361,7 @@ _BODY_TEXT_RE = re.compile(
 _PRINTF_LITERAL_RE = re.compile(r'[ \t\n(]*printf[ \t]+(?:\'[^\'-][^\']*\'|"[^"$`\\-][^"$`\\]*"|[^ \t\n$`\'"\\-][^ \t\n$`\'"\\]*)(?:[ \t]|$)')
 
 
-def _is_company(seg, piped=False):
+def _is_company(seg, piped=False, plain=False):
     """True iff `seg` is anything but a `gh pr create`, a `cd`, one of _PRINTERS or a git command that
     only prints, all written out (`"$o"` may be `--output=x`), or if it sets a variable or writes a file."""
     shape, toks = _outside_quotes(seg), toks_once(seg)
@@ -10373,9 +10373,7 @@ def _is_company(seg, piped=False):
         return True
     if _gh_pr_argv(seg, 'create') is not None:      # `timeout 60 gh` runs the same gh, `env -C /x gh` elsewhere
         lead = itertools.takewhile(lambda t: t.lstrip('(').rsplit('/', 1)[-1].casefold() != 'gh', toks)
-        argv = _gh_pr_argv(seg, 'create')
-        split = _split_create_argv(seg) if any(re.match(r'-\w*F|--body-file', t) for t in argv) else None
-        if any(_create_reads_file(a, '<<' in shape, split is not None) for a in (argv, split) if a is not None):
+        if _create_reads_file(_gh_pr_argv(seg, 'create'), '<<' in shape, plain):
             return True
         return any(t[:1] == '-' or '=' in t and not re.match(r'(?:GH|GITHUB)_TOKEN=', t) for t in lead)
     return '(' in rest or not (_record_cds(seg, []) is not None
@@ -10396,17 +10394,7 @@ def _writes_or_sets(seg, shape, rest):
 _GH_CREATE_FILE_FLAGS = ('--body-file', '--template', '--recover', '--attach')
 
 
-def _split_create_argv(seg):
-    """The argv of the create in `seg` from a text that splits into words: `seg`, or else it without its
-    comments and nested strings. None when neither does."""
-    if _lexed(seg) is None:
-        seg = _masked(_uncommented(seg))
-        if _lexed(seg) is None:
-            return None
-    return _gh_pr_argv(seg, 'create')
-
-
-def _create_reads_file(argv, heredoc, lexed):
+def _create_reads_file(argv, heredoc, plain):
     """True iff the create reads a file, which may be a FIFO that holds it back past the check
     (#1525): -F/--body-file, -T/--template, --recover, --attach, but for a _prompt_body."""
     it = iter(argv)
@@ -10416,26 +10404,31 @@ def _create_reads_file(argv, heredoc, lexed):
         name, eq, val = t.partition('=')
         if name in _GH_CREATE_FILE_FLAGS:
             v = val if eq else next(it, '')
-            if not _prompt_body(name, v, heredoc, lexed):
+            if not _prompt_body(name, v, heredoc, plain):
                 return True
         elif t[:2] == '--':
             if not eq and name in _GH_CREATE_VALUE_FLAGS:
                 next(it, '')
         elif t[:1] == '-' and len(t) > 1:
-            if _cluster_reads_file(t, it, heredoc, lexed):
+            if _cluster_reads_file(t, it, heredoc, plain):
                 return True
     return False
 
 
-def _cluster_reads_file(t, it, heredoc, lexed):
+def _cluster_reads_file(t, it, heredoc, plain):
     """_create_reads_file for the short flags of `t`, whose value, if none is glued on, is next in `it`."""
     for i, ch in enumerate(t[1:], 1):
         if ch in _GH_CREATE_VALUE_SHORTHANDS:
             v = t[i + 1:].removeprefix('=') or next(it, '')     # pflag reads `-F=-` as `-F -`
-            return ch in 'FT' and not _prompt_body(ch, v, heredoc, lexed)
+            return ch in 'FT' and not _prompt_body(ch, v, heredoc, plain)
     return False
 
 
+# A command written out in full: plain words, escaped characters, quoted text with nothing in it to expand,
+# and operators. No comment, variable, substitution or here-document, so every shell splits it where shlex does. ACCEPTED OVER-BLOCK: other
+# unquoted characters that happen to be literal, as in `--title a^b`. Quoted they are taken, and to list
+# more of them is how the gate came to guess.
+_PLAIN_RE = re.compile(r'''(?:[\w./:@=,+% \t\n&|;>-]|(?<=[\w./:@=,+%-])#|\\.|'[^']*'|"(?:[^"\\$`]|\\.)*")*''', re.S)
 # A whole path with nothing in it that a shell would expand, and no `..`. Not under /dev, /proc or /sys:
 # such a file may be another one for gh than for the gate, or hold a reader back.
 _WHOLE_PATH_RE = re.compile(r'(?!/(?:dev|proc|sys)/)(?:/(?!\.\.?(?:/|$))[\w.@:+,=-]+)+', re.ASCII)
@@ -10468,16 +10461,15 @@ def _is_small_file(path):
                 pass        # stuck in the kernel; it blocks as any other timeout does
 
 
-def _prompt_body(flag, v, heredoc, lexed):
+def _prompt_body(flag, v, heredoc, plain):
     """Whether -F/--body-file `v` holds nothing back: `-` beside a heredoc reads no file, and a small
-    regular file, unlike a FIFO, is read at once (#1552). Only where the command, or it without its comments and
-    nested strings, is `lexed`: its words are a guess otherwise, which drops quotes that bash keeps, and with
-    a `case` in a substitution no other reading corrects it (_CaseInside). ACCEPTED OVER-BLOCK: a
-    relative path, as the cd before it decides which file that is. ACCEPTED MISSES: a FIFO put there after this look, by a job an
-    earlier command left running, and a network mount that stalls between the look and the read. The first
-    could push by itself, and no command can arrange the second."""
+    regular file, unlike a FIFO, is read at once (#1552). Only in a `plain` command (_PLAIN_RE): in any other
+    `v` may be a guess, and gh opens another file. ACCEPTED OVER-BLOCK: a relative path, as the cd before it
+    decides which file that is. ACCEPTED MISSES: a FIFO put there after this look, by a job an earlier command
+    left running, and a network mount that stalls between the look and the read. The first could push by
+    itself, and no command can arrange the second."""
     return flag in ('--body-file', 'F') and (
-        v == '-' and heredoc or lexed and bool(_WHOLE_PATH_RE.fullmatch(v)) and _is_small_file(v))
+        v == '-' and heredoc or plain and bool(_WHOLE_PATH_RE.fullmatch(v)) and _is_small_file(v))
 
 
 def gh_pr_create_has_company(cmd):
@@ -10486,20 +10478,21 @@ def gh_pr_create_has_company(cmd):
     the commands that only print let through, as `--body "$(cat b.md)"` and `| tail -1` are common.
     ACCEPTED OVER-BLOCK, as there: what the shell runs after the create blocks too. To tell the order
     from the text takes a shell: each try at it let another `git push` through."""
-    return _has_company(_BODY_TEXT_RE.sub(lambda m: m[1] + '""', cmd, count=1) if _BODY_TEXT_RE.match(cmd) else cmd)
+    plain = bool(_PLAIN_RE.fullmatch(cmd))
+    return _has_company(_BODY_TEXT_RE.sub(lambda m: m[1] + '""', cmd, count=1) if _BODY_TEXT_RE.match(cmd) else cmd, plain)
 
 
 @_past_comments(lambda got, other: got or other())
-def _has_company(cmd):
+def _has_company(cmd, plain):
     for mode in [False] + _decodings(cmd):
         chunks = _all_chunks(cmd, _decode=mode)
         # An escaped backtick inside backticks opens a command, which no chunk shows.
-        if any('\\`' in chunk for chunk in chunks[1:]) or any(map(_pipeline_has_company, chunks)):
+        if any('\\`' in chunk for chunk in chunks[1:]) or any(_pipeline_has_company(c, plain) for c in chunks):
             return True
     return False
 
 
-def _pipeline_has_company(chunk):
+def _pipeline_has_company(chunk, plain):
     """_is_company over each pipeline of `chunk`: a command that reads a file holds back only what
     runs after it, so it may stand in the create's own pipeline, as `| tail -1` does."""
     pipelines = []
@@ -10509,7 +10502,7 @@ def _pipeline_has_company(chunk):
         pipelines[-1].append(whole)
     for wholes in pipelines:
         piped = any(_gh_pr_argv(w, 'create') is not None for w in wholes)
-        if any(_is_company(w, piped) for w in wholes):
+        if any(_is_company(w, piped, plain) for w in wholes):
             return True
     return False
 

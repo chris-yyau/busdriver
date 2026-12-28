@@ -9,7 +9,9 @@
 #
 set -euo pipefail
 
-METRICS_FILE="${LITMUS_METRICS_FILE:-${BUSDRIVER_STATE_DIR:-.claude}/review-metrics.jsonl}"
+# Sets METRICS_FILE the way the writer does.
+# shellcheck source=../skills/litmus/scripts/lib/log-metrics.sh disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/../skills/litmus/scripts/lib/log-metrics.sh"
 
 if [[ ! -f "$METRICS_FILE" ]]; then
   echo "No metrics data yet. Metrics are recorded automatically by litmus reviews."

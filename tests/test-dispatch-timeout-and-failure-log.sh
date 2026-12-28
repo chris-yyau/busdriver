@@ -315,9 +315,12 @@ run_codex() {
 }
 sha_matches file && ok "a successful run logs the sha256 of its output file" \
   || bad "output_sha256 is missing or does not match the output file"
-mk_codex_fail; run_codex >/dev/null
-sha_matches file && ok "a failed run logs the sha256 of the archived copy it names" \
-  || bad "output_sha256 does not match the archived copy"
+# Over the 64KB cap, so the archived copy differs from the temp file it was cut from.
+printf '#!/usr/bin/env bash\nhead -c 100000 /dev/zero | tr "\\0" x\necho BOOM_DIAGNOSTIC\nexit 3\n' > "$STUB/codex"
+run_codex >/dev/null
+[[ "$(tail -n 1 "$LOGF")" == *"\"output_file\":\"$TEST_LOGROOT/homunculus/failures/"* ]] && sha_matches file \
+  && ok "a failed run logs the sha256 of the archived copy it names" \
+  || bad "failed run: output_file is not the archived copy, or output_sha256 does not match it"
 # Without a working hash tool the field is null and the run is otherwise unaffected.
 mk_codex_ok
 for _t in shasum sha256sum; do printf '#!/bin/sh\nprintf junk\nexit 1\n' > "$STUB/$_t"; chmod +x "$STUB/$_t"; done

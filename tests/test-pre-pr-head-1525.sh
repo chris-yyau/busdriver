@@ -183,7 +183,8 @@ done
 
 # A body file is read at once unless it is a FIFO, which holds the create back past the check (#1552).
 BF="$TMP/body.md"
-{ echo text > "$BF" && mkfifo "$TMP/fifo" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink" &&
+BSNL=$'\\\n'       # a backslash and a newline, which single quotes keep
+{ echo text > "$BF" && mkfifo "$TMP/fifo" "$TMP/body.${BSNL}md" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink" &&
     dd if=/dev/zero of="$TMP/big.md" bs=1048576 count=1 2>/dev/null &&
     dd if=/dev/zero of="$TMP/fits.md" bs=1048575 count=1 2>/dev/null &&
     echo text > "$TMP/é.md"; } || { echo "  FAIL  body files"; exit 1; }
@@ -218,6 +219,9 @@ for c in \
     "gh pr create --head topic --title t --body-file $TMP" \
     "gh pr create --head topic --title t --body-file $TMP/missing.md" \
     "gh pr create --head topic --title t --body-file $BF # don't" \
+    "gh pr create --head topic --title t --body-file $BF # note" \
+    "gh pr create --head topic --title t --body-file '$TMP/body.${BSNL}md'" \
+    "gh pr create --head topic '--titl${BSNL}e' t --body-file $BF" \
     "gh pr create --head topic --title \"\$(echo \"it's\")\" --body-file $BF" \
     "gh pr create --head topic --title \"\$(echo \"it's\")\" -t \"\${E#'}\" --body-file \"'$BF'\" -t \"\${E#'}\"" \
     "gh pr create --head topic --title t --body-file $R/../body.md" \

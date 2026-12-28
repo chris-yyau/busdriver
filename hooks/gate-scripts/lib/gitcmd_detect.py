@@ -10427,8 +10427,9 @@ def _cluster_reads_file(t, it, heredoc, plain):
 # A command written out in full: plain words, escaped characters, quoted text with nothing in it to expand,
 # and operators. No comment, variable, substitution or here-document, so every shell splits it where shlex does. ACCEPTED OVER-BLOCK: other
 # unquoted characters that happen to be literal, as in `--title a^b`. Quoted they are taken, and to list
-# more of them is how the gate came to guess.
-_PLAIN_RE = re.compile(r'''(?:[\w./:@=,+% \t\n&|;>-]|(?<=[\w./:@=,+%-])#|\\.|'[^']*'|"(?:[^"\\$`]|\\.)*")*''', re.S)
+# more of them is how the gate came to guess. Nor a backslash and newline in single quotes, which the
+# shell keeps and strip_continuations drops.
+_PLAIN_RE = re.compile(r'''(?:[\w./:@=,+% \t\n&|;>-]|(?<=[\w./:@=,+%-])#|\\.|'(?:[^'\\]|\\(?!\n))*'|"(?:[^"\\$`]|\\.)*")*''', re.S)
 # A whole path with nothing in it that a shell would expand, and no `..`. Not under /dev, /proc or /sys:
 # such a file may be another one for gh than for the gate, or hold a reader back.
 _WHOLE_PATH_RE = re.compile(r'(?!/(?:dev|proc|sys)/)(?:/(?!\.\.?(?:/|$))[\w.@:+,=-]+)+', re.ASCII)

@@ -7311,6 +7311,13 @@ def _existing_dir(a):
     return a or "."
 
 
+class _Deadline(BaseException):
+    """Not an Exception, so no `except Exception` inside the parsers can
+    swallow it and spend the one-shot timer. At module level: the name of a class inside a
+    function makes the cached bytecode differ from one compile to the next, and
+    gate-integrity.sh --check then refuses the cache."""
+
+
 def _write_extras(cmd):
     # #1081: the repositories a Bash command writes into by ABSOLUTE path, other than
     # the primary one. BEST-EFFORT (ADR 0021), like the cd resolution: a shape
@@ -7333,9 +7340,6 @@ def _write_extras(cmd):
         from cmdword import is_file_mod
         return is_file_mod(seg)
     import signal
-    class _Deadline(BaseException):
-        """Not an Exception, so no `except Exception` inside the parsers can
-        swallow it and spend the one-shot timer."""
     def _expired(*_):
         raise _Deadline
     signal.signal(signal.SIGALRM, _expired)

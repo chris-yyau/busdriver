@@ -183,8 +183,8 @@ done
 
 # A body file is read at once unless it is a FIFO, which holds the create back past the check (#1552).
 BF="$TMP/body.md"
-{ echo text > "$BF" && mkfifo "$TMP/fifo" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink"; } \
-    || { echo "  FAIL  body files"; exit 1; }
+{ echo text > "$BF" && mkfifo "$TMP/fifo" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink" &&
+    dd if=/dev/zero of="$TMP/big.md" bs=1048576 count=1 2>/dev/null; } || { echo "  FAIL  body files"; exit 1; }
 echo "=== A2. a body file that is there, named by its whole path, is allowed ==="
 for c in \
     "gh pr create --base main --head topic --title 'fix: x' --body-file $BF" \
@@ -206,6 +206,7 @@ for c in \
     "gh pr create --head topic --title t --body-file $TMP" \
     "gh pr create --head topic --title t --body-file $TMP/missing.md" \
     "gh pr create --head topic --title t --body-file /dev/stdin" \
+    "gh pr create --head topic --title t --body-file $TMP/big.md" \
     "gh pr create --head topic --title t --body-file $BF"'"$X"' \
     "gh pr create --head topic --title t --body-file $TMP/bod?.md" \
     'gh pr create --head topic --title t --body-file "$S/body.md"' \
@@ -228,9 +229,10 @@ SECONDS=0
 got=$(PYTHONPATH="$ROOT/hooks/gate-scripts/lib" python3 -S -c '
 import sys
 import gitcmd_detect as g
-g._TEST_PROGRAM = sys.argv[1]
+g._FIND = sys.argv[1]
 print(g.gh_pr_create_has_company("gh pr create --head topic -t t -F " + sys.argv[2]))' "$TMP/hang" "$BF")
 HUNG=$(cat "$TMP/hang.pid" 2>/dev/null)
+sleep 1   # init may take a moment to reap it
 if [[ "$got" = "True" && "$SECONDS" -lt 10 && -n "$HUNG" ]] && ! kill -0 "$HUNG" 2>/dev/null; then
     PASS=$((PASS + 1)); echo "  ok    a look that hangs blocks after ${SECONDS} s, and is killed"
 else

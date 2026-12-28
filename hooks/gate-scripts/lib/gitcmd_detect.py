@@ -10426,35 +10426,36 @@ def _cluster_reads_file(t, it, heredoc):
 
 # A whole path with nothing in it that a shell would expand.
 _WHOLE_PATH_RE = re.compile(r'/[\w./@:+,=-]+')
-_TEST_PROGRAM = '/bin/test'
+_FIND = '/usr/bin/find'
 
 
 @functools.lru_cache(maxsize=None)
-def _is_regular_file(path):
-    """Whether `path` is a regular file, looked at and not opened. False after 1 s: a look at a network
-    mount that hangs cannot be interrupted, and a hook killed at its timeout lets the command through. So a
-    child looks, holding none of the gate's output. One that hangs is killed but not waited for: it may end
-    only when the mount answers."""
+def _is_small_file(path):
+    """Whether `path` is a regular file under 1 MB (GitHub takes a body of 64 KB), looked at and not opened.
+    False after 1 s: a look at a network mount that hangs cannot be interrupted, and a hook killed at its
+    timeout lets the command through. So a child looks. One that hangs is killed but not waited for, as it may
+    end only when the mount answers; the gate ends soon after, and init reaps it."""
     import subprocess
     try:
-        child = subprocess.Popen([_TEST_PROGRAM, '-f', path], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        child = subprocess.Popen([_FIND, '-L', path, '-maxdepth', '0', '-type', 'f', '-size', '-2048'],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except OSError:
         return False
     try:
-        return child.wait(timeout=1) == 0
+        return child.communicate(timeout=1)[0] == os.fsencode(path) + b'\n'
     except subprocess.TimeoutExpired:
         child.kill()
         return False
 
 
 def _prompt_body(flag, v, heredoc):
-    """Whether -F/--body-file `v` holds nothing back: `-` beside a heredoc reads no file, and a regular
-    file, unlike a FIFO, is read at once (#1552). ACCEPTED OVER-BLOCK: a relative path, as the cd before it
-    decides which file that is. ACCEPTED MISS: a FIFO put there after this look, by a job an earlier command
-    left running."""
+    """Whether -F/--body-file `v` holds nothing back: `-` beside a heredoc reads no file, and a small
+    regular file, unlike a FIFO, is read at once (#1552). ACCEPTED OVER-BLOCK: a relative path, as the cd
+    before it decides which file that is. ACCEPTED MISSES: a FIFO put there after this look, by a job an
+    earlier command left running, and a network mount that stalls between the look and the read. The first
+    could push by itself, and no command can arrange the second."""
     return flag in ('--body-file', 'F') and (
-        v == '-' and heredoc or bool(_WHOLE_PATH_RE.fullmatch(v)) and _is_regular_file(v))
+        v == '-' and heredoc or bool(_WHOLE_PATH_RE.fullmatch(v)) and _is_small_file(v))
 
 
 def gh_pr_create_has_company(cmd):

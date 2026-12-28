@@ -1,3 +1,10 @@
+## [7.1.9](https://github.com/chris-yyau/busdriver/compare/v7.1.8...v7.1.9) (2026-12-28)
+
+
+### Bug Fixes
+
+* **gates:** read a quoted > as text while a design review is pending ([#1631](https://github.com/chris-yyau/busdriver/issues/1631)) ([#1641](https://github.com/chris-yyau/busdriver/issues/1641)) ([1f67b1c](https://github.com/chris-yyau/busdriver/commit/1f67b1cdb7b12926d7cf0bf6ec12492d6904ce78))
+
 ## [7.1.8](https://github.com/chris-yyau/busdriver/compare/v7.1.7...v7.1.8) (2026-12-27)
 
 

@@ -111,8 +111,8 @@ def gate_redirect_check():
         print("  FAIL  the gate's redirect check changed shape -- update gate_redirect_check")
         sys.exit(2)
     sys.path.insert(0, LIB)
-    from cmdword import heredoc_frees, redirect_view
-    ns = {"re": re, "heredoc_frees": heredoc_frees, "redirect_view": redirect_view}
+    from cmdword import heredoc_frees, mask_quoted_gt, redirect_view
+    ns = {"re": re, "heredoc_frees": heredoc_frees, "mask_quoted_gt": mask_quoted_gt, "redirect_view": redirect_view}
     code = compile("def check(cmd):\n    is_mod = has_explicit_mod = False\n" + textwrap.indent(block, "    ") + "\n    return is_mod\n",
                    "gate-redirect", "exec")
     # The source is this repo's own gate script, the code under test, never outside input.
@@ -482,11 +482,12 @@ def rows_1248(repo, check):
     for cmd in ("echo x >&2", "echo x 1>&2; ls", "ls 2>&1 | cat", "(echo x >&2)", "echo x 1>&2-",
                 "echo x >&2 2>/dev/null", "echo x >&2" + BS + NL + " y", "echo x 1>&2" + BS + NL + "-", "echo x >&2" + chr(34) * 2,
                 "echo x 1>&2" + chr(34) * 2 + "-",   # an empty pair adds nothing
-                "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ):
+                "echo x 1>&2" + BS + "-", "echo x >&" + chr(34) + "2" + chr(34), "echo x >&" + SQ + "2" + SQ,
+                "bash -c " + chr(34) + "echo x >&2" + chr(34)):   # a > in double quotes is text (#1631)
         proved_row("allow: " + repr(cmd), made(cmd, "*", clean=True) is False,
                    "bash writes a file, fails or hangs -- not a control", lambda: hook(repo, cmd)[0], "allow")
-    # Stated over-block: a quote or backtick after the digits ends no fd word, as it may open a name suffix.
-    for cmd in ("bash -c " + chr(34) + "echo x >&2" + chr(34), "echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
+    # Stated over-block: a backtick after the digits ends no fd word, as it may open a name suffix.
+    for cmd in ("echo " + chr(96) + "echo x >&2" + chr(96), "echo ok # see >&2."):
         proved_row("stated over-block (#1248): " + repr(cmd), True, "", lambda: hook(repo, cmd)[0], "block")
     # #1248: a quoted - is no move: bash decides a move on the raw word, so it writes the file 2-.
     for cmd in ("echo x 1>&2" + chr(34) + "-" + chr(34), "echo x 1>&2" + SQ + "-" + SQ, "echo x 1>&2$" + SQ + "-" + SQ,

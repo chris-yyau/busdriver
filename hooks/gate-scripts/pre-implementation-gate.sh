@@ -1163,6 +1163,11 @@ try:
     from cmdword import redirect_view
 except Exception:
     redirect_view = None
+# #1631: the raw text with a quoted > masked. Missing, a > in double quotes blocks as before.
+try:
+    from cmdword import mask_quoted_gt
+except Exception:
+    mask_quoted_gt = lambda c: c
 try:
     d = json.load(sys.stdin)
     tool = d.get("tool_name", d.get("toolName", ""))
@@ -1279,6 +1284,7 @@ try:
         if not is_mod:
             texts = [cmd]
             try:
+                texts = [mask_quoted_gt(cmd)]
                 hfs = heredoc_frees(cmd) if heredoc_frees is not None else []
             except Exception:
                 hfs, has_explicit_mod, is_mod = [], True, True
@@ -1311,7 +1317,7 @@ try:
                 # bash decides that before expansion: 1>&2"-" writes the file 2-. The word ends only at
                 # an ASCII blank or an operator (a no-break space is part of the name), not at <( or >(,
                 # a process substitution joined to it. Any other text in it, an expansion too, leaves
-                # the redirect to block: bash -c "echo x >&2" blocks while a design is pending (stated
+                # the redirect to block: echo `echo x >&2` blocks while a design is pending (stated
                 # over-block), as does one in a comment, # see >&2. (the raw text has no comments).
                 # Read on the text itself: the single-quote strip ends the word at >&3
                 # before a quoted x (the file 3x), and a /dev/null strip eats the 2 of >&3-2>/dev/null.

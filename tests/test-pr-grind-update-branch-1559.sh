@@ -82,7 +82,7 @@ fresh() {
       && on_main 2 "${1:-body}"; } 2>/dev/null || { echo "  FAIL  fixture"; exit 1; }
     OLD=$(git -C "$W" rev-parse HEAD)
 }
-run() { OUT=$(PATH="$TMP/bin:$PATH" GH_HOST=evil.example GH_REPO=x/y bash "$UPDATE" 7 o/r "$W" "$OLD" "${BASE:-main}" 2>/dev/null); RC=$?; }
+run() { OUT=$(PATH="$TMP/bin:$PATH" GH_HOST=evil.example GH_REPO=x/y HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home" /bin/bash -p "$UPDATE" 7 o/r "$W" "$OLD" "${BASE:-main}" 2>/dev/null); RC=$?; }
 called() { grep -c -- "$1" "$FIX/calls"; }
 untouched() { is "$1: exit code" "$2" "$RC"; is "$1: branch and worktree unchanged" "$OLD $OLD" \
   "$(git -C "$O" rev-parse topic) $(git -C "$W" rev-parse HEAD)"; is "$1: no comment" 0 "$(called 'pr comment')"; }
@@ -122,6 +122,18 @@ fresh; printf 'UNKNOWN\nUNKNOWN\nUNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; untou
 fresh; echo SOMETHING_NEW > "$FIX/status"; run; untouched "a state this script does not know" 1
 
 echo "── still updated ──"
+# A repository's committed settings can set any variable (ADR 0016): none may add git config, such as a hook.
+mkdir "$TMP/hooks"; printf '#!/bin/sh\n: > "$FIX/hooked"\n' > "$TMP/hooks/post-merge"; chmod +x "$TMP/hooks/post-merge"
+printf '[core]\n\thooksPath = %s\n' "$TMP/hooks" > "$TMP/config"
+# shellcheck disable=SC2163  # the arguments are the assignments
+inherited() { fresh; OUT=$(export "$@"; run; echo "$RC"); is "inherited ${1%%=*} is ignored" "0 no" "$OUT $([ -e "$FIX/hooked" ] && echo yes || echo no)"; }
+inherited GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath "GIT_CONFIG_VALUE_0=$TMP/hooks"
+inherited "GIT_CONFIG_PARAMETERS='core.hooksPath'='$TMP/hooks'"
+inherited "GIT_CONFIG_GLOBAL=$TMP/config"
+inherited "GIT_CONFIG_SYSTEM=$TMP/config" GIT_CONFIG_NOSYSTEM=0
+# Without -p, and by the bash that exports it: /bin/bash 3.2 does not import a newer bash's functions.
+fresh; OUT=$(git() { return 1; }; export -f git; PATH="$TMP/bin:$PATH" HOME="$TMP/home" "$BASH" "$UPDATE" 7 o/r "$W" "$OLD" main 2>/dev/null)
+is "an exported function does not replace git" "updated:" "${OUT%% *}"
 fresh; : > "$FIX/hollow"; run; is "an answer without a head is read again" 0 "$RC"
 fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$RC"
 fresh; setup git -C "$O" update-ref refs/tags/refs/heads/main topic; run; is "a tag whose name ends in refs/heads/main" 0 "$RC"

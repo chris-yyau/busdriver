@@ -77,7 +77,7 @@ fi
 
 Branch protection can require the head branch to be up to date with its base, and `main` often moves while a PR is being ground. This step brings the branch up to date, and the grind then goes round again on the new head. It runs before Shipping routing because Shipping cannot land a `BEHIND` PR either (#986, #1559). `<WORKTREE_DIR>` and `<PR_BASE_BRANCH>` are the literals Step 0 printed; a base name that contains `'` → BAIL `env` instead of running it.
 ```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>" "<full 40-char HEAD_FULL_SHA from the classification block>" '<PR_BASE_BRANCH>'
+/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>" "<full 40-char HEAD_FULL_SHA from the classification block>" '<PR_BASE_BRANCH>'
 ```
 It prints one line. Route on the exit code:
 - **0** `updated: head=<40 hex> base=<40 hex> updates=<n>/3`: GitHub merged the base into the branch, the worktree is at the new head, and Kody was asked to review it. Every ack and check above was for the old head, so run NOTHING below this step. Tell the operator in one line that the branch was updated, then change the dispatcher state and go back to the top of the LOOP in SKILL.md for a full round:

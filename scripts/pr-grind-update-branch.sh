@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# scripts/pr-grind-update-branch.sh — pr-grind Completion's branch-currency step (ADR 0074,
+# #1559; skills/pr-grind/references/completion.md, "Branch currency"). When the reviewed PR
+# is only behind its base, merge the base into it on GitHub, bring the worktree to the new
+# head and ask Kody for a review, so the grind can go round again without the operator.
+#
+# Usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD>
+# It never rebases, never pushes, never merges the PR. Prints one line:
+#   exit 0  updated: head=<40 hex> base=<40 hex> updates=<n>/3
+#   exit 3  not behind: <mergeStateStatus>       nothing was changed
+#   exit 4  limit: <n> merge commits on the PR   nothing was changed
+#   exit 1  error: <reason>                      the reason says so if the branch was updated
+#   exit 2  bad arguments
+set -uo pipefail
+LIMIT=3
+
+usage() { echo "usage: pr-grind-update-branch.sh <PR> <OWNER/REPO> <WORKTREE_DIR> <REVIEWED_HEAD>" >&2; exit 2; }
+[ "$#" -eq 4 ] || usage
+PR=$1 REPO=$2 WT=$3 OLD=$4
+case "$PR" in '' | 0* | *[!0-9]*) usage ;; esac
+[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+case "$WT" in /*) ;; *) usage ;; esac
+[[ "$OLD" =~ ^[0-9a-f]{40}$ ]] || usage
+# As the sibling scripts: no inherited value may point these calls at another host or checkout.
+export GH_HOST=github.com GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
+unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+
+fail() { echo "error: $1"; exit 1; }
+on_branch() { [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] && [ "$(git rev-parse HEAD)" = "$1" ]; }
+field() { jq -r --arg k "$1" '.[$k] | if . == null then empty else . end' <<<"$VIEW"; }
+view() { VIEW=$(gh pr view "$PR" -R "$REPO" --json state,mergeStateStatus,headRefOid,headRefName,baseRefName,isCrossRepository) && [ -n "$VIEW" ]; }
+
+# GitHub computes the merge state in the background, so UNKNOWN is read again.
+settled() {
+  local i
+  for i in 1 2 3 4; do
+    view || return 1
+    [ "$(field mergeStateStatus)" = UNKNOWN ] && [ "$i" -lt 4 ] || return 0
+    sleep 5
+  done
+}
+same() { [ "$(field state) $(field baseRefName) $(field headRefName) $(field headRefOid)" = "OPEN $BASE $BRANCH $1" ]; }
+clean() { local c; c=$(git status --porcelain --untracked-files=no) && [ -z "$c" ]; }
+
+# shellcheck source=scripts/lib/push-dest-id.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/push-dest-id.sh" || fail "cannot load push-dest-id.sh"
+cd "$WT" || fail "cannot enter the worktree $WT"
+if ! SUB=$(git rev-parse --show-prefix) || [ -n "$SUB" ]; then fail "$WT is not the top of a worktree"; fi
+
+settled || fail "cannot read PR $PR"
+STATUS=$(field mergeStateStatus)
+[ "$(field state)" = OPEN ] || fail "PR $PR is not open"
+[ "$(field isCrossRepository)" = false ] || fail "PR $PR comes from a fork"   # Step 0 refuses those too
+[ "$(field headRefOid)" = "$OLD" ] || fail "the PR head moved from the reviewed head $OLD"
+case "$STATUS" in
+  BEHIND) ;;
+  "" | UNKNOWN) fail "GitHub does not say whether PR $PR is behind" ;;
+  *) echo "not behind: $STATUS"; exit 3 ;;
+esac
+BRANCH=$(field headRefName) BASE=$(field baseRefName)
+on_branch "$OLD" || fail "the worktree is not on $BRANCH at the reviewed head $OLD"
+clean || fail "the worktree has uncommitted changes"
+# origin must be the PR's own repository, by the rule the dispatcher pushes by (#890): not a fork or a mirror.
+_bd890_endpoint_matches_pr "$(git remote get-url origin)" "github.com/$(_bd890_lc "$REPO")" || fail "origin is not $REPO on github.com"
+
+# Counted on GitHub, so a new /pr-grind run cannot reset it. Updates made by hand count too.
+# GitHub lists 250 commits at most: past that, a merge commit could be missing from the count.
+N=$(gh api "repos/$REPO/pulls/$PR/commits" --paginate --jq '.[].parents | if type == "array" then length else -1 end' \
+  | awk '!/^(0|[1-9][0-9]*)$/ || NR >= 250 { bad = 1; exit } $1 >= 2 { n++ } END { if (bad || !NR) exit 1; print n + 0 }') \
+  || fail "cannot count the merge commits of PR $PR"
+if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
+
+if ! git fetch --no-tags -q origin "refs/heads/$BASE" || ! TIP=$(git rev-parse FETCH_HEAD); then
+  fail "$BASE could not be fetched"
+fi
+if ! settled || ! same "$OLD" || [ "$(field mergeStateStatus)" != BEHIND ]; then fail "PR $PR changed before the branch update"; fi
+if ! on_branch "$OLD" || ! clean; then fail "the worktree changed before the branch update"; fi
+# The pinned head makes GitHub refuse if anyone pushed meanwhile. GitHub cannot pin the base: a PR
+# given another base after the read above is caught by the parent check below, which stops the grind.
+ANSWER=$(gh api -X PUT "repos/$REPO/pulls/$PR/update-branch" -f "expected_head_sha=$OLD" 2>&1) \
+  || fail "the branch update request failed, and the branch may have changed if the answer was lost: $(tr '\n' ' ' <<<"$ANSWER" | cut -c1-300)"
+# GitHub makes the merge commit in the background.
+NEW=$OLD
+for i in {1..31}; do
+  view && HEAD=$(field headRefOid) && [ -n "$HEAD" ] && NEW=$HEAD
+  [ "$NEW" = "$OLD" ] && [ "$i" -lt 31 ] || break
+  sleep 2
+done
+DONE="the branch update was requested, but"
+[ "$NEW" != "$OLD" ] || fail "$DONE the PR head had not moved after 31 reads, 2 seconds apart"
+if ! git fetch --no-tags -q origin "refs/heads/$BRANCH" || [ "$(git rev-parse FETCH_HEAD)" != "$NEW" ]; then
+  fail "$DONE $BRANCH could not be fetched at $NEW"
+fi
+# The old base would put main's own commits, and their Grind-PR lines, in this PR's range (ADR 0036).
+if ! git fetch --no-tags -q origin "refs/heads/$BASE" || ! FLOOR=$(git merge-base FETCH_HEAD "$NEW"); then
+  fail "$DONE the new merge base with $BASE could not be found"
+fi
+if [ "$(git log -1 --format=%P "$NEW")" != "$OLD $FLOOR" ] || ! git merge-base --is-ancestor "$TIP" "$FLOOR"; then
+  fail "$DONE $NEW is not a merge of the current $BASE into the reviewed head"
+fi
+# Someone's own merge of the same two commits may hold more than git makes of them.
+if [ "$(git merge-tree --write-tree "$OLD" "$FLOOR")" != "$(git rev-parse "$NEW^{tree}")" ]; then
+  fail "$DONE $NEW holds changes that merging $BASE does not explain"
+fi
+if ! view || ! same "$NEW"; then fail "$DONE the PR changed after $NEW"; fi
+if ! on_branch "$OLD" || ! clean || ! git merge --ff-only --no-overwrite-ignore -q "$NEW" || ! on_branch "$NEW" || ! clean; then
+  fail "$DONE the worktree could not move cleanly from $OLD to $NEW on $BRANCH"
+fi
+if ! view || ! same "$NEW"; then fail "$DONE the PR changed again while the worktree moved to $NEW"; fi
+# A push from here on is caught by the next round: its check wait compares the worktree with the PR head.
+# Kody skips a commit that only merges the base, and pr-grind needs its review (ADR 0058).
+gh pr comment "$PR" -R "$REPO" --body '@kody review --force' >/dev/null \
+  || fail "$DONE the comment @kody review --force could not be posted on $NEW"
+echo "updated: head=$NEW base=$FLOOR updates=$((N + 1))/$LIMIT"

@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# scripts/pr-grind-update-branch.sh (#1559, ADR 0074): pr-grind brings a clean PR that is only
+# behind its base up to date, at most 3 times per PR. Real git repositories, a fake gh.
+set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+UPDATE="$ROOT/scripts/pr-grind-update-branch.sh"
+TMP=""
+trap 'rm -rf ${TMP:+"$TMP"}' EXIT
+TMP="$(mktemp -d)" || TMP=""
+[[ -n "$TMP" && -d "$TMP" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "  ok    $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+is()  { if [[ "$2" = "$3" ]]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi; }
+setup() { "$@" || { echo "  FAIL  setup: $*"; exit 1; }; }
+
+mkdir "$TMP/bin"
+printf '#!/bin/sh\n' > "$TMP/bin/sleep"
+cat > "$TMP/bin/gh" <<'EOF'
+#!/bin/bash
+# The PR is branch topic of $O into main. $FIX/status overrides the merge state, one line per read.
+echo "host=$GH_HOST repo=${GH_REPO-unset} $*" >> "$FIX/calls"
+called() { grep -c 'update-branch' "$FIX/calls"; }
+head=$(git -C "$O" rev-parse topic)
+case "$*" in
+  "pr view 7 -R o/r --json "*)
+    s=$(sed -n 1p "$FIX/status" 2>/dev/null); [ -z "$s" ] || sed -i.bak 1d "$FIX/status"
+    if [ -z "$s" ]; then if git -C "$O" merge-base --is-ancestor main topic; then s=CLEAN; else s=BEHIND; fi; fi
+    b=$(sed -n 1p "$FIX/base" 2>/dev/null); [ -z "$b" ] || sed -i.bak 1d "$FIX/base"
+    # The update shows only on the second read after it, as on GitHub.
+    if [ -s "$FIX/late" ]; then head=$(cat "$FIX/late"); rm "$FIX/late"; fi
+    if [ -e "$FIX/hollow" ] && [ "$(called)" -gt 0 ]; then head=""; rm "$FIX/hollow"; fi
+    printf '{"isCrossRepository":%s,"state":"%s","mergeStateStatus":"%s","headRefOid":"%s","headRefName":"topic","baseRefName":"%s"}\n' \
+      "$(cat "$FIX/fork" 2>/dev/null || echo false)" "$(cat "$FIX/state" 2>/dev/null || echo OPEN)" "$s" "$head" "${b:-main}"
+    # Someone pushes right after the new head was read.
+    if [ -e "$FIX/after" ] && [ "$(git -C "$O" rev-list --merges --count main..topic)" = 1 ] && [ ! -e "$FIX/late" ]; then
+      git -C "$O" update-ref refs/heads/topic "$(git -C "$O" commit-tree topic^{tree} -p topic -m later)"; rm "$FIX/after"
+    fi ;;
+  "api repos/o/r/pulls/7/commits --paginate --jq "*)
+    [ ! -e "$FIX/nocount" ] || exit 1
+    [ ! -e "$FIX/edited" ] || echo edit >> "$W/topic.txt"
+    { if [ -e "$FIX/count" ]; then cat "$FIX/count"
+      elif [ -e "$FIX/many" ]; then jq -n '[range(250) | {parents: [{}]}]'
+      else git -C "$O" rev-list --parents main..topic | jq -Rn '[inputs | {parents: (split(" ")[1:] | map({sha: .}))}]'; fi
+    } | jq -r "$5" ;;
+  "api -X PUT repos/o/r/pulls/7/update-branch -f expected_head_sha=$head")
+    [ ! -e "$FIX/refuse" ] || { echo "gh: refused (HTTP 422)"; exit 1; }
+    [ ! -e "$FIX/stuck" ] || exit 0
+    echo "$head" > "$FIX/late"
+    tree=$(git -C "$O" merge-tree --write-tree topic main) || exit 1
+    new=$(git -C "$O" commit-tree "$tree" -p topic -p main -m "Merge branch main into topic")
+    [ ! -e "$FIX/other" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p "$(git -C "$O" commit-tree topic^{tree} -p main~1 -m o)" -m "another branch")
+    [ ! -e "$FIX/older" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p "$(cat "$FIX/older")" -m "an older main")
+    [ ! -e "$FIX/extra" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p main -m "a merge with other content")
+    [ ! -e "$FIX/raced" ] || new=$(git -C "$O" commit-tree "$tree" -p "$new" -m "someone pushed")
+    git -C "$O" update-ref refs/heads/topic "$new"
+    [ ! -e "$FIX/dirty" ] || echo edit >> "$W/topic.txt"
+    [ ! -e "$FIX/closed" ] || echo CLOSED > "$FIX/state" ;;
+  "pr comment 7 -R o/r --body @kody review --force") [ ! -e "$FIX/nocomment" ] ;;
+  *) echo "fake gh: unexpected: $*" >&2; exit 64 ;;
+esac
+EOF
+# origin is a github.com address; this ssh serves it from $O.
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nexec git upload-pack "$O"\n' > "$TMP/bin/ssh"
+chmod +x "$TMP/bin/gh" "$TMP/bin/sleep" "$TMP/bin/ssh"
+# Never the real gh: it would act on github.com.
+[[ "$(PATH="$TMP/bin:$PATH" command -v gh)" = "$TMP/bin/gh" ]] || { echo "  FAIL  the fake gh is not first on PATH"; exit 1; }
+export GIT_SSH_COMMAND="$TMP/bin/ssh" GIT_SSH_VARIANT=simple
+
+on_main() { { [[ "$(git -C "$S" symbolic-ref --short HEAD)" = main ]] || git -C "$S" checkout -q main; } && echo "$1" >> "$S/main.txt" && git -C "$S" add main.txt \
+  && git -C "$S" commit -qm "main $1" -m "${2:-body}" && git -C "$S" push -q "$O" main; }
+# A PR (topic) that is one commit behind main. O is GitHub, S another clone, W the grind's worktree.
+fresh() {
+    FIX="$(mktemp -d "$TMP/case.XXXXXX")" || { echo "  FAIL  mktemp"; exit 1; }
+    O="$FIX/o.git" S="$FIX/s" W="$FIX/w"; export FIX O W; : > "$FIX/calls"
+    { git init -q "$S" && git -C "$S" symbolic-ref HEAD refs/heads/main && git init -q --bare "$O" \
+      && on_main 1 && git -C "$S" checkout -q -b topic && echo t > "$S/topic.txt" && git -C "$S" add topic.txt \
+      && git -C "$S" commit -qm topic && git -C "$S" push -q "$O" topic && git clone -q -b topic git@github.com:O/r.git "$W" \
+      && on_main 2 "${1:-body}"; } 2>/dev/null || { echo "  FAIL  fixture"; exit 1; }
+    OLD=$(git -C "$W" rev-parse HEAD)
+}
+run() { OUT=$(PATH="$TMP/bin:$PATH" GH_HOST=evil.example GH_REPO=x/y bash "$UPDATE" 7 o/r "$W" "$OLD" 2>/dev/null); RC=$?; }
+called() { grep -c -- "$1" "$FIX/calls"; }
+untouched() { is "$1: exit code" "$2" "$RC"; is "$1: branch and worktree unchanged" "$OLD $OLD" \
+  "$(git -C "$O" rev-parse topic) $(git -C "$W" rev-parse HEAD)"; is "$1: no comment" 0 "$(called 'pr comment')"; }
+
+echo "── a branch that is behind ──"
+fresh 'Grind-PR: 7'
+run
+NEW=$(git -C "$O" rev-parse topic) MAIN=$(git -C "$O" rev-parse main)
+is "exit 0" 0 "$RC"
+is "prints the new head, the new base and the count" "updated: head=$NEW base=$MAIN updates=1/3" "$OUT"
+is "the update is a merge into the reviewed head" "$OLD $MAIN" "$(git -C "$O" log -1 --format=%P topic)"
+is "the worktree is on the branch at the new head" "topic $NEW" "$(git -C "$W" symbolic-ref --short HEAD) $(git -C "$W" rev-parse HEAD)"
+is "Kody is asked once" 1 "$(called 'pr comment 7 -R o/r --body @kody review --force')"
+is "every gh call goes to github.com with no inherited repository" "$(wc -l < "$FIX/calls" | tr -d ' ')" "$(called '^host=github.com repo=unset ')"
+# main's own commit names this PR in a Grind-PR line, as a squash commit can (ADR 0036).
+grind() { bash "$ROOT/scripts/grind-pr-commits.sh" -C "$W" 7 "$1" "$NEW" | wc -l | tr -d ' '; }
+is "the printed base keeps main's commits out of the PR's range" 0 "$(grind "$MAIN")"
+is "...which the old base does not" 1 "$(grind "$(git -C "$S" rev-parse main~1)")"
+
+echo "── the limit holds across runs ──"
+for n in 2 3; do
+    setup on_main "x$n" 2>/dev/null; OLD=$(git -C "$W" rev-parse HEAD); run
+    is "update $n" "0 updates=$n/3" "$RC ${OUT##* }"
+done
+setup on_main x4 2>/dev/null; OLD=$(git -C "$W" rev-parse HEAD); : > "$FIX/calls"; run
+untouched "a fourth update" 4
+is "a fourth update: says why" "limit: 3 merge commits on the PR" "$OUT"
+is "a fourth update: not requested" 0 "$(called update-branch)"
+
+echo "── nothing to do ──"
+for s in CLEAN BLOCKED DIRTY UNSTABLE; do
+    fresh; echo "$s" > "$FIX/status"; run; untouched "$s" 3; is "$s: printed" "not behind: $s" "$OUT"
+done
+fresh; printf 'UNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; is "UNKNOWN is read again" 0 "$RC"
+fresh; printf 'UNKNOWN\nUNKNOWN\nUNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; untouched "a state GitHub does not compute" 1
+
+echo "── still updated ──"
+fresh; : > "$FIX/hollow"; run; is "an answer without a head is read again" 0 "$RC"
+fresh; setup git -C "$W" tag topic; run; is "a tag with the branch's name" 0 "$RC"
+
+echo "── refusals ──"
+fresh; echo MERGED > "$FIX/state"; run; untouched "a merged PR" 1
+fresh; echo true > "$FIX/fork"; run; untouched "a PR from a fork" 1
+is "a PR from a fork: no update" 0 "$(called update-branch)"
+fresh; : > "$FIX/nocount"; run; untouched "merge commits that cannot be counted" 1
+is "merge commits that cannot be counted: no update" 0 "$(called update-branch)"
+for count in '[]' '[{}]' '[{"parents":[{}]},{"parents":null}]' '[{"parents":"ab"}]'; do
+    fresh; echo "$count" > "$FIX/count"; run; untouched "a count GitHub garbles ($count)" 1
+    is "a count GitHub garbles ($count): no update" 0 "$(called update-branch)"
+done
+fresh; printf 'main\nrelease\n' > "$FIX/base"; run; untouched "another base before the update" 1
+is "another base before the update: no update" 0 "$(called update-branch)"
+fresh; printf 'BEHIND\nBLOCKED\n' > "$FIX/status"; run; untouched "no longer behind before the update" 1
+is "no longer behind before the update: no update" 0 "$(called update-branch)"
+fresh; : > "$FIX/refuse"; run; untouched "GitHub refuses" 1
+case "$OUT" in "error: the branch update request failed, "*"gh: refused (HTTP 422) ") ok "GitHub refuses: its answer is quoted" ;; *) bad "GitHub refuses: its answer is quoted ($OUT)" ;; esac
+fresh; : > "$FIX/stuck"; run; untouched "the head never moves" 1
+fresh; : > "$FIX/many"; run; untouched "more commits than GitHub lists" 1
+is "more commits than GitHub lists: no update" 0 "$(called update-branch)"
+fresh; setup git -C "$W" commit -q --allow-empty -m local; run; is "a worktree at another commit" 1 "$RC"
+is "a worktree at another commit: no update" 0 "$(called update-branch)"
+for url in git@github.com:x/r.git https://ghe.example/o/r "$O"; do
+    fresh; setup git -C "$W" remote set-url origin "$url"; run; untouched "origin is another repository ($url)" 1
+    is "origin is another repository ($url): no update" 0 "$(called update-branch)"
+done
+fresh; setup mkdir "$W/sub"; W="$W/sub"; run; untouched "a directory inside the worktree" 1
+is "a directory inside the worktree: no update" 0 "$(called update-branch)"
+fresh; : > "$FIX/edited"; run; untouched "an edit just before the update" 1
+is "an edit just before the update: no update" 0 "$(called update-branch)"
+fresh; echo edit >> "$W/topic.txt"; run; untouched "a worktree with changes" 1
+is "a worktree with changes: no update" 0 "$(called update-branch)"
+fresh; git -C "$S" rev-parse main > "$FIX/older"; setup on_main 3 2>/dev/null; run
+is "someone merged an older main" 1 "$RC"; is "someone merged an older main: no comment" 0 "$(called 'pr comment')"
+fresh; setup git -C "$W" checkout -q -b other; run; untouched "another branch at the same commit" 1
+is "another branch at the same commit: no update" 0 "$(called update-branch)"
+fresh; setup git -C "$S" push -q "$O" main:topic -f 2>/dev/null; run; is "a head someone moved" 1 "$RC"
+is "a head someone moved: no update" 0 "$(called update-branch)"
+for race in raced after other extra closed dirty; do
+    fresh; : > "$FIX/$race"; run; is "a change during the update ($race)" 1 "$RC"
+    is "a change during the update ($race): the worktree stays" "$OLD" "$(git -C "$W" rev-parse HEAD)"
+    is "a change during the update ($race): no comment" 0 "$(called 'pr comment')"
+done
+# main starts to track a file that the worktree holds as an ignored one, such as a .env.
+fresh; echo secret > "$W/env.local"; echo env.local >> "$W/.git/info/exclude"
+setup git -C "$S" checkout -q main; echo theirs > "$S/env.local"; setup git -C "$S" add -f env.local
+setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
+is "an ignored file the base starts to track: exit code" 1 "$RC"
+is "an ignored file the base starts to track: kept" secret "$(cat "$W/env.local")"
+fresh; : > "$FIX/nocomment"; run; is "a failed comment is an error" 1 "$RC"
+case "$OUT" in "error: the branch update was requested, but the comment"*) ok "...that says the branch was updated" ;; *) bad "...that says the branch was updated ($OUT)" ;; esac
+for a in "0 o/r /w $OLD" "7x o/r /w $OLD" "7 o /w $OLD" "7 o/r w $OLD" "7 o/r /w ${OLD:0:8}" "7 o/r /w"; do
+    # shellcheck disable=SC2086  # the words are the arguments
+    PATH="$TMP/bin:$PATH" bash "$UPDATE" $a >/dev/null 2>&1; is "bad arguments: ${a%% [0-9a-f]*[0-9a-f]}" 2 "$?"
+done
+
+echo
+echo "PASS: $PASS  FAIL: $FAIL"
+[[ "$FAIL" -eq 0 ]]

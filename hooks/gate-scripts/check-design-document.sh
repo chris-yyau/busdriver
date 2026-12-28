@@ -78,8 +78,9 @@ case "$INPUT" in *.[Mm][Dd]* | *'\u'*) ;; *) exit 0 ;; esac
 # Guard the source explicitly: the `trap 'exit 0' ERR` above would otherwise turn
 # a missing/unreadable resolver into a silent exit-0 that arms nothing and warns
 # nothing (fail-open). Warn, then keep the pre-existing disabled-gate behavior.
+# The -r test is for macOS bash 3.2, which ends the script when source finds no file.
 # shellcheck source=lib/resolve-repo-dir.sh disable=SC1091
-if ! source "$_LIBDIR/resolve-repo-dir.sh"; then
+if ! { [[ -r "$_LIBDIR/resolve-repo-dir.sh" ]] && source "$_LIBDIR/resolve-repo-dir.sh"; }; then
   echo "WARNING: design-review marker helpers unavailable; no marker was armed." >&2
   exit 0
 fi

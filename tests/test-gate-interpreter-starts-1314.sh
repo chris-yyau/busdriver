@@ -162,8 +162,9 @@ cp -R "$GATES" "$T/cached"
 rm -rf "$T/cached/lib/__pycache__"
 effect_arms "no cache yet" "$T/cached"
 PYC="$(find "$T/cached/lib/__pycache__" -name 'design_effect.*.pyc' 2>/dev/null)"
-if [[ -z "$PYC" && "$(python3 -I -c 'import sys; print(sys.pycache_prefix)')" != None ]]; then
-    echo "  skip python keeps its caches elsewhere"
+# Apple's python3 never writes bytecode, so there is nothing to look for with it.
+if [[ -z "$PYC" ]] && python3 -I -c 'import sys; sys.exit(not (sys.dont_write_bytecode or sys.pycache_prefix))'; then
+    echo "  skip python writes no cache beside the source"
 else
     eq "the first call leaves one cache" "$(grep -c . <<< "$PYC")" 1
     effect_arms "from the cache" "$T/cached"

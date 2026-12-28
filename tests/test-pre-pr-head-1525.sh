@@ -217,6 +217,7 @@ for c in \
     "# don't
 gh pr create --head topic --title t --body-file \"'$BF'\"" \
     "gh pr create --head topic --title \"\$(echo case x in esac \"'\")\" --body-file \"'$BF'\"" \
+    "echo \"\$(echo case x in esac)\"; gh pr create --head topic --title t --body-file \"'$BF'\" # don't" \
     "gh pr create --head topic --title t --body-file /dev/stdin" \
     "gh pr create --head topic --title t --body-file $TMP/big.md" \
     "gh pr create --head topic --title t --body-file $BF"'"$X"' \

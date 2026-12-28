@@ -10373,7 +10373,10 @@ def _is_company(seg, piped=False):
         return True
     if _gh_pr_argv(seg, 'create') is not None:      # `timeout 60 gh` runs the same gh, `env -C /x gh` elsewhere
         lead = itertools.takewhile(lambda t: t.lstrip('(').rsplit('/', 1)[-1].casefold() != 'gh', toks)
-        if _create_reads_file(_gh_pr_argv(seg, 'create'), '<<' in shape, _lexed(_masked(_uncommented(seg))) is not None):
+        # A body file is taken from a text that splits into words, not from the guess for one that does not.
+        plain = next((t for t in (seg, _masked(_uncommented(seg))) if _lexed(t) is not None), '')
+        argvs = [_gh_pr_argv(seg, 'create'), _gh_pr_argv(plain, 'create')]
+        if any(_create_reads_file(a, '<<' in shape, argvs[1] is not None) for a in argvs if a is not None):
             return True
         return any(t[:1] == '-' or '=' in t and not re.match(r'(?:GH|GITHUB)_TOKEN=', t) for t in lead)
     return '(' in rest or not (_record_cds(seg, []) is not None
@@ -10456,9 +10459,9 @@ def _is_small_file(path):
 
 def _prompt_body(flag, v, heredoc, lexed):
     """Whether -F/--body-file `v` holds nothing back: `-` beside a heredoc reads no file, and a small
-    regular file, unlike a FIFO, is read at once (#1552). Only where the command is `lexed`, at least without
-    its comments and nested strings: its words are a guess otherwise, which drops quotes that bash keeps, and
-    after a `case` in a substitution no other reading corrects it (_CaseInside). ACCEPTED OVER-BLOCK: a
+    regular file, unlike a FIFO, is read at once (#1552). Only where the command, or it without its comments and
+    nested strings, is `lexed`: its words are a guess otherwise, which drops quotes that bash keeps, and with
+    a `case` in a substitution no other reading corrects it (_CaseInside). ACCEPTED OVER-BLOCK: a
     relative path, as the cd before it decides which file that is. ACCEPTED MISSES: a FIFO put there after this look, by a job an
     earlier command left running, and a network mount that stalls between the look and the read. The first
     could push by itself, and no command can arrange the second."""

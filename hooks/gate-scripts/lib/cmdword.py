@@ -221,6 +221,12 @@ _DISPATCHERS = {
             "-A", "--update", "-f", "--force", "--force-with-lease", "--set-upstream",
             "--tags", "--prune", "--dry-run", "--depth", "--recurse-submodules",
             "--no-ff", "--ff-only", "--track", "--no-track", "-S", "--gpg-sign",
+            # Spellings recorded in use (#1630). A joined short is listed WHOLE, and only
+            # when every letter in it is listed above: `_all_inert` does not decompose one.
+            "--heads", "--is-ancestor", "--is-shallow-repository",
+            "--git-common-dir", "--left-right", "--others", "--ignored",
+            "--exclude-standard", "--no-renames", "--no-patch",
+            "-sb", "-vv", "-nE", "-lE", "-ln", "-niE",
         )),
         "argflags": frozenset((
             "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path",
@@ -614,6 +620,7 @@ _REDIR_DUP_TARGET_RE = re.compile(r"^-?[0-9]*$")
 # The joined-numeric option shapes (`-5`, `-n5`, `-U3`, `-M90`). Only these letters are
 # decomposed: each takes a numeric argument and names no program.
 _NUM_OPT_RE = re.compile(r"^-[nUMC]?[0-9]+$")
+_LINE_RANGE_RE = re.compile(r"[0-9]*,[\w./:@+-]*")   # `-L 10,20:src/a.py`, `-L 10,+5`, `-L 10,`
 # A bare duration/number operand belonging to a wrapper (`timeout 5 rm x`, `nice 10 mv`).
 _NUMERIC_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?[smhd]?$")
 # Shell reserved words and grouping punctuation. These occupy the first token position
@@ -4348,6 +4355,11 @@ def _dispatcher_writes(toks, name, spec, i):
     # Everything after a bare `--` is a pathspec, however option-shaped it looks.
     if "--" in sargs:
         sargs = sargs[:sargs.index("--")]
+    # `-L 10,20` or `-L 10,20:path` (blame, log) is a line range, cleared only when written
+    # out literally: git takes ANY next word as the range, a `--` too, and then still acts on an
+    # `--output=x` behind it; an expansion or a redirect's `2` can hide the same (#1630).
+    sargs = [t for t, value in zip(sargs, sargs[1:] + [""])
+             if not (t == "-L" and _LINE_RANGE_RE.fullmatch(value))]
     # Options are cleared in THEIR OWN REGION, and only if they are recognised as
     # inert. One list scanned over every token conflated the global `-c key=val`
     # with the subcommand `git grep -c` and read `git diff -- --tool` as an option.

@@ -291,8 +291,9 @@ lineage_key() {
   case "$root" in *[!0-9a-f]*|"") return 1 ;; esac
   case "${#root}" in 40|64) ;; *) return 1 ;; esac
   # Not --short: that prints heads/<branch> once a tag has the branch's name (#1333). Records keyed
-  # that way before this change are not matched: a one-time reset of that branch's count, accepted
-  # in docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md ("lineage_key").
+  # that way before this change now count for a branch literally named heads/<branch>, if any (it
+  # can only be refused sooner), and no longer for <branch>: a one-time reset, accepted in
+  # docs/specs/2026-12-07-litmus-pr-ceiling-carry-design.md ("lineage_key").
   branch=$(export PATH="$_PR_HISTORY_PATH" GIT_NO_REPLACE_OBJECTS=1; /usr/bin/env git symbolic-ref --quiet HEAD 2>/dev/null) || return 1
   case "$branch" in refs/heads/?*) ;; *) return 1 ;; esac
   printf '%s@%s\n' "$root" "${branch#refs/heads/}"

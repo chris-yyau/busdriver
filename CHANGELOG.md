@@ -1,3 +1,10 @@
+## [7.1.10](https://github.com/chris-yyau/busdriver/compare/v7.1.9...v7.1.10) (2026-12-28)
+
+
+### Bug Fixes
+
+* **litmus:** keep review metrics when a worktree is removed ([#1639](https://github.com/chris-yyau/busdriver/issues/1639)) ([bb37646](https://github.com/chris-yyau/busdriver/commit/bb3764690fc6f786099565886d36228dda79b51b)), closes [#1633](https://github.com/chris-yyau/busdriver/issues/1633) [#1633](https://github.com/chris-yyau/busdriver/issues/1633)
+
 ## [7.1.9](https://github.com/chris-yyau/busdriver/compare/v7.1.8...v7.1.9) (2026-12-28)
 
 

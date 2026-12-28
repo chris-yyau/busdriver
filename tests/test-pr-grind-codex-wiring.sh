@@ -1000,7 +1000,7 @@ if [[ -n "$BC_GREEN" && -n "$BC_STEP" && -n "$BC_ROUTE" && "$BC_GREEN" -lt "$BC_
 else
   BC_MISSING=" order: checks=$BC_GREEN step=$BC_STEP routing=$BC_ROUTE"
 fi
-for _w in 'Grind again at most once per' 'on exit 3, BAIL `env`' 'When the line says `is not open`, the PR was merged or closed meanwhile: say so and suggest no re-run' \
+for _w in '**Before the auto-admin merge, run the branch-currency step again**' 'Grind again at most once per' 'on exit 3, BAIL `env`' 'When the line says `is not open`, the PR was merged or closed meanwhile: say so and suggest no re-run' \
           "keep this step's category and its message or quoted line" 'In either worktree mode, they re-run' \
           'the branch is behind its base and GitHub may refuse the merge'; do
   grep -qF -- "$_w" "$SKILL_COMPLETION_DOC" || BC_MISSING="$BC_MISSING [$_w]"

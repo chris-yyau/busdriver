@@ -26,11 +26,11 @@ case "$WT" in /*) ;; *) usage ;; esac
 # As the sibling scripts: no inherited value may point these calls at another host or checkout, or add
 # git config.
 export GH_HOST=github.com GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
-unset GH_REPO BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE \
+unset GH_REPO GH_DEBUG BASH_ENV ENV GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE \
       GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
       GIT_NAMESPACE GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM \
       GIT_EXEC_PATH GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT \
-      GIT_CONFIG_PARAMETERS ${!GIT_CONFIG_KEY_@} ${!GIT_CONFIG_VALUE_@}
+      GIT_CONFIG_PARAMETERS
 
 fail() { echo "error: ${1//$'\n'/ }"; exit 1; }
 on_branch() { [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] && [ "$(git rev-parse HEAD)" = "$1" ]; }

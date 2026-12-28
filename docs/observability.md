@@ -6,7 +6,7 @@ This is **not** a comprehensive audit trail of every gate execution. `review-met
 
 | File (per project) | Who writes | What it captures |
 |--------------------|-----------|------------------|
-| `.claude/review-metrics.jsonl` | litmus | Review outcome (PASS/FAIL), issue count, severity breakdown, iteration, CLI used, mode, commit SHA, branch, diff size |
+| `.git/busdriver/review-metrics.jsonl` (the git common directory; `.claude/review-metrics.jsonl` in older versions) | litmus | Review outcome (PASS/FAIL), issue count, severity breakdown, iteration, CLI used, mode, commit SHA, branch, diff size. Shared by all worktrees |
 | `.claude/bypass-log.jsonl` | litmus + busdriver gates (+ seatbelt plugin if installed) | Skip-file consumptions + selected telemetry events (see taxonomy below). Env-var bypasses (`SKIP_LITMUS`, `SKIP_PR_GRIND`) were removed in #325 / ADR 0016 — for **busdriver's own gates**, only the audited, file-based skips remain. The seatbelt plugin is a separate tool writing to the same log and still supports its own `SKIP_SEATBELT` / `SKIP_<SCANNER>` env vars (see `seatbelt-skip` below) |
 
 ## Event types written to `bypass-log.jsonl`

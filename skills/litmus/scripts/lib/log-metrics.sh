@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
+# Same constraint as run-review-loop.sh, so the report resolves the writer's file.
+case "$STATE_DIR" in ""|-*|/*|*..*|*[!a-zA-Z0-9._/-]*) STATE_DIR=".claude" ;; esac
 #
 # log-metrics.sh — Append litmus review outcomes to a persistent JSONL log.
 #
@@ -11,10 +13,20 @@ STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}"
 #   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$lines"]
 #   lines: the size to record, when the review did not read the whole staged diff
 #
-# Output: appends one JSON line to $STATE_DIR/review-metrics.jsonl
+# Output: appends one JSON line to <git common dir>/busdriver/review-metrics.jsonl, or to
+#         $STATE_DIR/review-metrics.jsonl when BUSDRIVER_STATE_DIR is customized or there is no repository
 #
 
-METRICS_FILE="${LITMUS_METRICS_FILE:-$STATE_DIR/review-metrics.jsonl}"
+# Every worktree shares the git common dir, so a record outlives the worktree that made it (#1633).
+# A state directory other than the default keeps its own log.
+_metrics_dir=$STATE_DIR
+# An inherited GIT_DIR or GIT_COMMON_DIR must not send the record to another repository.
+if [[ "$STATE_DIR" =~ ^(\./)*\.claude/*$ ]] \
+   && _git_dir=$(env -u GIT_DIR -u GIT_COMMON_DIR git rev-parse --git-common-dir 2>/dev/null) \
+   && _git_dir=$(CDPATH='' cd -- "$_git_dir" && pwd -P); then  # not --path-format: it needs git 2.31
+  _metrics_dir=$_git_dir/busdriver
+fi
+METRICS_FILE="${LITMUS_METRICS_FILE:-$_metrics_dir/review-metrics.jsonl}"
 
 log_review_metrics() {
   local status="${1:-UNKNOWN}"
@@ -25,7 +37,7 @@ log_review_metrics() {
   local json_output="${6:-"{}"}"
   local lines="${7:-}"
 
-  mkdir -p "$(dirname "$METRICS_FILE")"
+  mkdir -p "$(dirname "$METRICS_FILE")" || true  # a record that cannot be written must not end the review
 
   # Extract severity breakdown — litmus schema uses lowercase: high/medium/low
   local sev_high sev_medium sev_low

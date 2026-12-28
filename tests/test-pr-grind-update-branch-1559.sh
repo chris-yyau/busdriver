@@ -30,6 +30,7 @@ head=$(git -C "$O" rev-parse topic)
 case "$*" in
   "pr view 7 -R o/r --json "*)
     # The second read is the one just before the update.
+    [ ! -e "$FIX/switched" ] || [ "$(grep -c 'pr view' "$FIX/calls")" != 2 ] || git -C "$W" checkout -q -b other
     [ ! -e "$FIX/edited" ] || [ "$(grep -c 'pr view' "$FIX/calls")" != 2 ] || echo edit >> "$W/topic.txt"
     s=$(sed -n 1p "$FIX/status" 2>/dev/null); [ -z "$s" ] || sed -i.bak 1d "$FIX/status"
     if [ -z "$s" ]; then if git -C "$O" merge-base --is-ancestor main topic; then s=CLEAN; else s=BEHIND; fi; fi
@@ -50,10 +51,11 @@ case "$*" in
     tree=$(git -C "$O" merge-tree --write-tree topic main) || exit 1
     new=$(git -C "$O" commit-tree "$tree" -p topic -p main -m "Merge branch main into topic")
     [ ! -e "$FIX/other" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p "$(git -C "$O" commit-tree topic^{tree} -p main~1 -m o)" -m "another branch")
-    [ ! -e "$FIX/older" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p "$(cat "$FIX/older")" -m "an older main")
+    [ ! -e "$FIX/older" ] || { tree=$(git -C "$O" merge-tree --write-tree topic "$(cat "$FIX/older")"); new=$(git -C "$O" commit-tree "$tree" -p topic -p "$(cat "$FIX/older")" -m "an older main"); }
     [ ! -e "$FIX/extra" ] || new=$(git -C "$O" commit-tree topic^{tree} -p topic -p main -m "a merge with other content")
     [ ! -e "$FIX/raced" ] || new=$(git -C "$O" commit-tree "$tree" -p "$new" -m "someone pushed")
     git -C "$O" update-ref refs/heads/topic "$new"
+    [ ! -e "$FIX/env" ] || echo secret > "$W/env.local"
     [ ! -e "$FIX/dirty" ] || echo edit >> "$W/topic.txt"
     [ ! -e "$FIX/closed" ] || echo CLOSED > "$FIX/state" ;;
   "pr comment 7 -R o/r --body @kody review --force") [ ! -e "$FIX/nocomment" ] ;;
@@ -111,11 +113,13 @@ is "a fourth update: says why" "limit: 3 merge commits on the PR" "$OUT"
 is "a fourth update: not requested" 0 "$(called update-branch)"
 
 echo "── nothing to do ──"
-for s in CLEAN BLOCKED DIRTY UNSTABLE; do
+for s in CLEAN BLOCKED DIRTY DRAFT HAS_HOOKS UNSTABLE; do
     fresh; echo "$s" > "$FIX/status"; run; untouched "$s" 3; is "$s: printed" "not behind: $s" "$OUT"
 done
 fresh; printf 'UNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; is "UNKNOWN is read again" 0 "$RC"
 fresh; printf 'UNKNOWN\nUNKNOWN\nUNKNOWN\nUNKNOWN\n' > "$FIX/status"; run; untouched "a state GitHub does not compute" 1
+
+fresh; echo SOMETHING_NEW > "$FIX/status"; run; untouched "a state this script does not know" 1
 
 echo "── still updated ──"
 fresh; : > "$FIX/hollow"; run; is "an answer without a head is read again" 0 "$RC"
@@ -147,7 +151,7 @@ for r in 'exit 0' 'exit 1' 'echo x; exit 0'; do
     PATH="$FIX/bin:$PATH" run; untouched "a merge count that is no number ($r)" 1
     is "a merge count that is no number ($r): no update" 0 "$(called update-branch)"
 done
-fresh; git -C "$W" rev-parse HEAD > "$W/.git/shallow"; run; untouched "a shallow clone" 1
+fresh; git -C "$W" rev-parse HEAD > "$W/.git/shallow"; run; untouched "a shallow clone" 1; is "a shallow clone: says why" "error: a shallow clone cannot count the merge commits of PR 7" "$OUT"
 is "a shallow clone: no update" 0 "$(called update-branch)"
 fresh; printf 'main\nrelease\n' > "$FIX/base"; run; untouched "another base before the update" 1
 is "another base before the update: no update" 0 "$(called update-branch)"
@@ -167,6 +171,8 @@ for url in git@github.com:x/r.git https://ghe.example/o/r "$O"; do
 done
 fresh; setup mkdir "$W/sub"; W="$W/sub"; run; untouched "a directory inside the worktree" 1
 is "a directory inside the worktree: no update" 0 "$(called update-branch)"
+fresh; : > "$FIX/switched"; run; untouched "another branch checked out just before the update" 1
+is "another branch checked out just before the update: no update" 0 "$(called update-branch)"
 fresh; : > "$FIX/edited"; run; untouched "an edit just before the update" 1
 is "an edit just before the update: no update" 0 "$(called update-branch)"
 for m in MERGE_HEAD CHERRY_PICK_HEAD; do
@@ -189,8 +195,39 @@ done
 fresh; echo secret > "$W/env.local"; echo env.local >> "$W/.git/info/exclude"
 setup git -C "$S" checkout -q main; echo theirs > "$S/env.local"; setup git -C "$S" add -f env.local
 setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
-is "an ignored file the base starts to track: exit code" 1 "$RC"
+is "an ignored file the base starts to track: exit code" 1 "$RC"; is "an ignored file the base starts to track: no update" 0 "$(called update-branch)"
 is "an ignored file the base starts to track: kept" secret "$(cat "$W/env.local")"
+# $1 is what the worktree holds, $2 what main starts to track; $3 = ignored or untracked.
+in_the_way() {
+    fresh; case "$1" in */*) mkdir "$W/${1%/*}" ;; esac
+    if [ "$1" = link ]; then ln -s nowhere "$W/link"; else echo mine > "$W/$1"; fi
+    [ "$3" = untracked ] || echo "/${1%%/*}" >> "$W/.git/info/exclude"
+    setup git -C "$S" checkout -q main; mkdir -p "$S/$(dirname "$2")"; echo theirs > "$S/$2"
+    setup git -C "$S" add -f "$2"; setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
+    untouched "$3 $1 in the way of $2" 1; is "$3 $1 in the way of $2: no update" 0 "$(called update-branch)"
+}
+for how in untracked ignored; do
+    in_the_way env.local env.local "$how"; in_the_way env.local env.local/x "$how"
+    in_the_way build/out build "$how"; in_the_way link link/x "$how"
+done
+# A tracked file whose name differs only in case is no excuse where case matters.
+fresh; echo t > "$W/ENV"; setup git -C "$W" add ENV; setup git -C "$W" commit -qm ENV; setup git -C "$W" push -q "$O" topic 2>/dev/null; OLD=$(git -C "$W" rev-parse HEAD)
+rm "$W/ENV"; ln -s nowhere "$W/env"; setup git -C "$W" update-index --assume-unchanged ENV; echo /env >> "$W/.git/info/exclude"; setup git -C "$W" config core.ignoreCase false
+setup git -C "$S" checkout -q main; echo x > "$S/env"; setup git -C "$S" add env; setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
+untouched "an ignored file next to a tracked one in other case" 1; is "an ignored file next to a tracked one in other case: says why" "error: a file in the worktree is in the way of the merge: env" "$OUT"; is "an ignored file next to a tracked one in other case: no update" 0 "$(called update-branch)"
+fresh; shim 'case "$1" in diff-tree) exit 1 ;; esac'; PATH="$FIX/bin:$PATH" run; untouched "added files that cannot be listed" 1
+is "added files that cannot be listed: no update" 0 "$(called update-branch)"
+fresh; setup git -C "$S" checkout -q main; setup git -C "$S" mv main.txt MAIN.txt; setup git -C "$S" commit -qm case; setup git -C "$S" push -q "$O" main; run
+is "a rename that only changes case" 0 "$RC"
+# The same, but the ignored file appears during the update.
+fresh; : > "$FIX/env"; echo env.local >> "$W/.git/info/exclude"; setup git -C "$S" checkout -q main; echo theirs > "$S/env.local"
+setup git -C "$S" add -f env.local; setup git -C "$S" commit -qm env; setup git -C "$S" push -q "$O" main; run
+is "an ignored file made during the update" "1 secret" "$RC $(cat "$W/env.local")"
+# main turns a tracked file into a directory: nothing is in the way.
+fresh; setup git -C "$S" checkout -q main; setup git -C "$S" rm -q main.txt; mkdir "$S/main.txt"; echo x > "$S/main.txt/x"
+setup git -C "$S" add main.txt; setup git -C "$S" commit -qm dir; setup git -C "$S" push -q "$O" main; run; is "a tracked file that becomes a directory" 0 "$RC"
+fresh; printf 'main\nmain\nmain\nmain\nmain\nrelease\n' > "$FIX/base"; run; is "another base after the worktree moved" 1 "$RC"
+is "another base after the worktree moved: no comment" "$(git -C "$O" rev-parse topic) 0" "$(git -C "$W" rev-parse HEAD) $(called 'pr comment')"
 fresh; : > "$FIX/nocomment"; run; is "a failed comment is an error" 1 "$RC"
 case "$OUT" in "error: the branch update was requested, but the comment"*) ok "...that says the branch was updated" ;; *) bad "...that says the branch was updated ($OUT)" ;; esac
 for a in "0 o/r /w $OLD main" "7x o/r /w $OLD main" "7 o /w $OLD main" "7 o/r w $OLD main" "7 o/r /w ${OLD:0:8} main" "7 o/r /w $OLD"; do

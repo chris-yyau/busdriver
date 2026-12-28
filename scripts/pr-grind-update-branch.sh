@@ -25,7 +25,7 @@ case "$WT" in /*) ;; *) usage ;; esac
 export GH_HOST=github.com GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
 unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 
-fail() { echo "error: $1"; exit 1; }
+fail() { echo "error: ${1//$'\n'/ }"; exit 1; }
 on_branch() { [ "$(git symbolic-ref -q HEAD)" = "refs/heads/$BRANCH" ] && [ "$(git rev-parse HEAD)" = "$1" ]; }
 field() { jq -r --arg k "$1" '.[$k] | if . == null then empty else . end' <<<"$VIEW"; }
 view() { VIEW=$(gh pr view "$PR" -R "$REPO" --json state,mergeStateStatus,headRefOid,headRefName,baseRefName,isCrossRepository) && [ -n "$VIEW" ]; }
@@ -66,8 +66,8 @@ STATUS=$(field mergeStateStatus)
 [ "$(field baseRefName)" = "$BASE" ] || fail "PR $PR no longer targets $BASE, the base of this grind"
 case "$STATUS" in
   BEHIND) ;;
-  "" | UNKNOWN) fail "GitHub does not say whether PR $PR is behind" ;;
-  *) echo "not behind: $STATUS"; exit 3 ;;
+  CLEAN | BLOCKED | DIRTY | DRAFT | HAS_HOOKS | UNSTABLE) echo "not behind: $STATUS"; exit 3 ;;
+  *) fail "GitHub does not say whether PR $PR is behind" ;;
 esac
 BRANCH=$(field headRefName)
 on_branch "$OLD" || fail "the worktree is not on $BRANCH at the reviewed head $OLD"
@@ -75,14 +75,34 @@ clean || fail "the worktree has uncommitted changes"
 # origin must be the PR's own repository, by the rule the dispatcher pushes by (#890): not a fork or a mirror.
 _bd890_endpoint_matches_pr "$(git remote get-url origin)" "github.com/$(_bd890_lc "$REPO")" || fail "origin is not $REPO on github.com"
 
-# The check of the merge below needs git 2.38; find out before anything is changed.
-git merge-tree --write-tree "$OLD" "$OLD" >/dev/null 2>&1 || fail "this git has no merge-tree --write-tree (git 2.38 or newer is needed)"
-
 TIP=$(tip "$BASE") || fail "$BASE could not be fetched"
 # Counted in the PR's commits, so a new /pr-grind run cannot reset it. Updates made by hand count too.
 [ "$(git rev-parse --is-shallow-repository)" = false ] || fail "a shallow clone cannot count the merge commits of PR $PR"
 { N=$(git rev-list --merges --count "$OLD" --not "$TIP") && [[ "$N" =~ ^[0-9]+$ ]]; } || fail "cannot count the merge commits of PR $PR"
 if [ "$N" -ge "$LIMIT" ]; then echo "limit: $N merge commits on the PR"; exit 4; fi
+
+# Try the merge here first: the worktree must be able to take it, or GitHub is ahead of it afterwards.
+WANT=$(git merge-tree --write-tree "$OLD" "$TIP" 2>/dev/null) || fail "$BASE cannot be merged here (a conflict, or a git older than 2.38)"
+git read-tree -n -m -u "$OLD" "$WANT" 2>/dev/null || fail "a file in the worktree is in the way of the merge"
+# read-tree counts ignored files, such as a .env, as expendable; the merge below does not.
+# A tracked file is the base's to change. Where case is ignored, so is it here (readme.md to README.md).
+ICASE=''; [ "$(git config --type=bool core.ignoreCase)" != true ] || ICASE=,icase
+LISTED='' SEEN=''
+while IFS= read -r -d '' f; do
+  if [ "$f" = //end ]; then LISTED=1; break; fi
+  p=$f
+  while :; do
+    if [ "$p" != "$SEEN" ] && { [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; }; then
+      T=$(git ls-files -- ":(top,literal$ICASE)$p") && [ -n "$T" ] || fail "a file in the worktree is in the way of the merge: $p"
+      SEEN=$p
+    fi
+    case "$p" in */*) p=${p%/*} ;; *) break ;; esac
+  done
+  if [ -d "$f" ] && [ ! -L "$f" ]; then
+    T=$(git ls-files -o -- ":(top,literal)$f") && [ -z "$T" ] || fail "files in the worktree are in the way of the merge: $f"
+  fi
+done < <(git diff-tree -r -z --no-renames --diff-filter=A --name-only "$OLD" "$WANT" && printf '//end\0')
+[ -n "$LISTED" ] || fail "the files the merge adds could not be listed"
 
 if ! settled || ! same "$OLD" || [ "$(field mergeStateStatus)" != BEHIND ]; then fail "PR $PR changed before the branch update"; fi
 if ! on_branch "$OLD" || ! clean; then fail "the worktree changed before the branch update"; fi

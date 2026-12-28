@@ -600,12 +600,12 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │     # Fire the `none`-case nudge the INSTANT a round converges to clean, decoupled
   │     # from the COMPLETION merge machinery. Be precise about the gap this closes:
   │     # within a faithful top-to-bottom COMPLETION run the nudge ALREADY precedes the
-  │     # Branch-Currency (BEHIND) and Approver-Gap bails (in references/completion.md,
-  │     # document order: nudge < BEHIND < approver-gap), so ordering-within-COMPLETION is not the
+  │     # branch-currency step and the Approver-Gap bail (in references/completion.md,
+  │     # document order: nudge < branch currency < approver-gap), so ordering-within-COMPLETION is not the
   │     # bug. The bug is that COMPLETION can be SKIPPED WHOLESALE: a dispatcher that
   │     # front-runs a cheap read-only merge-state probe (`gh pr view --json
-  │     # mergeStateStatus` + relevant-check-status.sh) to pick the merge path, sees a
-  │     # terminal BEHIND / approver-gap, and surfaces that decision WITHOUT ever entering
+  │     # mergeStateStatus` + relevant-check-status.sh) to pick the merge path, sees
+  │     # BEHIND / approver-gap, and surfaces that decision WITHOUT ever entering
   │     # COMPLETION — so COMPLETION's nudge never runs and a never-engaged Codex is
   │     # silently skipped on exactly the PRs that end in an operator bail. Firing here,
   │     # before any merge-path branching, makes the nudge independent of that shortcut;
@@ -940,7 +940,8 @@ COMPLETION:
   ├── Shipping routing (scripts/needs-shipping.py, ADR 0054; runs even with --no-merge):
   │   stdout `merge`/exit 0 → continue below; exit 10 → rm both markers, post one
   │   Shipping kick unless --no-merge (scripts/shipping-kick.py, ADR 0055), report
-  │   Ready for Shipping, STOP; anything else → rm both markers, BAIL env. Never merge.
+  │   Ready for Shipping, STOP (or grind again when the kick finds it BEHIND); anything
+  │   else → rm both markers, BAIL env. Never merge.
   ├── Write .claude/pr-grind-clean.local at repo root (exit 0 only), only through scripts/pr-grind-clean-marker.sh,
   │   which re-runs the ack re-query and the ADR 0064 waiver and checks the live head first (#1167). ⚠ The marker MUST stay exactly
   │   TWO whitespace-separated fields — `<PR_NUMBER> <REVIEWED_HEAD>` (#505). `pre-merge-gate.sh`

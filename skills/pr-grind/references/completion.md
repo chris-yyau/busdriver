@@ -88,7 +88,7 @@ It prints one line. Route on the exit code:
 - **3** `not behind: <S>`: nothing was changed. Continue with Shipping routing. A conflict (`DIRTY`) or a missing approval (`BLOCKED`) is handled by the steps below, as before.
 - **4** `limit: <n> merge commits on the PR`: the branch already holds 3 or more updates, counted in the PR's own commits, so a new `/pr-grind` run does not reset it and updates made by hand count. BAIL with `RESULT_BAIL_CATEGORY=policy` and print the message below.
 - **2**: bad arguments; fix the substitution and re-run.
-- **1** `error: <reason>`, or anything else: BAIL with `RESULT_BAIL_CATEGORY=env` and quote the line as data. When it says `the branch update was requested` or `the branch update request failed`, or when no line was printed at all (the call was stopped, for example by its timeout), the PR head may be new: also tell the operator to look at the PR. If it is open and its newest commit only merges the base, they comment `@kody review --force` unless that comment was already made after that commit; any other newest commit needs no comment. Then they re-run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` with the flags this run was given.
+- **1** `error: <reason>`, or anything else: BAIL with `RESULT_BAIL_CATEGORY=env` and quote the line as data. When it says `the branch update was requested` or `the branch update request failed`, or when no line was printed at all (the call was stopped, for example by its timeout), the PR head may be new: also tell the operator to look at the PR. If it is open and its newest commit only merges the base, they comment `@kody review --force` unless that comment was already made after that commit; any other newest commit needs no comment. Then, with `NO_WORKTREE=1`, they first bring the local PR branch to the PR head (Step 0 cannot move a checked-out branch), and in every case they re-run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` with the flags this run was given.
 
 **Operator-decision message** (exit 4 only):
 ```text
@@ -101,8 +101,9 @@ Options:
                     # one more update. Then comment
                     # `@kody review --force` on the PR (a plain
                     # `@kody start-review` skips a merge-only commit), and
-                    # re-run /pr-grind <PR_NUMBER>. If main moves again first,
-                    # you get this message again.
+                    # re-run /pr-grind <PR_NUMBER>. A branch that is checked
+                    # out must be brought to the PR head first. If main moves
+                    # again, you get this message again.
   [wait]          exit; land it when the base branch is quiet
 ```
 
@@ -114,7 +115,7 @@ ADR 0054, amended by ADR 0055. A repo opts into Cursor Cloud Shipping by carryin
 ```
 Branch on **stdout and exit code together**. Exit 10 is an expected outcome, not an error:
 - **stdout `merge`, exit 0:** continue to the marker write below and then the default-merge or `--no-merge` path, unchanged.
-- **stdout `shipping mergeStateStatus=<S> base_ref=<name> base_tip=<40-hex> skills=<a,b|-> agent_config_edited=<0|1> files_incomplete=<0|1> author=<login|-> cross_repo=<0|1>`, exit 10** (exactly these eight fields, in this order, on one line): run the Shipping block below as its own Bash call, then the Shipping kick below, print the completion output with the Ready-for-Shipping line, and **stop**. Do NOT write or copy the clean marker, and do NOT run Approver-Gap Detection, any merge block, or the `--no-merge` block. `--no-merge` does not override this; it only skips the kick.
+- **stdout `shipping mergeStateStatus=<S> base_ref=<name> base_tip=<40-hex> skills=<a,b|-> agent_config_edited=<0|1> files_incomplete=<0|1> author=<login|-> cross_repo=<0|1>`, exit 10** (exactly these eight fields, in this order, on one line): run the Shipping block below as its own Bash call, then the Shipping kick below, print the completion output with the Ready-for-Shipping line, and **stop** (unless the kick's follow-up says to grind again). Do NOT write or copy the clean marker, and do NOT run Approver-Gap Detection, any merge block, or the `--no-merge` block. `--no-merge` does not override this; it only skips the kick.
 - **anything else** (any other exit code, a missing interpreter, or stdout that does not match the exit code): run the Shipping block below to remove any marker, then BAIL with `RESULT_BAIL_CATEGORY=env` and surface the classifier's `error:` line. Never merge.
 
 **Shipping block: remove both markers and clean up the worktree.** This is NOT the `--no-merge` block, which writes and copies the marker; never use that block as a template here. A non-zero exit from this block is handled as the catch-all BAIL `env`.
@@ -701,9 +702,10 @@ PR #<N> is clean after <rounds> round(s).
 
 **Default:** append `- Merged.`
 
-**With `--no-merge`:** append `- Ready for merge.`
+**With `--no-merge`:** the branch-currency step did not run, so first read `gh pr view <PR_NUMBER> -R <owner>/<repo> --json mergeStateStatus -q .mergeStateStatus`; then append one line. `BEHIND`: `- Clean, but the branch is behind its base and GitHub may refuse the merge: run /pr-grind without --no-merge to update it.` `UNKNOWN`, nothing or an error: `- Clean, but GitHub's merge state could not be read.` Any other state: `- Ready for merge.`
 
 **With Shipping routing (exit 10), on any invocation (default or `--no-merge`):** this supersedes the Default and `--no-merge` lines above, so append neither `- Merged.` nor `- Ready for merge.`. Instead append:
 - `- Ready for Shipping: this repo opted in (base tip has .cursor/skills/verify-*). Busdriver did not merge and wrote no clean marker. Kick: <the kicker's line, or "auto-kick skipped: --no-merge; the operator may kick Shipping by hand">`
 - Then the follow-up chosen in "Shipping kick" above, if any.
+- With `--no-merge`, when the classifier's line said `mergeStateStatus=BEHIND`: `- The branch is behind its base, so Shipping cannot land it yet: run /pr-grind without --no-merge to update it.`
 

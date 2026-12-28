@@ -341,10 +341,11 @@ FORGE="rm -f .claude/bypass-log.jsonl"
 G13="$WORK/gs13/pre-implementation-gate.sh"
 assert_verdict BLOCK "$FORGE" "$G13" "B13 first run -> BLOCK" "allowed without a cache"
 # Apple's python3 never writes bytecode, so there is nothing to look for with it.
-cached13() { # a whole cache is there
-    python3 -I -c 'import importlib.util as u, os, sys
-p = u.cache_from_source(sys.argv[1])
-sys.exit(not (sys.dont_write_bytecode or os.path.isfile(p) and os.path.getsize(p) > 1000))' \
+cached13() { # a whole cache is there, in the only form the launcher runs: the hash of this source
+    python3 -I -c 'import importlib.util as u, sys
+if sys.dont_write_bytecode: sys.exit(0)
+src, pyc = open(sys.argv[1], "rb").read(), open(u.cache_from_source(sys.argv[1]), "rb").read()
+sys.exit(not (len(pyc) > 1000 and pyc[:16] == u.MAGIC_NUMBER + b"\3\0\0\0" + u.source_hash(src)))' \
         "$WORK/gs13/lib/marker_check.py"
 }
 if cached13; then

@@ -358,7 +358,8 @@ ADR was written against; they locate code, they do not pin it.
      thread; otherwise check the Kody check-run and the Kodus dashboard (app
      installed, branch configured, file limit)".
    - The comment is an operator action, like choosing `[update-merge]` itself;
-     pr-grind does not post it automatically.
+     pr-grind does not post it automatically. (Amended by ADR 0074, #1559: pr-grind
+     posts it after it updates a branch that was behind its base.)
    - The rollout probe covers it (see below).
 
 7. **Dispatcher defence in depth.** Tier K never emits `none`, so a `clean`

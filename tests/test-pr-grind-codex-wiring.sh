@@ -237,9 +237,9 @@ else
   ok "no --match-head-commit site re-derives the SHA inline"
 fi
 TMPL_ADMIN=$(grep -c -- '--admin --match-head-commit <REVIEWED_HEAD>' "$SKILL" || true)
-# 4 operator [admin] decision templates + the typed auto-admin merge (#1078).
-[ "$TMPL_ADMIN" -eq 5 ] && ok "all 4 [admin] decision templates and the auto-admin merge carry the head guard" \
-  || fail "expected 5 guarded --admin sites (4 templates + auto-admin merge), found $TMPL_ADMIN"
+# 2 operator [admin] decision templates + the typed auto-admin merge (#1078).
+[ "$TMPL_ADMIN" -eq 3 ] && ok "both [admin] decision templates and the auto-admin merge carry the head guard" \
+  || fail "expected 3 guarded --admin sites (2 templates + auto-admin merge), found $TMPL_ADMIN"
 
 # (i) #427 P1 gap (PR #429 review): on a --match-head-commit rejection (HEAD moved
 # after classification, MERGE_STATE never reaches MERGED), the already-written
@@ -972,16 +972,35 @@ else
   fail "Invariant 1 does not read the worker's pre-refresh acks (ADR 0058 Decision 3)"
 fi
 # (k4) Merge-only recovery is `@kody review --force` in the max-wait BAIL and in
-# BOTH [update-merge] copies, and neither copy still offers the ADR 0012 release.
+# the [update-merge] option, which does not offer the ADR 0012 release.
 K4_COPIES=$(grep -c '`@kody review --force` on the PR (a plain' "$SKILL_COMPLETION" || true)
 if grep -qF 'kody-ai stale: if HEAD is a merge-only commit,' "$SKILL_CORE" \
    && grep -qF 'comment `@kody review --force`; if an outdated Kody thread is still open,' "$SKILL_CORE" \
-   && [[ "$K4_COPIES" -eq 2 ]] \
+   && [[ "$K4_COPIES" -eq 1 ]] \
    && ! grep -qF 'makes the stranded' "$SKILL_COMPLETION"; then
-  ok "max-wait BAIL and both [update-merge] copies carry @kody review --force; no ADR 0012 release offered"
+  ok "max-wait BAIL and the [update-merge] option carry @kody review --force; no ADR 0012 release offered"
 else
   fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
 fi
+# ADR 0074 (#1559): a branch that is behind its base is updated before Shipping routing, and the old
+# head's results and base do not carry over to the next round.
+BC_GREEN=$(grep -nF '**Verify checks are green' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
+BC_STEP=$(grep -nF '**Branch currency (ADR 0074;' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
+BC_ROUTE=$(grep -nF '**Shipping routing (REQUIRED' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
+BC_MISSING=""
+if [[ -n "$BC_GREEN" && -n "$BC_STEP" && -n "$BC_ROUTE" && "$BC_GREEN" -lt "$BC_STEP" && "$BC_STEP" -lt "$BC_ROUTE" ]]; then
+  BC_TEXT=$(sed -n "${BC_STEP},${BC_ROUTE}p" "$SKILL_COMPLETION_DOC")
+  # shellcheck disable=SC2016  # literal backticks being searched for
+  for _w in 'scripts/pr-grind-update-branch.sh" <PR_NUMBER> "<owner>/<repo>" "<WORKTREE_DIR>"' \
+            'skipped only with `--no-merge`' 'run NOTHING below this step' \
+            '`BASE_SHA` = the printed `base`' '`wait_round` = 0'; do
+    grep -qF -- "$_w" <<<"$BC_TEXT" || BC_MISSING="$BC_MISSING [$_w]"
+  done
+else
+  BC_MISSING=" order: checks=$BC_GREEN step=$BC_STEP routing=$BC_ROUTE"
+fi
+[[ -z "$BC_MISSING" ]] && ok "the branch-currency step runs between the check gate and Shipping routing, and resets the round state" \
+  || fail "branch-currency step (ADR 0074):$BC_MISSING"
 # #1167: every Completion fence that runs `gh pr merge` must not look like a repo/host override to
 # the pre-merge gate (gitcmd_detect.gh_pr_repo_override), or the gate blocks the merge it guards.
 _ovr=$(python3 -I - "$SCRIPT_DIR/hooks/gate-scripts/lib" "$SKILL_COMPLETION_DOC" <<'PY'

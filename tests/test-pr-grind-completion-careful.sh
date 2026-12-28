@@ -128,8 +128,8 @@ fi
 # fence retagged text would drop out of both and still agree. Update these
 # when completion.md gains or loses a fence.
 texts=$(cat "$T/texts" 2>/dev/null) || texts=missing
-if [[ "$want" != 15 || "$texts" != 6 ]]; then
-  echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 6"
+if [[ "$want" != 15 || "$texts" != 5 ]]; then
+  echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 5"
   fail=$((fail + 1))
 fi
 # Bytes the line split above does not see or reads differently: any control

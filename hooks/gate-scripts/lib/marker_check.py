@@ -7,12 +7,13 @@ element, so execve failed with E2BIG, python never started, and the gate's
 fallback substituted an ALLOW -- a silent bypass on Linux only (macOS has no
 per-argument cap). Living in a file removes that ceiling entirely.
 
-Reads the hook payload as JSON on stdin; prints one `ACTION|TARGET` line.
+Reads the hook payload as JSON on stdin; prints one `ACTION|TARGET` line. After an OK the gate
+also calls write_anchor(), in the same process.
 Keep in step with lib/cmdword.py -- the same rules exist in both.
 """
 import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-import fnmatch, json, posixpath, re, shlex, string
+import fnmatch, json, os, posixpath, re, shlex, string
 
 # The lexer lives in shell_lex.py, shared with cmdword (#1085). The path is added after the
 # stdlib imports above, so nothing in lib/ can shadow one of them; __file__, because the gate
@@ -7300,6 +7301,124 @@ def _writes_marker(cmd, markers):
     return (None, False)
 
 
+def _existing_dir(a):
+    a = os.path.abspath(a)
+    # The target file (and its parent dirs) may not exist yet — walk up to the
+    # deepest EXISTING ancestor so git -C can resolve the repo (§11 / ADR-B). A
+    # non-existent anchor would make git fail and the gate fall-OPEN as ENOREPO.
+    while a and a != os.path.dirname(a) and not os.path.isdir(a):
+        a = os.path.dirname(a)
+    return a or "."
+
+
+def _write_extras(cmd):
+    # #1081: the repositories a Bash command writes into by ABSOLUTE path, other than
+    # the primary one. BEST-EFFORT (ADR 0021), like the cd resolution: a shape
+    # it cannot finish inside its bounds contributes nothing more, which is the
+    # pre-#1081 verdict, never a block of its own. The bounds stay because this hook
+    # has a 5s timeout whose expiry reads as ALLOW, so an over-long scan would lose
+    # the primary verdict too. KEEP the size cap IN STEP WITH the BASH_MOD size
+    # check in the gate.
+    # Returns (paths, complete): the LEXICAL paths, from the command text alone.
+    # Nothing here touches the filesystem: a path on a stalled mount must not hold
+    # the hook before the primary verdict is out. The background scan (_mk_scan)
+    # resolves them, under its deadline. complete is False whenever a bound or a
+    # failure cut the scan short, so the shell knows a destination may have gone
+    # unchecked and does not let a skip lease vouch for the command (_MK_PARTIAL).
+    if len(cmd) > 65536:
+        return [], False
+    from gitcmd_detect import write_anchors
+    def is_write(seg):
+        # git -C anchors only a git invocation that itself modifies files.
+        from cmdword import is_file_mod
+        return is_file_mod(seg)
+    import signal
+    class _Deadline(BaseException):
+        """Not an Exception, so no `except Exception` inside the parsers can
+        swallow it and spend the one-shot timer."""
+    def _expired(*_):
+        raise _Deadline
+    signal.signal(signal.SIGALRM, _expired)
+    signal.setitimer(signal.ITIMER_REAL, 1.5)
+    out = []
+    status = {}
+    complete = True
+    try:
+        seen = set()
+        for a in write_anchors(cmd, is_write, status):
+            if a in seen:
+                continue
+            # A path holding a newline cannot travel on the line protocol below.
+            if "\n" in a:
+                complete = False
+                continue
+            # The scan checks at most 16 repositories; this bounds what it is
+            # handed. Past it the scan is not complete; the first ones still count.
+            if len(out) >= 256:
+                complete = False
+                break
+            seen.add(a)
+            out.append(a)
+    except (Exception, _Deadline):
+        complete = False                # keep what was found before the failure
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    if status.get("incomplete"):
+        complete = False
+    return out, complete
+
+
+def write_anchor(d):
+    """Print where the command in payload d writes, for the gate's pending-review check, which
+    explains the choice. Called by the gate after an OK verdict, in this process: a second
+    interpreter costs more than the work (#1314). Nothing here changes the verdict."""
+    try:
+        from gitcmd_detect import effective_cwd
+    except Exception:
+        effective_cwd = None
+    extras = []
+    complete = True
+    try:
+        tool = d.get("tool_name", d.get("toolName", ""))
+        inp = d.get("tool_input", d.get("toolInput", {}))
+        if isinstance(inp, str):
+            inp = json.loads(inp)
+        cwd = d.get("cwd") or "."
+        cmd = ""
+        if tool == "Bash":
+            cmd = inp.get("command", "") if isinstance(inp, dict) else ""
+            # Best-effort: honor a resolvable leading `cd`, else the payload cwd. A missing
+            # parser just means the pre-existing cd-blind anchor — no worse than before.
+            eff = effective_cwd(cmd, cwd)[0] if effective_cwd is not None else cwd
+            anchor = eff or cwd
+        else:
+            fp = inp.get("file_path", inp.get("filePath", "")) if isinstance(inp, dict) else ""
+            # Resolve a RELATIVE file_path against the PAYLOAD cwd (where the write lands),
+            # NOT the gate process CWD — otherwise a write with cwd=/other/repo and a
+            # relative path would inspect the wrong repo and fast-allow despite that repo
+            # having pending markers (litmus HIGH).
+            if fp:
+                target = fp if os.path.isabs(fp) else os.path.join(cwd, fp)
+                anchor = os.path.dirname(target)
+            else:
+                anchor = cwd
+        anchor = _existing_dir(anchor)
+        # The primary anchor is settled above exactly as before #1081, so nothing the
+        # extra scan does, or fails to do, can move it.
+        if cmd:
+            try:
+                extras, complete = _write_extras(cmd)
+            except BaseException:
+                extras, complete = [], False
+        # Output: the extra-anchor count ("+" after it when the scan was cut short), one
+        # extra per line, then the primary anchor, which may hold any byte.
+        sys.stdout.write("%d%s\n%s%s" % (len(extras), "" if complete else "+",
+                                         "".join(a + "\n" for a in extras), anchor))
+    except Exception:
+        sys.stdout.write("0+\n.")
+
+
+ALLOWED = False
 try:
     d = json.load(sys.stdin)
     tool = d.get("tool_name", d.get("toolName", ""))
@@ -7468,6 +7587,7 @@ try:
             sys.exit(0)
 
     print("OK|")
+    ALLOWED = True
 except Exception as _e:
     # Fail CLOSED (#557). This handler used to print OK|, which means ALLOW, so ANY
     # exception in the classifier silently permitted every gated command. A scan that

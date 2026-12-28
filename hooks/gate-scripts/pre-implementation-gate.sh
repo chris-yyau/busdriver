@@ -292,8 +292,33 @@ try:
 except Exception:  # the cache has a sound header and a damaged body, or the source is bad
     loader.damaged = True
     code = loader.get_code("__main__")
-exec(code, {"__name__": "__main__", "__file__": __file__})  # none of the names above, as from a file
-' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null || echo "BLOCK_CLASSIFIER_ERROR|exec")
+gate = {"__name__": "__main__", "__file__": __file__}  # none of the names above, as from a file
+exec(code, gate)
+if gate["ALLOWED"]:
+    gate["write_anchor"](gate["d"])
+' "$_GATE_LIBDIR/marker_check.py" 2>/dev/null) || MARKER_CHECK="BLOCK_CLASSIFIER_ERROR|exec"
+# After an OK, write_anchor() adds "<N>[+]\n<extra>\n...<primary>": where the command writes, used
+# further down. "+" means the scan is incomplete: _MK_PARTIAL, so no skip lease vouches for the
+# command. A reply that is not whole stays where it is, and the check for a well-formed verdict
+# blocks it; so does a python that failed after its OK.
+_MK_ANCHOR="."
+_MK_EXTRA=""
+_MK_PARTIAL=1
+_MK_REPLY=$'^OK[|]\n([0-9]+)([+]?)\n'
+if [[ "$MARKER_CHECK" =~ $_MK_REPLY ]]; then
+    _MK_N="${BASH_REMATCH[1]}"
+    _MK_REST="${MARKER_CHECK#"${BASH_REMATCH[0]}"}"
+    while [ "$_MK_N" -gt 0 ] && [[ "$_MK_REST" == *$'\n'* ]]; do
+        _MK_EXTRA="$_MK_EXTRA${_MK_REST%%$'\n'*}"$'\n'
+        _MK_REST="${_MK_REST#*$'\n'}"
+        _MK_N=$((_MK_N - 1))
+    done
+    if [ "$_MK_N" -eq 0 ] && [ -n "$_MK_REST" ]; then
+        _MK_ANCHOR="$_MK_REST"
+        [ -n "${BASH_REMATCH[2]}" ] || _MK_PARTIAL=0
+        MARKER_CHECK='OK|'
+    fi
+fi
 
 MARKER_ACTION="${MARKER_CHECK%%|*}"
 MARKER_TARGET="${MARKER_CHECK#*|}"
@@ -326,15 +351,13 @@ fi
 # as a single python3 -c argument and crossed the 131072-byte MAX_ARG_STRLEN cap),
 # which allowed EVERY gated command with no diagnostic on stdout or stderr.
 #
-# Partial output followed by a failure. `$(cmd || echo fallback)` CONCATENATES the
-# classifier's partial stdout with the fallback, so a classifier that printed `OK|`
-# and then died yields `OK|BLOCK_CLASSIFIER_ERROR|exec` — and `%%|*` keeps `OK`,
-# allowing the command. Checking for a newline is NOT enough: the partial write may
-# carry none, and the two then concatenate on one line.
+# Partial output followed by a failure: the fallback above REPLACES the output of a
+# python that failed, never `$(cmd || echo fallback)`, which appends to it. That form
+# turned a classifier that printed `OK|` and then died into
+# `OK|BLOCK_CLASSIFIER_ERROR|exec`, and `%%|*` keeps `OK`, allowing the command.
 #
 # A well-formed verdict is exactly one line containing exactly one pipe. Anything
-# else is a fault, which also covers a partial write with no pipe at all (the
-# concatenation then fails the allowlist below).
+# else is a fault.
 _MC_PIPES="${MARKER_CHECK//[^|]/}"
 if [[ "$MARKER_CHECK" == *$'\n'* || "${#_MC_PIPES}" -ne 1 ]]; then
     MARKER_ACTION="BLOCK_CLASSIFIER_ERROR"
@@ -489,152 +512,14 @@ fi
 # #347 item 2b — "Bash-write effective-directory resolution" (was DEFERRED §2/§9):
 # a Bash tool call has no file_path, so the anchor was the payload cwd. A command that
 # changes directory inline (`cd /other-repo && > src/impl.sh`) then wrote in the WRONG
-# repo relative to the checked anchor. The inline python imports the shared best-effort
-# effective_cwd() parser (gitcmd_detect.py) and anchors the Bash case on the directory
-# the write LANDS in, honoring a leading `cd` when it can resolve one confidently. This
+# repo relative to the checked anchor. write_anchor() (lib/marker_check.py, run with the
+# classifier above) imports the shared best-effort effective_cwd() parser
+# (gitcmd_detect.py) and anchors the Bash case on the directory the write LANDS in,
+# honoring a leading `cd` when it can resolve one confidently. This
 # is BEST-EFFORT accuracy, NOT fail-closed: an unresolvable/ambiguous cd falls back to
 # the payload cwd (the pre-existing cd-blind anchor — never worse). Perfect static cd
 # resolution is undecidable, so a fail-closed promise here is an unwinnable arms race
 # (ADR 0021); item 1's fail-closed is on the ARM, a filesystem fact, not cd parsing.
-# shellcheck disable=SC2016  # python3 -c program; $/quotes are literal code
-_MK_ANCHOR="$(printf '%s' "$INPUT" | python3 -I -c '
-import sys
-sys.path[:] = [p for p in sys.path if p not in ("", ".")]
-# argv[1] is the TRUSTED gate lib dir (BASH_SOURCE-derived). Prepend it AFTER the
-# CWD scrub so a repo-planted gitcmd_detect.py cannot hijack the import; -I already
-# ignores PYTHONPATH and site.
-sys.path.insert(0, sys.argv[1])
-import json, os
-try:
-    from gitcmd_detect import effective_cwd
-except Exception:
-    effective_cwd = None
-def existing(a):
-    a = os.path.abspath(a)
-    # The target file (and its parent dirs) may not exist yet — walk up to the
-    # deepest EXISTING ancestor so git -C can resolve the repo (§11 / ADR-B). A
-    # non-existent anchor would make git fail and the gate fall-OPEN as ENOREPO.
-    while a and a != os.path.dirname(a) and not os.path.isdir(a):
-        a = os.path.dirname(a)
-    return a or "."
-def write_extras(cmd):
-    # #1081: the repositories a Bash command writes into by ABSOLUTE path, other than
-    # the primary one. BEST-EFFORT (ADR 0021), like the cd resolution: a shape
-    # it cannot finish inside its bounds contributes nothing more, which is the
-    # pre-#1081 verdict, never a block of its own. The bounds stay because this hook
-    # has a 5s timeout whose expiry reads as ALLOW, so an over-long scan would lose
-    # the primary verdict too. KEEP the size cap IN STEP WITH the BASH_MOD size
-    # check further down.
-    # Returns (paths, complete): the LEXICAL paths, from the command text alone.
-    # Nothing here touches the filesystem: a path on a stalled mount must not hold
-    # the hook before the primary verdict is out. The background scan (_mk_scan)
-    # resolves them, under its deadline. complete is False whenever a bound or a
-    # failure cut the scan short, so the shell knows a destination may have gone
-    # unchecked and does not let a skip lease vouch for the command (_MK_PARTIAL).
-    if len(cmd) > 65536:
-        return [], False
-    from gitcmd_detect import write_anchors
-    def is_write(seg):
-        # git -C anchors only a git invocation that itself modifies files.
-        from cmdword import is_file_mod
-        return is_file_mod(seg)
-    import signal
-    class _Deadline(BaseException):
-        """Not an Exception, so no `except Exception` inside the parsers can
-        swallow it and spend the one-shot timer."""
-    def _expired(*_):
-        raise _Deadline
-    signal.signal(signal.SIGALRM, _expired)
-    signal.setitimer(signal.ITIMER_REAL, 1.5)
-    out = []
-    status = {}
-    complete = True
-    try:
-        seen = set()
-        for a in write_anchors(cmd, is_write, status):
-            if a in seen:
-                continue
-            # A path holding a newline cannot travel on the line protocol below.
-            if "\n" in a:
-                complete = False
-                continue
-            # The scan checks at most 16 repositories; this bounds what it is
-            # handed. Past it the scan is not complete; the first ones still count.
-            if len(out) >= 256:
-                complete = False
-                break
-            seen.add(a)
-            out.append(a)
-    except (Exception, _Deadline):
-        complete = False                # keep what was found before the failure
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-    if status.get("incomplete"):
-        complete = False
-    return out, complete
-extras = []
-complete = True
-try:
-    d = json.load(sys.stdin)
-    tool = d.get("tool_name", d.get("toolName", ""))
-    inp = d.get("tool_input", d.get("toolInput", {}))
-    if isinstance(inp, str):
-        inp = json.loads(inp)
-    cwd = d.get("cwd") or "."
-    cmd = ""
-    if tool == "Bash":
-        cmd = inp.get("command", "") if isinstance(inp, dict) else ""
-        # Best-effort: honor a resolvable leading `cd`, else the payload cwd. A missing
-        # parser just means the pre-existing cd-blind anchor — no worse than before.
-        eff = effective_cwd(cmd, cwd)[0] if effective_cwd is not None else cwd
-        anchor = eff or cwd
-    else:
-        fp = inp.get("file_path", inp.get("filePath", "")) if isinstance(inp, dict) else ""
-        # Resolve a RELATIVE file_path against the PAYLOAD cwd (where the write lands),
-        # NOT the gate process CWD — otherwise a write with cwd=/other/repo and a
-        # relative path would inspect the wrong repo and fast-allow despite that repo
-        # having pending markers (litmus HIGH).
-        if fp:
-            target = fp if os.path.isabs(fp) else os.path.join(cwd, fp)
-            anchor = os.path.dirname(target)
-        else:
-            anchor = cwd
-    anchor = existing(anchor)
-    # The primary anchor is settled above exactly as before #1081, so nothing the
-    # extra scan does, or fails to do, can move it.
-    if cmd:
-        try:
-            extras, complete = write_extras(cmd)
-        except BaseException:
-            extras, complete = [], False
-    # Output: the extra-anchor count ("+" after it when the scan was cut short), one
-    # extra per line, then the primary anchor, which may hold any byte.
-    sys.stdout.write("%d%s\n%s%s" % (len(extras), "" if complete else "+",
-                                     "".join(a + "\n" for a in extras), anchor))
-except Exception:
-    sys.stdout.write("0+\n.")
-' "$_GATE_LIBDIR" 2>/dev/null || printf '0+\n.')"
-# Split "<N>[+]\n<extra>\n...<primary>". "+" (or a python failure, or a malformed
-# reply) means the scan is incomplete: _MK_PARTIAL, so no skip lease vouches for the
-# command. A malformed reply also carries no extras and falls back to the "." anchor,
-# as a python failure always has.
-_MK_EXTRA=""
-_MK_PARTIAL=0
-_MK_N="${_MK_ANCHOR%%$'\n'*}"
-case "$_MK_N" in
-    *+) _MK_PARTIAL=1; _MK_N="${_MK_N%+}" ;;
-esac
-case "$_MK_N" in
-    ''|*[!0-9]*) _MK_ANCHOR="."; _MK_PARTIAL=1 ;;
-    *)  _MK_ANCHOR="${_MK_ANCHOR#*$'\n'}"
-        while [ "$_MK_N" -gt 0 ]; do
-            case "$_MK_ANCHOR" in *$'\n'*) ;; *) _MK_ANCHOR="."; _MK_EXTRA=""; _MK_PARTIAL=1; break ;; esac
-            _MK_EXTRA="$_MK_EXTRA${_MK_ANCHOR%%$'\n'*}"$'\n'
-            _MK_ANCHOR="${_MK_ANCHOR#*$'\n'}"
-            _MK_N=$((_MK_N - 1))
-        done ;;
-esac
-[ -n "$_MK_ANCHOR" ] || _MK_ANCHOR="."
 
 # #347 item 1 — fail-closed PRE-ARM, BEFORE the pending fast-reject. A NEW design doc
 # is written into a repo where nothing is pending yet, so the "nothing pending → exit 0"

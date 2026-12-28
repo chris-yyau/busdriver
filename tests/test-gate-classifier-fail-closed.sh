@@ -81,7 +81,7 @@ fi
 # The durable invariant. An inline `python3 -c` classifier is what created the E2BIG
 # ceiling; a file has no argv limit, so the size can never silently reintroduce it.
 LAUNCHER="$(awk '/^MARKER_CHECK=/ { p = 1 } p { print } p && /BLOCK_CLASSIFIER_ERROR/ { exit }' "$GATE")"
-if [[ "$LAUNCHER" == *"' \"\$_GATE_LIBDIR/marker_check.py\" 2>/dev/null || echo "* && "${#LAUNCHER}" -lt 2000 ]]; then
+if [[ "$LAUNCHER" == *"' \"\$_GATE_LIBDIR/marker_check.py\" 2>/dev/null) || MARKER_CHECK="* && "${#LAUNCHER}" -lt 2000 ]]; then
     ok "gate invokes the classifier by file path"
 else
     no "gate invokes the classifier by file path" \
@@ -393,6 +393,24 @@ py_compile.compile("old.py", sys.argv[1], doraise=True,
     "$PYC13") || no "B13 unchecked cache" "the fixture was not written"
 assert_verdict BLOCK "ls -la" "$G13" "an unchecked-hash cache is compared with the source" \
     "the planted cache answered"
+
+# B14 (#1314): the same python goes on, after its OK, to work out where the command writes. If it
+# dies there, or answers with anything but "<count>[+]" and a directory, the OK does not stand.
+while IFS='|' read -r want label body; do
+    rm -rf "$WORK/gs14"
+    cp -R "$ROOT/hooks/gate-scripts" "$WORK/gs14"
+    printf '\n\ndef write_anchor(d):\n    %s\n' "$body" >> "$WORK/gs14/lib/marker_check.py"
+    assert_verdict "$want" "ls -la" "$WORK/gs14/pre-implementation-gate.sh" \
+        "B14 after its OK, python $label -> $want" "wrong verdict"
+done <<'EOF'
+allow|gives a directory|print("0", d["cwd"], sep="\n")
+BLOCK|dies|sys.stdout.flush(); os._exit(3)
+BLOCK|dies after a whole reply|print("0", d["cwd"], sep="\n", flush=True); os._exit(3)
+BLOCK|prints another verdict|print("BLOCK_CLASSIFIER_ERROR", "ValueError", sep=chr(124))
+BLOCK|prints a bare count|print("0")
+BLOCK|promises more than it gives|print("2", "/a", d["cwd"], sep="\n")
+allow|gives a scan cut short|print("1+", "/a", d["cwd"], sep="\n")
+EOF
 
 echo "── C. normal operation is unchanged ──"
 assert_verdict allow "ls -la" "$GATE" \

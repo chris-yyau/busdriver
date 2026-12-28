@@ -108,10 +108,11 @@ if m1 and m2 and m1.group(1) == m2.group(1) == "32768":
     ok("marker_check._HELPER_SCAN_MAX == cmdword._LEX_READING_MAX == 32768")
 else:
     no("scan ceilings in step", "marker_check=%s cmdword=%s" % (m1 and m1.group(1), m2 and m2.group(1)))
-if "65536" in src_mc:
-    no("no literal 65536 left in marker_check", "found one")
+# _write_extras has a cap of its own, in step with the gate's BASH_MOD check; no other may be left.
+if src_mc.count("65536") == 1 and re.search(r"^def _write_extras\(cmd\):\n(    .*\n)*?    if len\(cmd\) > 65536:\n", src_mc, re.M):
+    ok("the only 65536 in marker_check is the cap of _write_extras")
 else:
-    ok("no literal 65536 left in marker_check")
+    no("the only 65536 in marker_check is the cap of _write_extras", "found another")
 
 
 # The boundary: a plain long word is scanned at the ceiling and refused one past it.

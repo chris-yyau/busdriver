@@ -194,6 +194,27 @@ if [[ "$out" == *"--add-dir $ags_cwd"* && "$out" != *"--mode plan"* && "$out" ==
 else
   fail "agy-prose shape wrong (ws='$prose_ws' out: $out)"
 fi
+# The same run's log row carries the sha256 of the draft it names (#1420). This lane always
+# logs to the password-DB home (#1299), so find the row by this run's unique temp dir.
+# Skipped only where the log cannot be written or nothing can hash; a writable log without the row fails.
+ags_log="$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl"
+if ! { mkdir -p "${ags_log%/*}" && : >> "$ags_log"; } 2>/dev/null; then
+  echo "SKIP: $ags_log cannot be written; agy-prose hash check not exercised"
+elif ! /usr/bin/env -i /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
+  echo "SKIP: no system perl with Digest::SHA on this host; agy-prose hash check not exercised"
+elif python3 - "$ags_log" "/${prose_tmp##*/}/" <<'PY'
+import hashlib, json, sys
+rows = [json.loads(l) for l in open(sys.argv[1], errors="replace") if sys.argv[2] in l]
+row = rows[-1]
+data = open(row["output_file"], "rb").read()
+sys.exit(not (row["cli"] == "agy-prose" and row["status"] == "success" and data
+              and row["output_sha256"] == hashlib.sha256(data).hexdigest()))
+PY
+then
+  pass "a successful agy-prose run logs the sha256 of its output file"
+else
+  fail "agy-prose: no log row for this run, or output_sha256 does not match its output file"
+fi
 
 # ── 5c. a readonly dispatch that writes into the work tree is reported (#854) ──
 # Fixture git commands run under lib/git-env-isolation.sh (GIT_CONFIG_GLOBAL=/dev/null, no

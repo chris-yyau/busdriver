@@ -1,3 +1,10 @@
+# [7.2.0](https://github.com/chris-yyau/busdriver/compare/v7.1.12...v7.2.0) (2026-12-28)
+
+
+### Features
+
+* **dispatch-cli:** log a sha256 of the saved output ([#1420](https://github.com/chris-yyau/busdriver/issues/1420)) ([#1645](https://github.com/chris-yyau/busdriver/issues/1645)) ([0a07794](https://github.com/chris-yyau/busdriver/commit/0a07794f173a9531be4bf8a76d8ee94dfa70e394))
+
 ## [7.1.12](https://github.com/chris-yyau/busdriver/compare/v7.1.11...v7.1.12) (2026-12-28)
 
 

@@ -60,5 +60,9 @@ finds the new base itself, from the live base branch. There is no probe state: t
 - Each update makes one Kody review and one CI run, as the manual route did.
 - GitHub can pin the head of an update but not its base. If someone gives the PR another base in the moment
   before the request, GitHub merges that base into the branch. The script sees it and stops; the PR is not merged.
+- Accepted: the script checks that the worktree is on the PR branch and then runs `git merge --ff-only`. If
+  another process switches that checkout to `main` in the instant between, local `main` moves to the update
+  commit. Nothing is lost or pushed, and the error names the branch. The other ways to move the branch are
+  worse: they leave the checkout detached, can drop a commit made meanwhile, or overwrite an ignored file.
 - The update commit and the comment are made with the operator's GitHub account.
 - **Revisit when** PRs often reach the limit: then a queue is worth its cost.

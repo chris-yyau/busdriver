@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/pr-grind-update-branch.sh — pr-grind Completion's branch-currency step (ADR 0074,
+# scripts/pr-grind-update-branch.sh — pr-grind Completion's branch-currency step (ADR 0075,
 # #1559; skills/pr-grind/references/completion.md, "Branch currency"). When the reviewed PR
 # is only behind its base, merge the base into it on GitHub, bring the worktree to the new
 # head and ask Kody for a review, so the grind can go round again without the operator.

@@ -142,7 +142,7 @@ esac
 # Cross-block record for the envelope wrapper's BD890 PR BRANCH END heredoc: copy
 # the value after `PR_BRANCH=` verbatim (shell vars do not survive Bash calls).
 printf 'PR_BRANCH=%s\n' "$PR_BRANCH"
-# The base this step accepted: the branch-currency step stops when the PR has another one (ADR 0074).
+# The base this step accepted: the branch-currency step stops when the PR has another one (ADR 0075).
 printf 'PR_BASE_BRANCH=%s\n' "$BASE_BRANCH"
 
 # FORK PRs ARE NOT SUPPORTED — refuse before touching anything. This is a hard

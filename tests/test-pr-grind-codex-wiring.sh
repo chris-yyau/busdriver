@@ -982,10 +982,10 @@ if grep -qF 'kody-ai stale: if HEAD is a merge-only commit,' "$SKILL_CORE" \
 else
   fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
 fi
-# ADR 0074 (#1559): a branch that is behind its base is updated before Shipping routing, and the old
+# ADR 0075 (#1559): a branch that is behind its base is updated before Shipping routing, and the old
 # head's results and base do not carry over to the next round.
 BC_GREEN=$(grep -nF '**Verify checks are green' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
-BC_STEP=$(grep -nF '**Branch currency (ADR 0074;' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
+BC_STEP=$(grep -nF '**Branch currency (ADR 0075;' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
 BC_ROUTE=$(grep -nF '**Shipping routing (REQUIRED' "$SKILL_COMPLETION_DOC" | head -1 | cut -d: -f1 || true)
 BC_MISSING=""
 if [[ -n "$BC_GREEN" && -n "$BC_STEP" && -n "$BC_ROUTE" && "$BC_GREEN" -lt "$BC_STEP" && "$BC_STEP" -lt "$BC_ROUTE" ]]; then
@@ -1000,11 +1000,13 @@ if [[ -n "$BC_GREEN" && -n "$BC_STEP" && -n "$BC_ROUTE" && "$BC_GREEN" -lt "$BC_
 else
   BC_MISSING=" order: checks=$BC_GREEN step=$BC_STEP routing=$BC_ROUTE"
 fi
-for _w in 'Grind again at most once per' 'on exit 3, BAIL `env`' 'When the line says `is not open`' 'the branch is behind its base and GitHub may refuse the merge'; do
+for _w in 'Grind again at most once per' 'on exit 3, BAIL `env`' 'When the line says `is not open`, the PR was merged or closed meanwhile: say so and suggest no re-run' \
+          "keep this step's category and its message or quoted line" 'In either worktree mode, they re-run' \
+          'the branch is behind its base and GitHub may refuse the merge'; do
   grep -qF -- "$_w" "$SKILL_COMPLETION_DOC" || BC_MISSING="$BC_MISSING [$_w]"
 done
 [[ -z "$BC_MISSING" ]] && ok "the branch-currency step runs between the check gate and Shipping routing, and resets the round state" \
-  || fail "branch-currency step (ADR 0074):$BC_MISSING"
+  || fail "branch-currency step (ADR 0075):$BC_MISSING"
 # #1167: every Completion fence that runs `gh pr merge` must not look like a repo/host override to
 # the pre-merge gate (gitcmd_detect.gh_pr_repo_override), or the gate blocks the merge it guards.
 _ovr=$(python3 -I - "$SCRIPT_DIR/hooks/gate-scripts/lib" "$SKILL_COMPLETION_DOC" <<'PY'

@@ -83,7 +83,7 @@ loop exits clean — not before, and never skip it. The manual push recovery liv
 - **Max iterations:** Two independent budgets — **fix-rounds** (default 5, override with `--max-fix N`) cap how many dispatcher-owned fix commits can be pushed; **wait-rounds** (default 8, override with `--max-wait N`) cap how many polling rounds spent waiting for slow bots to ack HEAD. A round is classified as a *fix round* when `RESULT_COMMIT_SHA != "none"` and as a *wait round* otherwise. Bail when EITHER counter exhausts its budget. Both `--max-fix` and `--max-wait` must be `>= 1` — there is no "zero means unlimited" or "zero disables this class" form; if you want a larger budget, pass a larger number. The legacy `--max N` flag is accepted as a deprecated alias that sets both budgets to N (emits a deprecation warning). The split exists because under the old unified `--max`, every wait-round consumed a fix slot — so a PR with 3 fix iterations + 4 slow-bot polls would exhaust at MAX=5 even though only 3 fixes happened.
 - **Autonomous by default:** Grinds without pausing between rounds
 - **Merges by default:** After grinding clean, pr-grind merges the PR. Pass `--no-merge` to skip the merge and just declare "Ready for merge". This is NOT GitHub auto-merge — pr-grind merges *after* all checks pass and all comments are addressed, inside its own control flow. **Exception — Shipping routing (ADR 0054, amended by ADR 0055):** in a repo whose base branch tip carries `.cursor/skills/verify-*/`, a PR that touches anything outside the built-in skip list (docs, root `*.md`, tests; agent-config paths, and files an agent-config file imports with `@path`, are never skipped; a JSON, JSONC, TOML or YAML file in an agent directory or any `.mcp.json` (`.cursor/environment.json` exempt), a `hooks`, `mcpServers`, `lspServers`, `monitors` or `settings` key or unreadable frontmatter in agent Markdown, a `!` command in a skill or command body, or a `!` or backtick in a skill or command path, makes every path agent config (#950)) stops at "Ready for Shipping" instead, even with `--no-merge`: no merge, no clean marker. pr-grind then posts one Cursor Shipping kick when the PR is eligible (`scripts/shipping-kick.py`), and the cloud agent lands it; pr-grind watches for that merge in the background and then offers the operator cleanup commands without running them (`scripts/shipping-merge-watch.sh`); with `--no-merge` it still removes the markers but posts no kick. See `scripts/needs-shipping.py`.
-- **Branch updates (ADR 0074):** when a clean PR is only `BEHIND` its base, Completion updates the branch with a merge commit, asks Kody for a review and grinds the new head, at most 3 times per PR (counted in the PR's commits, so a new run does not reset it). Never with `--no-merge`, never by rebase or force-push.
+- **Branch updates (ADR 0075):** when a clean PR is only `BEHIND` its base, Completion updates the branch with a merge commit, asks Kody for a review and grinds the new head, at most 3 times per PR (counted in the PR's commits, so a new run does not reset it). Never with `--no-merge`, never by rebase or force-push.
 - **Bail triggers:** Stop immediately and clean up worktree if:
   - A comment is a design/scope question (not a code fix)
   - CI fails on an unrelated flaky test 3 times in a row
@@ -218,7 +218,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │     # re-invocation this exists to fix — which is #620's defect repeating.
   │     #
   │     # Substitute the literals remembered from Step 0 (<WORKTREE_DIR>,
-  │     # <BASE_SHA>, which a branch update replaces, ADR 0074); shell state does not
+  │     # <BASE_SHA>, which a branch update replaces, ADR 0075); shell state does not
   │     # survive across Bash tool calls.
   │     #
   │     # `BASH_ENV= ENV= command bash` closes two specific cheap vectors that
@@ -933,7 +933,7 @@ COMPLETION:
   │   stdout `waived`/exit 0 → Kody did NOT review, documentation-only PR, continue;
   │   exit 10 (`not-docs-only`/`incomplete`) → rm both markers, BAIL policy; anything
   │   else → rm both markers, BAIL env. Both marker writes require `waived`.
-  ├── Branch currency (scripts/pr-grind-update-branch.sh, ADR 0074; skipped with --no-merge):
+  ├── Branch currency (scripts/pr-grind-update-branch.sh, ADR 0075; skipped with --no-merge):
   │   exit 0 → the branch was BEHIND and is updated: take the printed BASE_SHA, reset the
   │   wait budget and go back to the LOOP; exit 3 → not behind, continue; exit 4 → 3 updates
   │   used, BAIL policy; exit 2 → fix the arguments and re-run; anything else → BAIL env.

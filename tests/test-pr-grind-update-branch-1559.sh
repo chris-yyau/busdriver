@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/pr-grind-update-branch.sh (#1559, ADR 0074): pr-grind brings a clean PR that is only
+# scripts/pr-grind-update-branch.sh (#1559, ADR 0075): pr-grind brings a clean PR that is only
 # behind its base up to date, at most 3 times per PR. Real git repositories, a fake gh.
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1

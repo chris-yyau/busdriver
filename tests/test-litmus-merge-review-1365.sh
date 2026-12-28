@@ -278,7 +278,7 @@ review() { # runs one commit-mode review; leaves $OUT, $RC and $TMP/prompt
     RC=0; OUT=$(env "$@" bash -p "$LOOP/run-review-loop.sh" 2>&1) || RC=$?
 }
 has()   { if grep -qF -- "$2" "$TMP/prompt" 2>/dev/null; then ok "$1"; else bad "$1" "rc=$RC $(tail -3 <<<"$OUT")"; fi; }
-recorded() { python3 -c 'import json; print(json.loads(open(".claude/review-metrics.jsonl").read())["diff_lines"])'; }
+recorded() { python3 -c 'import json; print(json.loads(open(".git/busdriver/review-metrics.jsonl").read())["diff_lines"])'; }
 hasnt() { if [ -s "$TMP/prompt" ] && ! grep -qF -- "$2" "$TMP/prompt"; then ok "$1"; else bad "$1" "rc=$RC"; fi; }
 
 mk; merge_main; resolve; review A=1

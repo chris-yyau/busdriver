@@ -473,7 +473,7 @@ Small, low-risk commits can skip the Codex CLI review when ALL conditions hold:
 - Markdown findings = 0
 - No changed files match the sensitive-path pattern (workflows, secrets, crypto material, lockfiles, env files, IaC)
 
-When all conditions pass, litmus emits `⚡ Short-circuit PASS`, logs the event to `.claude/review-metrics.jsonl` + `.claude/bypass-log.jsonl` (as a distinct `short-circuit-pass` event, NOT a bypass), writes the commit marker, and exits 0 without dispatching Codex.
+When all conditions pass, litmus emits `⚡ Short-circuit PASS`, logs the event to the review metrics + `.claude/bypass-log.jsonl` (as a distinct `short-circuit-pass` event, NOT a bypass), writes the commit marker, and exits 0 without dispatching Codex.
 
 **Fail-closed:** Any condition failing falls through to normal review.
 
@@ -540,7 +540,7 @@ The review loop checks for doc/code mismatches:
 
 ### Metrics Persistence
 
-Every litmus review automatically logs its outcome to `.claude/review-metrics.jsonl`:
+Every litmus review automatically logs its outcome to `busdriver/review-metrics.jsonl` in the git common directory (`.git/` in the main checkout). All worktrees share it, so records outlive a removed worktree. Records from before this change stay in `.claude/review-metrics.jsonl`:
 
 - Status (PASS/FAIL), issue count, severity breakdown (`high`/`medium`/`low`)
 - Iteration number, review CLI used, review mode (commit/pr)
@@ -560,7 +560,7 @@ bash scripts/litmus-metrics-report.sh --raw
 ```
 
 **Environment variables:**
-- `LITMUS_METRICS_FILE=path` — override metrics file location (default: `.claude/review-metrics.jsonl`)
+- `LITMUS_METRICS_FILE=path` — override metrics file location (default: `busdriver/review-metrics.jsonl` in the git common directory, or `review-metrics.jsonl` in a customized `BUSDRIVER_STATE_DIR`)
 
 ### Markdown Validation
 

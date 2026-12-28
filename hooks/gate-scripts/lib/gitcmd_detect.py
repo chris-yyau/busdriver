@@ -10431,10 +10431,11 @@ _FIND = '/usr/bin/find'
 
 @functools.lru_cache(maxsize=None)
 def _is_small_file(path):
-    """Whether `path` is a regular file under 1 MB (GitHub takes a body of 64 KB), looked at and not opened.
+    """Whether `path` is a regular file under 1 MiB (GitHub takes a body of 64 KB), looked at and not opened.
     False after 1 s: a look at a network mount that hangs cannot be interrupted, and a hook killed at its
     timeout lets the command through. So a child looks. One that hangs is killed, but not waited for beyond a
-    moment, as it may end only when the mount answers."""
+    moment, as it may end only when the mount answers. Several slow looks in one command run into the
+    deadline pre-pr-gate.sh sets for the whole parse (4 s, #1513), which blocks."""
     import subprocess
     try:
         child = subprocess.Popen([_FIND, '-L', path, '-maxdepth', '0', '-type', 'f', '-size', '-1048576c'],

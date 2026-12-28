@@ -10373,10 +10373,9 @@ def _is_company(seg, piped=False):
         return True
     if _gh_pr_argv(seg, 'create') is not None:      # `timeout 60 gh` runs the same gh, `env -C /x gh` elsewhere
         lead = itertools.takewhile(lambda t: t.lstrip('(').rsplit('/', 1)[-1].casefold() != 'gh', toks)
-        # A body file is taken from a text that splits into words, not from the guess for one that does not.
-        plain = next((t for t in (seg, _masked(_uncommented(seg))) if _lexed(t) is not None), '')
-        argvs = [_gh_pr_argv(seg, 'create'), _gh_pr_argv(plain, 'create')]
-        if any(_create_reads_file(a, '<<' in shape, argvs[1] is not None) for a in argvs if a is not None):
+        argv = _gh_pr_argv(seg, 'create')
+        split = _split_create_argv(seg) if any(re.match(r'-\w*F|--body-file', t) for t in argv) else None
+        if any(_create_reads_file(a, '<<' in shape, split is not None) for a in (argv, split) if a is not None):
             return True
         return any(t[:1] == '-' or '=' in t and not re.match(r'(?:GH|GITHUB)_TOKEN=', t) for t in lead)
     return '(' in rest or not (_record_cds(seg, []) is not None
@@ -10395,6 +10394,16 @@ def _writes_or_sets(seg, shape, rest):
 
 
 _GH_CREATE_FILE_FLAGS = ('--body-file', '--template', '--recover', '--attach')
+
+
+def _split_create_argv(seg):
+    """The argv of the create in `seg` from a text that splits into words: `seg`, or else it without its
+    comments and nested strings. None when neither does."""
+    if _lexed(seg) is None:
+        seg = _masked(_uncommented(seg))
+        if _lexed(seg) is None:
+            return None
+    return _gh_pr_argv(seg, 'create')
 
 
 def _create_reads_file(argv, heredoc, lexed):
@@ -10449,12 +10458,14 @@ def _is_small_file(path):
     try:
         return child.communicate(timeout=1)[0] == os.fsencode(path) + b'\n'
     except subprocess.TimeoutExpired:
-        child.kill()
-    try:
-        child.wait(timeout=0.1)
-    except subprocess.TimeoutExpired:
-        pass        # stuck in the kernel; it blocks as any other timeout does
-    return False
+        return False
+    finally:                # also where the gate's own deadline ends the wait
+        if child.poll() is None:
+            child.kill()
+            try:
+                child.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                pass        # stuck in the kernel; it blocks as any other timeout does
 
 
 def _prompt_body(flag, v, heredoc, lexed):

@@ -195,6 +195,8 @@ for c in \
     "gh pr create -H topic -t t -F $BF" \
     "gh pr create -dF$BF -t t -H topic" \
     "gh pr create --head topic --title t --body-file $TMP/fits.md" \
+    "gh pr create --head topic --title t --body\"-file\" $BF" \
+    "gh pr create --head topic --title t -\"F\" $BF" \
     "gh pr create --head topic --title t --body-file $BF # don't" \
     "gh pr create --head topic --title \"\$(echo \"it's\")\" --body-file $BF" \
     "gh pr create --head topic --title t --body-file $TMP/link.md"; do
@@ -232,6 +234,19 @@ gh pr create --head topic --title t --body-file \"'$BF'\"" \
     "cp $TMP/fifo $BF; gh pr create --head topic --title t --body-file $BF"; do
     expect block:head "$R" "$c"
 done
+# The rows above cannot tell a path that is refused as written from one with no such file.
+# shellcheck disable=SC2016  # the dollar sign is part of a path
+if PYTHONPATH="$ROOT/hooks/gate-scripts/lib" python3 -S -c '
+import sys
+from gitcmd_detect import _WHOLE_PATH_RE as whole
+no = ["/dev/shm/b.md", "/proc/self/cwd/b.md", "/sys/b.md", "/a/../b.md", "/a/./b.md", "/a//b.md", "//dev/b.md", "/a/", "b.md", "~/b.md", "/a b.md", "/a/$X"]
+yes = ["/b.md", "/tmp/a..b.md", "/tmp/.h/b.md", "/devs/b.md", "/a/dev/b.md"]
+sys.exit([p for p in no if whole.fullmatch(p)] + [p for p in yes if not whole.fullmatch(p)] or 0)'; then
+    PASS=$((PASS + 1)); echo "  ok    the paths that may name a body file"
+else
+    FAIL=$((FAIL + 1)); echo "  FAIL  the paths that may name a body file"
+fi
+
 # A look at the file that hangs, as on a dead network mount, must block and not outlast the hook. The
 # output is captured, as the gate does, so a child that held it open would be waited for.
 # The stub leaves its pid, which shows that it ran and lets the test see that it was killed.

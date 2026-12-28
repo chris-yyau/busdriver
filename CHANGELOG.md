@@ -1,3 +1,10 @@
+## [7.1.11](https://github.com/chris-yyau/busdriver/compare/v7.1.10...v7.1.11) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** run the marker classifier from cached bytecode ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1643](https://github.com/chris-yyau/busdriver/issues/1643)) ([57274b9](https://github.com/chris-yyau/busdriver/commit/57274b9831e9b3985adae921fdb551d49f19b3ab))
+
 ## [7.1.10](https://github.com/chris-yyau/busdriver/compare/v7.1.9...v7.1.10) (2026-12-28)
 
 

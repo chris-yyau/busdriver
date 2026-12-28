@@ -36,15 +36,6 @@ const PRETTIER_CONFIGS = [
 
 const PROJECT_ROOT_MARKERS = ['package.json', ...BIOME_CONFIGS, ...PRETTIER_CONFIGS];
 
-// ── Windows .cmd shim mapping ───────────────────────────────────────
-const WIN_CMD_SHIMS = { npx: 'npx.cmd', pnpm: 'pnpm.cmd', yarn: 'yarn.cmd', bunx: 'bunx.cmd' };
-
-// ── Formatter → package name mapping ────────────────────────────────
-const FORMATTER_PACKAGES = {
-  biome: { binName: 'biome', pkgName: '@biomejs/biome' },
-  prettier: { binName: 'prettier', pkgName: 'prettier' }
-};
-
 // ── Public helpers ──────────────────────────────────────────────────
 
 /**
@@ -116,54 +107,20 @@ function detectFormatter(projectRoot) {
 }
 
 /**
- * Resolve the runner binary and prefix args for the configured package
- * manager (respects CLAUDE_PACKAGE_MANAGER env and project config).
- *
- * @param {string} projectRoot - Absolute path to the project root
- * @returns {{ bin: string, prefix: string[] }}
- */
-function getRunnerFromPackageManager(projectRoot) {
-  const isWin = process.platform === 'win32';
-  const { getPackageManager } = require('./package-manager');
-  const pm = getPackageManager({ projectDir: projectRoot });
-  const execCmd = pm?.config?.execCmd || 'npx';
-  const [rawBin = 'npx', ...prefix] = execCmd.split(/\s+/).filter(Boolean);
-  const bin = isWin ? WIN_CMD_SHIMS[rawBin] || rawBin : rawBin;
-  return { bin, prefix };
-}
-
-/**
- * Resolve the formatter binary, preferring the local node_modules/.bin
- * installation over the package manager exec command to avoid
- * package-resolution overhead.
+ * Resolve the project's installed formatter binary. There is no npx-style
+ * fallback: that would download and run a package on an edit (ADR 0076).
  *
  * @param {string} projectRoot - Absolute path to the project root
  * @param {'biome' | 'prettier'} formatter - Detected formatter name
- * @returns {{ bin: string, prefix: string[] } | null}
- *   `bin`    – executable path (absolute local path or runner binary)
- *   `prefix` – extra args to prepend (e.g. ['@biomejs/biome'] when using npx)
+ * @returns {{ bin: string } | null} Absolute path, or null when not installed
  */
 function resolveFormatterBin(projectRoot, formatter) {
   const cacheKey = `${projectRoot}:${formatter}`;
   if (binCache.has(cacheKey)) return binCache.get(cacheKey);
 
-  const pkg = FORMATTER_PACKAGES[formatter];
-  if (!pkg) {
-    binCache.set(cacheKey, null);
-    return null;
-  }
-
-  const isWin = process.platform === 'win32';
-  const localBin = path.join(projectRoot, 'node_modules', '.bin', isWin ? `${pkg.binName}.cmd` : pkg.binName);
-
-  if (fs.existsSync(localBin)) {
-    const result = { bin: localBin, prefix: [] };
-    binCache.set(cacheKey, result);
-    return result;
-  }
-
-  const runner = getRunnerFromPackageManager(projectRoot);
-  const result = { bin: runner.bin, prefix: [...runner.prefix, pkg.pkgName] };
+  // nosemgrep: javascript.lang.security.audit.path-traversal.path-join-resolve-traversal.path-join-resolve-traversal -- fixed suffix; the caller has bounded projectRoot with isWithinRoot.
+  const localBin = path.join(projectRoot, 'node_modules', '.bin', process.platform === 'win32' ? `${formatter}.cmd` : formatter);
+  const result = fs.existsSync(localBin) ? { bin: localBin } : null;
   binCache.set(cacheKey, result);
   return result;
 }

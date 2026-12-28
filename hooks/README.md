@@ -34,7 +34,7 @@ warns about any other key (`hooks.json: unknown keys "description" ...`).
 | PostToolUse | `Bash` | `post-merge-confirm-bypass.sh` | [CLEANUP] Confirm or release pre-merge skip-pr-grind bypass after gh pr merge |
 | PostToolUse | `Bash` | `codex-nudge-precreate.sh` | [NUDGE] Non-gating: fire @codex review on successful gh pr create so Codex gets its full pre-merge window (ADR 0024 revisit #1 / #473) |
 | PostToolUse | `Bash` | `post-bash-pr-created.js` | Log PR URL and provide review command after PR creation |
-| PostToolUse | `Edit` | `post-edit-format.js` | Auto-format JS/TS files after edits |
+| PostToolUse | `Edit` | `post-edit-format.js` | Auto-format JS/TS files after edits, with the formatter installed in the session's project (ADR 0076) |
 | PostToolUse | `Edit` | `post-edit-console-warn.js` | Warn about console.log statements after edits |
 | PostToolUse | `mcp__plugin_claude-mem_mcp-search__.*` | `post-memory-recall-reminder.sh` | [REMINDER] Verify-before-assert nudge after claude-mem recall (stale-by-default LEAD, not ground truth) |
 | PostToolUseFailure | `Bash` | `check-design-document.sh` | [STATE] Flag design docs changed by a Bash call that exited non-zero (delivered to PostToolUseFailure, not PostToolUse) [#921] |

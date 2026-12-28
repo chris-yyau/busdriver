@@ -395,7 +395,8 @@ assert_verdict BLOCK "ls -la" "$G13" "an unchecked-hash cache is compared with t
     "the planted cache answered"
 
 # B14 (#1314): the same python goes on, after its OK, to work out where the command writes. If it
-# dies there, or answers with anything but "<count>[+]" and a directory, the OK does not stand.
+# dies there, or answers with anything but "<count>[+]", a directory and "///" with the design
+# document it writes, if any, the OK does not stand.
 while IFS='|' read -r want label body; do
     rm -rf "$WORK/gs14"
     cp -R "$ROOT/hooks/gate-scripts" "$WORK/gs14"
@@ -403,14 +404,20 @@ while IFS='|' read -r want label body; do
     assert_verdict "$want" "ls -la" "$WORK/gs14/pre-implementation-gate.sh" \
         "B14 after its OK, python $label -> $want" "wrong verdict"
 done <<'EOF'
-allow|gives a directory|print("0", d["cwd"], sep="\n")
+allow|gives a directory|print("0", d["cwd"], "///", sep="\n")
+allow|gives the root directory|print("0", "/", "///", sep="\n")
+BLOCK|gives a directory that ends in a newline|print("0", d["cwd"], "", "///", sep="\n")
+BLOCK|gives a directory only|print("0", d["cwd"], sep="\n")
+BLOCK|gives a design document only|print("0", "///Write /a/PLAN.md", sep="\n")
+BLOCK|gives half a design document|print("0", d["cwd"], "///Write", sep="\n")
+BLOCK|gives a design document of an unknown tool|print("0", d["cwd"], "///Read /a/PLAN.md", sep="\n")
 BLOCK|dies|sys.stdout.flush(); os._exit(3)
-BLOCK|dies after a whole reply|print("0", d["cwd"], sep="\n", flush=True); os._exit(3)
+BLOCK|dies after a whole reply|print("0", d["cwd"], "///", sep="\n", flush=True); os._exit(3)
 BLOCK|prints another verdict|print("BLOCK_CLASSIFIER_ERROR", "ValueError", sep=chr(124))
 BLOCK|says nothing|pass
 BLOCK|prints a bare count|print("0")
-BLOCK|promises more than it gives|print("2", "/a", d["cwd"], sep="\n")
-allow|gives a scan cut short|print("1+", "/a", d["cwd"], sep="\n")
+BLOCK|promises more than it gives|print("2", "/a", d["cwd"], "///", sep="\n")
+allow|gives a scan cut short|print("1+", "/a", d["cwd"], "///", sep="\n")
 EOF
 
 echo "── C. normal operation is unchanged ──"

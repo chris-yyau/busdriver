@@ -1,3 +1,10 @@
+## [7.2.1](https://github.com/chris-yyau/busdriver/compare/v7.2.0...v7.2.1) (2026-12-28)
+
+
+### Performance Improvements
+
+* **gates:** find a design document's path in the classifier's process ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1648](https://github.com/chris-yyau/busdriver/issues/1648)) ([8aa90e1](https://github.com/chris-yyau/busdriver/commit/8aa90e1a7f60955ead1e7e0211e8aa959ad8bae4))
+
 # [7.2.0](https://github.com/chris-yyau/busdriver/compare/v7.1.12...v7.2.0) (2026-12-28)
 
 

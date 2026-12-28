@@ -196,7 +196,11 @@ else
 fi
 # The same run's log row carries the sha256 of the draft it names (#1420). This lane always
 # logs to the password-DB home (#1299), so find the row by this run's unique temp dir.
-if python3 - "$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl" "/${prose_tmp##*/}/" <<'PY'
+# Skipped only where the log cannot be written at all; a writable log without the row fails.
+ags_log="$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl"
+if ! { mkdir -p "${ags_log%/*}" && : >> "$ags_log"; } 2>/dev/null; then
+  echo "NOT EXERCISED on this host: $ags_log cannot be written"
+elif python3 - "$ags_log" "/${prose_tmp##*/}/" <<'PY'
 import hashlib, json, sys
 rows = [json.loads(l) for l in open(sys.argv[1], errors="replace") if sys.argv[2] in l]
 row = rows[-1]

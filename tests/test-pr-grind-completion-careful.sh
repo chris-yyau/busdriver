@@ -60,6 +60,7 @@ if ! awk -v dir="$T" '
     gsub(/<(WORKTREE_DIR|original-worktree-path)>/, "/tmp/pr-grind-187")
     gsub(/<(REVIEWED_HEAD|full 40-char[^<>]*)>/, "0123456789abcdef0123456789abcdef01234567")
     gsub(/<ADMIN_FLAG_PASSED>/, "0")
+    gsub(/<PR_BASE_BRANCH>/, "main")
     gsub(/<DOWNGRADED_BOTS>/, "")  # empty on a clean run
     if (match($0, /<[A-Z][A-Z0-9_]*>/)) {  # an upper-case identifier is a placeholder, not a file
       print "unfilled placeholder at line " NR ": " substr($0, RSTART, RLENGTH) > "/dev/stderr"
@@ -128,8 +129,8 @@ fi
 # fence retagged text would drop out of both and still agree. Update these
 # when completion.md gains or loses a fence.
 texts=$(cat "$T/texts" 2>/dev/null) || texts=missing
-if [[ "$want" != 15 || "$texts" != 6 ]]; then
-  echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 6"
+if [[ "$want" != 15 || "$texts" != 5 ]]; then
+  echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 5"
   fail=$((fail + 1))
 fi
 # Bytes the line split above does not see or reads differently: any control

@@ -181,6 +181,44 @@ EOF
     expect allow "$R" "$c"
 done
 
+# A body file is read at once unless it is a FIFO, which holds the create back past the check (#1552).
+BF="$TMP/body.md"
+{ echo text > "$BF" && mkfifo "$TMP/fifo" && ln -s "$BF" "$TMP/link.md" && ln -s "$TMP/fifo" "$TMP/fifolink"; } \
+    || { echo "  FAIL  body files"; exit 1; }
+echo "=== A2. a body file that is there, named by its whole path, is allowed ==="
+for c in \
+    "gh pr create --base main --head topic --title 'fix: x' --body-file $BF" \
+    "cd '$R' && gh pr create --base main --head topic --title 'fix: x' --body-file '$TMP'/body.md 2>&1 | tail -1" \
+    "gh pr create --head topic --title t --body-file=\"$BF\" --draft" \
+    "gh pr create -H topic -t t -F $BF" \
+    "gh pr create -dF$BF -t t -H topic" \
+    "gh pr create --head topic --title t --body-file $TMP/link.md"; do
+    expect allow "$R" "$c"
+done
+# Opening the FIFO would run into the parser's deadline, which is block:other.
+echo "=== A3. any other file still blocks, and the gate opens none ==="
+# shellcheck disable=SC2016  # the dollar signs are for the gate to read
+for c in \
+    "gh pr create --head topic --title t --body-file $TMP/fifo" \
+    "gh pr create -dF $TMP/fifo -t t -H topic" \
+    "gh pr create --head topic --title t --body-file $TMP/fifolink" \
+    "gh pr create --head topic --title t --body-file $BF --body-file $TMP/fifo" \
+    "gh pr create --head topic --title t --body-file $TMP" \
+    "gh pr create --head topic --title t --body-file $TMP/missing.md" \
+    "gh pr create --head topic --title t --body-file /dev/stdin" \
+    "gh pr create --head topic --title t --body-file $BF"'"$X"' \
+    "gh pr create --head topic --title t --body-file $TMP/bod?.md" \
+    'gh pr create --head topic --title t --body-file "$S/body.md"' \
+    "gh pr create --head topic --title t --body-file f" \
+    "gh pr create --head topic --fill --template $BF" \
+    "gh pr create --head topic --title t --body b --attach $BF" \
+    "gh pr create --head topic --recover $BF" \
+    "gh pr create --head other --title t --body-file $BF" \
+    "gh pr create --head topic --title t --body-file $BF; git push -f" \
+    "cp $TMP/fifo $BF; gh pr create --head topic --title t --body-file $BF"; do
+    expect block:head "$R" "$c"
+done
+
 SEP=$(printf '\342\200\250')   # U+2028, which git allows in a branch name: not a line break
 NBSP=$(printf '\302\240')      # nor is a no-break space a blank
 echo "=== B. any other branch blocks (main allowed every one) ==="

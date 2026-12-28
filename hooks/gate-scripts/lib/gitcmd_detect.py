@@ -10396,7 +10396,7 @@ _GH_CREATE_FILE_FLAGS = ('--body-file', '--template', '--recover', '--attach')
 
 def _create_reads_file(argv, heredoc):
     """True iff the create reads a file, which may be a FIFO that holds it back past the check
-    (#1525): -F/--body-file, -T/--template, --recover, --attach. `-F -` reads a heredoc only."""
+    (#1525): -F/--body-file, -T/--template, --recover, --attach, but for a _prompt_body."""
     it = iter(argv)
     for t in it:
         if t == '--':
@@ -10404,7 +10404,7 @@ def _create_reads_file(argv, heredoc):
         name, eq, val = t.partition('=')
         if name in _GH_CREATE_FILE_FLAGS:
             v = val if eq else next(it, '')
-            if not _reads_heredoc(name, v, heredoc):
+            if not _prompt_body(name, v, heredoc):
                 return True
         elif t[:2] == '--':
             if not eq and name in _GH_CREATE_VALUE_FLAGS:
@@ -10420,13 +10420,21 @@ def _cluster_reads_file(t, it, heredoc):
     for i, ch in enumerate(t[1:], 1):
         if ch in _GH_CREATE_VALUE_SHORTHANDS:
             v = t[i + 1:].removeprefix('=') or next(it, '')     # pflag reads `-F=-` as `-F -`
-            return ch in 'FT' and not _reads_heredoc(ch, v, heredoc)
+            return ch in 'FT' and not _prompt_body(ch, v, heredoc)
     return False
 
 
-def _reads_heredoc(flag, v, heredoc):
-    """Whether -F/--body-file `v` is `-` beside a heredoc, which reads no file."""
-    return v == '-' and heredoc and flag in ('--body-file', 'F')
+# A whole path with nothing in it that a shell would expand.
+_WHOLE_PATH_RE = re.compile(r'/[\w./@:+,=-]+')
+
+
+def _prompt_body(flag, v, heredoc):
+    """Whether -F/--body-file `v` holds nothing back: `-` beside a heredoc reads no file, and a regular
+    file, unlike a FIFO, is read at once (#1552). isfile() only looks: to open a FIFO would hang the gate.
+    ACCEPTED OVER-BLOCK: a relative path, as the cd before it decides which file that is. ACCEPTED MISS: a
+    FIFO put there after this look, by a job an earlier command left running."""
+    return flag in ('--body-file', 'F') and (
+        v == '-' and heredoc or bool(_WHOLE_PATH_RE.fullmatch(v)) and os.path.isfile(v))
 
 
 def gh_pr_create_has_company(cmd):

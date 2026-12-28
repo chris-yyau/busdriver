@@ -230,6 +230,16 @@ is "an ignored file made during the update" "1 secret" "$RC $(cat "$W/env.local"
 # main turns a tracked file into a directory: nothing is in the way.
 fresh; setup git -C "$S" checkout -q main; setup git -C "$S" rm -q main.txt; mkdir "$S/main.txt"; echo x > "$S/main.txt/x"
 setup git -C "$S" add main.txt; setup git -C "$S" commit -qm dir; setup git -C "$S" push -q "$O" main; run; is "a tracked file that becomes a directory" 0 "$RC"
+# main turns a tracked symlink to a directory into a real one: the files seen through the link are not in the way.
+fresh; setup git -C "$S" checkout -q main; mkdir "$S/lib"; echo x > "$S/lib/a"; echo x > "$S/lib/b"; ln -s lib "$S/x"
+setup git -C "$S" add lib x; setup git -C "$S" commit -qm link; setup git -C "$S" push -q "$O" main
+setup git -C "$W" pull -q --no-rebase --no-edit origin main 2>/dev/null; setup git -C "$W" push -q "$O" topic 2>/dev/null; OLD=$(git -C "$W" rev-parse HEAD)
+rm "$S/x"; mkdir "$S/x"; echo y > "$S/x/a"; echo y > "$S/x/b"; setup git -C "$S" add x; setup git -C "$S" commit -qm dir; setup git -C "$S" push -q "$O" main; run
+is "a tracked link that becomes a directory" "0 y" "$RC $([ -L "$W/x" ] || cat "$W/x/b")"
+# Two directories where case matters, one where it does not.
+fresh; setup git -C "$W" config core.ignoreCase true; mkdir "$W/Build"; mkdir -p "$W/build"; echo mine > "$W/Build/out"; echo /Build >> "$W/.git/info/exclude"
+setup git -C "$S" checkout -q main; echo x > "$S/build"; setup git -C "$S" add build; setup git -C "$S" commit -qm build; setup git -C "$S" push -q "$O" main; run
+untouched "an ignored directory in other case" 1; is "an ignored directory in other case: no update" 0 "$(called update-branch)"
 fresh; printf 'main\nmain\nmain\nmain\nmain\nrelease\n' > "$FIX/base"; run; is "another base after the worktree moved" 1 "$RC"
 is "another base after the worktree moved: no comment" "$(git -C "$O" rev-parse topic) 0" "$(git -C "$W" rev-parse HEAD) $(called 'pr comment')"
 fresh; : > "$FIX/nocomment"; run; is "a failed comment is an error" 1 "$RC"

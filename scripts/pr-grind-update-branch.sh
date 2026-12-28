@@ -91,16 +91,19 @@ ICASE=''; [ "$(git config --type=bool core.ignoreCase)" != true ] || ICASE=,icas
 LISTED='' SEEN=''
 while IFS= read -r -d '' f; do
   if [ "$f" = //end ]; then LISTED=1; break; fi
-  p=$f
-  while :; do
-    if [ "$p" != "$SEEN" ] && { [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; }; then
-      T=$(git ls-files -- ":(top,literal$ICASE)$p") && [ -n "$T" ] || fail "a file in the worktree is in the way of the merge: $p"
+  # From the top down, and no further than a link or a file: nothing below it is in the worktree.
+  p='' rest=$f/
+  while [ -n "$rest" ]; do
+    p=$p${rest%%/*} rest=${rest#*/}
+    if [ -L "$p" ] || { [ -e "$p" ] && [ ! -d "$p" ]; }; then
+      [ "$p" = "$SEEN" ] || { T=$(git ls-files -- ":(top,literal$ICASE)$p") && [ -n "$T" ]; } || fail "a file in the worktree is in the way of the merge: $p"
       SEEN=$p
+      continue 2
     fi
-    case "$p" in */*) p=${p%/*} ;; *) break ;; esac
+    p=$p/
   done
-  if [ -d "$f" ] && [ ! -L "$f" ]; then
-    T=$(git ls-files -o -- ":(top,literal)$f") && [ -z "$T" ] || fail "files in the worktree are in the way of the merge: $f"
+  if [ -d "$f" ]; then
+    T=$(git ls-files -o -- ":(top,literal$ICASE)$f") && [ -z "$T" ] || fail "files in the worktree are in the way of the merge: $f"
   fi
 done < <(git diff-tree -r -z --no-renames --diff-filter=A --name-only "$OLD" "$WANT" && printf '//end\0')
 [ -n "$LISTED" ] || fail "the files the merge adds could not be listed"

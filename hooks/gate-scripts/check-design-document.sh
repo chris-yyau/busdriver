@@ -55,7 +55,8 @@ except Exception:
     runpy.run_path(sys.argv[1] + "/design_effect.py", run_name="__main__")
 sys.exit(design_effect.main(sys.argv[1:]))
 ' "$_LIBDIR")" || _EFF_RC=$?
-  if [[ "$_EFF_RC" -ne 0 ]]; then
+  # 10 (NO_TARGET): it ran, and the command names nothing for the redirect parser to find.
+  if [[ "$_EFF_RC" -ne 0 && "$_EFF_RC" -ne 10 ]]; then
     echo "WARNING: design-review effect check failed (rc=$_EFF_RC)" >&2
     # It may have died before saying which half this is; the rest is for after the call only.
     if printf '%s' "$INPUT" | python3 -I -c '
@@ -68,6 +69,7 @@ sys.exit((d.get("tool_name", d.get("toolName")), d.get("hook_event_name")) != ("
   # would deny the Bash call.
   [[ "$_EFF_OUT" != pre-call ]] || exit 0
   [[ -z "$_EFF_OUT" ]] || printf '%s\n' "$_EFF_OUT"
+  [[ "$_EFF_RC" -ne 10 ]] || exit 0
 fi
 
 # A design doc's name ends in .md, in any case: a payload with neither that nor an escape that

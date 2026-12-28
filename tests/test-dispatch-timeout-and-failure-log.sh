@@ -313,27 +313,47 @@ run_codex() {
   PATH="$BASE_PATH" BUSDRIVER_STATE_DIR="$TEST_STATE" BUSDRIVER_CLI_RETRIES=0 BUSDRIVER_CLI_RETRY_DELAY=0 \
     "$RUN_BASH" "$DISPATCH" --cli codex --timeout 20 --prompt p 2>/dev/null
 }
-sha_matches file && ok "a successful run logs the sha256 of its output file" \
-  || bad "output_sha256 is missing or does not match the output file"
-# Over the 64KB cap, so the archived copy differs from the temp file it was cut from.
-printf '#!/usr/bin/env bash\nhead -c 100000 /dev/zero | tr "\\0" x\necho BOOM_DIAGNOSTIC\nexit 3\n' > "$STUB/codex"
-run_codex >/dev/null
-[[ "$(tail -n 1 "$LOGF")" == *"\"output_file\":\"$TEST_LOGROOT/homunculus/failures/"* ]] && sha_matches file \
-  && ok "a failed run logs the sha256 of the archived copy it names" \
-  || bad "failed run: output_file is not the archived copy, or output_sha256 does not match it"
-# Without a working hash tool the field is null and the run is otherwise unaffected.
-mk_codex_ok
-for _t in shasum sha256sum; do printf '#!/bin/sh\nprintf junk\nexit 1\n' > "$STUB/$_t"; chmod +x "$STUB/$_t"; done
-_out="$(run_codex)"; _rc=$?
-[[ "$_rc" -eq 0 && "$_out" == *CODEX_OK* ]] && sha_matches null \
-  && ok "no working hash tool: output_sha256 is null and the answer still arrives" \
-  || bad "a failing hash tool broke the run or logged a bad hash (rc=$_rc)"
-printf '#!/bin/sh\nexec "%s" -c "import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest() + \\"  -\\")"\n' \
-  "$(command -v python3)" > "$STUB/shasum"
-run_codex >/dev/null
-sha_matches file && ok "a failing sha256sum falls back to shasum" \
-  || bad "output from a failed sha256sum spoiled the fallback hash"
-rm -f "$STUB/shasum" "$STUB/sha256sum"
+# dispatch.sh hashes with the system perl only; a host without it logs null.
+if ! /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
+  echo "  SKIP: no system perl with Digest::SHA on this host; non-null output_sha256 checks not exercised"
+else
+  sha_matches file && ok "a successful run logs the sha256 of its output file" \
+    || bad "output_sha256 is missing or does not match the output file"
+  # Over the 64KB cap, so the archived copy differs from the temp file it was cut from.
+  printf '#!/usr/bin/env bash\nhead -c 100000 /dev/zero | tr "\\0" x\necho BOOM_DIAGNOSTIC\nexit 3\n' > "$STUB/codex"
+  run_codex >/dev/null
+  [[ "$(tail -n 1 "$LOGF")" == *"\"output_file\":\"$TEST_LOGROOT/homunculus/failures/"* ]] && sha_matches file \
+    && ok "a failed run logs the sha256 of the archived copy it names" \
+    || bad "failed run: output_file is not the archived copy, or output_sha256 does not match it"
+  # PATH is repo-injectable: a hash tool planted there must not decide the logged hash.
+  mk_codex_ok
+  for _t in shasum sha256sum; do printf '#!/bin/sh\nprintf "%%064d  -\\n" 0\n' > "$STUB/$_t"; chmod +x "$STUB/$_t"; done
+  run_codex >/dev/null
+  sha_matches file && ok "a hash tool planted on PATH cannot forge output_sha256" \
+    || bad "output_sha256 came from a hash tool on PATH"
+  rm -f "$STUB/shasum" "$STUB/sha256sum"
+fi
+# The tool has a fixed path, so the cases below run log_event itself with that line edited.
+# Args: sed_expression output_file. Prints the log line.
+log_with() (
+  # shellcheck disable=SC2034  # read by the eval'd log_event
+  LOG_DIR="$TMP/hashlog" LOG_FILE="$TMP/hashlog/log.jsonl" MODE="readonly" PROMPT="p"
+  _fn="$(sed -n '/^log_event() {/,/^}/p' "$DISPATCH" | sed "$1")"
+  rm -rf "$LOG_DIR"; set -e; eval "$_fn"
+  log_event codex success 1 "$2" && tail -n 1 "$LOG_FILE"
+)
+printf 'saved\n' > "$TMP/saved"
+_line="$(log_with "s#/usr/bin/#$TMP/none/#g" "$TMP/saved")"
+[[ "$_line" == *'"output_sha256":null}' ]] && ok "no system perl: output_sha256 is null and the entry is still logged" \
+  || bad "without perl the entry is wrong or missing ($_line)"
+# A pipe nobody writes to: opening it blocks. Limit cut to 1s; without the limit, the
+# helper opens the pipe after 8s, so this logs the hash of nothing and fails, not hangs.
+mkfifo "$TMP/stall"
+{ sleep 8; : > "$TMP/stall"; } >/dev/null 2>&1 & _opener=$!
+_line="$(log_with 's#alarm 10;#alarm 1;#' "$TMP/stall")"
+kill "$_opener" 2>/dev/null; wait "$_opener" 2>/dev/null
+[[ "$_line" == *'"output_sha256":null}' ]] && ok "a stalled hash is cut off and logged as null" \
+  || bad "a stalled hash was not cut off ($_line)"
 
 # ── 7. Static: the archive is restricted to error/timeout. `skipped` (#594) is
 #      deterministic — its reason is a fixed message this script wrote — so

@@ -196,10 +196,12 @@ else
 fi
 # The same run's log row carries the sha256 of the draft it names (#1420). This lane always
 # logs to the password-DB home (#1299), so find the row by this run's unique temp dir.
-# Skipped only where the log cannot be written at all; a writable log without the row fails.
+# Skipped only where the log cannot be written or nothing can hash; a writable log without the row fails.
 ags_log="$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl"
 if ! { mkdir -p "${ags_log%/*}" && : >> "$ags_log"; } 2>/dev/null; then
-  echo "NOT EXERCISED on this host: $ags_log cannot be written"
+  echo "SKIP: $ags_log cannot be written; agy-prose hash check not exercised"
+elif ! /usr/bin/perl -MDigest::SHA -e 1 2>/dev/null; then
+  echo "SKIP: no system perl with Digest::SHA on this host; agy-prose hash check not exercised"
 elif python3 - "$ags_log" "/${prose_tmp##*/}/" <<'PY'
 import hashlib, json, sys
 rows = [json.loads(l) for l in open(sys.argv[1], errors="replace") if sys.argv[2] in l]

@@ -1615,6 +1615,22 @@ git -C "$REPO" update-ref -d refs/remotes/origin/HEAD >/dev/null 2>&1
 run_gate "with no remote-tracking ref, a fast-forward onto main still blocks" \
     block "git merge feature" "would FAST-FORWARD the protected branch"
 
+# ── A tag with the same name must not hide a protected branch (#1654): git's
+#    short names then grow a prefix, for HEAD and for a remote's HEAD alike. ──
+setup_repo sametag || { printf '  FAIL  fixture setup (sametag)\n'; exit 1; }
+git -C "$REPO" update-ref refs/tags/main HEAD
+run_gate "a tag named main does not unprotect main" \
+    block "git merge feature" "would FAST-FORWARD the protected branch"
+git -C "$REPO" update-ref refs/remotes/origin/release HEAD
+git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/release
+git -C "$REPO" checkout -q -b release
+git -C "$REPO" update-ref refs/tags/origin/release HEAD
+# On main the row below would pass without testing anything.
+[ "$(git -C "$REPO" symbolic-ref HEAD)" = refs/heads/release ]
+assert_true "fixture: the default-branch row runs on release" $?
+run_gate "a tag named origin/release does not unprotect that default branch" \
+    block "git merge feature" "would FAST-FORWARD the protected branch"
+
 # ── A default branch that is not main/master, on a remote that is not
 #    origin. An empty protected set disabled the gate outright — a fail-OPEN
 #    on exactly the branch it exists to guard. ─────────────────────────

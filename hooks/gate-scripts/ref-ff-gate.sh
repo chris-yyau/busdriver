@@ -939,11 +939,16 @@ fi
 while IFS= read -r _r; do
     [ -z "$_r" ] && continue
     # Strip the REMOTE'S OWN name, not "everything up to the first slash": a
-    # remote may legally be named `team/origin`, whose short HEAD is
-    # `team/origin/release` — cutting one component left `origin/release`, which
-    # matches no local branch, so that protected branch silently dropped out.
-    _h=$(git_real symbolic-ref --short "refs/remotes/$_r/HEAD" 2>/dev/null) || _h=""
-    _h=${_h#"$_r/"}
+    # remote may legally be named `team/origin`, whose HEAD is
+    # `refs/remotes/team/origin/release` — cutting one component left
+    # `origin/release`, which matches no local branch, so that protected branch
+    # silently dropped out. Not --short: once a tag has the same name, that prints
+    # a longer form and the strip misses it (#1654).
+    _h=$(git_real symbolic-ref "refs/remotes/$_r/HEAD" 2>/dev/null) || _h=""
+    case "$_h" in
+        "refs/remotes/$_r/"*) _h=${_h#"refs/remotes/$_r/"} ;;
+        *) _h=${_h#refs/heads/} ;;
+    esac
     [ -n "$_h" ] && _CANDIDATES="$_CANDIDATES $_h"
 done <<EOF
 $_RLIST
@@ -1177,8 +1182,10 @@ fi
 
 # Detached HEAD moves no branch ref; a merge onto any OTHER branch is ordinary
 # feature work that the commit/PR gates already cover on its way to main.
-CURRENT=$(git_real symbolic-ref --quiet --short HEAD 2>/dev/null) || CURRENT=""
+# Not --short: with a tag named `main`, that prints `heads/main` (#1654).
+CURRENT=$(git_real symbolic-ref --quiet HEAD 2>/dev/null) || CURRENT=""
 [ -z "$CURRENT" ] && exit 0
+CURRENT=${CURRENT#refs/heads/}
 case " $PROTECTED_SET " in *" $CURRENT "*) ;; *) exit 0 ;; esac
 PROTECTED="$CURRENT"
 

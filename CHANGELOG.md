@@ -1,3 +1,10 @@
+## [7.3.8](https://github.com/chris-yyau/busdriver/compare/v7.3.7...v7.3.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** write no state when git commit runs inside .git ([#1273](https://github.com/chris-yyau/busdriver/issues/1273)) ([#1662](https://github.com/chris-yyau/busdriver/issues/1662)) ([3dcc3dd](https://github.com/chris-yyau/busdriver/commit/3dcc3dde27ab8710786a7ef8e8c6d333803c02bd))
+
 ## [7.3.7](https://github.com/chris-yyau/busdriver/compare/v7.3.6...v7.3.7) (2026-12-29)
 
 

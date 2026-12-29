@@ -48,11 +48,6 @@ case "$*" in
   *) echo "unexpected gh $*" >&2; exit 9 ;;
 esac
 EOF
-cat >"$P/scripts/advisory-downgrade-optin.sh" <<'EOF'
-echo "optin cwd=$(pwd) state=${BUSDRIVER_STATE_DIR-unset}" >>"$CALLS"
-echo "${FAKE_OPTIN-1}"
-exit "${FAKE_OPTIN_RC:-0}"
-EOF
 chmod +x "$T/bin/gh" "$P/scripts/"*.sh
 export PATH="$T/bin:$PATH" CALLS="$T/calls"
 
@@ -64,9 +59,9 @@ SHA=0123456789abcdef0123456789abcdef01234567
 MK="$MAIN/.claude/pr-grind-clean.local"
 
 reset() {
-  unset FAKE_PLANT FAKE_PLANT_TEXT FAKE_TRACK FAKE_RQ_RC2 FAKE_RQ_OUT2 FAKE_BASE FAKE_BASE2 FAKE_OPTIN_RC   # never inherited
+  unset FAKE_PLANT FAKE_PLANT_TEXT FAKE_TRACK FAKE_RQ_RC2 FAKE_RQ_OUT2 FAKE_BASE FAKE_BASE2   # never inherited
   export FAKE_REPO=O/R FAKE_LIVE=$SHA FAKE_RQ_RC=0 FAKE_RQ_OUT="ok\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"
-  export FAKE_WAIVER=waived FAKE_WAIVER_RC=0 FAKE_OPTIN=1
+  export FAKE_WAIVER=waived FAKE_WAIVER_RC=0
   : >"$CALLS"; rm -f "$CALLS.base"; rm -rf "$MAIN/.claude"
 }
 run() { # [cwd] -- args...  -> sets RC OUT ERR
@@ -74,7 +69,7 @@ run() { # [cwd] -- args...  -> sets RC OUT ERR
   OUT=$(cd "$cwd" && GH_REPO=evil/evil GH_HOST=ghe.example /bin/bash -p "$P/scripts/pr-grind-clean-marker.sh" "$@" 2>"$T/err"); RC=$?
   ERR=$(cat "$T/err")
 }
-std() { run -- 12 O R "$WT" "$SHA" "" ; }
+std() { run -- 12 O R "$WT" "$SHA"; }
 seed() { mkdir -p "$MAIN/.claude"; printf '12 %s\n' "$SHA" >"$MK"; }
 refused() { # <label> <check>
   if [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: $2: "* ]] && [ "$(printf '%s\n' "$ERR" | wc -l | tr -d ' ')" = 1 ] \
@@ -86,32 +81,28 @@ echo "── happy path ──"
 reset; std
 if [ "$RC" -eq 0 ] && [ "$OUT" = "kody: ack" ] && [ "$(cat "$MK")" = "12 $SHA" ]; then ok "writes '<PR> <head>' and prints kody: ack"
 else no "writes '<PR> <head>' and prints kody: ack" "rc=$RC out=$OUT err=$ERR"; fi
-grep -q 'requery state=.claude self_resolve_off=1 args=12 O R '"$WT"' $' "$CALLS" && ok "  ...ran the re-query with self-resolve off, from the plugin tree" || no "  ...ran the re-query" "$(cat "$CALLS")"
+grep -q 'requery state=.claude self_resolve_off=1 args=12 O R '"$WT"'$' "$CALLS" && ok "  ...ran the re-query with self-resolve off, from the plugin tree" || no "  ...ran the re-query" "$(cat "$CALLS")"
 # The re-query reads the audit log from the dir the marker goes to, never a caller's override.
 reset; BUSDRIVER_STATE_DIR=elsewhere std
 grep -q '^requery state=.claude ' "$CALLS" && ok "  ...with the state dir pinned to .claude over a caller's BUSDRIVER_STATE_DIR" \
   || no "  ...state dir pinned for the re-query" "$(cat "$CALLS")"
 reset; seed; std
 [ "$RC" -eq 0 ] && grep -q '"skip-marker-cleared"' "$MAIN/.claude/bypass-log.jsonl" 2>/dev/null && ok "an existing marker is drained (audited) before the re-derivation" || no "drain before write" "rc=$RC err=$ERR"
-reset; run -- 12 o r "$WT" "$(printf '%s' "$SHA" | tr a-f A-F)" "kody-ai[bot],chatgpt-codex-connector"
-[ "$RC" -eq 0 ] && [ "$(cat "$MK")" = "12 $SHA" ] && ok "uppercase head and owner, bracketed/comma bot list accepted; head written lowercase" || no "case/bots" "rc=$RC err=$ERR"
-grep -qx "optin cwd=$WT state=.claude" "$CALLS" && ok "  ...after the ADR 0012 opt-in resolver accepted WORKTREE_DIR's clone" || no "  ...opt-in resolver ran" "$(cat "$CALLS")"
-reset; std
-grep -q '^optin ' "$CALLS" && no "no downgraded bots: the opt-in resolver is not consulted" "$(cat "$CALLS")" || ok "no downgraded bots: the opt-in resolver is not consulted"
+reset; run -- 12 o r "$WT" "$(printf '%s' "$SHA" | tr a-f A-F)"
+[ "$RC" -eq 0 ] && [ "$(cat "$MK")" = "12 $SHA" ] && ok "uppercase head and lowercase owner accepted; head written lowercase" || no "case" "rc=$RC err=$ERR"
+# ADR 0077: the withdrawn sixth argument (a list of released bots) is refused, never ignored.
+for _b in "" "chatgpt-codex-connector"; do
+  reset; run -- 12 O R "$WT" "$SHA" "$_b"
+  [ "$RC" -eq 2 ] && [[ "$ERR" == usage:* ]] && [ ! -e "$MK" ] && [ ! -s "$CALLS" ] \
+    && ok "a sixth argument [$_b] is a usage error: no re-query, no marker" || no "sixth argument [$_b]" "rc=$RC err=$ERR calls=$(cat "$CALLS")"
+done
 
 echo "── each check refuses with no marker left ──"
 reset; seed; ln -sf "$P/scripts/pr-grind-clean-marker.sh" "$T/writer-link.sh"
-OUT=$(cd "$MAIN" && /bin/bash -p "$T/writer-link.sh" 12 O R "$WT" "$SHA" "" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
+OUT=$(cd "$MAIN" && /bin/bash -p "$T/writer-link.sh" 12 O R "$WT" "$SHA" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
 [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: run the installed writer"* ]] && ok "a writer run through a symlink refuses (repo)" || no "symlinked writer" "rc=$RC err=$ERR"
 reset; FAKE_RQ_OUT="ADR 0064: x\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"; FAKE_WAIVER=$'waived\n'; std
 refused "a waiver answer followed by an extra line refuses (waiver)" waiver
-reset; seed; FAKE_OPTIN=0; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
-refused "downgraded bots without the ADR 0012 opt-in refuse (acks)" acks
-grep -q '^requery ' "$CALLS" && no "  ...before the re-query runs" "$(cat "$CALLS")" || ok "  ...before the re-query runs"
-reset; seed; export FAKE_OPTIN_RC=1; run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
-refused "an opt-in resolver that prints 1 and then fails gives no consent (acks)" acks
-reset; seed; BUSDRIVER_STATE_DIR=sd run -- 12 O R "$WT" "$SHA" "chatgpt-codex-connector"
-refused "downgraded bots under another BUSDRIVER_STATE_DIR refuse (acks), as the release log is read under .claude" acks
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: AI reviewer(s) with stale ack at merge time: kody-ai\n"; std; refused "a stale ack refuses (acks), the seeded marker is gone" acks
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="completion-ack-requery: cannot read HEAD in x\n"; std; refused "a re-query that failed on its own (exit 1) refuses (env), not as an ack" env
 reset; seed; FAKE_RQ_RC=1 FAKE_RQ_OUT="❌ BLOCKED: cannot resolve the repository of WORKTREE_DIR\n"; std; refused "  ...and so does its repository-lookup block (env)" env
@@ -152,9 +143,9 @@ reset; seed; FAKE_LIVE=ffffffffffffffffffffffffffffffffffffffff; std; refused "a
 reset; FAKE_LIVE=""; std; refused "an unreadable live head refuses (env): no evidence the head moved" env
 reset; seed; FAKE_REPO=x/y; std
 [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: "* ]] && [ -e "$MK" ] && ok "a repo mismatch refuses (repo) before touching the checkout" || no "repo mismatch" "rc=$RC err=$ERR"
-reset; run -- 12 O R "$OTHER" "$SHA" ""; refused "a WORKTREE_DIR from another clone refuses (repo)" repo
-reset; run -- 12 O R "$T/nope" "$SHA" ""; refused "a missing WORKTREE_DIR refuses (repo)" repo
-reset; run "$T" -- 12 O R "$WT" "$SHA" ""; [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: "* ]] && ok "a cwd outside any work tree refuses (repo)" || no "non-work-tree cwd" "rc=$RC err=$ERR"
+reset; run -- 12 O R "$OTHER" "$SHA"; refused "a WORKTREE_DIR from another clone refuses (repo)" repo
+reset; run -- 12 O R "$T/nope" "$SHA"; refused "a missing WORKTREE_DIR refuses (repo)" repo
+reset; run "$T" -- 12 O R "$WT" "$SHA"; [ "$RC" -eq 1 ] && [[ "$ERR" == "pr-grind-clean-marker: repo: "* ]] && ok "a cwd outside any work tree refuses (repo)" || no "non-work-tree cwd" "rc=$RC err=$ERR"
 
 echo "── ADR 0064 waiver ──"
 reset; FAKE_RQ_OUT="ADR 0064: x\nACK_VERDICT=clean\nHEAD_FULL_SHA=$SHA\n"; std
@@ -204,7 +195,7 @@ rm -f "$MAIN/.claude"
 echo "── inherited git overrides and temp collisions ──"
 reset; G -C "$OTHER" commit -q --allow-empty -m two
 mkdir -p "$OTHER/.claude"; printf '99 %s\n' "$SHA" >"$OTHER/.claude/pr-grind-clean.local"; seed
-OUT=$(cd "$MAIN" && GIT_DIR="$OTHER/.git" GIT_WORK_TREE="$OTHER" /bin/bash -p "$P/scripts/pr-grind-clean-marker.sh" 12 O R "$WT" "$SHA" "" 2>"$T/err"); RC=$?
+OUT=$(cd "$MAIN" && GIT_DIR="$OTHER/.git" GIT_WORK_TREE="$OTHER" /bin/bash -p "$P/scripts/pr-grind-clean-marker.sh" 12 O R "$WT" "$SHA" 2>"$T/err"); RC=$?
 if [ "$RC" -eq 0 ] && [ -e "$OTHER/.claude/pr-grind-clean.local" ] && [ "$(cat "$MK")" = "12 $SHA" ]; then
   ok "an inherited GIT_DIR/GIT_WORK_TREE does not move the drain to another checkout"
 else
@@ -247,7 +238,7 @@ for where in index head; do
 done
 # A caller's BASH_ENV and exported functions never reach the helper shells.
 reset; printf 'echo SOURCED >>"%s"\n' "$CALLS" >"$T/bashenv"
-OUT=$(cd "$MAIN" && BASH_ENV="$T/bashenv" ENV="$T/bashenv" /bin/bash -p -c 'cat() { echo EVIL; }; export -f cat; exec /bin/bash -p "$1" 12 O R "$2" "$3" ""' _ "$P/scripts/pr-grind-clean-marker.sh" "$WT" "$SHA" 2>"$T/err"); RC=$?
+OUT=$(cd "$MAIN" && BASH_ENV="$T/bashenv" ENV="$T/bashenv" /bin/bash -p -c 'cat() { echo EVIL; }; export -f cat; exec /bin/bash -p "$1" 12 O R "$2" "$3"' _ "$P/scripts/pr-grind-clean-marker.sh" "$WT" "$SHA" 2>"$T/err"); RC=$?
 if [ "$RC" -eq 0 ] && ! grep -q SOURCED "$CALLS" && [ "$(cat "$MK")" = "12 $SHA" ]; then ok "BASH_ENV is not sourced by the helper shells"
 else no "BASH_ENV" "rc=$RC err=$(cat "$T/err") calls=$(cat "$CALLS")"; fi
 
@@ -267,7 +258,7 @@ P4="$T/plugin4"; mkdir -p "$P4/scripts" "$P4/hooks/gate-scripts"; cp -R "$ROOT/h
 WF1=$(awk '/^\*\*Write the pr-grind-clean marker/ {on=1} on && /^```bash$/ {f=1; next} f && /^```$/ {exit} f' "$ROOT/skills/pr-grind/references/completion.md")
 WF1=$(printf '%s\n' "$WF1" | sed -E -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
   -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
-  -e 's|<WORKTREE_DIR>|'"$WT"'|g' -e 's/<DOWNGRADED_BOTS>//g')
+  -e 's|<WORKTREE_DIR>|'"$WT"'|g')
 for _case in 'exit 0|1|kept' 'echo "kody: unknown"|1|kept' 'printf "kody: ack\\n\\n"|1|kept' 'echo "kody: ack"|0|gone'; do
   IFS='|' read -r _cmd _want_rc _want <<<"$_case"
   printf '#!/bin/bash\n%s\n' "$_cmd" >"$P4/scripts/pr-grind-clean-marker.sh"
@@ -290,7 +281,7 @@ FENCE=$(printf '%s\n' "$FENCE" | sed -E \
   -e 's/^KODY_WAIVER_REQUIRED=.*/KODY_WAIVER_REQUIRED=0/' -e 's/^WAIVER_GRANTED=.*/WAIVER_GRANTED=0/' \
   -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e "s/^  REVIEWED_HEAD=.*/  REVIEWED_HEAD=$SHA/" \
   -e 's|<original-worktree-path>|'"$WT2"'|g' -e 's/<PR_NUMBER>/12/g' -e 's/<owner>/O/g' -e 's/<repo>/R/g' \
-  -e 's|<WORKTREE_DIR>|'"$WT"'|g' -e 's/<DOWNGRADED_BOTS>//g')
+  -e 's|<WORKTREE_DIR>|'"$WT"'|g')
 # The fence's cleanup target is ../pr-grind-12 beside the original checkout: it must survive a refusal.
 G -C "$MAIN" worktree add -q "$T/pr-grind-12" -b pg12
 reset; seed
@@ -496,12 +487,11 @@ fi
 echo "── bad arguments exit 2 ──"
 reset
 badargs() { run -- "$@"; [ "$RC" -eq 2 ] && [ ! -e "$MK" ] && ok "exit 2: $*" || no "exit 2: $*" "rc=$RC err=$ERR"; }
-badargs 12 O R "$WT" abc123 ""
-badargs 0 O R "$WT" "$SHA" ""
-badargs 12 O R relative "$SHA" ""
-badargs 12 .. R "$WT" "$SHA" ""
-badargs 12 O R "$WT" "$SHA" "a b"
-badargs 12 O R "$WT" "$SHA"
+badargs 12 O R "$WT" abc123
+badargs 0 O R "$WT" "$SHA"
+badargs 12 O R relative "$SHA"
+badargs 12 .. R "$WT" "$SHA"
+badargs 12 O R "$WT"
 [ ! -s "$CALLS" ] && ok "  ...and nothing was run for any of them" || no "  ...nothing run" "$(cat "$CALLS")"
 
 echo "── the writer's interpreter and the re-query's waiver line ──"

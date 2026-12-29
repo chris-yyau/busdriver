@@ -27,9 +27,15 @@ trap 'rm -rf "$T"' EXIT
 
 echo "== argument validation exits 2 before any network call"
 for s in completion-ack-requery.sh approver-gap-compose.sh; do
+  last=(0); [ "$s" = completion-ack-requery.sh ] && last=()   # it takes no fifth argument (ADR 0077)
   expect_rc 2 "$s: no arguments" bash "$ROOT/scripts/$s"
-  expect_rc 2 "$s: non-numeric PR" bash "$ROOT/scripts/$s" 12x o r "$T" 0
-  expect_rc 2 "$s: relative WORKTREE_DIR" bash "$ROOT/scripts/$s" 12 o r rel 0
+  expect_rc 2 "$s: non-numeric PR" bash "$ROOT/scripts/$s" 12x o r "$T" ${last[@]+"${last[@]}"}
+  expect_rc 2 "$s: relative WORKTREE_DIR" bash "$ROOT/scripts/$s" 12 o r rel ${last[@]+"${last[@]}"}
+done
+for row in "PR must be a number|12x|$T" "WORKTREE_DIR must be absolute|12|rel"; do
+  IFS='|' read -r want pr dir <<<"$row"
+  err=$(bash "$ROOT/scripts/completion-ack-requery.sh" "$pr" o r "$dir" 2>&1)
+  if [[ "$err" == *"$want"* ]]; then ok "completion-ack-requery.sh names it: $want"; else no "completion-ack-requery.sh names it: $want" "$err"; fi
 done
 expect_rc 2 "approver-gap-compose.sh: ADMIN_FLAG_PASSED not 0/1" bash "$ROOT/scripts/approver-gap-compose.sh" 12 o r "$T" yes
 expect_rc 2 "approver-gap-admin.sh: unknown mode" bash "$ROOT/scripts/approver-gap-admin.sh" merge 12 o r "$T" 0

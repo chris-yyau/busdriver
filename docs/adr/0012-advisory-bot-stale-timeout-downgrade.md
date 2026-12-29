@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (2026-07-07). Settled by an ultra-council review this session (5 voices
+**Superseded by [ADR 0077](./0077-withdraw-advisory-stale-ack-release.md) (2026-12-29): the
+downgrade, its opt-in and its scripts are removed.** Accepted (2026-07-07). Settled by an ultra-council review this session (5 voices
 + forced UltraOracle expert witness). Extends the `ever_approved=0` infra-error
 downgrade in `scripts/ack-ledger.sh` and complements
 [ADR 0004](./0004-content-identity-ack-carryforward.md) (content-identity

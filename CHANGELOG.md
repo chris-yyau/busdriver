@@ -1,3 +1,10 @@
+## [7.3.4](https://github.com/chris-yyau/busdriver/compare/v7.3.3...v7.3.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **litmus:** key the PR review count by the full branch ref ([#1333](https://github.com/chris-yyau/busdriver/issues/1333)) ([#1656](https://github.com/chris-yyau/busdriver/issues/1656)) ([cf0e00c](https://github.com/chris-yyau/busdriver/commit/cf0e00c7de08cca28b9405d4b8f136cd3ed4c2bf)), closes [#1342](https://github.com/chris-yyau/busdriver/issues/1342) [#1341](https://github.com/chris-yyau/busdriver/issues/1341)
+
 ## [7.3.3](https://github.com/chris-yyau/busdriver/compare/v7.3.2...v7.3.3) (2026-12-28)
 
 

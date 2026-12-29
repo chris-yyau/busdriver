@@ -169,6 +169,7 @@ LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1; CUR=$(fm cycle_id)
 ln -s "$ROOT/elsewhere.jsonl" .claude/bypass-log.jsonl
 rc=0; RUN_PR || rc=$?
 check "the cap event never follows a symlinked bypass log" '[ -L .claude/bypass-log.jsonl ] && [ ! -e "$ROOT/elsewhere.jsonl" ]'
+check "...and an event that cannot be logged only warns: the cap still holds (#1342)" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && [ "$(fm active)" = false ] && [ "$(reviews)" = 0 ] && grep -q "could not append the litmus-pr-branch-cap event" "$S/.mock/run.log"'
 new_sandbox; K=$(LKEY)
 seed "$K" pr 2 2 none
 LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
@@ -400,6 +401,22 @@ printf '%s\n' 'eval "_real_$(declare -f write_terminal_status)"' 'write_terminal
 : > "$S/.mock/run.log"
 rc=0; RUN_PR || rc=$?
 check "the run refuses, names the spent budget, leaves the state active, and dispatches nothing" '[ "$rc" != 0 ] && grep -q "branch budget is spent, but pr_branch_cap could not be recorded" "$S/.mock/run.log" && [ "$(fm active)" = true ] && [ "$(reviews)" = 0 ]'
+
+echo "── 17. A tag named like the branch does not change its key (#1333)"
+new_sandbox
+git checkout -q -b feature; K=$(LKEY)
+seed "$K" pr 2 2 none
+git update-ref refs/tags/feature HEAD
+check "the key is still <root>@feature" '[ "${K##*@}" = feature ] && [ "$(LIB lineage_key)" = "$K" ]'
+LITMUS_MODE="pr" INIT --force 2 >/dev/null 2>&1
+rc=0; RUN_PR || rc=$?
+check "the attempts spent before the tag still count: refused, nothing dispatched" '[ "$rc" != 0 ] && [ "$(fm terminal_status)" = pr_branch_cap ] && [ "$(reviews)" = 0 ]'
+for b in heads/feature refs/heads/feature; do
+    git update-ref "refs/heads/$b" HEAD; git symbolic-ref HEAD "refs/heads/$b"
+    check "a branch named $b does not take a key old records could give feature" '[ "$(LIB lineage_key)" = "${K%@*}@:$b" ]'
+done
+git update-ref refs/other/x HEAD; git symbolic-ref HEAD refs/other/x
+check "a HEAD outside refs/heads/ has no key" '[ "$(git symbolic-ref HEAD)" = refs/other/x ] && ! LIB lineage_key'
 
 echo ""
 echo "  $PASS passed, $FAIL failed"

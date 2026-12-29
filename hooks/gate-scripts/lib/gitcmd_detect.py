@@ -9876,7 +9876,8 @@ def _cluster_scan(tok, value_shorthands=_GH_VALUE_SHORTHANDS):
             return 'repo'
         if ch in value_shorthands:
             # Last char => the value is the next TOKEN; otherwise it is attached here.
-            return 'value' if idx == len(body) - 1 else None
+            # After a `=` it is itself a value: `-s=t` is --squash=t, and done (#1657).
+            return 'value' if idx == len(body) - 1 and '=' not in body else None
     return None
 
 
@@ -10419,7 +10420,8 @@ def _cluster_reads_file(t, it, heredoc):
     """_create_reads_file for the short flags of `t`, whose value, if none is glued on, is next in `it`."""
     for i, ch in enumerate(t[1:], 1):
         if ch in _GH_CREATE_VALUE_SHORTHANDS:
-            v = t[i + 1:].removeprefix('=') or next(it, '')     # pflag reads `-F=-` as `-F -`
+            # A `=` anywhere in `t` means its value is in `t`: `-t=` is the title "=", `-d=t` is --draft=t (#1655).
+            v = t[i + 1:].removeprefix('=') or ('' if '=' in t else next(it, ''))     # `-F=-` is `-F -`
             return ch in 'FT' and not _reads_heredoc(ch, v, heredoc)
     return False
 

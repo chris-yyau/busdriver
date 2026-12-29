@@ -255,6 +255,14 @@ E
     'git status -s; gh pr create --fill --head topic' \
     'gh pr create --head topic --title "$(git log -1 --format=%s)" --body b' \
     'gh pr create -dF fifo -H topic' \
+    "gh pr create --head topic --title t -F =- <<'EOF'
+b
+EOF" \
+    'gh pr create --head topic -t= -F fifo' \
+    'gh pr create --head topic -b= -T fifo' \
+    'gh pr create --head topic -d=t --body-file=fifo' \
+    'gh pr create -f=t --head other' \
+    'gh pr create --fill -d=t -Hother' \
     "cat fifo | gh pr create --head topic --title 'a << b' --body-file -" \
     "gh repo set-default them/repo && gh pr create --fill --head topic" \
     "GIT_DIR=/tmp/other/.git gh pr create --fill --head topic" \

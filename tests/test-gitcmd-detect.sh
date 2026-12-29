@@ -1974,6 +1974,7 @@ OVERRIDE_NO = [
     # Cluster ENDING in a value-taking shorthand: the next token is that value.
     'gh pr merge 31 -st -R',                        # -s bool, -t subject "-R"
     'gh pr merge 31 -db -R',                        # -d bool, -b body "-R"
+    'gh pr merge 31 -t=R --squash',                 # -t subject "R"
 ]
 for c in OVERRIDE_YES:
     check(f"override+ {c!r}", g.gh_pr_repo_override(c, 'merge'), True)

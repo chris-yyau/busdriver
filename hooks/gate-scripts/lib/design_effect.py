@@ -277,12 +277,17 @@ def ignored_docs(root, state_dir, dirs, known):
         return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
 
     # Git tries every pathspec on every path, so name the directories only to skip some.
-    if len(kept) == len(dirs) or len(kept) > 50:
+    if len(kept) == len(dirs) or len(kept) > 30:
         wide = _dir_pathspecs(state_dir)
     else:
-        wide = [below(d, p) for d in kept
-                for p in (("**/*.md",) if _in_design_dir(d + "x.md", state_dir)
-                          else ("**/plans/**/*.md", "**/specs/**/*.md"))]
+        wide = []
+        for d in kept:
+            tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
+            if _in_design_dir(d + "x.md", state_dir):
+                tails = ["**/*.md"]
+            elif "/" not in state_dir and not _in_design_dir(d + "plans/x.md", state_dir):
+                tails = ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
+            wide += [below(d, t) for t in tails]
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
     # shortcut: 50 more directories at most, none whose top-level name has a glob character (git

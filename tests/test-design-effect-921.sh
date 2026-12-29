@@ -724,10 +724,10 @@ eq "ignored docs: one pass lists all of them; a late nested timeout keeps the an
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
 # The listing against git's own of every ignored file: the same docs, less those in node_modules;
-# a node_modules that status names is not passed on. Past 50 ignored directories git walks them
+# a node_modules that status names is not passed on. Past 30 ignored directories git walks them
 # all, for the same docs.
 G="$TMP/ign"; mkrepo "$G"
-printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n' >"$G/.gitignore"
+printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n/cfg/state/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
 gput mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md docs/specs/clean.md
 git -C "$G" add .gitignore docs; git -C "$G" add -f mixed kept; git -C "$G" commit -qm i
@@ -737,33 +737,36 @@ ODD=':odd [a]*?\x'
 gput docs/plans/p.md docs/plans/deep/er/q.md docs/specs/b.secret.md docs/specs/private/s.md pkg/docs/plans/private/z.md \
     private/docs/specs/s.md 'private/docs/plans/[d]/g.md' private/PLAN-y.md docs/PLAN-q.secret.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
     mixed/docs/plans/un.md "$ODD/docs/plans/o.md" nested/repo/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
+    cfg/state/plans/a.md private/st/x/specs/b.md \
     kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
-listing(){ # <the docs in and out of node_modules git lists, the ones dirty_set lacks, ls-files pathspecs>
+listing(){ # [state dir]: <the docs in and out of node_modules git lists, the ones dirty_set lacks, ls-files pathspecs>
     (cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
-root, orig, specs = sys.argv[2], de.git, []
+root, state, orig, specs = sys.argv[2], sys.argv[3], de.git, []
 def git(root, args, *a, **k):
     if "ls-files" in args:
         specs.append(args[args.index("--") + 1:])
     return orig(root, args, *a, **k)
 out = orig(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
-want = {r for r in out.decode().split("\0") if de._in_design_dir(r, ".claude")}
+want = {r for r in out.decode().split("\0") if de._in_design_dir(r, state)}
 de.git = git
-got = set(de.dirty_set(root, ".claude"))
+got = set(de.dirty_set(root, state))
 print(len(want), len(got), len(got - want), *sorted(want - got))
-print(len(specs), len(specs[0]), sum("node_modules" in s for s in specs[0]))' "$LIB" "$G" 2>&1)
+print(len(specs), len(specs[0]), sum("node_modules" in s for s in specs[0]))' "$LIB" "$G" "${1:-.claude}" 2>&1)
 }
 NM="kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
 eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "15 11 0 $NM
-1 11 0"
+1 21 0"
+eq "a state directory of two parts, ignored itself" "$(listing cfg/state | head -1)" "14 10 0 $NM"
+eq "a state directory of two parts, below an ignored one" "$(listing private/st | head -1)" "14 10 0 $NM"
 call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new" "$G"
-eq "ignored doc in node_modules written by a script (stated residual): no token" "$(tokens "$G")" 0
+eq "ignored doc in node_modules written by a script (stated residual): no token" "$(cat "$G/node_modules/a/docs/specs/n.md") $(tokens "$G")" "new 0"
 call "\"$PY\" \"$TOOLS/put.py\" private/docs/specs/s.md new" "$G"
 eq "ignored doc below an ignored directory written by a script: arms" "$(tokens "$G")" 1
-for i in $(seq 50); do mkdir -p "$G/many/$i"; : >"$G/many/$i/f"; done
-eq "over 50 ignored directories: the same docs from one pass over them all" "$(listing)" "15 11 0 $NM
+for i in $(seq 30); do mkdir -p "$G/many/$i"; : >"$G/many/$i/f"; done
+eq "over 30 ignored directories: the same docs from one pass over them all" "$(listing)" "15 11 0 $NM
 1 4 0"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
@@ -778,7 +781,7 @@ de._ls_ignored = lambda root, specs: n.append(len(specs))
 for d in ("private/docs/plans/%d/x.md", "docs/plans/%d/x.md", ".claude/specs/%d/x.md", "a/docs/plans/%d/x.md"):
     de.ignored_docs(sys.argv[2], ".claude", ["private/", "docs/", ".claude/", "node_modules/"], [d % i for i in range(60)])
 print(*[r in got for r in docs], *n)' "$LIB" "$G" 2>&1)"
-eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one, a nested repository's or one below a top-level glob name" "$IGN" "False False False True True False 6 54 6 4 6 4 6 4"
+eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one, a nested repository's or one below a top-level glob name" "$IGN" "False False False True True False 8 54 8 4 8 4 8 4"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

@@ -207,7 +207,8 @@ REPO_DIR=$(gate_repo_dir_lenient "$TARGET_DIR" "$HOOK_CWD")
 # No working tree (inside .git, or a bare repository): the pre-commit gate blocks there, and
 # state written there can sit among the design-review tokens and block every session (#1273).
 # When git cannot answer, the path decides: elsewhere the gate miss is still logged, as "unknown".
-case "$(git -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>/dev/null || true):$REPO_DIR/" in
+# safe.bareRepository=explicit would make git refuse to answer in a bare or separate git directory.
+case "$(git -c safe.bareRepository=all -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>/dev/null || true):$REPO_DIR/" in
     false:*|:*/.git/*) exit 0 ;;
 esac
 

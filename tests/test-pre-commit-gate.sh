@@ -1107,6 +1107,19 @@ if [ "$gd_rc" = 0 ] && [ -z "$(ls -A "$gd_tokens")" ]; then
 else
     printf "  FAIL  post-commit-consume-marker, no answer from git (rc=%s), left: %s\n" "$gd_rc" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
 fi
+# And in a bare repository when safe.bareRepository=explicit makes git refuse to answer.
+TOTAL=$((TOTAL + 1))
+gd_rc=0
+gd_tokens="$gd_tmp/bare/busdriver/design-review-needed.local.d"
+git init -q --bare "$gd_tmp/bare"
+mkdir -p "$gd_tokens"
+git config --file "$gd_tmp/gitconfig" safe.bareRepository explicit
+make_hook_input_cwd "git commit -m x" "$gd_tokens" | GIT_CONFIG_GLOBAL="$gd_tmp/gitconfig" bash hooks/gate-scripts/post-commit-consume-marker.sh >/dev/null 2>&1 || gd_rc=$?
+if [ "$gd_rc" = 0 ] && [ -z "$(ls -A "$gd_tokens")" ]; then
+    printf "  PASS  post-commit-consume-marker writes nothing in a bare repository git refuses to read\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  post-commit-consume-marker, refused bare repository (rc=%s), left: %s\n" "$gd_rc" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
+fi
 rm -rf "$gd_tmp"
 
 # ── Results ───────────────────────────────────────────────────────────

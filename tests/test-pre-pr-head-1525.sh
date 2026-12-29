@@ -365,7 +365,7 @@ fi
 expect allow "$R" "gh pr create --fill --head late1"
 SECONDS=0
 expect block:head "$R" "gh pr create --fill --head late1 --head late2 --head late3"
-if [[ "$SECONDS" -lt 10 ]]; then
+if [[ "$SECONDS" -ge 5 && "$SECONDS" -lt 10 ]]; then
     PASS=$((PASS + 1)); echo "  ok    three late answers blocked after ${SECONDS} s"
 else
     FAIL=$((FAIL + 1)); echo "  FAIL  three late answers took ${SECONDS} s"

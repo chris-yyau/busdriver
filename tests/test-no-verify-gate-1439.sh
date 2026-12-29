@@ -188,7 +188,11 @@ print('-- E. the registered gate')
 with open(ROOT + '/hooks/hooks.json') as f:
     ENTRIES = [h for b in json.load(f)['hooks']['PreToolUse'] for h in b['hooks'] if 'no-verify-gate.sh' in h.get('args', [])]
 check(len(ENTRIES) == 1, 'registered once', len(ENTRIES))
-GATE = ROOT + '/hooks/gate-scripts/no-verify-gate.sh'
+# Launched from a copy: the launcher's PATH can pick another python3 than the default one, whose
+# cache in the checkout then fails gate-integrity --check (#1652).
+PLUGIN = TMP + '/plugin'
+shutil.copytree(ROOT + '/hooks', PLUGIN + '/hooks')
+GATE = PLUGIN + '/hooks/gate-scripts/no-verify-gate.sh'
 
 
 def payload(cmd):
@@ -204,7 +208,8 @@ def launch(argv, data, **env):
     return out if r.returncode == 0 else 'exit %d' % r.returncode
 
 
-REGISTERED = [a.replace('${CLAUDE_PLUGIN_ROOT}', ROOT) for a in [ENTRIES[0]['command'], *ENTRIES[0]['args']]] if ENTRIES else ['false']
+REGISTERED = [a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN) for a in [ENTRIES[0]['command'], *ENTRIES[0]['args']]] if ENTRIES else ['false']
+check(not any(ROOT + '/hooks/' in a for a in [*REGISTERED, GATE]), 'the gate does not run from the checkout', [*REGISTERED, GATE])
 check(launch(REGISTERED, payload('ls') + ' \r\n') == 'allow', 'white space after the payload')
 for cmd, want in ((BLOCKED[0], 'deny'), (BLOCKED[12], 'deny'), (ALLOWED[2], 'allow'), ('ls', 'allow'), ("$'g\\x69t' commit NV", 'deny')):
     got = launch(REGISTERED, payload(cmd.replace('NV', NV)))

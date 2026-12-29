@@ -1,7 +1,6 @@
 <!-- Extracted verbatim from SKILL.md. Read this file when the dispatcher loop
-     exits with RESULT_STATUS=clean, or via the ADR 0012 max-wait downgrade
-     path. It is the tail of SKILL.md and MUST be concatenated after it when
-     asserting on document order (see tests/test-pr-grind-codex-wiring.sh). -->
+     exits with RESULT_STATUS=clean. It is the tail of SKILL.md and MUST be
+     concatenated after it when asserting on document order (see tests/test-pr-grind-codex-wiring.sh). -->
 
 ## Completion (post-loop, dispatcher only)
 
@@ -18,17 +17,17 @@
 
 The dispatcher must re-run the same `scripts/ack-ledger.sh` lookup the worker used in Step 6.5, against all live ack-ledger sources (review threads, `/reviews`, issue comments, check-runs, and commit statuses), with HEAD recomputed against the current branch state. Just re-parsing `$RESULT_REVIEWER_ACKS` would only validate the worker's snapshot — it can't catch a bot that finished re-reviewing in the seconds between subagent return and merge.
 
-The `<PR_NUMBER>`, `<owner>`, `<repo>` placeholders below follow the same template-substitution convention as `<PR_NUMBER>` elsewhere in this Completion section — Claude substitutes the literal owner / repo / PR-number values at run time before executing the bash. `<DOWNGRADED_BOTS>` follows the same convention: if COMPLETION was reached via the ADR 0012 wait-round downgrade path (ON_LOOP_EXHAUSTED step 5), Claude substitutes the comma-separated released-login list computed there; on the normal `RESULT_STATUS=clean` path (no downgrade involved) it substitutes the empty string. `<WORKTREE_DIR>` is the literal Step 0 worktree path (the checkout itself with `NO_WORKTREE=1`); the script runs from there, so HEAD and the main-repo root never come from a drifted CWD.
+The `<PR_NUMBER>`, `<owner>`, `<repo>` placeholders below follow the same template-substitution convention as `<PR_NUMBER>` elsewhere in this Completion section — Claude substitutes the literal owner / repo / PR-number values at run time before executing the bash. `<WORKTREE_DIR>` is the literal Step 0 worktree path (the checkout itself with `NO_WORKTREE=1`); the script runs from there, so HEAD and the main-repo root never come from a drifted CWD.
 
 The re-query lives in `scripts/completion-ack-requery.sh` (#1078: inline, its `case` patterns made the helper guard refuse it). Run it as its own Bash call with a timeout of at least 600000 ms — Codex's first-engagement grace can poll for 480 s. Exit 0: every gated ack is fresh; its last line, `HEAD_FULL_SHA=<40 hex>`, is the classification SHA — remember it as `REVIEWED_HEAD` — and carry its `ADR 0064:` line, if printed, to the waiver step. Exit 1 with `❌ BLOCKED: AI reviewer(s) with stale ack at merge time`: run the **Marker withdrawal** below (an earlier `--no-merge` run may have left a marker for this same PR and head, which the gate would still honour), then apply the **Re-entry cap** below; a withdrawal that exits non-zero is BAIL `env`. Exit 1 with a `completion-ack-requery:` line or `❌ BLOCKED: cannot resolve the repository` instead (its own lookup, HEAD or verdict-pipeline failure), or any other non-zero exit but 2: run the same withdrawal, then BAIL `env` — a re-run cannot repair it, and the writer routes the same failures to `env`. Exit 2: bad arguments — fix the substitution and re-run; never treat it as clean.
 
 ```bash
-BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "<DOWNGRADED_BOTS>"
+BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 bash "${CLAUDE_PLUGIN_ROOT}/scripts/completion-ack-requery.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>"
 ```
 
 **Re-entry cap (#1363).** A `clean` round spends neither budget, so if the loop calls a head clean while the re-query or the writer calls it stale, nothing else ends the cycle. The re-query's stale exit above and the writer's `acks` and `head` refusals below share ONE re-entry per reviewed head. The key is the full 40-char `GRIND_HEAD_SHA` the last round was dispatched with. Once the marker withdrawal has exited 0:
 - **That SHA is not in `COMPLETION_REENTRY_HEADS` and the loop can still dispatch** (`fix_round < MAX_FIX` and `wait_round < MAX_WAIT`): add the SHA to `COMPLETION_REENTRY_HEADS`, then re-run the loop.
-- **Otherwise** (the SHA is already in `COMPLETION_REENTRY_HEADS`, or a budget is spent, as after the ADR 0012 max-wait downgrade): do NOT dispatch another round and do not run the downgrade again. BAIL with `RESULT_BAIL_CATEGORY=env`, quote the refusal verbatim as data (the `❌ BLOCKED:` line with the reviewers it names, or the `pr-grind-clean-marker:` line), say which of the two limits ended it, and tell the operator to re-run `/pr-grind <PR_NUMBER>` once the named reviewer or head has settled.
+- **Otherwise** (the SHA is already in `COMPLETION_REENTRY_HEADS`, or a budget is spent): do NOT dispatch another round. BAIL with `RESULT_BAIL_CATEGORY=env`, quote the refusal verbatim as data (the `❌ BLOCKED:` line with the reviewers it names, or the `pr-grind-clean-marker:` line), say which of the two limits ended it, and tell the operator to re-run `/pr-grind <PR_NUMBER>` once the named reviewer or head has settled.
 
 `COMPLETION_REENTRY_HEADS` is dispatcher state like `fix_round`: empty in START, and no later round removes an entry, so neither wait-rounds nor another head in between buys the same head a second re-entry.
 
@@ -82,7 +81,7 @@ Branch protection can require the head branch to be up to date with its base, an
 It prints one line. Route on the exit code:
 - **0** `updated: head=<40 hex> base=<40 hex> updates=<n>/3`: GitHub merged the base into the branch, the worktree is at the new head, and Kody was asked to review it. Every ack and check above was for the old head, so run NOTHING below this step. Tell the operator in one line that the branch was updated, then change the dispatcher state and go back to the top of the LOOP in SKILL.md for a full round:
   - `BASE_SHA` = the printed `base`. The old value would put commits from `main` in this PR's range (ADR 0036).
-  - `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none`, `PRIOR_CODEX_ACK` = `none`, `DOWNGRADED_BOTS` empty: a release granted for the old head does not carry over.
+  - `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none`, `PRIOR_CODEX_ACK` = `none`.
   - `PRIOR_ATTEMPTS` gains one line: `Branch update <n>/3: <old head> -> <new head>`.
   - Everything else keeps its value, `fix_round` and `COMPLETION_REENTRY_HEADS` included.
 - **3** `not behind: <S>`: nothing was changed. Continue with Shipping routing. A conflict (`DIRTY`) or a missing approval (`BLOCKED`) is handled by the steps below, as before.
@@ -206,7 +205,7 @@ It prints exactly one line and never the comment body. Report that line verbatim
 
 Whenever the line contains `agent-config` (the token or the `; also: agent-config` suffix), also print `this PR edits agent configuration: review it before landing it by any route`.
 
-**Grinding again:** the `BEHIND` row above and the merge watch's `behind` line below have you run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` yourself, from the checkout this run started in. The URL makes Step 0 refuse a checkout of another repository (#890). It continues this grind: give it every flag this run was given, and keep every value of the Initialize list in SKILL.md (budgets, `PRIOR_*`, totals, `COMPLETION_REENTRY_HEADS`) instead of initializing it, except `BASE_SHA`, which Step 0 prints anew. If the PR head is no longer `<REVIEWED_HEAD>`, also set `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none`, `PRIOR_CODEX_ACK` = `none` and `DOWNGRADED_BOTS` empty. A `wait_round` already at `MAX_WAIT` goes one lower, so that the round can run. When Step 0 stops because the checked-out branch is not at the PR head, that BAIL stands: tell the operator to bring the branch to the PR head and run `/pr-grind` again. Grind again at most once per `<REVIEWED_HEAD>`: when `BEHIND` or `behind` comes back for a head that was already ground again, the branch was not updated, so stop and report both lines.
+**Grinding again:** the `BEHIND` row above and the merge watch's `behind` line below have you run `/pr-grind https://github.com/<owner>/<repo>/pull/<PR_NUMBER>` yourself, from the checkout this run started in. The URL makes Step 0 refuse a checkout of another repository (#890). It continues this grind: give it every flag this run was given, and keep every value of the Initialize list in SKILL.md (budgets, `PRIOR_*`, totals, `COMPLETION_REENTRY_HEADS`) instead of initializing it, except `BASE_SHA`, which Step 0 prints anew. If the PR head is no longer `<REVIEWED_HEAD>`, also set `wait_round` = 0, `PRIOR_REVIEWER_ACKS` = `kody-ai=none` and `PRIOR_CODEX_ACK` = `none`. A `wait_round` already at `MAX_WAIT` goes one lower, so that the round can run. When Step 0 stops because the checked-out branch is not at the PR head, that BAIL stands: tell the operator to bring the branch to the PR head and run `/pr-grind` again. Grind again at most once per `<REVIEWED_HEAD>`: when `BEHIND` or `behind` comes back for a head that was already ground again, the branch was not updated, so stop and report both lines.
 
 **Shipping merge watch (kicker exit 0 `kicked:` or exit 4 `already kicked:` only).** Shipping merges the PR from the cloud, so nothing in the session learns about it and the operator's branch and worktree go stale. After printing the Ready line, start the watcher with the Bash tool's `run_in_background`, at the AMBIENT session cwd. Do not wait on it; the session gets one notification when it exits.
 ```bash
@@ -280,7 +279,7 @@ rc=0
 trap '' PIPE   # a reader that went away fails an echo below instead of killing the shell
 # The trailing "." keeps the output's own newlines, which $( ) would strip. The writer is the
 # installed plugin script (ADR 0006 trust), which prints no NUL, so $( ) dropping NULs loses nothing.
-W1=$(/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>"; r=$?; printf .; exit "$r") || rc=$?
+W1=$(/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD"; r=$?; printf .; exit "$r") || rc=$?
 W1=${W1%.}
 [ "$rc" -eq 0 ] || exit "$rc"
 # Only an exact verdict certifies this checkout; anything else keeps the pending marker and, with
@@ -298,7 +297,7 @@ printf '%s' "$W1" || exit 1
 ```
 Accepted residual (single-operator repo): another local actor changing a checkout or a marker between these Bash calls (a second pr-grind run in this clone, a moved worktree, a swapped-in symlink, a later call running in a sibling worktree of the same clone) is not defended against. Each such race leaves the pre-merge gate refusing, or a marker for a head whose acks the writer re-checked.
 
-Run this call, and the `--no-merge` block below (it can run a second writer), with a Bash timeout of 3600000 ms: the writer's ack re-query can take about 600 s (the 480 s Codex grace plus fetches) and runs twice when the waiver is granted, around a waiver walk of about 1560 s (budgeted at 1800000 ms in the waiver step), so about 2760 s plus slack. `<WORKTREE_DIR>` and `<DOWNGRADED_BOTS>` are substituted exactly as for the ack re-query above.
+Run this call, and the `--no-merge` block below (it can run a second writer), with a Bash timeout of 3600000 ms: the writer's ack re-query can take about 600 s (the 480 s Codex grace plus fetches) and runs twice when the waiver is granted, around a waiver walk of about 1560 s (budgeted at 1800000 ms in the waiver step), so about 2760 s plus slack. `<WORKTREE_DIR>` is substituted exactly as for the ack re-query above.
 
 **Writer exit routing** (`scripts/pr-grind-clean-marker.sh`; on refusal it prints one stderr line `pr-grind-clean-marker: <check>: <reason>` and writes no marker):
 
@@ -635,7 +634,7 @@ else
     # Ignore SIGPIPE: a reader that went away then fails an echo below instead of killing the
     # shell before the rollback runs.
     trap '' PIPE
-    W2=$( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD" "<DOWNGRADED_BOTS>"; r=$?; printf .; exit "$r" ) || rc=$?
+    W2=$( cd "<original-worktree-path>" && /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" <PR_NUMBER> "<owner>" "<repo>" "<WORKTREE_DIR>" "$REVIEWED_HEAD"; r=$?; printf .; exit "$r" ) || rc=$?
     # The trailing "." keeps the output's own newlines, which $( ) would strip (and, as for the
     # first call, the installed writer prints no NUL).
     W2=${W2%.}

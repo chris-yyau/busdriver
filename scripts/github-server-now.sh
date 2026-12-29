@@ -2,19 +2,16 @@
 # scripts/github-server-now.sh — emit GitHub server "now" as an ISO-8601 UTC
 # instant (YYYY-MM-DDThh:mm:ssZ), read from the HTTP `Date` response header.
 #
-# WHY: ADR 0012's stale-ack downgrade stamps an event timestamp that
-# advisory-downgrade-revalidate.sh later compares LEXICALLY against GitHub
-# activity timestamps (created_at/submitted_at/createdAt). Stamping that ref
-# with the LOCAL clock fails OPEN under operator clock skew (issue #302): a
-# machine clock ahead of GitHub makes a fresh re-engagement sort BEFORE the ref
-# and be wrongly read as silence. Anchoring the ref to GitHub's own clock makes
-# it directly comparable, so skew cannot occur.
+# WHY: pr-grind compares "now" with GitHub activity timestamps
+# (created_at/submitted_at/createdAt/completed_at). Taken from the LOCAL clock,
+# that comparison goes wrong under operator clock skew (issue #302). GitHub's own
+# clock is directly comparable, so skew cannot occur.
 #
 # Source: the `Date` header of `gh api -i /rate_limit` — /rate_limit is exempt
 # from the core rate limit, so this costs no quota. Conversion RFC 7231 ->
 # ISO-8601 uses a portable awk month-map (no GNU `date -d` vs BSD `date -jf`
 # divergence). Echoes EMPTY on any failure so callers fail-CLOSED (no server
-# anchor => refuse to downgrade), never a skew-prone local fallback.
+# anchor => no time-based decision), never a skew-prone local fallback.
 #
 # Usage:
 #   scripts/github-server-now.sh                 # live: reads gh's Date header
@@ -37,7 +34,7 @@ fi
 # HTTP headers are CRLF-terminated (RFC 7230), and `gh api -i` emits them raw, so
 # the live line ends `GMT\r`. The awk below requires `$7 == "GMT"`, which a
 # trailing CR silently fails — so the LIVE path always emitted empty and every
-# caller fail-CLOSED forever (ADR 0012's downgrade could never fire). The unit
+# caller fail-CLOSED forever. The unit
 # tests missed it because a hand-typed offline header has no CR. Strip it here so
 # both paths agree; CR has no legitimate place in an IMF-fixdate.
 _line="${_line%$'\r'}"

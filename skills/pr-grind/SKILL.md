@@ -762,11 +762,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
 # Loop exits naturally when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT
 # without ever seeing RESULT_STATUS=clean → fail-CLOSED to BAIL, NOT to
 # COMPLETION. The PR isn't clean; we just ran out of attempts. Writing the
-# marker here would silently merge an unfinished PR. EXCEPTION: the
-# wait_round >= MAX_WAIT branch below may still route to COMPLETION, but only
-# via the explicit, condition-gated, logged ADR 0012 downgrade path (step 5) —
-# never as a bare "ran out of attempts" fallthrough. Absent that opt-in/gate
-# chain, exhaustion still fails closed to BAIL exactly as this paragraph says.
+# marker here would silently merge an unfinished PR. There is no exception: a
+# bot still stale at --max-wait goes to the operator (ADR 0077).
 ON_LOOP_EXHAUSTED — two flavors, branch on which counter overflowed.
                      Both flavors emit RESULT_BAIL_CATEGORY=budget — this is the
                      dispatcher-only enum value documented in agents/pr-grinder.md
@@ -780,115 +777,6 @@ ON_LOOP_EXHAUSTED — two flavors, branch on which counter overflowed.
                           `chatgpt-codex-connector` when PRIOR_CODEX_ACK is `stale` (Codex lives outside
                           PRIOR_REVIEWER_ACKS, so a Codex-only wait would otherwise produce an empty list
                           and read as a classification bug).
-
-                          ── ADR 0012: bounded advisory-bot stale-ack timeout downgrade (issue #295) ──
-                          BEFORE bailing, attempt a bounded, logged, fail-CLOSED downgrade of the
-                          stale advisory acks. This releases a green PR that is held hostage only
-                          because a bot reviewed an old SHA, found nothing, and never re-acked HEAD
-                          (e.g. Codex/Devin after a rebase). It NEVER touches merge authority — required
-                          checks + litmus still gate; this only releases the *advisory* ack after those
-                          are already green. Treats ALL registered advisory bots uniformly (no per-bot
-                          special-casing — Codex and the registered bots are aligned) — EXCEPT
-                          `kody-ai`, which is never a candidate (ADR 0058: compulsory, and its
-                          "still reviewing" signal is a check-run the downgrade cannot see).
-
-                          1. Opt-in gate: run the resolver and proceed ONLY if it prints `1`:
-                             `OPTIN=$(/bin/bash -p "<PLUGIN_ROOT>/scripts/advisory-downgrade-optin.sh")`
-                             (`-p`: exported shell functions are not imported, so none can stand in
-                             for the git or python3 the decision runs).
-                             It returns `1` iff the per-repo file
-                             `<STATE_DIR>/pr-grind-advisory-downgrade.local` (`<STATE_DIR>` =
-                             `${BUSDRIVER_STATE_DIR:-.claude}`) is present at the main-repo root AND
-                             accepted as operator consent — a non-repo-controlled (not in index/HEAD,
-                             not gitlinked), non-symlink regular file (ADR 0012 boundary). There is NO
-                             global env-var / global-file switch by design (both are repo-injectable —
-                             see ADR 0012); to opt in many repos the operator drops the per-repo file
-                             into each with a trusted loop, or runs `scripts/enable-advisory-downgrade.py`
-                             (the hardened bulk enroller from #326 — openat+O_NOFOLLOW writes, acceptance
-                             delegated back to this resolver).
-                             Fail-CLOSED: `0` — not opted
-                             in, or the resolver could not confirm/query the repo root — → skip to BAIL
-                             below (unchanged). Run it from inside the PR's worktree so the per-repo
-                             lookup's main-repo root is the PR's own repo (same CWD contract as the
-                             sibling opt-ins).
-                          2. Global green gates (fail-CLOSED — any not provably true → skip to BAIL):
-                             - CI_GREEN: required status checks green per `scripts/relevant-check-status.sh`.
-                             - LITMUS_GREEN: a fresh litmus PASS bound to the current HEAD `base...HEAD`
-                               diff_hash (the pre-PR PASS artifact; a stale/missing artifact fails closed).
-                          3. Assemble CANDIDATES — for each STALE_AT_BAIL bot (registered bots AND
-                             `chatgpt-codex-connector` when Codex is the stale one), EXCEPT `kody-ai`
-                             (never a candidate — ADR 0058; the script refuses it too), gather:
-                               `login:unresolved_threads:actionable_findings:last_state:stale_sha:ever_changes_requested:engaged_signal`
-                             where `actionable_findings` = that login's `n_actionable` from
-                             RESULT_BOT_LEDGER, `unresolved_threads` = a fresh Source-2
-                             unresolved+non-outdated thread count for that bot on HEAD (the same query
-                             ack-ledger Tier A.1 uses), `last_state` = the bot's last /reviews state,
-                             `stale_sha` = the SHA its stale review targets, `ever_changes_requested` = 1
-                             iff ANY review in the bot's FULL `/reviews` history (not just the latest) was
-                             CHANGES_REQUESTED or DISMISSED — mirrors `ack-ledger.sh`'s own
-                             `[CHANGES_REQUESTED, COMMENTED]` guard (a later non-blocking review does not
-                             erase an earlier raised concern) and satisfies ADR 0012 precondition 8.
-                             `engaged_signal` = 1 iff the bot has a live non-thread engagement marker that
-                             `ack-ledger.sh` gates on ahead of every tier — concretely,
-                             `chatgpt-codex-connector`'s hoisted 👀-reaction override (a current 👀 means
-                             Codex is actively re-reviewing HEAD *right now*, forced `stale` regardless of
-                             thread/review state). 0 for every bot without such a signal (always 0 for
-                             non-Codex logins today; re-use `ALL_REACTIONS` already fetched for Codex's Tier
-                             F check rather than an extra API call). A live `engaged_signal` means this
-                             bot's `stale` classification is not the "reviewed an old SHA, found nothing,
-                             never re-acked" case ADR 0012 targets — releasing it now would race a review in
-                             progress, so `advisory-stale-downgrade.sh` keeps it stale when `engaged_signal=1`.
-                             **`actionable_findings=0` evidence requirement (fail-CLOSED):** only assemble
-                             a bot into CANDIDATES with `actionable_findings=0` when its RESULT_BOT_LEDGER
-                             entry is `0/N:no-findings` with `N >= 1` (a genuinely enumerated body with no
-                             findings) — NOT `0/0:none`. A `0/0:none` entry means the bot's body was never
-                             enumerated (default ledger value, early-bail output, or a parser miss), which
-                             is not proof the bot reviewed and found nothing; Invariant 3 only requires
-                             `n_total >= 1` for HEAD-acked bots, so a stale bot's `0/0:none` is otherwise
-                             unprotected. Skip (do not assemble) any bot whose ledger entry doesn't meet
-                             this bar — it stays in STALE_AT_BAIL and falls through to BAIL below.
-                          4. Call the single source of truth (pass BYPASS_LOG EXPLICITLY as a
-                             main-repo-root-anchored absolute path — the script's default is
-                             CWD-relative `.claude/bypass-log.jsonl`, which lands in the wrong place
-                             when BUSDRIVER_STATE_DIR is set or the CWD is a worktree/subdir).
-                             First anchor the event clock to GitHub's, NOT the operator's — the logged
-                             `timestamp` is later compared against GitHub activity timestamps by the
-                             revalidator, so a skewed local clock would fail OPEN (issue #302):
-                             `SERVER_NOW=$(bash "<PLUGIN_ROOT>/scripts/github-server-now.sh")`
-                             (empty on any gh/parse failure → the call below fails CLOSED and downgrades
-                             nothing — the safe direction). Then:
-                             **Pass the FULL 40-char sha** as `HEAD_SHA` (the same value as
-                             `REVIEWED_HEAD`). It is a JOIN KEY, not forensics: it is written
-                             verbatim into the event and COMPLETION's revalidator matches against
-                             it before it will honor any release, and COMPLETION now passes its own
-                             full sha — so full-on-both-sides is an exact 40-char match. The 8-char
-                             short form still joins (the revalidator compares over the shorter of
-                             the two lengths, with an 8-char floor below which nothing joins at
-                             all), but it caps that comparison at a prefix, so prefer the full one.
-                             #682: before that fix the comparison was strict equality against
-                             COMPLETION's `git rev-parse HEAD | cut -c1-8`, so a full-SHA caller
-                             here made the whole release path silently unreachable. Then:
-                             `DOWNGRADED=$(SOLO_OPTIN=1 CI_GREEN=<0|1> LITMUS_GREEN=<0|1> HEAD_SHA=<sha> \
-                               SERVER_NOW="$SERVER_NOW" \
-                               PR=<PR_NUMBER> REPO=<owner/repo> WAIT_ROUNDS=<MAX_WAIT> \
-                               BYPASS_LOG="<MAIN_REPO_ROOT>/<STATE_DIR>/bypass-log.jsonl" \
-                               CANDIDATES=<assembled> bash "<PLUGIN_ROOT>/scripts/advisory-stale-downgrade.sh")`
-                             It re-checks every condition, emits one `advisory_stale_timeout_downgrade`
-                             JSONL event per released bot to `<STATE_DIR>/bypass-log.jsonl`, and prints the
-                             comma-separated logins it released (empty = nothing eligible). It downgrades
-                             `stale → none` (NEVER `→ approved`): the ledger records the signal expired
-                             cleanly, not that the bot approved HEAD.
-                          5. If DOWNGRADED covers EVERY stale blocker in STALE_AT_BAIL (i.e. no stale
-                             advisory bot remains and Codex is either acked or in DOWNGRADED) → treat those
-                             acks as `none` and go to COMPLETION with DOWNGRADED_BOTS=<DOWNGRADED> so
-                             COMPLETION's ack-recompute honors the release instead of re-deriving `stale`
-                             (see COMPLETION) and so the released list is surfaced in the operator-facing
-                             completion message and audit trail. ⚠ The `pr-grind-clean.local` marker itself
-                             MUST stay exactly `<PR_NUMBER> <REVIEWED_HEAD>` regardless — it does NOT carry
-                             DOWNGRADED_BOTS or any other content (see COMPLETION's marker note; the durable
-                             record of the release lives in `bypass-log.jsonl`, not the marker). Otherwise fall
-                             through to BAIL — a bot with live findings, a failed green gate, or the missing
-                             opt-in all keep the PR blocked exactly as before.
 
                           Then BAIL with reason
                           "max-wait iterations (<MAX_WAIT>) reached without all bots acking HEAD;
@@ -921,12 +809,7 @@ COMPLETION:
   │   the waiver is granted only by the waiver step below)
   │   (defense in depth — invariant check 2 already gated this, but the
   │   bot may have re-posted between subagent return and merge time).
-  │   ADR 0012: when reached via the bounded stale-ack downgrade path, treat
-  │   every login in DOWNGRADED_BOTS as `none` for this assertion — the release
-  │   was already condition-checked and logged by advisory-stale-downgrade.sh; a
-  │   naive recompute would re-derive `stale` (the bot's posted state is
-  │   unchanged) and falsely re-block. A bot NOT in DOWNGRADED_BOTS that is now
-  │   `stale` still blocks (it re-posted or was never released): back into the LOOP
+  │   A bot that is now `stale` blocks (it re-posted): back into the LOOP
   │   once per reviewed head while a budget remains, else BAIL `env` (#1363,
   │   "Re-entry cap" in references/completion.md).
   ├── ADR 0064 waiver step (only when kody-ai=skipped-unlicensed; scripts/kody-waiver.py):
@@ -949,13 +832,6 @@ COMPLETION:
   │   field 2 as the 40-hex commit the grind actually validated, which it compares against
   │   the PR's live `headRefOid` (mismatch or missing ⇒ blocked). Adding a third field is
   │   harmless to the parser but the SHA must never move off field 2.
-  │   So NEVER write the released-bot list into the marker. ADR 0012 anti-laundering
-  │   instead lives in the audit trail: advisory-stale-downgrade.sh has already
-  │   written one `advisory_stale_timeout_downgrade` event per released bot to
-  │   <STATE_DIR>/bypass-log.jsonl (the durable record that `clean` was reached via
-  │   a bounded release, not "all advisors approved HEAD"). Additionally surface the
-  │   released list (DOWNGRADED_BOTS) to the operator in the completion message so
-  │   the release is visible, never silent.
   ├── default → gh pr merge --squash --delete-branch
   ├── --no-merge (exit 0 only) → run the writer at the original-worktree repo root when it differs, report ready
   └── Cleanup ephemeral worktree (skip if NO_WORKTREE=1)
@@ -1222,7 +1098,7 @@ After a fix-round bail the fix commit stays on the local branch, and the next gr
 
 <CRITICAL>
 STOP. The entire Completion path — the done-criteria gate, `FRESH_ACKS`, the
-ADR 0012 downgrade, Branch-Currency, Approver-Gap Detection, the
+Branch-Currency, Approver-Gap Detection, the
 `pr-grind-clean.local` marker write, and both merge blocks — lives in
 `references/completion.md` (this skill's directory). It is NOT summarized here.
 
@@ -1238,9 +1114,8 @@ out solely to keep ~23k tokens of merge-path detail out of every fix/wait round
 — it is not optional, and nothing above replaces it.
 </CRITICAL>
 
-Enter here when the loop returns `RESULT_STATUS=clean` and Invariants 1–4 pass,
-or via the explicit ADR 0012 max-wait downgrade path. On BAIL, go to BAIL — not
-here.
+Enter here when the loop returns `RESULT_STATUS=clean` and Invariants 1–4 pass.
+On BAIL, go to BAIL — not here.
 
 ## Arguments
 

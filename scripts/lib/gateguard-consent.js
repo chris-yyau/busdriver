@@ -59,9 +59,8 @@ const MARKER_RE = /^[0-9a-f]{64}$/;
  * Every GIT_* discovery, config and exec variable is absent because it was never
  * copied: absence by construction, not by enumeration (an enumerated unset list missed
  * five variables in an earlier round). GIT_CONFIG_GLOBAL/SYSTEM are pinned to /dev/null
- * rather than unset, matching sanitized-node.sh:53-54 and diverging deliberately from
- * advisory-downgrade-optin.sh:38-40, which unsets them — inside a contained child that
- * would re-enable ~/.gitconfig. LC_ALL=C is load-bearing, not hygiene: classifyGitError()
+ * rather than unset, matching sanitized-node.sh:53-54: unset, a contained child would
+ * read ~/.gitconfig again. LC_ALL=C is load-bearing, not hygiene: classifyGitError()
  * matches git's English "not a git repository" on stderr, and without the pin that holds
  * only accidentally, because the whitelist happens to omit locale variables.
  */

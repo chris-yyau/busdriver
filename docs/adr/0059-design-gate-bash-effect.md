@@ -37,9 +37,10 @@ running less:
    other, except inside a directory named `node_modules` (amended 2026-12-29, #1314: see
    Consequences). `git status --ignored=matching` names them, or the wholly ignored directory
    they are in, which is then walked for at most 1.5 s, plans/ and specs/ first, then the shallowest.
-   A walk out of time keeps the docs it found; one that got further after the call than
-   before it arms the docs in between, as point 3 does for a doc it could not hash. (The first
-   version did so too, when only the pre-call listing timed out.) Ignored files matched only
+   A walk out of time keeps the docs it found, and after the call it still compares those the
+   snapshot holds in the directories it did not finish. One that got further after the call
+   than before it arms the docs in between, as point 3 does for a doc it could not hash. (The
+   first version did so too, when only the pre-call listing timed out.) Ignored files matched only
    by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
    `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
    review round that the PASS never prunes. A listing cut short only warns.

@@ -675,16 +675,20 @@ IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GI
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
-root, calls, orig, scan = sys.argv[2], [], de.git, os.scandir
+root, calls, orig, scan, opn = sys.argv[2], [], de.git, os.scandir, os.open
 def git(root, args, *a, **k):
     calls.append(args)
     return orig(root, args, *a, **k)
+def open_(path, *a):
+    global at
+    at = path
+    if "/empty" in path:
+        read.append(path)
+        de._START -= de.GIT_TIMEOUT_S
+    return opn(path, *a)
 class scandir:
-    def __init__(self, path):
-        self.it, self.late = scan(path), "/pkg/" in path and not empty
-        if "/empty" in path:
-            read.append(path)
-            de._START -= de.GIT_TIMEOUT_S
+    def __init__(self, fd):
+        self.it, self.late = scan(fd), "/pkg/" in at and not empty
     def __enter__(self):
         return self
     def __exit__(self, *a):
@@ -698,7 +702,7 @@ de.git = git
 print(len(calls), *sorted(de.dirty_set(root, ".claude")), len(calls))
 plans = os.path.join(root, "pkg/docs/plans")
 open(os.path.join(plans, "m.md"), "w").close()
-os.scandir = scandir
+os.scandir, os.open = scandir, open_
 for empty in (False, True):
     if empty:
         for n in "12":
@@ -706,12 +710,12 @@ for empty in (False, True):
     de._START, read = time.monotonic(), []
     print(sum(r.startswith("pkg/") for r in de.dirty_set(root, ".claude")), len(read))
 de._START -= de.DEADLINE_S
-print(de.ignored_docs(root, ".claude", ["docs/plans/x.md"]))' "$LIB" "$Q" 2>"$TMP/ign.err")"
+print(de.ignored_docs(root, ".claude", ["docs/plans/x.md", "docs/"]))' "$LIB" "$Q" 2>"$TMP/ign.err")"
 eq "ignored docs: one git call lists all of them; a walk stops when its time is up" "$IGN" \
     "0 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md 1
 1 0
 2 1
-[]"
+['docs/plans/x.md']"
 eq "a walk cut off warns" "$(grep -c "not all listed (deadline)" "$TMP/ign.err")" 3
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
@@ -765,24 +769,64 @@ IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GI
 import errno, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
-scan, bad = os.scandir, OSError(errno.EIO, "simulated")
-def scandir(path):
-    if path.endswith(slow or "/private/docs/"):
+opn, bad = os.open, OSError(errno.EIO, "simulated")
+def open_(path, *a):
+    if path.endswith(slow or "/private/docs"):
         if not slow:
             raise bad
         de._START -= de.GIT_TIMEOUT_S
-    return scan(path)
-os.scandir = scandir
-for slow in ("/docs/build/", "/.claude/", "/.build/", "/.build/big/deep/", ""):
+    return opn(path, *a)
+os.open = open_
+for slow in ("/docs/build", "/.claude", "/.build", "/.build/big/deep", ""):
     de._START = time.monotonic()
     got = de.dirty_set(sys.argv[2], ".claude")
-    print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", "docs/build", ".claude", "private/stray/docs", "private/docs")))' "$LIB" "$G" 2>"$TMP/ign.err")"
+    print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", "docs/build", ".claude", "private/stray/docs", "private/docs")))
+slow, de._START = "/.claude", time.monotonic()
+print(bool(de.ignored_docs(sys.argv[2], ".claude", [".build/", ".claude/", "docs/"])))
+# The post-call half: a walk cut off before the doc still compares it, as the pre-call one saw it.
+root, slow = sys.argv[2], "none"
+stray = root + "/private/stray"
+rec = {"root": root, "head": de.resolve_commit(root, "HEAD"), "files": de.dirty_set(root, ".claude")}
+open(stray + "/docs/plans/f.md", "a").write("changed")
+slow, de._START = "/private", time.monotonic()
+print(*de.candidates_for(rec, ".claude"))
+de._START = time.monotonic()  # a tracked doc git no longer calls dirty is not brought back
+rep = "private/inner/docs/plans/r.md"  # nor one in a directory the walk did finish
+slow = "/private/locked/docs"
+got = de.dirty_set(root, ".claude", {"docs/specs/a.md": "", rep: ""})
+print("docs/specs/a.md" in got, rep in got)
+doc = "private/docs/specs/s.md"  # but one in the directory cut off, or not read, is
+for slow in ("/private/docs/specs", ""):
+    de._START = time.monotonic()
+    print(doc in de.dirty_set(root, ".claude"), doc in de.dirty_set(root, ".claude", {doc: ""}))
+# A directory swapped for a symlink between its listing and its own turn is not followed.
+def open_(path, *a):
+    if path == stray and not os.path.islink(stray):
+        os.rename(stray, stray + "-was")
+        os.symlink(root + "/private/strayfile", stray)
+    return opn(path, *a)
+os.open, de._START = open_, time.monotonic()
+print(any(r.startswith("private/stray/") for r in de.dirty_set(root, ".claude")), os.path.islink(stray))
+# Nor is a snapshotted doc brought back from below a symlink, a nested repository or node_modules.
+under = ["private/stray/docs/plans/f.md", rep, "private/node_modules/c/docs/plans/m.md"]
+def scandir(fd):
+    raise bad
+os.scandir = scandir
+got = de.dirty_set(root, ".claude", dict.fromkeys(under + [doc], ""))
+print([r in got for r in under + [doc]], [os.path.isfile(os.path.join(root, r)) for r in under])' "$LIB" "$G" 2>"$TMP/ign.err")"
 eq "a big tree costs no plans/ or specs/ beside it nor a shallower one; a read error loses only its directory" "$IGN" \
     "docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
 docs=1 docs/build=0 .claude=0 private/stray/docs=0 private/docs=0
 docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
 docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=1
-docs=1 docs/build=1 .claude=1 private/stray/docs=1 private/docs=0"
+docs=1 docs/build=1 .claude=1 private/stray/docs=1 private/docs=0
+True
+('private/stray/docs/plans/f.md', True)
+False False
+False True
+False True
+False True
+[False, False, False, True] [True, True, True]"
 has "a read error warns" "$(cat "$TMP/ign.err")" "not all listed ([Errno 5] simulated"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"

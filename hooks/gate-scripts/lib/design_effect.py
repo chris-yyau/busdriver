@@ -260,64 +260,82 @@ def _is_repo(path):
                 and os.path.isdir(os.path.join(common, "refs")))
 
 
-def ignored_docs(root, state_dir, ignored):
+def _cut_off(root, top, unread):
+    """True when a walk that left `unread` unfinished would have gone on into `top`."""
+    dirs = [top[:m.end()] for m in re.finditer("/", top)]
+    if "node_modules" in top.split("/") or not any(d in unread for d in dirs):
+        return False
+    paths = [os.path.join(root, d[:-1]) for d in dirs]
+    return not any(os.path.islink(p) or _is_repo(p) for p in paths)
+
+
+def ignored_docs(root, state_dir, ignored, known=()):
     """The design docs among the ignored paths git named; it names a wholly ignored directory
     (trailing slash) without listing it, so that is walked here. Nested repositories are left
     out as git does, and node_modules: walking it cost up to 0.3 s per half, and it holds
     installed packages (ADR 0059).
 
     Directories inside a plans/ or specs/ go first, then the shallowest, docs/ and then
-    <STATE_DIR>/ before their siblings. A walk out of time keeps the docs it found and loses the
-    rest. If the pre-call walk found fewer than
-    the post-call one, the docs in between arm unchanged: whether the call touched them is
-    unknown, and unknown arms (ADR 0059, point 3)."""
-    found, failed, heap = [], None, []
-    floor = max(0, remaining() - GIT_TIMEOUT_S)
+    <STATE_DIR>/ before their siblings. A walk cut short keeps the docs it found and adds the
+    `known` ones (the pre-call set, in the post-call half) in the directories it did not finish,
+    so a doc once seen is compared. If the pre-call walk found fewer than the post-call one, the docs in
+    between arm unchanged: whether the call touched them is unknown, and unknown arms
+    (ADR 0059, point 3)."""
+    failed, rel, unread = None, "", set()
 
     def tick():
         if remaining() <= floor:
             raise Deadline()
 
-    def push(rel):
-        heapq.heappush(heap, (not _in_design_dir(rel + "x.md", state_dir), rel.count("/"),
-                              rel != "docs/", rel != state_dir + "/", rel))
+    def ranked(rel):
+        return (not _in_design_dir(rel + "x.md", state_dir), rel.count("/"),
+                rel != "docs/", rel != state_dir + "/", rel)
 
+    # Linear, 0.1 s for 100,000 paths, and never cut short: a doc or directory git named must
+    # not be lost to the ones before it. The walk gets what is left of DEADLINE_S.
+    ignored = [r for r in ignored if "node_modules" not in r.split("/")]
+    found = [r for r in ignored if not r.endswith("/") and _in_design_dir(r, state_dir)]
+    heap = [ranked(r) for r in ignored if r.endswith("/")]
+    heapq.heapify(heap)
+    floor = max(0, remaining() - GIT_TIMEOUT_S)
     try:
-        for rel in ignored:
-            tick()
-            if "node_modules" in rel.split("/"):
-                continue
-            if rel.endswith("/"):
-                push(rel)
-            elif _in_design_dir(rel, state_dir):
-                found.append(rel)
         while heap:
-            tick()  # here too: an empty directory yields no entry
             rel = heapq.heappop(heap)[-1]
+            tick()  # here too: an empty directory yields no entry
             path = os.path.join(root, rel)
             if os.path.lexists(os.path.join(path, ".git")) and _is_repo(path):
                 continue
             try:
-                with os.scandir(path) as it:  # opened by name, as git opens it
-                    for e in it:
-                        tick()
-                        if e.is_dir(follow_symlinks=False):
-                            if e.name not in (".git", "node_modules"):
-                                push(rel + e.name + "/")
-                        elif e.name.endswith(".md") and _in_design_dir(rel + e.name, state_dir):
-                            found.append(rel + e.name)
+                # Without its slash, so a directory just swapped for a symlink is not followed.
+                fd = os.open(path[:-1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    with os.scandir(fd) as it:
+                        for e in it:
+                            tick()
+                            if e.is_dir(follow_symlinks=False):
+                                if e.name not in (".git", "node_modules"):
+                                    heapq.heappush(heap, ranked(rel + e.name + "/"))
+                            elif e.name.endswith(".md") and _in_design_dir(rel + e.name, state_dir):
+                                found.append(rel + e.name)
+                finally:
+                    os.close(fd)
             except (FileNotFoundError, NotADirectoryError):
                 continue  # just removed
             except OSError as e:
                 failed = e
+                unread.add(rel)
     except Deadline:
         failed = "deadline"
+        unread.update([rel], (h[-1] for h in heap))
     if failed:
         warn("ignored design docs in {} not all listed ({})".format(root, failed))
+        again = [r for r in known if _in_design_dir(r, state_dir)]
+        dirs = {d: _cut_off(root, d, unread) for d in {r[:r.rindex("/") + 1] for r in again}}
+        found += [r for r in again if dirs[r[:r.rindex("/") + 1]]]
     return found
 
 
-def dirty_set(root, state_dir):
+def dirty_set(root, state_dir, known=()):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
     Gitignored docs count too, but only inside a plans/ or specs/ directory
@@ -345,9 +363,9 @@ def dirty_set(root, state_dir):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    rels += ignored_docs(root, state_dir, ignored)
+    rels += ignored_docs(root, state_dir, ignored, known)
     result, late = {}, False
-    for rel in rels:
+    for rel in dict.fromkeys(rels):
         abspath = os.path.join(root, rel)
         try:
             if not stat.S_ISREG(os.lstat(abspath).st_mode):
@@ -755,7 +773,7 @@ def process_doc(mo, root, rel, downgrade, marker_dir, state_dir, classify=True):
 def candidates_for(rec, state_dir):
     """[(rel, downgrade)] for one recorded root; raises GitError/Deadline on status failure."""
     root, pre = rec["root"], rec["files"]
-    post = dirty_set(root, state_dir)
+    post = dirty_set(root, state_dir, pre)
     decided, pending, nodown = [], {}, set()
     need_pre_head = []
     for rel, entry in post.items():

@@ -37,7 +37,11 @@ running less:
    other, except inside a directory named `node_modules` (amended 2026-12-29, #1314: see
    Consequences). `git status --ignored=matching` names them, or the wholly ignored directory
    they are in, which is then walked for at most 1.5 s, plans/ and specs/ first, then the shallowest.
-   A walk out of time keeps the docs it found, and after the call it still compares those the
+   The time is enough for about 3 million entries (100,000 take 0.04 s; the largest ignored
+   trees here, 3,100 directories, 0.05 s), and a plans/ or specs/ gets up to another second.
+   A tree past that is not all read, as the first version's git listing, with the same 1.5 s,
+   did not read it either. Sorting the paths git printed is outside that time: 0.1 s for
+   100,000. A walk out of time keeps the docs it found, and after the call it still compares those the
    snapshot holds in the directories it did not finish. One that got further after the call
    than before it arms the docs in between, as point 3 does for a doc it could not hash. (The
    first version did so too, when only the pre-call listing timed out.) Ignored files matched only

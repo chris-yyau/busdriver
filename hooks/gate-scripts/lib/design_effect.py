@@ -281,11 +281,7 @@ def ignored_docs(root, state_dir, ignored, known=()):
     so a doc once seen is compared. If the pre-call walk found fewer than the post-call one, the docs in
     between arm unchanged: whether the call touched them is unknown, and unknown arms
     (ADR 0059, point 3)."""
-    failed, rel, unread = None, "", set()
-
-    def tick():
-        if remaining() <= floor:
-            raise Deadline()
+    failed, unread = None, set()
 
     def ranked(rel):
         return (not _in_design_dir(rel + "x.md", state_dir), rel.count("/"),
@@ -297,38 +293,41 @@ def ignored_docs(root, state_dir, ignored, known=()):
     found = [r for r in ignored if not r.endswith("/") and _in_design_dir(r, state_dir)]
     heap = [ranked(r) for r in ignored if r.endswith("/")]
     heapq.heapify(heap)
-    floor = max(0, remaining() - GIT_TIMEOUT_S)
-    try:
-        while heap:
-            rel = heapq.heappop(heap)[-1]
-            tick()  # here too: an empty directory yields no entry
-            path = os.path.join(root, rel)
+    # 1.5 s reads about 3 million entries. A directory inside a plans/ or specs/ gets longer,
+    # all but the 0.5 s kept for hashing: with none left, every doc would arm unhashed.
+    limit = {True: max(0.5, remaining() - GIT_TIMEOUT_S), False: 0.5}
+    while heap:
+        if remaining() <= limit[heap[0][0]]:  # and so for all behind it
+            failed = "deadline"
+            unread.update(h[-1] for h in heap)
+            break
+        other, *_, rel = heapq.heappop(heap)
+        path = os.path.join(root, rel)
+        try:
             if os.path.lexists(os.path.join(path, ".git")) and _is_repo(path):
                 continue
+            # Without its slash, so a directory just swapped for a symlink is not followed.
+            fd = os.open(path[:-1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
-                # Without its slash, so a directory just swapped for a symlink is not followed.
-                fd = os.open(path[:-1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-                try:
-                    with os.scandir(fd) as it:
-                        for e in it:
-                            tick()
-                            if e.is_dir(follow_symlinks=False):
-                                if e.name not in (".git", "node_modules"):
-                                    heapq.heappush(heap, ranked(rel + e.name + "/"))
-                            elif e.name.endswith(".md") and _in_design_dir(rel + e.name, state_dir):
-                                found.append(rel + e.name)
-                finally:
-                    os.close(fd)
-            except (FileNotFoundError, NotADirectoryError):
-                continue  # just removed
-            except OSError as e:
-                failed = e
-                unread.add(rel)
-    except Deadline:
-        failed = "deadline"
-        unread.update([rel], (h[-1] for h in heap))
+                with os.scandir(fd) as it:
+                    for e in it:
+                        if remaining() <= limit[other]:
+                            raise Deadline()
+                        if e.is_dir(follow_symlinks=False):
+                            if e.name not in (".git", "node_modules"):
+                                heapq.heappush(heap, ranked(rel + e.name + "/"))
+                        elif e.name.endswith(".md") and _in_design_dir(rel + e.name, state_dir):
+                            found.append(rel + e.name)
+            finally:
+                os.close(fd)
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # just removed
+        except (OSError, Deadline) as e:
+            failed = str(e) or "deadline"
+            unread.add(rel)
     if failed:
         warn("ignored design docs in {} not all listed ({})".format(root, failed))
+        # At most the docs dirty_set hashed before the call, so cheaper than hashing them again.
         again = [r for r in known if _in_design_dir(r, state_dir)]
         dirs = {d: _cut_off(root, d, unread) for d in {r[:r.rindex("/") + 1] for r in again}}
         found += [r for r in again if dirs[r[:r.rindex("/") + 1]]]

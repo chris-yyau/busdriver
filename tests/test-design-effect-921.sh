@@ -679,12 +679,14 @@ root, calls, orig, scan, opn = sys.argv[2], [], de.git, os.scandir, os.open
 def git(root, args, *a, **k):
     calls.append(args)
     return orig(root, args, *a, **k)
+def left(s):  # leave the call s seconds
+    de._START = time.monotonic() - de.DEADLINE_S + s
 def open_(path, *a):
     global at
     at = path
     if "/empty" in path:
         read.append(path)
-        de._START -= de.GIT_TIMEOUT_S
+        left(0.4)
     return opn(path, *a)
 class scandir:
     def __init__(self, fd):
@@ -697,7 +699,7 @@ class scandir:
         for e in self.it:
             yield e
             if self.late:
-                de._START -= de.GIT_TIMEOUT_S
+                left(0.4)
 de.git = git
 print(len(calls), *sorted(de.dirty_set(root, ".claude")), len(calls))
 plans = os.path.join(root, "pkg/docs/plans")
@@ -766,15 +768,15 @@ call "\"$PY\" \"$TOOLS/put.py\" private/stray/docs/plans/f.md new" "$G"
 eq "ignored doc beside a stray .git written by a script: arms" "$(tokens "$G")" 1
 chmod 755 "$G/private/locked"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
-import errno, os, sys, time
+import contextlib, errno, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
 opn, bad = os.open, OSError(errno.EIO, "simulated")
-def open_(path, *a):
+def open_(path, *a):  # below 1.5 s only plans/ and specs/ go on, below 0.5 s nothing does
     if path.endswith(slow or "/private/docs"):
         if not slow:
             raise bad
-        de._START -= de.GIT_TIMEOUT_S
+        de._START = time.monotonic() - de.DEADLINE_S + (0.4 if "/specs" in slow else 1.2)
     return opn(path, *a)
 os.open = open_
 for slow in ("/docs/build", "/.claude", "/.build", "/.build/big/deep", ""):
@@ -783,6 +785,20 @@ for slow in ("/docs/build", "/.claude", "/.build", "/.build/big/deep", ""):
     print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", "docs/build", ".claude", "private/stray/docs", "private/docs")))
 slow, de._START = "/.claude", time.monotonic()
 print(bool(de.ignored_docs(sys.argv[2], ".claude", [".build/", ".claude/", "docs/"])))
+# Out of time in a wholly ignored docs/, the walk still goes into the plans/ it has seen there.
+scan = os.scandir
+@contextlib.contextmanager
+def scandir(fd):
+    def entries(it):
+        for e in it:
+            yield e
+            if e.name == "plans":
+                de._START = time.monotonic() - de.DEADLINE_S + 1.2
+    with scan(fd) as it:
+        yield entries(it)
+os.scandir, slow, de._START = scandir, "none", time.monotonic()
+print("docs/plans/p.md" in de.ignored_docs(sys.argv[2], ".claude", ["docs/"]))
+os.scandir = scan
 # The post-call half: a walk cut off before the doc still compares it, as the pre-call one saw it.
 root, slow = sys.argv[2], "none"
 stray = root + "/private/stray"
@@ -820,6 +836,7 @@ docs=1 docs/build=0 .claude=0 private/stray/docs=0 private/docs=0
 docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
 docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=1
 docs=1 docs/build=1 .claude=1 private/stray/docs=1 private/docs=0
+True
 True
 ('private/stray/docs/plans/f.md', True)
 False False

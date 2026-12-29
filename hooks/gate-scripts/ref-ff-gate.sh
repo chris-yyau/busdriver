@@ -947,7 +947,9 @@ while IFS= read -r _r; do
     _h=$(git_real symbolic-ref "refs/remotes/$_r/HEAD" 2>/dev/null) || _h=""
     case "$_h" in
         "refs/remotes/$_r/"*) _h=${_h#"refs/remotes/$_r/"} ;;
-        *) _h=${_h#refs/heads/} ;;
+        # A clone whose refspec maps into refs/heads/<remote>/ points here; protect
+        # both that branch and the one it tracks.
+        *) _h=${_h#refs/heads/}; _h="$_h ${_h#"$_r/"}" ;;
     esac
     [ -n "$_h" ] && _CANDIDATES="$_CANDIDATES $_h"
 done <<EOF

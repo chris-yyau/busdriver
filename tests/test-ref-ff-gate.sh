@@ -1630,6 +1630,11 @@ git -C "$REPO" update-ref refs/tags/origin/release HEAD
 assert_true "fixture: the default-branch row runs on release" $?
 run_gate "a tag named origin/release does not unprotect that default branch" \
     block "git merge feature" "would FAST-FORWARD the protected branch"
+# `git clone -c remote.origin.fetch=+refs/heads/*:refs/heads/origin/*` leaves this.
+git -C "$REPO" update-ref refs/heads/origin/release HEAD
+git -C "$REPO" symbolic-ref refs/remotes/origin/HEAD refs/heads/origin/release
+run_gate "a remote HEAD under refs/heads/origin/ still protects release" \
+    block "git merge feature" "would FAST-FORWARD the protected branch"
 
 # ── A default branch that is not main/master, on a remote that is not
 #    origin. An empty protected set disabled the gate outright — a fail-OPEN

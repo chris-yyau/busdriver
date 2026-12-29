@@ -429,14 +429,18 @@ jobs:
     # from the live glob. Measured unsharded: 2418s of tests, 2459s job. The heaviest leg
     # is bounded by test-litmus-mode-transition (760s CI). 40 minutes sits above that
     # suite's 1500s per-test override, so the per-test timeout, which names the suite,
-    # stays the binding constraint. The number 4 appears three times (matrix, --shard,
+    # stays the binding constraint.
+    #
+    # 4 -> 6 legs on 2026-12-30: the suite had grown to ~4870s, so each leg ran 20-24 min.
+    # 6 is the useful maximum: test-litmus-mode-transition alone is ~850s, so a 7th leg
+    # would not finish sooner. The number 6 appears three times (matrix, --shard,
     # --reconcile). A mismatch fails the aggregate closed (N header mismatch or missing
     # shard), never open.
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     permissions:
       contents: read
     steps:
@@ -481,7 +485,7 @@ jobs:
         # scripts/lib/resolve-cli.sh's _portable_timeout.
         env:
           SHARD: ${{ matrix.shard }}
-        run: /bin/bash -p scripts/ci/run-shell-tests.sh --shard "${SHARD}/4" --record "${RUNNER_TEMP}/shell-shard-${SHARD}.tsv"
+        run: /bin/bash -p scripts/ci/run-shell-tests.sh --shard "${SHARD}/6" --record "${RUNNER_TEMP}/shell-shard-${SHARD}.tsv"
       - name: Upload shard record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -528,7 +532,7 @@ jobs:
           merge-multiple: true
       - name: Reconcile shards against the live test glob
         if: always()
-        run: /bin/bash -p scripts/ci/run-shell-tests.sh --reconcile 4 "${RUNNER_TEMP}/shell-shards"
+        run: /bin/bash -p scripts/ci/run-shell-tests.sh --reconcile 6 "${RUNNER_TEMP}/shell-shards"
       - name: Every shard job succeeded
         if: always()
         env:

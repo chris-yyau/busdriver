@@ -98,6 +98,7 @@ for c in \
     "gh pr create --fill -R o/other" \
     "gh pr create --fill -Ro/other" \
     "gh pr create -dfR o/other" \
+    "gh pr create -f=t -R o/other" \
     "gh pr create -Hme:topic -R o/other" \
     "gh pr create --fill --repo=o/other" \
     "GH_REPO=o/other gh pr create --fill" \

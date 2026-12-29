@@ -60,13 +60,13 @@ Before dispatching the backstop, check whether the branch stayed aligned with it
 
 **Step 1.5b: Gather intent and changes.** Read the matched plan file. Also read `TODOS.md` (if it exists), commit messages, and PR description. Gather the actual diff by computing the merge-base explicitly:
 ```bash
-PR_BASE=${LITMUS_PR_BASE:-}
-[ -z "$PR_BASE" ] && PR_BASE=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||')
-[ -z "$PR_BASE" ] && PR_BASE=origin/main
-# Auto-prefix origin/ if bare branch name provided
-[[ -n "${LITMUS_PR_BASE:-}" && "$PR_BASE" != origin/* ]] && PR_BASE="origin/${PR_BASE}"
-# The full ref: a local branch or tag named origin/main is not the base
-MERGE_BASE=$(git merge-base "refs/remotes/${PR_BASE}" HEAD)
+# Full refs, as in resolve_pr_base_branch: a local branch or tag named origin/main is not the base
+if [ -n "${LITMUS_PR_BASE:-}" ]; then
+  PR_BASE="refs/remotes/origin/${LITMUS_PR_BASE#origin/}"
+else
+  PR_BASE=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || echo "refs/remotes/origin/main")
+fi
+MERGE_BASE=$(git merge-base "$PR_BASE" HEAD)
 git log --oneline "${MERGE_BASE}..HEAD"
 git diff "${MERGE_BASE}..HEAD" --stat
 gh pr view --json body -q .body 2>/dev/null || true

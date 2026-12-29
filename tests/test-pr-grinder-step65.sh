@@ -68,6 +68,7 @@ cat > "$P/ack-ledger.sh" <<'STUB'
 [[ "$FETCH_OK" == 1 ]] || { echo stale; exit 0; }
 case "$1" in kody-ai) v="$S_KODY" ;; *) v="$S_CODEX" ;; esac
 [[ "$v" != fail ]] || exit 1
+[[ "${ACK_EMIT_TIER:-}" == 1 ]] || v="${v%%:*}"
 echo "$v"
 STUB
 # shellcheck disable=SC2016  # the stub expands these when it runs
@@ -76,7 +77,7 @@ export S_NUDGES="$REAL/nudges"
 run() { # run <fetch ok> <repo> <head> <kody> <codex>: the three lines and the nudge, joined by |
     : > "$S_NUDGES"
     local out
-    out="$(cd "$R" && S_FETCH_OK="$1" S_REPO="$2" S_HEAD="$3" S_KODY="$4" S_CODEX="$5" /bin/bash -c "$(block "$REAL/plugin")" 2>/dev/null)"
+    out="$(cd "$R" && S_FETCH_OK="$1" S_REPO="$2" S_HEAD="$3" S_KODY="$4" S_CODEX="$5" /bin/bash -c "$(block "$REAL/plugin")" 2>/dev/null)" || out="exit $?: $out"
     printf '%s|%s' "${out//$'\n'/|}" "$(cat "$S_NUDGES")"
 }
 is "both acked" "$(run 1 O/R "$HEAD_OID" abcd1234:K abcd1234:F)" "Ack ledger: kody-ai=abcd1234|Ack tiers: kody-ai=K|Codex ack: abcd1234|"

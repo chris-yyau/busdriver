@@ -259,10 +259,10 @@ def _is_repo(path):
                 and os.path.isdir(os.path.join(common, "refs")))
 
 
-def _walk_ignored(root, dirs, floor):
-    """The .md files under `dirs`, node_modules and nested repositories left out; raises
+def _walk_ignored(root, top, floor):
+    """The .md files under `top`, node_modules and nested repositories left out; raises
     Deadline once only `floor` seconds remain."""
-    found, stack, failed = [], list(dirs), None
+    found, stack, failed = [], [top], None
     while stack:
         if remaining() <= floor:  # here too: an empty directory yields no entry
             raise Deadline()
@@ -280,12 +280,12 @@ def _walk_ignored(root, dirs, floor):
                             stack.append(rel + e.name + "/")
                     elif e.name.endswith(".md"):
                         found.append(rel + e.name)
-        except (FileNotFoundError, NotADirectoryError, PermissionError):
-            continue  # just removed or unreadable: git skips it too
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # just removed
         except OSError as e:
             failed = e
     if failed:
-        warn("some ignored directories in {} not listed ({})".format(root, failed))
+        warn("some directories in ignored {} not listed ({})".format(os.path.join(root, top), failed))
     return found
 
 
@@ -294,18 +294,18 @@ def ignored_docs(root, state_dir, ignored):
     (trailing slash) without listing it, so that is walked here. node_modules is left out:
     walking it cost up to 0.3 s per half, and it holds installed packages (ADR 0059).
 
-    The top-level docs/ goes first, then <STATE_DIR>/, and each group counts whole or not at
-    all: a walk cut off at a different place in each half would arm docs the call never touched."""
+    Plans/ and specs/ directories go first, then the rest of the top-level docs/, then
+    <STATE_DIR>/. A walk out of time keeps the directories it finished. If the pre-call walk
+    finished fewer than the post-call one, the docs in between arm unchanged: whether the call
+    touched them is unknown, and unknown arms (ADR 0059, point 3)."""
     ignored = [r for r in ignored if "node_modules" not in r.split("/")]
     found = [r for r in ignored if not r.endswith("/")]
-    groups = [], [], []
-    for r in ignored:
-        if r.endswith("/"):
-            groups[0 if r.startswith("docs/") else 1 if r.startswith(state_dir + "/") else 2].append(r)
     floor = max(0, remaining() - GIT_TIMEOUT_S)
     try:
-        for group in groups:
-            found += _walk_ignored(root, group, floor)
+        for d in sorted((r for r in ignored if r.endswith("/")), key=lambda r: (
+                not _in_design_dir(r + "x.md", state_dir),
+                not r.startswith("docs/"), not r.startswith(state_dir + "/"))):
+            found += _walk_ignored(root, d, floor)
     except Deadline:
         warn("ignored design docs in {} not all listed (deadline)".format(root))
     return [r for r in found if _in_design_dir(r, state_dir)]

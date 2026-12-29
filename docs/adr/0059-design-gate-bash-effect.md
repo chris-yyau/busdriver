@@ -33,21 +33,17 @@ running less:
    the review loop repairs. The spec's `.*` rules let text added after a marker, or a second
    comment on a marker line, change a doc without arming it.
 2. **Ignored docs** (spec "Non-goals", "Residuals"). Gitignored docs inside a `plans/` or
-   `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are compared like any
-   other, except inside a directory named `node_modules` (amended 2026-12-29, #1314: see
-   Consequences). `git status --ignored=matching` names them, or the wholly ignored directory
-   they are in, which is then walked for at most 1.5 s, plans/ and specs/ first, then the shallowest.
-   The time is enough for about 3 million entries (100,000 take 0.04 s; the largest ignored
-   trees here, 3,100 directories, 0.05 s), and a plans/ or specs/ gets up to another second.
-   A tree past that is not all read, as the first version's git listing, with the same 1.5 s,
-   did not read it either. Sorting the paths git printed is outside that time: 0.1 s for
-   100,000. A walk out of time keeps the docs it found, and after the call it still compares those the
-   snapshot holds in the directories it did not finish. One that got further after the call
-   than before it arms the docs in between, as point 3 does for a doc it could not hash. (The
-   first version did so too, when only the pre-call listing timed out.) Ignored files matched only
+   `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are listed with
+   `git ls-files --others --ignored` and compared like any other, except inside a directory
+   named `node_modules` (amended 2026-12-29, #1314: see Consequences). That call gets only the
+   ignored directories `git status --ignored=matching` named, less `node_modules`, and git walks
+   nothing else. A `node_modules` below another ignored directory is still walked, and with more
+   than 50 ignored directories every ignored tree is, as before; the docs in them are dropped
+   from the answer. When that call fails, only the top-level `docs/` and `<STATE_DIR>/` are
+   listed, and after the call the directories of the docs seen before it. Ignored files matched only
    by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
    `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
-   review round that the PASS never prunes. A listing cut short only warns.
+   review round that the PASS never prunes. A failed ignored listing only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting
@@ -105,20 +101,18 @@ running less:
 - **Deny-list risky git config for `cd` targets** (partial clone, promisor keys). Tried and
   dropped: each round found another key (`remote.<name>.partialclonefilter` alone creates a
   promisor). `GIT_ALLOW_PROTOCOL` closes the transport class whatever the config says.
-
-- **List them with `git ls-files --others --ignored`** (the first version). Replaced
-  2026-12-29 (#1314): a `**/` pathspec makes git walk every ignored tree, and an exclude
-  pathspec for `node_modules` does not stop it. Merging that listing into `status` and still
-  walking everything loses nothing, but saves only about 10 ms per half.
+- **Exclude `node_modules` with a pathspec, or walk the ignored directories in Python** (#1314).
+  An exclude pathspec does not stop git walking the tree. A Python walk saves one more git
+  start, about 25 ms per Bash call, but has to rebuild what git gives: where a nested repository
+  starts, symlinks, a time limit that costs no `plans/`. Seven review rounds each found another gap.
 
 ## Consequences
 
 - A gitignored design doc inside `node_modules` that a script changes arms nothing. Those are
-  installed packages, not this project's designs; 26 checkouts held none. The Write/Edit path
+  installed packages, not this project's designs; 24 checkouts held none. The Write/Edit path
   and the redirect parser still cover one, and so does `status` when it is not ignored. In
-  return a checkout with dependencies installed spends 147 ms of CPU per Bash call in this hook
-  instead of 521 ms (medians of 25).
-
+  return this hook spends 173 ms of CPU per Bash call instead of 542 ms in a checkout with
+  dependencies installed (medians of 25).
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.
 - A cd'd-into repository with a filter driver is not compared; the session repository still

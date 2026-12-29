@@ -26,7 +26,6 @@ import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
 
 import hashlib
-import heapq
 import json
 import os
 import re
@@ -223,12 +222,16 @@ def is_uncompared(entry):
 
 # ── dirty set ──────────────────────────────────────────────────────────────
 
-def _pathspecs(state_dir):
-    pats = ["**/plan*.md", "**/design*.md", "**/architecture*.md",
-            "**/docs/**/plans/**/*.md", "**/docs/**/specs/**/*.md",
+def _dir_pathspecs(state_dir):
+    pats = ["**/docs/**/plans/**/*.md", "**/docs/**/specs/**/*.md",
             "**/{}/**/plans/**/*.md".format(state_dir),
             "**/{}/**/specs/**/*.md".format(state_dir)]
     return [":(top,icase,glob)" + p for p in pats]
+
+
+def _pathspecs(state_dir):
+    pats = ["**/plan*.md", "**/design*.md", "**/architecture*.md"]
+    return [":(top,icase,glob)" + p for p in pats] + _dir_pathspecs(state_dir)
 
 
 def _in_design_dir(rel, state_dir):
@@ -240,108 +243,61 @@ def lexical_design(rel, state_dir):
     return bool(_DESIGN_RE.search(rel) or _in_design_dir(rel, state_dir))
 
 
-def _is_repo(path):
-    """True for a nested repository, where git's own listing stops: a `.git` with a valid HEAD,
-    objects/ and refs/. A stray or broken one is walked, as git does."""
-    gitdir, common = _fs_git_dirs(path)
-    if not common:
-        return False
-    path = os.path.join(gitdir, "HEAD")
+def _ls_ignored(root, specs):
+    """Ignored files matching `specs`; None (warned) when they could not be listed."""
     try:
-        if os.path.islink(path):  # the old form: the link's text names the branch
-            valid = os.readlink(path).startswith("refs/")
-        else:
-            with _open_regular(path) as fh:
-                valid = re.match(rb"ref:[ \t\r\n]*refs/|[0-9a-fA-F]{40}", fh.read(256))
-    except OSError:
-        return False
-    return bool(valid
-                and os.path.isdir(os.path.join(common, "objects"))
-                and os.path.isdir(os.path.join(common, "refs")))
+        out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                         "--"] + specs)
+    except (GitError, Deadline) as e:
+        warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
+        return None
+    return [_decode(x) for x in out.split(b"\0") if x]
 
 
-def _cut_off(root, top, unread):
-    """True when a walk that left `unread` unfinished would have gone on into `top`."""
-    dirs = [top[:m.end()] for m in re.finditer("/", top)]
-    if "node_modules" in top.split("/") or not any(d in unread for d in dirs):
-        return False
-    paths = [os.path.join(root, d[:-1]) for d in dirs]
-    return not any(os.path.islink(p) or _is_repo(p) for p in paths)
+def _in_node_modules(rel):
+    return "node_modules" in rel.split("/")
 
 
-def ignored_docs(root, state_dir, ignored, known=()):
-    """The design docs among the ignored paths git named; it names a wholly ignored directory
-    (trailing slash) without listing it, so that is walked here. Nested repositories are left
-    out as git does, and node_modules: walking it cost up to 0.3 s per half, and it holds
-    installed packages (ADR 0059).
+def ignored_docs(root, state_dir, ignored, known):
+    """The files among the `ignored` paths status named, and those in its directories
+    (trailing slash), which it does not open. The wide pass has git walk only these, less
+    node_modules: that cost up to 0.3 s and holds installed packages (ADR 0059). The anchored
+    pass covers the top-level docs/ and <STATE_DIR>/, and the directories of the `known` docs
+    (those seen before the call) so they are still compared after it: it runs only when the
+    wide pass fails, or first when a timeout there would leave it no time.
+    shortcut: a node_modules below another ignored directory is walked, as every one was before;
+    skip it too if a checkout shows that costing time (a pathspec cannot, ADR 0059)."""
+    dirs = [r for r in ignored if r.endswith("/") and not _in_node_modules(r)]
+    ignored = [r for r in ignored if not r.endswith("/")]
+    if not dirs:
+        return ignored
 
-    Directories inside a plans/ or specs/ go first, then the shallowest, docs/ and then
-    <STATE_DIR>/ before their siblings. A walk cut short keeps the docs it found and adds the
-    `known` ones (the pre-call set, in the post-call half) in the directories it did not finish,
-    so a doc once seen is compared. If the pre-call walk found fewer than the post-call one, the docs in
-    between arm unchanged: whether the call touched them is unknown, and unknown arms
-    (ADR 0059, point 3)."""
-    failed, unread = None, set()
+    def below(d, pattern):
+        return ":(top,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
 
-    def ranked(rel):
-        return (not _in_design_dir(rel + "x.md", state_dir), rel.count("/"),
-                rel != "docs/", rel != state_dir + "/", rel)
-
-    # Linear, 0.1 s for 100,000 paths, and never cut short: a doc or directory git named must
-    # not be lost to the ones before it. The walk gets what is left of DEADLINE_S.
-    ignored = [r for r in ignored if "node_modules" not in r.split("/")]
-    found = [r for r in ignored if not r.endswith("/") and _in_design_dir(r, state_dir)]
-    heap = [ranked(r) for r in ignored if r.endswith("/")]
-    heapq.heapify(heap)
-    # 1.5 s reads about 3 million entries. A directory inside a plans/ or specs/ gets longer,
-    # all but the 0.5 s kept for hashing: with none left, every doc would arm unhashed.
-    limit = {True: max(0.5, remaining() - GIT_TIMEOUT_S), False: 0.5}
-    while heap:
-        if remaining() <= limit[heap[0][0]]:  # and so for all behind it
-            failed = "deadline"
-            unread.update(h[-1] for h in heap)
+    wide = [below(d, "**/*.md") for d in dirs]
+    if len(dirs) > 50:  # git tries every pathspec on every path: walk all ignored trees
+        wide = _dir_pathspecs(state_dir)
+    anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
+                for d in ("docs", state_dir) for k in ("plans", "specs")]
+    anchored += [below(d, "*.md") for d in sorted({r[:r.rindex("/") + 1] for r in known
+                                                   if _in_design_dir(r, state_dir)})]
+    for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
+        found = _ls_ignored(root, specs)
+        ignored += found or []
+        if specs is wide and found is not None:
             break
-        other, *_, rel = heapq.heappop(heap)
-        path = os.path.join(root, rel)
-        try:
-            if os.path.lexists(os.path.join(path, ".git")) and _is_repo(path):
-                continue
-            # Without its slash, so a directory just swapped for a symlink is not followed.
-            fd = os.open(path[:-1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            try:
-                with os.scandir(fd) as it:
-                    for e in it:
-                        if remaining() <= limit[other]:
-                            raise Deadline()
-                        if e.is_dir(follow_symlinks=False):
-                            if e.name not in (".git", "node_modules"):
-                                heapq.heappush(heap, ranked(rel + e.name + "/"))
-                        elif e.name.endswith(".md") and _in_design_dir(rel + e.name, state_dir):
-                            found.append(rel + e.name)
-            finally:
-                os.close(fd)
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # just removed
-        except (OSError, Deadline) as e:
-            failed = str(e) or "deadline"
-            unread.add(rel)
-    if failed:
-        warn("ignored design docs in {} not all listed ({})".format(root, failed))
-        # At most the docs dirty_set hashed before the call, so cheaper than hashing them again.
-        again = [r for r in known if _in_design_dir(r, state_dir)]
-        dirs = {d: _cut_off(root, d, unread) for d in {r[:r.rindex("/") + 1] for r in again}}
-        found += [r for r in again if dirs[r[:r.rindex("/") + 1]]]
-    return found
+    return ignored
 
 
 def dirty_set(root, state_dir, known=()):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
-    Gitignored docs count too, but only inside a plans/ or specs/ directory
-    (an ignored `docs/plans/` or `<STATE_DIR>/specs/`). An ignored file matched only by its
-    basename is left out: blueprint-review's own run rewrites the ignored
-    `.claude/ultra-oracle/plan-consult-verdict.md`, so covering `plan*.md` would arm a
-    token every review round that its PASS never prunes. A listing cut short only warns.
+    Gitignored docs are listed separately, and only inside a plans/ or specs/ directory
+    (an ignored `docs/plans/` or `<STATE_DIR>/specs/`) outside node_modules. An ignored
+    file matched only by its basename is left out: blueprint-review's own run rewrites the
+    ignored `.claude/ultra-oracle/plan-consult-verdict.md`, so covering `plan*.md` would arm
+    a token every review round that its PASS never prunes. That listing failing only warns.
     shortcut: assume-unchanged / skip-worktree docs stay invisible (spec Residuals); the
     Write/Edit path and the redirect parser still cover them.
 
@@ -362,7 +318,8 @@ def dirty_set(root, state_dir, known=()):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    rels += ignored_docs(root, state_dir, ignored, known)
+    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir, ignored, known))
+             if _in_design_dir(r, state_dir) and not _in_node_modules(r)]
     result, late = {}, False
     for rel in dict.fromkeys(rels):
         abspath = os.path.join(root, rel)
@@ -654,14 +611,9 @@ def marker_dir_for(root, deadline=False):
 
 
 def _fs_common_dir(root):
-    return _fs_git_dirs(root)[1]
-
-
-def _fs_git_dirs(root):
-    """(git dir, common dir) of `root` read from the filesystem (`.git` dir, or gitfile →
-    gitdir → `commondir`); the common dir is None when the layout is anything else. A file
-    must hold exactly one plain line: git trims what this does not, and None only reruns the
-    lookup, or walks the directory."""
+    """The root's common git dir read from the filesystem (`.git` dir, or gitfile →
+    gitdir → `commondir`), or None when the layout is anything else. A file must hold
+    exactly one plain line: git trims what this does not, and None only reruns the lookup."""
     def one_line(path):
         with _open_regular(path) as fh:
             data = fh.read(4097)
@@ -677,15 +629,15 @@ def _fs_git_dirs(root):
         else:
             line = one_line(dotgit)
             if not line or not line.startswith("gitdir: "):
-                return None, None
+                return None
             gitdir = os.path.join(root, line[len("gitdir: "):])
         try:
             rel = one_line(os.path.join(gitdir, "commondir"))
         except FileNotFoundError:
-            return gitdir, os.path.realpath(gitdir)
-        return gitdir, os.path.realpath(os.path.join(gitdir, rel)) if rel else None
+            return os.path.realpath(gitdir)
+        return os.path.realpath(os.path.join(gitdir, rel)) if rel else None
     except (OSError, ValueError):
-        return None, None
+        return None
 
 
 def _recorded_mdir(rec):

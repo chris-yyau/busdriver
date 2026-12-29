@@ -669,182 +669,108 @@ clear_tokens "$Q"
 printf 'pkg/docs/plans/\n' >>"$Q/.gitignore"; commit_all "$Q"
 call "\"$PY\" \"$TOOLS/put.py\" pkg/docs/plans/n.md '# n\\n'" "$Q"
 eq "ignored doc in a nested docs/plans/ written by a script: arms" "$(tokens "$Q")" 1
-# One git call. A walk stops when its time is up, between two entries of a directory (one doc
-# of two found) and between two empty directories (one of two read), and says so.
+# The wide pass failing (a timeout walking a big ignored tree) keeps the top-anchored listing.
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
-import os, sys, time
+import sys
+sys.path.insert(0, sys.argv[1])
+import design_effect
+orig = design_effect.git
+def git(root, args, *a, **k):
+    if ":(top,glob)pkg/docs/plans/**/*.md" in args:
+        raise design_effect.GitError("simulated timeout", 124)
+    return orig(root, args, *a, **k)
+design_effect.git = git
+print(" ".join(sorted(design_effect.dirty_set(sys.argv[2], ".claude"))))' "$LIB" "$Q" 2>/dev/null)"
+eq "nested ignored pass fails: top-anchored ignored doc still listed" "$IGN" ".claude/plans/p.md docs/specs/private/s.md"
+# With time to spare that pass runs alone; with little left the top-anchored one goes first,
+# so a nested pass that uses the rest up costs only the nested doc.
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import sys, time
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
-root, calls, orig, scan, opn = sys.argv[2], [], de.git, os.scandir, os.open
+orig, late, n = de.git, False, 0
 def git(root, args, *a, **k):
-    calls.append(args)
+    global n
+    n += "ls-files" in args
+    if late and ":(top,glob)pkg/docs/plans/**/*.md" in args:
+        de._START -= de.DEADLINE_S
+        raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
-def left(s):  # leave the call s seconds
-    de._START = time.monotonic() - de.DEADLINE_S + s
-def open_(path, *a):
-    global at
-    at = path
-    if "/empty" in path:
-        read.append(path)
-        left(0.4)
-    return opn(path, *a)
-class scandir:
-    def __init__(self, fd):
-        self.it, self.late = scan(fd), "/pkg/" in at and not empty
-    def __enter__(self):
-        return self
-    def __exit__(self, *a):
-        self.it.close()
-    def __iter__(self):
-        for e in self.it:
-            yield e
-            if self.late:
-                left(0.4)
 de.git = git
-print(len(calls), *sorted(de.dirty_set(root, ".claude")), len(calls))
-plans = os.path.join(root, "pkg/docs/plans")
-open(os.path.join(plans, "m.md"), "w").close()
-os.scandir, os.open = scandir, open_
-for empty in (False, True):
-    if empty:
-        for n in "12":
-            os.makedirs(os.path.join(plans, "empty" + n))
-    de._START, read = time.monotonic(), []
-    print(sum(r.startswith("pkg/") for r in de.dirty_set(root, ".claude")), len(read))
-de._START -= de.DEADLINE_S
-print(de.ignored_docs(root, ".claude", ["docs/plans/x.md", "docs/"]))' "$LIB" "$Q" 2>"$TMP/ign.err")"
-eq "ignored docs: one git call lists all of them; a walk stops when its time is up" "$IGN" \
-    "0 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md 1
-1 0
-2 1
-['docs/plans/x.md']"
-eq "a walk cut off warns" "$(grep -c "not all listed (deadline)" "$TMP/ign.err")" 3
+files = de.dirty_set(sys.argv[2], ".claude")
+print(n, *sorted(files))
+late = True
+de._START = time.monotonic() - 1.2
+print(*sorted(de.dirty_set(sys.argv[2], ".claude")))
+# After the call the nested doc is compared all the same, as the call before it saw it.
+de._START = time.monotonic()
+rec = {"root": sys.argv[2], "head": de.resolve_commit(sys.argv[2], "HEAD"), "files": files}
+def git(root, args, *a, **k):
+    if ":(top,glob)pkg/docs/plans/**/*.md" in args:
+        raise de.GitError("simulated timeout")
+    return orig(root, args, *a, **k)
+de.git = git
+print(*de.candidates_for(rec, ".claude"))
+open(sys.argv[2] + "/pkg/docs/plans/n.md", "a").write("changed")
+print(*de.candidates_for(rec, ".claude"))' "$LIB" "$Q" 2>/dev/null)"
+eq "ignored docs: one pass lists all of them; a late nested timeout keeps the anchored ones" "$IGN" \
+    "1 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
+.claude/plans/p.md docs/specs/private/s.md
+
+('pkg/docs/plans/n.md', True)"
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
-# The listing against git's own (`ls-files --others --ignored`): the same docs, except in
-# node_modules, which is not walked. Nested repositories stop both; a stray .git stops neither.
+# The listing against git's own of every ignored file: the same docs, less those in node_modules,
+# which git is not sent into. Past 50 ignored directories git walks them all, for the same docs.
 G="$TMP/ign"; mkrepo "$G"
-printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nsub/\nnested/\n.claude/\nmixed/\nbuild/\n.build/\n' >"$G/.gitignore"
+printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
-gput docs/specs/a.md mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md
+gput mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md docs/specs/clean.md
 git -C "$G" add .gitignore docs; git -C "$G" add -f mixed kept; git -C "$G" commit -qm i
 git -C "$G" worktree add -q "$G/.claude/worktrees/w" -b wt
-for p in nested/repo private/inner sub private/gone private/badhead private/linkhead private/noobj; do mkrepo "$G/$p"; done
-printf 'junk\n' >"$G/private/badhead/.git/HEAD"
-ln -sf refs/heads/unborn "$G/private/linkhead/.git/HEAD"
-rm -rf "$G/private/noobj/.git/objects"
-git -C "$G/private/gone" worktree add -q "$G/private/stale" -b s
-rm -rf "$G/private/gone/.git/worktrees"
-git -C "$G/private/inner" worktree add -q "$G/private/halfwt" -b h
-rm -f "$G/private/inner/.git/worktrees/halfwt/HEAD"
-gput .build/big/deep/x.txt plan-named.secret.md private/noobj/docs/plans/f.md docs/build/plans/b.md docs/plans/p.md docs/plans/deep/er/q.md docs/plans/up.MD docs/specs/b.secret.md docs/specs/new.md \
-    docs/specs/private/s.md pkg/docs/plans/private/z.md private/docs/specs/s.md private/PLAN-y.md \
-    .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
-    mixed/docs/plans/un.md mixed/docs/plans/more/un2.md 'private/docs/plans/sp ace.md' \
-    private/stray/docs/plans/f.md private/strayfile/docs/plans/f.md private/stale/docs/plans/f.md \
-    private/badhead/docs/plans/f.md private/halfwt/docs/plans/f.md \
-    private/strayfile/.git private/stray/.git/docs/plans/in.md \
-    private/linkhead/docs/plans/r.md nested/repo/docs/plans/r.md private/inner/docs/plans/r.md sub/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
-    kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
-ln -s ../../../docs/plans "$G/private/docs/plans/link"
-mkdir -p "$G/private/locked/docs/plans"; chmod 000 "$G/private/locked"
+mkrepo "$G/nested/repo"
+ODD=':odd [a]*?\x'
+gput docs/plans/p.md docs/plans/deep/er/q.md docs/specs/b.secret.md docs/specs/private/s.md pkg/docs/plans/private/z.md \
+    private/docs/specs/s.md private/PLAN-y.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
+    mixed/docs/plans/un.md "$ODD/docs/plans/o.md" nested/repo/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
+    kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
+listing(){ # <the docs in and out of node_modules git lists, the ones dirty_set lacks, ls-files pathspecs>
+    (cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+root, orig, specs = sys.argv[2], de.git, []
+def git(root, args, *a, **k):
+    if "ls-files" in args:
+        specs.append(args[args.index("--") + 1:])
+    return orig(root, args, *a, **k)
+out = orig(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
+want = {r for r in out.decode().split("\0") if de._in_design_dir(r, ".claude")}
+de.git = git
+got = set(de.dirty_set(root, ".claude"))
+print(len(want), len(got), len(got - want), *sorted(want - got))
+print(len(specs), len(specs[0]), sum("node_modules" in s for s in specs[0]))' "$LIB" "$G" 2>&1)
+}
+NM="kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
+eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "14 10 0 $NM
+1 7 0"
+call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new" "$G"
+eq "ignored doc in node_modules written by a script (stated residual): no token" "$(tokens "$G")" 0
+call "\"$PY\" \"$TOOLS/put.py\" private/docs/specs/s.md new" "$G"
+eq "ignored doc below an ignored directory written by a script: arms" "$(tokens "$G")" 1
+for i in $(seq 50); do mkdir -p "$G/many/$i"; : >"$G/many/$i/f"; done
+eq "over 50 ignored directories: the same docs from one pass over them all" "$(listing)" "14 10 0 $NM
+1 4 0"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
-root = sys.argv[2]
-new = {r for r in de.dirty_set(root, ".claude") if r != "docs/specs/new.md"}
-out = de.git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
-old = {r for r in out.decode().split("\0") if de._in_design_dir(r, ".claude")}
-print(len(new), *sorted(new - old))
-print(*sorted(old - new))' "$LIB" "$G" 2>"$TMP/ign.err")"
-[ "$ROOTUSER" = 1 ] || has "an unreadable ignored directory warns" "$(cat "$TMP/ign.err")" "ignored design docs in $G not all listed ([Errno 13]"
-eq "ignored docs match git's own listing, node_modules aside" "$IGN" \
-    "18
-kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
-call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new && \"$PY\" \"$TOOLS/put.py\" sub/docs/plans/r.md new" "$G"
-eq "ignored docs in node_modules or a nested repository written by a script: no token" "$(tokens "$G")" 0
-call "\"$PY\" \"$TOOLS/put.py\" private/stray/docs/plans/f.md new" "$G"
-eq "ignored doc beside a stray .git written by a script: arms" "$(tokens "$G")" 1
-chmod 755 "$G/private/locked"
-IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
-import contextlib, errno, os, sys, time
-sys.path.insert(0, sys.argv[1])
-import design_effect as de
-opn, bad = os.open, OSError(errno.EIO, "simulated")
-def open_(path, *a):  # below 1.5 s only plans/ and specs/ go on, below 0.5 s nothing does
-    if path.endswith(slow or "/private/docs"):
-        if not slow:
-            raise bad
-        de._START = time.monotonic() - de.DEADLINE_S + (0.4 if "/specs" in slow else 1.2)
-    return opn(path, *a)
-os.open = open_
-for slow in ("/docs/build", "/.claude", "/.build", "/.build/big/deep", ""):
-    de._START = time.monotonic()
-    got = de.dirty_set(sys.argv[2], ".claude")
-    print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", "docs/build", ".claude", "private/stray/docs", "private/docs")))
-slow, de._START = "/.claude", time.monotonic()
-print(bool(de.ignored_docs(sys.argv[2], ".claude", [".build/", ".claude/", "docs/"])))
-# Out of time in a wholly ignored docs/, the walk still goes into the plans/ it has seen there.
-scan = os.scandir
-@contextlib.contextmanager
-def scandir(fd):
-    def entries(it):
-        for e in it:
-            yield e
-            if e.name == "plans":
-                de._START = time.monotonic() - de.DEADLINE_S + 1.2
-    with scan(fd) as it:
-        yield entries(it)
-os.scandir, slow, de._START = scandir, "none", time.monotonic()
-print("docs/plans/p.md" in de.ignored_docs(sys.argv[2], ".claude", ["docs/"]))
-os.scandir = scan
-# The post-call half: a walk cut off before the doc still compares it, as the pre-call one saw it.
-root, slow = sys.argv[2], "none"
-stray = root + "/private/stray"
-rec = {"root": root, "head": de.resolve_commit(root, "HEAD"), "files": de.dirty_set(root, ".claude")}
-open(stray + "/docs/plans/f.md", "a").write("changed")
-slow, de._START = "/private", time.monotonic()
-print(*de.candidates_for(rec, ".claude"))
-de._START = time.monotonic()  # a tracked doc git no longer calls dirty is not brought back
-rep = "private/inner/docs/plans/r.md"  # nor one in a directory the walk did finish
-slow = "/private/locked/docs"
-got = de.dirty_set(root, ".claude", {"docs/specs/a.md": "", rep: ""})
-print("docs/specs/a.md" in got, rep in got)
-doc = "private/docs/specs/s.md"  # but one in the directory cut off, or not read, is
-for slow in ("/private/docs/specs", ""):
-    de._START = time.monotonic()
-    print(doc in de.dirty_set(root, ".claude"), doc in de.dirty_set(root, ".claude", {doc: ""}))
-# A directory swapped for a symlink between its listing and its own turn is not followed.
-def open_(path, *a):
-    if path == stray and not os.path.islink(stray):
-        os.rename(stray, stray + "-was")
-        os.symlink(root + "/private/strayfile", stray)
-    return opn(path, *a)
-os.open, de._START = open_, time.monotonic()
-print(any(r.startswith("private/stray/") for r in de.dirty_set(root, ".claude")), os.path.islink(stray))
-# Nor is a snapshotted doc brought back from below a symlink, a nested repository or node_modules.
-under = ["private/stray/docs/plans/f.md", rep, "private/node_modules/c/docs/plans/m.md"]
-def scandir(fd):
-    raise bad
-os.scandir = scandir
-got = de.dirty_set(root, ".claude", dict.fromkeys(under + [doc], ""))
-print([r in got for r in under + [doc]], [os.path.isfile(os.path.join(root, r)) for r in under])' "$LIB" "$G" 2>"$TMP/ign.err")"
-eq "a big tree costs no plans/ or specs/ beside it nor a shallower one; a read error loses only its directory" "$IGN" \
-    "docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
-docs=1 docs/build=0 .claude=0 private/stray/docs=0 private/docs=0
-docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
-docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=1
-docs=1 docs/build=1 .claude=1 private/stray/docs=1 private/docs=0
-True
-True
-('private/stray/docs/plans/f.md', True)
-False False
-False True
-False True
-False True
-[False, False, False, True] [True, True, True]"
-has "a read error warns" "$(cat "$TMP/ign.err")" "not all listed ([Errno 5] simulated"
+ls = de._ls_ignored
+de._ls_ignored = lambda root, specs: ls(root, specs) if ":(top,icase,glob)docs/**/plans/**/*.md" in specs else None
+docs = ["PLAN.md", "docs/specs/clean.md", "nested/repo/docs/plans/r.md", "private/docs/specs/s.md", ":odd [a]*?\\x/docs/plans/o.md"]
+got = de.dirty_set(sys.argv[2], ".claude", dict.fromkeys(docs, ""))
+print(*[r in got for r in docs])' "$LIB" "$G" 2>&1)"
+eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one nor a nested repository's" "$IGN" "False False False True True"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

@@ -31,7 +31,7 @@ PLUGIN=""
 trap 'rm -rf ${ARMED:+"$ARMED"} ${CLEAN:+"$CLEAN"} ${PLUGIN:+"$PLUGIN"}' EXIT
 PLUGIN="$(mktemp -d)" || PLUGIN=""
 [[ -n "$PLUGIN" && -d "$PLUGIN" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
-cp -R "$ROOT/hooks" "$PLUGIN/" || { echo "  FAIL  copying hooks"; exit 1; }
+cp -R "$ROOT/hooks" "$ROOT/scripts" "$PLUGIN/" || { echo "  FAIL  copying the plugin"; exit 1; }
 
 python3 -I - "$LIB" "$ROOT" "$ARMED" "$CLEAN" "$PLUGIN" <<'EOF'
 import json, os, re, subprocess, sys, time

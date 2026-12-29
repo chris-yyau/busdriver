@@ -32,10 +32,11 @@ assert_json() {
 }
 
 # The gates run from a copy: their launcher can pick another python3 than the default one, whose
-# cache in the checkout then fails gate-integrity --check (#1652).
-HOOKS_COPY="$(mktemp -d)"
-trap 'rm -rf "$HOOKS_COPY"' EXIT
-cp -R "$REPO_ROOT/hooks" "$HOOKS_COPY/"
+# cache in the checkout then fails gate-integrity --check (#1652). scripts/ comes along because the
+# gates look for design-clear.sh beside hooks/.
+PLUGIN_COPY="$(mktemp -d)"
+trap 'rm -rf "$PLUGIN_COPY"' EXIT
+cp -R "$REPO_ROOT/hooks" "$REPO_ROOT/scripts" "$PLUGIN_COPY/"
 
 write_default_plugin_root() {
     mkdir -p "$plugin_root/scripts/lib" "$plugin_root/skills/litmus/scripts/lib"
@@ -51,7 +52,7 @@ write_default_plugin_root() {
     ln -s "$REPO_ROOT/scripts/lib/push-dest-id.sh" "$plugin_root/scripts/lib/push-dest-id.sh"
     ln -s "$REPO_ROOT/scripts/ack-ledger.sh" "$plugin_root/scripts/ack-ledger.sh"
     # The real gates: Step 8b runs pre-commit-gate.sh before every commit (#1065).
-    ln -s "$HOOKS_COPY/hooks" "$plugin_root/hooks"
+    ln -s "$PLUGIN_COPY/hooks" "$plugin_root/hooks"
     # Real exclusion logic — dispatcher sources this to re-verify excluded-only
     # PASS-EXCLUDED markers (#278).
     ln -s "$REPO_ROOT/skills/litmus/scripts/lib/exclude-generated.sh" \
@@ -376,7 +377,8 @@ test_gates_do_not_run_from_checkout_1652() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     make_dispatcher_fixture
     trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
-    [ ! "$plugin_root/hooks" -ef "$REPO_ROOT/hooks" ] || { echo "test_1652: hooks is the checkout's"; return 1; }
+    [ "$plugin_root/hooks" -ef "$PLUGIN_COPY/hooks" ] || { echo "test_1652: hooks is not the copy"; return 1; }
+    [ -f "$PLUGIN_COPY/scripts/design-clear.sh" ] || { echo "test_1652: no design-clear.sh beside the copy"; return 1; }
 }
 
 test_a_litmus_before_commit() {

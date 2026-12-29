@@ -35,18 +35,15 @@ running less:
 2. **Ignored docs** (spec "Non-goals", "Residuals"). Gitignored docs inside a `plans/` or
    `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are listed with
    `git ls-files --others --ignored` and compared like any other, except inside a directory
-   named `node_modules` (amended 2026-12-29, #1314: see Consequences). When `git status
-   --ignored=matching` names a `node_modules` directory, that call gets only the other ignored
-   directories it named, so git skips the rest. A `node_modules` below another ignored
-   directory is still walked. Every ignored tree is, as before, with more than 30 other
-   ignored directories or when a top-level one has a glob character in its name. Docs inside a
-   `node_modules` are dropped from the answer either way. When that call fails, and first when
-   little time is left, only the top-level `docs/` and `<STATE_DIR>/` are listed, and after
-   the call the directories of the docs seen before it (50 at most, none under such a name);
-   when that fails too, only the ignored files `git status` itself named are compared. Ignored
-   files matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites
-   the ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a
-   token every review round that the PASS never prunes. A failed ignored listing only warns.
+   named `node_modules` (amended 2026-12-29, #1314: see Consequences). A first call with
+   `--directory` names the ignored directories without opening them; when a `node_modules` is
+   among them, the listing gets only the others. It walks every ignored tree, as before, with
+   more than 30 others or when a top-level one has a glob character in its name. When either
+   call fails, only the top-level `docs/` and `<STATE_DIR>/` are listed, and after the tool
+   call the directories of the docs seen before it (50 at most, none under such a name). Ignored files matched only by basename (`plan*.md`) stay out: blueprint-review's own
+   run rewrites the ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it
+   would arm a token every review round that the PASS never prunes. A failed ignored listing
+   only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting
@@ -104,18 +101,20 @@ running less:
 - **Deny-list risky git config for `cd` targets** (partial clone, promisor keys). Tried and
   dropped: each round found another key (`remote.<name>.partialclonefilter` alone creates a
   promisor). `GIT_ALLOW_PROTOCOL` closes the transport class whatever the config says.
-- **Exclude `node_modules` with a pathspec, or walk the ignored directories in Python** (#1314).
-  An exclude pathspec does not stop git walking the tree. A Python walk saves one more git
-  start, about 25 ms per Bash call, but has to rebuild what git gives: where a nested repository
-  starts, symlinks, a time limit that costs no `plans/`. Seven review rounds each found another gap.
+- **Other ways past `node_modules`** (#1314). An exclude pathspec does not stop git walking it.
+  `git status --ignored=matching` names the ignored directories with no extra git start (about
+  5 ms per half), but ties the tracked docs to the ignored listing. A Python walk has to rebuild
+  what git gives: where a nested repository starts, symlinks, a time limit that costs no
+  `plans/`.
 
 ## Consequences
 
 - A gitignored design doc inside `node_modules` that a script changes arms nothing. Those are
-  installed packages, not this project's designs; 24 checkouts held none. The Write/Edit path
+  installed packages, not this project's designs; 25 checkouts held none. The Write/Edit path
   and the redirect parser still cover one, and so does `status` when it is not ignored. In
-  return this hook spends 166 ms of CPU per Bash call instead of 522 ms in a checkout with
-  dependencies installed (medians of 25).
+  return this hook spends 208 ms of CPU per Bash call instead of 550 ms in a checkout with
+  dependencies installed (medians of 25). One with ignored directories but no `node_modules`
+  pays for the first call: up to 14 ms.
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.
 - A cd'd-into repository with a filter driver is not compared; the session repository still

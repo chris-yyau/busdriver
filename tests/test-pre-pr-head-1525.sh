@@ -145,6 +145,7 @@ EOF" \
     'gh pr create --fill --title --head' \
     'gh pr create --fill --attach -Hphoto.png' \
     'gh pr create -t "$T" --body "$B"' \
+    'gh pr create -d=t --title "$T" --body "$B"' \
     "gh pr create --title={a,b} --body '-H Authorization: Bearer x'" \
     'gh pr create -t"${T}fix" --body "$B"' \
     'gh pr create --title fix --body "PID: ${!}"' \

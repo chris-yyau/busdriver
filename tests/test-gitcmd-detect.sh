@@ -1938,6 +1938,7 @@ OVERRIDE_YES = [
     # A PR URL carries its own owner/repo — a positional selector, no flag involved.
     'gh pr merge https://github.com/other/repo/pull/31',
     'gh pr merge https://github.com/other/repo/pull/31 --squash --admin',
+    'gh pr merge 31 -s=t -R other/repo',            # -s=t is whole: -R is no value of a `t`
 ]
 OVERRIDE_NO = [
     'gh pr merge 31 --squash',                      # plain merge

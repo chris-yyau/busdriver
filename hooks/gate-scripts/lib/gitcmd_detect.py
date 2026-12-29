@@ -10278,7 +10278,7 @@ def _argv_branches(seg):
         else:
             # `-t"$T"` takes the next word if $T is empty, and a flag gh adds later may take one.
             short = _SHORT_VALUE_RE.match(mark)
-            shifts = shifts or bool(short and _may_be_empty(mark[short.end():])) or (
+            shifts = shifts or bool(short and '=' not in short[0] and _may_be_empty(mark[short.end():])) or (
                 tok[:2] == '--' and '=' not in tok and tok not in _GH_CREATE_BOOL_FLAGS)
             attached = _GH_BRANCH_ATTACHED_RE.fullmatch(tok)
             if attached:

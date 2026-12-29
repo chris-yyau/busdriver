@@ -17,6 +17,10 @@ OLD = '2020-01-01T00:00:00Z'
 ENV = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@example.com', GIT_COMMITTER_NAME='t',
            GIT_COMMITTER_EMAIL='t@example.com', GIT_EDITOR='true')
 count = [0, 0]
+# The hook runs from a copy: the launcher's PATH can pick another python3 than the default one,
+# whose cache in the checkout then fails gate-integrity --check (#1652).
+PLUGIN = TMP + '/plugin'
+shutil.copytree(ROOT + '/hooks', PLUGIN + '/hooks')
 HOOK = next(h for g in json.load(open(ROOT + '/hooks/hooks.json'))['hooks']['PostToolUse'] for h in g['hooks']
             if (h.get('args') or [''])[-1] == 'post-commit-consume-marker.sh')
 
@@ -50,10 +54,12 @@ def hook(r, command, cwd=None, home=None, **more):
     payload = {'tool_name': 'Bash', 'tool_use_id': 'toolu_1', 'cwd': cwd or r, 'tool_input': {'command': command},
                'tool_response': {'stdout': '', 'stderr': ''}, 'duration_ms': 500, **more}
     payload = {k: v for k, v in payload.items() if v is not None}
-    argv = [a.replace('${CLAUDE_PLUGIN_ROOT}', ROOT) for a in (HOOK['command'], *HOOK['args'])]
+    argv = [a.replace('${CLAUDE_PLUGIN_ROOT}', PLUGIN) for a in (HOOK['command'], *HOOK['args'])]
     env = None
     if home:  # the registration takes HOME from the password database, so run the script itself
-        argv, env = ['/bin/bash', ROOT + '/hooks/gate-scripts/post-commit-consume-marker.sh'], dict(ENV, HOME=home)
+        argv, env = ['/bin/bash', PLUGIN + '/hooks/gate-scripts/post-commit-consume-marker.sh'], dict(ENV, HOME=home)
+    if any(ROOT + '/hooks/' in a for a in argv):
+        ok(False, f'the hook runs from the checkout: {argv}')
     return subprocess.run(argv, input=json.dumps(payload), capture_output=True, text=True, timeout=60, cwd=TMP, env=env)
 
 

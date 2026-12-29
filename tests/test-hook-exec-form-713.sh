@@ -154,8 +154,13 @@ assert "$_rc" "exec form: the PS4 command substitution never runs (env -i strips
 # ── 3. Blocking semantics survive the new launch, driven through the REAL argv ──────
 # The argv is EXTRACTED from hooks.json, never restated here: a suite that rebuilds the
 # invocation cannot notice the registration changing underneath it.
+# It is resolved to a copy of the plugin: the launcher's PATH can pick another python3 than the
+# default one, whose cache in the checkout then fails gate-integrity --check (#1652).
+PLUGIN="$TMP/plugin"
+mkdir -p "$PLUGIN" && cp -R "$REPO_ROOT/hooks" "$REPO_ROOT/scripts" "$REPO_ROOT/package.json" "$PLUGIN/"
+assert $? "copied the plugin to launch from"
 argv_for() {  # argv_for <needle> -> one element per line, ${CLAUDE_PLUGIN_ROOT} resolved
-    python3 - "$HOOKS_JSON" "$1" "$REPO_ROOT" <<'PY'
+    python3 - "$HOOKS_JSON" "$1" "$PLUGIN" <<'PY'
 import json, sys
 doc, needle, root = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
 for blocks in doc.get("hooks", doc).values():
@@ -179,6 +184,9 @@ run_argv() {  # run_argv <needle> <payload> ; echoes stdout, RETURNS rc
     # the platform spawns it — no shell anywhere in this pipeline.
     printf '%s' "$payload" | hostile_env "${argv[@]}" 2>"$TMP/stderr.log"
 }
+
+_rc=1; [[ "$(argv_for 'careful-guard.sh')" == *"$PLUGIN/"* && "$(argv_for 'careful-guard.sh')" != *"$REPO_ROOT/hooks/"* ]] && _rc=0
+assert "$_rc" "the registration does not run from the checkout"
 
 _payload=''
 _pl() { printf '{"session_id":"s","transcript_path":"/tmp/t","cwd":"%s","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"%s"}}' "$REPO_ROOT" "$1"; }
@@ -207,6 +215,9 @@ _payload="$(_pl 'echo hello')" || _payload=''
 _ok="$(run_argv 'careful-guard.sh' "$_payload")"; _ok_rc=$?
 _rc=1; [[ "$_ok_rc" -eq 0 ]] && _rc=0
 assert "$_rc" "a harmless command is still allowed (rc=$_ok_rc)"
+run_argv 'block-no-verify.js' "$_payload" >/dev/null; _ok_rc=$?
+_rc=1; [[ "$_ok_rc" -eq 0 ]] && _rc=0
+assert "$_rc" "block-no-verify still allows a harmless command (rc=$_ok_rc)"
 
 # ── 4. R7 and R8 are CLOSED — both pins INVERTED (Hermes CLOSE_R7_AND_R8) ──────────
 # These two assertions used to pin the opposite outcome. They are inverted rather than

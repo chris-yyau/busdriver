@@ -25,14 +25,22 @@ trap 'rm -rf ${ARMED:+"$ARMED"} ${CLEAN:+"$CLEAN"}' EXIT
 CLEAN="$(mktemp -d)" || CLEAN=""
 [[ -n "$CLEAN" && -d "$CLEAN" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
 git -C "$CLEAN" init -q || { echo "  FAIL  git init (clean)"; exit 1; }
+# The registered hook runs from a copy: the launcher's PATH can pick another python3 than the
+# default one, whose cache in the checkout then fails gate-integrity --check (#1652).
+PLUGIN=""
+trap 'rm -rf ${ARMED:+"$ARMED"} ${CLEAN:+"$CLEAN"} ${PLUGIN:+"$PLUGIN"}' EXIT
+PLUGIN="$(mktemp -d)" || PLUGIN=""
+[[ -n "$PLUGIN" && -d "$PLUGIN" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
+cp -R "$ROOT/hooks" "$PLUGIN/" || { echo "  FAIL  copying hooks"; exit 1; }
 
-python3 -I - "$LIB" "$ROOT" "$ARMED" "$CLEAN" <<'EOF'
+python3 -I - "$LIB" "$ROOT" "$ARMED" "$CLEAN" "$PLUGIN" <<'EOF'
 import json, os, re, subprocess, sys, time
-LIB, ROOT, ARMED, CLEAN = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+LIB, ROOT, ARMED, CLEAN, PLUGIN = sys.argv[1:6]
+HOOK_LIB = os.path.join(PLUGIN, "hooks/gate-scripts/lib")
 # The hook exactly as hooks.json registers it, so the timings include the launcher's cost:
 # the 5s deadline is charged to the whole registered command, not to the gate script alone.
-HOOK = [os.path.join(LIB, "contained-launch.sh"), "closed", "PATH=/usr/bin:/bin",
-        "CLAUDE_PLUGIN_ROOT=" + ROOT, "/bin/bash", os.path.join(LIB, "sanitized-gate.sh"),
+HOOK = [os.path.join(HOOK_LIB, "contained-launch.sh"), "closed", "PATH=/usr/bin:/bin",
+        "CLAUDE_PLUGIN_ROOT=" + PLUGIN, "/bin/bash", os.path.join(HOOK_LIB, "sanitized-gate.sh"),
         "pre-implementation-gate.sh"]
 DESIGN_REASON = "Design review must complete before modifying files via Bash"
 PASS = FAIL = 0
@@ -90,6 +98,10 @@ def has(why, needle):
     return isinstance(why, str) and needle in why
 
 
+if any(ROOT + "/hooks/" in a for a in HOOK):
+    no("the hook does not run from the checkout", HOOK)
+else:
+    ok("the hook does not run from the checkout")
 # Controls: the armed repo really has a design pending, and the clean one does not.
 for label, repo, want in (("blocked in the armed", ARMED, "block"), ("allowed in the clean", CLEAN, "allow")):
     d, why, _ = gate("echo hi > src/a.py", repo)

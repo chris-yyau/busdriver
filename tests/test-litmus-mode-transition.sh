@@ -416,7 +416,11 @@ ADAPTER
         env -u GIT_SSH_COMMAND -u GIT_CONFIG_PARAMETERS git push -q -u origin HEAD 2>/dev/null
     cp "$SRC/scripts/dispatcher-commit-block.sh" "$SRC/scripts/ack-ledger.sh" scripts/
     # The real gates: the block runs pre-commit-gate.sh before it commits (#1065).
-    ln -s "$SRC/hooks" hooks; echo /hooks >> .git/info/exclude
+    # A copy: the gate's launcher can pick another python3 than the default one, whose cache in the
+    # checkout then fails gate-integrity --check (#1652).
+    # scripts/ comes along because the gate looks for design-clear.sh beside hooks/.
+    [ -d "$ROOT/plugin" ] || { mkdir "$ROOT/plugin" && cp -R "$SRC/hooks" "$SRC/scripts" "$ROOT/plugin/"; } || exit 1
+    ln -s "$ROOT/plugin/hooks" hooks || exit 1; echo /hooks >> .git/info/exclude
     cat > scripts/fetch-pr-state.sh <<'EOF'
 FETCH_OK=1
 HEAD_SHA=$(git rev-parse HEAD | cut -c1-8)
@@ -443,6 +447,7 @@ DISPATCH() {
     bash "$S/scripts/dispatcher-commit-block.sh" 2>>"$S/.mock/run.log" | tee -a "$S/.mock/run.log" | tail -n 1
 }
 dispatch_sandbox
+check "dispatcher block: the gates do not run from the checkout (#1652)" '[ "$S/hooks" -ef "$ROOT/plugin/hooks" ] && [ -f "$ROOT/plugin/scripts/design-clear.sh" ]'
 make_pr_fail deadbeef
 LIN=$(fm lineage_id); HEAD0=$(git rev-parse HEAD)
 J=$(DISPATCH)

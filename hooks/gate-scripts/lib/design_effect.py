@@ -222,16 +222,12 @@ def is_uncompared(entry):
 
 # ── dirty set ──────────────────────────────────────────────────────────────
 
-def _dir_pathspecs(state_dir):
-    pats = ["**/docs/**/plans/**/*.md", "**/docs/**/specs/**/*.md",
+def _pathspecs(state_dir):
+    pats = ["**/plan*.md", "**/design*.md", "**/architecture*.md",
+            "**/docs/**/plans/**/*.md", "**/docs/**/specs/**/*.md",
             "**/{}/**/plans/**/*.md".format(state_dir),
             "**/{}/**/specs/**/*.md".format(state_dir)]
     return [":(top,icase,glob)" + p for p in pats]
-
-
-def _pathspecs(state_dir):
-    pats = ["**/plan*.md", "**/design*.md", "**/architecture*.md"]
-    return [":(top,icase,glob)" + p for p in pats] + _dir_pathspecs(state_dir)
 
 
 def _in_design_dir(rel, state_dir):
@@ -243,60 +239,89 @@ def lexical_design(rel, state_dir):
     return bool(_DESIGN_RE.search(rel) or _in_design_dir(rel, state_dir))
 
 
-def _ls_ignored(root, specs):
-    """Ignored files matching `specs`; None (warned) when they could not be listed."""
+def _is_repo(path):
+    """True for a nested repository, where git's own listing stops. A stray `.git` is not one."""
+    common = _fs_common_dir(path)
+    return bool(common and os.path.lexists(os.path.join(common, "HEAD"))
+                and os.path.isdir(os.path.join(common, "objects"))
+                and os.path.isdir(os.path.join(common, "refs")))
+
+
+def _walk_ignored(root, dirs, floor):
+    """The .md files under `dirs`, node_modules and nested repositories left out; raises
+    Deadline once only `floor` seconds remain."""
+    found, stack = [], list(dirs)
+    while stack:
+        if remaining() <= floor:  # here too: an empty directory yields no entry
+            raise Deadline()
+        rel = stack.pop()
+        path = os.path.join(root, rel)
+        if os.path.lexists(os.path.join(path, ".git")) and _is_repo(path):
+            continue
+        try:
+            with os.scandir(path) as it:
+                for e in it:
+                    if remaining() <= floor:
+                        raise Deadline()
+                    if e.is_dir(follow_symlinks=False):
+                        if e.name not in (".git", "node_modules"):
+                            stack.append(rel + e.name + "/")
+                    elif e.name.endswith(".md"):
+                        found.append(rel + e.name)
+        except OSError:  # unreadable or just removed: git skips it too
+            continue
+    return found
+
+
+def ignored_docs(root, state_dir, ignored):
+    """The design docs among the ignored paths git named; it names a wholly ignored directory
+    (trailing slash) without listing it, so that is walked here. node_modules is left out:
+    walking it cost up to 0.3 s per half, and it holds installed packages (ADR 0059).
+
+    The top-level docs/ and <STATE_DIR>/ go first and each group counts whole or not at all:
+    a walk cut off at a different place in each half would arm docs the call never touched."""
+    ignored = [r for r in ignored if "node_modules" not in r.split("/")]
+    found = [r for r in ignored if not r.endswith("/")]
+    dirs = [r for r in ignored if r.endswith("/")]
+    top = {r for r in dirs if r.startswith(("docs/", state_dir + "/"))}
+    floor = max(0, remaining() - GIT_TIMEOUT_S)
     try:
-        out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                         "--"] + specs)
-    except (GitError, Deadline) as e:
-        warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
-        return None
-    return [_decode(x) for x in out.split(b"\0") if x]
-
-
-def ignored_docs(root, state_dir):
-    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
-    walks every ignored tree (node_modules). In the anchored pass a literal first component
-    lets git prune, so it is fast: it runs only when the `**/` pass fails, or first when a
-    timeout there would leave it no time."""
-    wide = _dir_pathspecs(state_dir)
-    anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
-                for d in ("docs", state_dir) for k in ("plans", "specs")]
-    ignored = []
-    for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
-        found = _ls_ignored(root, specs)
-        ignored += found or []
-        if specs is wide and found is not None:
-            break
-    return ignored
+        for group in (top, [r for r in dirs if r not in top]):
+            found += _walk_ignored(root, group, floor)
+    except Deadline:
+        warn("ignored design docs in {} not all listed (deadline)".format(root))
+    return [r for r in found if _in_design_dir(r, state_dir)]
 
 
 def dirty_set(root, state_dir):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
-    Gitignored docs are listed separately, and only inside a plans/ or specs/ directory
+    Gitignored docs count too, but only inside a plans/ or specs/ directory
     (an ignored `docs/plans/` or `<STATE_DIR>/specs/`). An ignored file matched only by its
     basename is left out: blueprint-review's own run rewrites the ignored
     `.claude/ultra-oracle/plan-consult-verdict.md`, so covering `plan*.md` would arm a
-    token every review round that its PASS never prunes. That listing failing only warns.
+    token every review round that its PASS never prunes. Not listing them all only warns.
     shortcut: assume-unchanged / skip-worktree docs stay invisible (spec Residuals); the
     Write/Edit path and the redirect parser still cover them.
 
     A path whose hashing the deadline cuts off gets the `unhashed:` sentinel, so the
     caller still knows it was dirty."""
     out = git(root, ["--no-optional-locks", "status", "--porcelain", "-z", "-uall",
-                     "--no-renames", "--ignore-submodules=all", "--"] + _pathspecs(state_dir))
-    rels = []
+                     "--ignored=matching", "--no-renames", "--ignore-submodules=all",
+                     "--"] + _pathspecs(state_dir))
+    rels, ignored = [], []
     for rec in out.split(b"\0"):
         if len(rec) < 4:
             continue
         xy, rel = _decode(rec[:2]), _decode(rec[3:])
+        if xy == "!!":
+            ignored.append(rel)
+            continue
         if "U" in xy or xy in ("AA", "DD"):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir))
-             if _in_design_dir(r, state_dir)]
+    rels += ignored_docs(root, state_dir, ignored)
     result, late = {}, False
     for rel in rels:
         abspath = os.path.join(root, rel)

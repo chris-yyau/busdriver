@@ -669,43 +669,86 @@ clear_tokens "$Q"
 printf 'pkg/docs/plans/\n' >>"$Q/.gitignore"; commit_all "$Q"
 call "\"$PY\" \"$TOOLS/put.py\" pkg/docs/plans/n.md '# n\\n'" "$Q"
 eq "ignored doc in a nested docs/plans/ written by a script: arms" "$(tokens "$Q")" 1
-# The `**/` pass failing (a timeout walking node_modules) keeps the top-anchored listing.
+# A walk that runs out of time counts only the group it finished: the top-level docs/ and
+# .claude/ go first, so the nested doc alone is lost, in both halves alike.
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+calls, orig, scan = [], de.git, os.scandir
+def git(root, args, *a, **k):
+    calls.append(args)
+    return orig(root, args, *a, **k)
+class scandir:  # time runs out reading an entry of the last tree, or an empty directory in it
+    def __init__(self, path):
+        self.it, self.late = scan(path), os.sep + "pkg" + os.sep in path and not empty
+        if empty and "/empty" in path:
+            de._START -= de.GIT_TIMEOUT_S
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        self.it.close()
+    def __iter__(self):
+        for e in self.it:
+            if self.late:
+                de._START -= de.GIT_TIMEOUT_S
+            yield e
+de.git = git
+print(*sorted(de.dirty_set(sys.argv[2], ".claude")))
+print(len(calls))
+os.scandir = scandir
+for empty in (False, True):
+    if empty:
+        for n in "12":
+            os.makedirs(os.path.join(sys.argv[2], "pkg/docs/plans/empty" + n))
+    de._START = time.monotonic()
+    print(*sorted(de.dirty_set(sys.argv[2], ".claude")))' "$LIB" "$Q" 2>"$TMP/ign.err")"
+eq "ignored docs: one git call lists all of them; a nested walk cut off keeps the top-level ones" "$IGN" \
+    ".claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
+1
+.claude/plans/p.md docs/specs/private/s.md
+.claude/plans/p.md docs/specs/private/s.md"
+has "a walk cut off warns" "$(cat "$TMP/ign.err")" "not all listed (deadline)"
+rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
+
+# The listing against git's own (`ls-files --others --ignored`): the same docs, except in
+# node_modules, which is not walked. Nested repositories stop both; a stray .git stops neither.
+G="$TMP/ign"; mkrepo "$G"
+printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nsub/\nnested/\n.claude/\nmixed/\n' >"$G/.gitignore"
+gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
+gput docs/specs/a.md mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md
+git -C "$G" add .gitignore docs; git -C "$G" add -f mixed kept; git -C "$G" commit -qm i
+git -C "$G" worktree add -q "$G/.claude/worktrees/w" -b wt
+for p in nested/repo private/inner sub private/gone; do mkrepo "$G/$p"; done
+git -C "$G/private/gone" worktree add -q "$G/private/stale" -b s
+rm -rf "$G/private/gone/.git/worktrees"
+gput docs/plans/p.md docs/plans/deep/er/q.md docs/plans/up.MD docs/specs/b.secret.md docs/specs/new.md \
+    docs/specs/private/s.md pkg/docs/plans/private/z.md private/docs/specs/s.md private/PLAN-y.md \
+    .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
+    mixed/docs/plans/un.md mixed/docs/plans/more/un2.md 'private/docs/plans/sp ace.md' \
+    private/stray/docs/plans/f.md private/strayfile/docs/plans/f.md private/stale/docs/plans/f.md \
+    private/strayfile/.git private/stray/.git/docs/plans/in.md \
+    nested/repo/docs/plans/r.md private/inner/docs/plans/r.md sub/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
+    kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
+ln -s ../../../docs/plans "$G/private/docs/plans/link"
+mkdir -p "$G/private/locked/docs/plans"; chmod 000 "$G/private/locked"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
-import design_effect
-orig = design_effect.git
-def git(root, args, *a, **k):
-    if "ls-files" in args and any(x.endswith("**/docs/**/plans/**/*.md") for x in args):
-        raise design_effect.GitError("simulated timeout", 124)
-    return orig(root, args, *a, **k)
-design_effect.git = git
-print(" ".join(sorted(design_effect.dirty_set(sys.argv[2], ".claude"))))' "$LIB" "$Q" 2>/dev/null)"
-eq "nested ignored pass fails: top-anchored ignored doc still listed" "$IGN" ".claude/plans/p.md docs/specs/private/s.md"
-# With time to spare that pass runs alone; with little left the top-anchored one goes first,
-# so a nested pass that uses the rest up costs only the nested doc.
-IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
-import sys, time
-sys.path.insert(0, sys.argv[1])
 import design_effect as de
-orig, late, n = de.git, False, 0
-def git(root, args, *a, **k):
-    global n
-    n += "ls-files" in args
-    if late and any(x.endswith("**/docs/**/plans/**/*.md") for x in args) and "ls-files" in args:
-        de._START -= de.DEADLINE_S
-        raise de.GitError("simulated timeout")
-    return orig(root, args, *a, **k)
-de.git = git
-docs = sorted(de.dirty_set(sys.argv[2], ".claude"))
-print(n, *docs)
-late = True
-de._START = time.monotonic() - 1.2
-print(*sorted(de.dirty_set(sys.argv[2], ".claude")))' "$LIB" "$Q" 2>/dev/null)"
-eq "ignored docs: one pass lists all of them; a late nested timeout keeps the anchored ones" "$IGN" \
-    "1 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
-.claude/plans/p.md docs/specs/private/s.md"
-rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
+root = sys.argv[2]
+new = {r for r in de.dirty_set(root, ".claude") if r != "docs/specs/new.md"}
+out = de.git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"])
+old = {r for r in out.decode().split("\0") if de._in_design_dir(r, ".claude")}
+print(len(new), *sorted(new - old))
+print(*sorted(old - new))' "$LIB" "$G" 2>&1)"
+eq "ignored docs match git's own listing, node_modules aside" "$IGN" \
+    "14
+kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
+call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new && \"$PY\" \"$TOOLS/put.py\" sub/docs/plans/r.md new" "$G"
+eq "ignored docs in node_modules or a nested repository written by a script: no token" "$(tokens "$G")" 0
+call "\"$PY\" \"$TOOLS/put.py\" private/stray/docs/plans/f.md new" "$G"
+eq "ignored doc beside a stray .git written by a script: arms" "$(tokens "$G")" 1
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

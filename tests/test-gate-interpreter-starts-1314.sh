@@ -237,17 +237,17 @@ effect() { # <event> <command, as JSON text> <want>
     payload "$1" Bash "{\"command\":\"$2\"}" | gate "$GATES" check-design-document.sh > /dev/null
     eq "$1: $2" "exit ${PIPESTATUS[1]}, $(starts)" "exit 0, $3"
 }
-effect PreToolUse "ls" "git=3 python3=1"
-effect PostToolUse "ls" "git=2 python3=1"
-# The directory moved into adds its own three and the filter-config check.
-effect PreToolUse "cd '$T/r2' && ls" "git=7 python3=1"
+effect PreToolUse "ls" "git=2 python3=1"
+effect PostToolUse "ls" "git=1 python3=1"
+# The directory moved into adds its own two and the filter-config check.
+effect PreToolUse "cd '$T/r2' && ls" "git=5 python3=1"
 # No commit yet: only HEAD is looked up again. No repository: nothing is.
 while read -r d want; do
     payload PreToolUse Bash '{"command":"ls"}' | command sed "s|$T/repo|$T/$d|" | gate "$GATES" check-design-document.sh > /dev/null
     eq "PreToolUse: ls in $d" "$(starts)" "$want python3=1"
 done <<'EOF'
-unborn git=4
-named git=4
+unborn git=3
+named git=3
 home git=1
 EOF
 

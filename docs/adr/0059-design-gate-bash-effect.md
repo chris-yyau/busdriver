@@ -39,8 +39,8 @@ running less:
    `--directory` names the ignored directories without opening them; when a `node_modules` is
    among them, the listing gets only the others. It walks every ignored tree, as before, with
    more than 30 others, when a top-level one has a glob character in its name, or when that
-   first call fails. The first call may take 0.25 s, and is left out when that would leave the
-   two passes less time than they had without it. When the listing fails, the top-level
+   first call fails. The first calls of one hook run have 0.25 s of their own, on top of the
+   deadline in point 3, so the listing has the time it had before. When it fails, the top-level
    `docs/` and `<STATE_DIR>/` are listed, and after the tool call the directories of the docs
    seen before it (50 at most, none under such a name). Ignored files matched only by basename
    (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
@@ -116,7 +116,7 @@ running less:
   and the redirect parser still cover one, and so does `status` when it is not ignored. In
   return this hook spends 186 ms of CPU per Bash call instead of 515 ms in a checkout with
   dependencies installed (medians of 25). One with ignored directories but no `node_modules`
-  pays for the first call: up to 14 ms.
+  pays for the first call: 8 to 14 ms in the checkouts measured.
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.
 - A cd'd-into repository with a filter driver is not compared; the session repository still

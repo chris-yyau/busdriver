@@ -35,7 +35,6 @@ import time
 
 DEADLINE_S = 3.0
 GIT_TIMEOUT_S = 1.5
-NAMING_TIMEOUT_S = 0.25  # naming the ignored directories takes 4 to 9 ms, 32 in the slowest checkout
 PRUNE_AGE_S = 24 * 3600
 # A larger doc is not normalized: its raw bytes are hashed in chunks under the deadline
 # (`bighash:`), so memory stays bounded and any byte change arms (no downgrade).
@@ -45,6 +44,9 @@ OVERSIZE = "oversize:"  # a revision blob past MAX_BODY_BYTES, never fetched
 NO_TARGET = 10  # the exit status of a `diff` whose command names no document to write
 HEAD_UNKNOWN = "unknown"  # the pre-call HEAD lookup failed (not an unborn HEAD)
 _START = time.monotonic()
+# Naming the ignored directories (ignored_docs) has its own time, this much for all roots
+# together; it takes 4 to 9 ms, 32 in the slowest checkout. The hook is killed after 5 s.
+_naming_left = 0.25
 
 _REV_DROPS = ("HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD")
 # A marker line is dropped from the hash only when it holds nothing but the marker: the
@@ -254,62 +256,77 @@ def _ls_ignored(root, specs, *opts, timeout=GIT_TIMEOUT_S):
         out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                          *opts, "--"] + specs, timeout=timeout)
     except (GitError, Deadline) as e:
-        warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
+        if not opts:
+            warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
         return None
     return [_decode(x) for x in out.split(b"\0") if x]
 
 
-def ignored_docs(root, state_dir, known):
-    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
-    walks every ignored tree, up to 0.3 s for a node_modules. So git first names the ignored
-    directories without opening them (--directory), and when a node_modules is among them the
-    pass gets only the others (ADR 0059). The top-level pass covers docs/ and <STATE_DIR>/, and
-    the directories of the `known` docs (seen before the call, not named by status after it) so
-    they are still compared: it runs only when the `**/` pass fails, or first when a timeout
-    there would leave it no time.
+def _below(d, tail):
+    return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + tail
+
+
+def _wide_specs(root, state_dir):
+    """(ignored files already listed, the pathspecs that list the rest, if any). Listing with
+    `_dir_pathspecs` walks every ignored tree, up to 0.3 s for a node_modules. So git first
+    names the ignored directories without opening them, and when a node_modules is among them
+    only the others are listed (ADR 0059).
     shortcut: git walks a node_modules below another ignored directory, and every tree for more
     than 30 other directories (it tries every pathspec on every path) or a top-level name with
     `\\ * ? [` (it stops matching a prefix there); narrow those too if they cost time."""
-    def below(d, tail):
-        return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + tail
-
-    ignored, wide = [], _dir_pathspecs(state_dir)
-    # Named only when a timeout here still leaves both passes the time they had without it.
+    wide = _dir_pathspecs(state_dir)
     named = None
-    if remaining() > NAMING_TIMEOUT_S + GIT_TIMEOUT_S + 0.5:
-        named = _ls_ignored(root, wide, "--directory", timeout=NAMING_TIMEOUT_S)
-    if named is not None:
-        ignored = [r for r in named if not r.endswith("/")]
-        dirs = [r for r in named if r.endswith("/")]
-        kept = [d for d in dirs if not _in_node_modules(d)]
-        if not kept:
-            return ignored
-        if len(kept) < len(dirs) and len(kept) <= 30:
-            wide = []
-            for d in kept:
-                tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
-                if _in_design_dir(d + "x.md", state_dir):
-                    tails = ["**/*.md"]
-                elif "/" not in state_dir and not _in_design_dir(d + "plans/x.md", state_dir):
-                    tails = ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
-                wide += [below(d, t) for t in tails]
+    if _naming_left > 0:
+        named = _ls_ignored(root, wide, "--directory", timeout=_naming_left)
+    if named is None:
+        return [], wide
+    files = [r for r in named if not r.endswith("/")]
+    dirs = [r for r in named if r.endswith("/")]
+    kept = [d for d in dirs if not _in_node_modules(d)]
+    if len(kept) == len(dirs) > 0 or len(kept) > 30:
+        return files, wide  # listed again, but kept when that listing fails
+    specs = []
+    for d in kept:
+        tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
+        if _in_design_dir(d + "x.md", state_dir):
+            tails = ["**/*.md"]
+        elif "/" not in state_dir and not _in_design_dir(d + "plans/x.md", state_dir):
+            tails = ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
+        specs += [_below(d, t) for t in tails]
+    return files, specs
 
-    def top_level():
+
+def ignored_docs(root, state_dir, known):
+    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one. The
+    anchored pass covers the top-level docs/ and <STATE_DIR>/, and the directories of the
+    `known` docs (seen before the call, not named by status after it) so they are still
+    compared: it runs only when the `**/` pass fails, or first when a timeout there would leave
+    it no time."""
+    global _START, _naming_left
+    began = time.monotonic()
+    ignored, wide = _wide_specs(root, state_dir)
+    spent = min(time.monotonic() - began, _naming_left)
+    _naming_left -= spent
+    _START += spent  # so both passes have the time they had without it
+    if not wide:
+        return ignored
+
+    def anchored():
         specs = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                  for d in ("docs", state_dir) for k in ("plans", "specs")]
         # shortcut: 50 known directories at most, none whose top-level name has a glob character
         # (git would walk every tree for it); raise it if a checkout ever holds more
         more = set()
         for r in known:
+            if len(more) == 50 or remaining() <= 0:
+                break
             if (_in_design_dir(r, state_dir) and not r.startswith(("docs/", state_dir + "/"))
                     and not re.search(r"[\\*?\[]", r.split("/")[0])):
                 more.add(r[:r.rindex("/") + 1])
-                if len(more) == 50:
-                    break
-        return specs + [below(d, "*.md") for d in more]
+        return specs + [_below(d, "*.md") for d in more]
 
     for specs in (wide, None) if remaining() > GIT_TIMEOUT_S + 0.5 else (None, wide):
-        found = _ls_ignored(root, specs or top_level())
+        found = _ls_ignored(root, specs or anchored())
         ignored += found or []
         if specs and found is not None:
             break

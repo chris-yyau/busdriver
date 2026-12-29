@@ -692,7 +692,7 @@ orig, late, n = de.git, False, 0
 def git(root, args, *a, **k):
     global n
     n += "ls-files" in args
-    if late and any(x.endswith("**/docs/**/plans/**/*.md") for x in args) and "ls-files" in args:
+    if late and any(x.endswith("**/docs/**/plans/**/*.md") for x in args) and "ls-files" in args and "--directory" not in args:
         de._START -= de.DEADLINE_S
         raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
@@ -784,27 +784,49 @@ eq "nothing ignored but node_modules: named, not walked" "$(IGNROOT="$O" listing
 rm -rf "$O/node_modules"; mkdir -p "$O/skip/docs/plans"; echo x >"$O/skip/docs/plans/s.md"; mkdir "$O/skip2"; : >"$O/skip2/f"; echo 'skip*/' >"$O/.gitignore"
 eq "no node_modules: one pass over every ignored tree" "$(IGNROOT="$O" listing)" "1 1 0
 4/0 4/0"
+rm -rf "$O"/skip*; echo '*.secret.md' >"$O/.gitignore"; mkdir -p "$O/docs/plans"; echo x >"$O/docs/plans/x.secret.md"
+eq "an ignored doc in no ignored directory: named, nothing walked" "$(IGNROOT="$O" listing)" "1 1 0
+4/0"
+mkdir -p "$O/skip" "$O/pkg/docs/plans"; : >"$O/skip/f"; echo x >"$O/pkg/docs/plans/x.secret.md"; echo skip/ >>"$O/.gitignore"
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+ls = de._ls_ignored
+de._ls_ignored = lambda root, specs, *o, **k: ls(root, specs, *o, **k) if o else None
+print(*de.dirty_set(sys.argv[2], ".claude"))' "$LIB" "$O" 2>&1)"
+eq "both passes fail: a doc in no ignored directory is still listed" "$IGN" "docs/plans/x.secret.md pkg/docs/plans/x.secret.md"
 for i in $(seq 50); do gput "a/docs/plans/$i/x.md"; done
-# Naming them may only use time neither pass needs: it is capped, and skipped when that is short.
+# Naming them has 0.25 s of its own for all roots together, so the two passes get the time they
+# get without it: with 3 s left, and with 2.2 or 1.9 s.
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
+real, mono = time.monotonic, 0
+de.time.monotonic = lambda: mono
 def run(cmd, **k):  # every git uses up the time it is given
-    print(*[a for a in cmd if a == "--directory"], cmd[cmd.index("--") + 1][-24:], "%.1f" % k["timeout"])
-    de._START -= k["timeout"]
+    global mono
+    print(*[a for a in cmd if a == "--directory"], cmd[cmd.index("--") + 1][-24:], "%.2f" % k["timeout"])
+    mono += k["timeout"]
     raise de.subprocess.TimeoutExpired(cmd, 0)
 de.subprocess.run = run
-for left in (de.DEADLINE_S, 2.2, 1.9):
-    de._START = time.monotonic() - de.DEADLINE_S + left
-    de.ignored_docs(sys.argv[2], ".claude", ())' "$LIB" "$G" 2>/dev/null)"
-eq "naming the ignored directories never costs a pass its time" "$IGN" "--directory **/docs/**/plans/**/*.md 0.2
-**/docs/**/plans/**/*.md 1.5
-ob)docs/**/plans/**/*.md 1.2
-**/docs/**/plans/**/*.md 1.5
-ob)docs/**/plans/**/*.md 0.7
-ob)docs/**/plans/**/*.md 1.5
-**/docs/**/plans/**/*.md 0.4"
+for left in (3, 2.2, 1.9):
+    de._START = mono - de.DEADLINE_S + left
+    de.ignored_docs(sys.argv[2], ".claude", ())
+    print(left, "naming left", "%.2f" % de._naming_left)
+    de._naming_left = left == 3 and 0.1' "$LIB" "$G" 2>/dev/null)"
+eq "naming the ignored directories never costs a pass its time" "$IGN" "--directory **/docs/**/plans/**/*.md 0.25
+**/docs/**/plans/**/*.md 1.50
+ob)docs/**/plans/**/*.md 1.50
+3 naming left 0.00
+--directory **/docs/**/plans/**/*.md 0.10
+**/docs/**/plans/**/*.md 1.50
+ob)docs/**/plans/**/*.md 0.70
+2.2 naming left 0.00
+ob)docs/**/plans/**/*.md 1.50
+**/docs/**/plans/**/*.md 0.40
+1.9 naming left 0.00"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])

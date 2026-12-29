@@ -13,8 +13,6 @@ set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$(pwd)"
-CHECKDOC="$ROOT/hooks/gate-scripts/check-design-document.sh"
-LIB="$ROOT/hooks/gate-scripts/lib"
 PY="$(command -v python3)"
 NODE="$(command -v node || true)"
 SYSPY=/usr/bin/python3
@@ -34,6 +32,12 @@ TH="$TMP/home"; HOOKCWD="$TMP/hookcwd"; TOOLS="$TMP/tools"
 mkdir -p "$TH" "$HOOKCWD" "$TOOLS" "$TMP/src"
 STORE="$TH/.claude/busdriver/design-effect.d"
 ROOTUSER=0; [ "$(id -u)" = 0 ] && ROOTUSER=1
+# The hook runs from a copy: the fixed PATHs here and in the launcher can pick another python3 than
+# the default one, whose cache in the checkout then fails gate-integrity --check (#1652).
+PLUGIN="$TMP/plugin"; mkdir -p "$PLUGIN"; cp -R "$ROOT/hooks" "$PLUGIN/" || { echo "copying hooks failed" >&2; exit 1; }
+CHECKDOC="$PLUGIN/hooks/gate-scripts/check-design-document.sh"
+LIB="$PLUGIN/hooks/gate-scripts/lib"
+hasnt "the hook and its lib do not run from the checkout" "$CHECKDOC $LIB" "$ROOT/hooks/"
 
 # rw.py <path> <old> <new>: in-place string replace, the #406 shape. `\n` in either
 # string is a newline. A miss is recorded so no case can pass on a no-op rewrite.
@@ -1035,11 +1039,12 @@ eq "pre-call hashing cut off: both dirty docs arm" "$(tokens "$SC")" 2
 
 echo "── launcher row ────────────────────────────────────────────────"
 LR="$TMP/launch"; mkrepo "$LR"
-row(){ jq -r --arg ev "$1" '.hooks[$ev][] | select(.matcher | split("|") | index("Bash")) | .hooks[] | select((.args // []) | index("check-design-document.sh")) | ([.command] + .args) | @json' "$ROOT/hooks/hooks.json" | head -1; }
+row(){ jq -r --arg ev "$1" --arg root "$PLUGIN" '.hooks[$ev][] | select(.matcher | split("|") | index("Bash")) | .hooks[] | select((.args // []) | index("check-design-document.sh")) | ([.command] + .args) | map(split("${CLAUDE_PLUGIN_ROOT}") | join($root)) | @json' "$ROOT/hooks/hooks.json" | head -1; }
 launch(){   # launch <event> <payload>: run the registration exactly as hooks.json declares it
-    local argv; argv="$(row "$1" | sed "s#\${CLAUDE_PLUGIN_ROOT}#$ROOT#g")"
+    local argv; argv="$(row "$1")"
     [ -n "$argv" ] || { LRC="no $1 row"; LOUT=""; return; }
     local -a a; while IFS= read -r x; do a+=("$x"); done < <(printf '%s' "$argv" | jq -r '.[]')
+    hasnt "$1 row does not run from the checkout" "$argv" "$ROOT/hooks/"
     LOUT="$(printf '%s' "$2" | (cd "$HOOKCWD" && "${a[@]}"))"; LRC=$?
 }
 # The row runs under the passwd HOME (sanitized-gate.sh), not the fixture's, so its

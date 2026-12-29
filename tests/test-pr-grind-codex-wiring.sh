@@ -972,15 +972,15 @@ else
   fail "Invariant 1 does not read the worker's pre-refresh acks (ADR 0058 Decision 3)"
 fi
 # (k4) Merge-only recovery is `@kody review --force` in the max-wait BAIL and in
-# the [update-merge] option, which does not offer the ADR 0012 release.
+# the [update-merge] option.
 K4_COPIES=$(grep -c '`@kody review --force` on the PR (a plain' "$SKILL_COMPLETION" || true)
 if grep -qF 'kody-ai stale: if HEAD is a merge-only commit,' "$SKILL_CORE" \
    && grep -qF 'comment `@kody review --force`; if an outdated Kody thread is still open,' "$SKILL_CORE" \
    && [[ "$K4_COPIES" -eq 1 ]] \
    && ! grep -qF 'makes the stranded' "$SKILL_COMPLETION"; then
-  ok "max-wait BAIL and the [update-merge] option carry @kody review --force; no ADR 0012 release offered"
+  ok "max-wait BAIL and the [update-merge] option carry @kody review --force"
 else
-  fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or a stranded-bot downgrade is still offered"
+  fail "@kody review --force wiring incomplete (update-merge copies=$K4_COPIES) or the stranded-bot text is back"
 fi
 # ADR 0075 (#1559): a branch that is behind its base is updated before Shipping routing, and the old
 # head's results and base do not carry over to the next round.
@@ -1025,14 +1025,12 @@ PY
 # Since #1167 the verdict runs under pipefail and its failure exits 1: the program ends at
 # `') || {`, and the awk blocks a ledger with no kody-ai field at all.
 K5_PROG=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1; next} on && /^'"'"'\) \|\| \{/ {exit} on {print}' "$SKILL_COMPLETION")
-k5_run() { printf '%s' "$1" | tr ',' '\n' | awk -F= -v downgraded="$2" -v head="${3-abc12345}" "$K5_PROG"; }
+k5_run() { printf '%s' "$1" | tr ',' '\n' | awk -F= -v head="${2-abc12345}" "$K5_PROG"; }
 if [[ -n "$K5_PROG" ]] \
-   && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=abc12345' '')" == "kody-ai" ]] \
-   && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=stale' '')" == $'kody-ai\nchatgpt-codex-connector' ]] \
-   && [[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=none' '')" ]] \
-   && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]] \
-   && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=none' 'kody-ai')" == "kody-ai" ]]; then
-  ok "STALE_BOTS blocks kody-ai=none and stale (even if listed as downgraded), passes a Codex none"
+   && [[ "$(k5_run 'kody-ai=none,chatgpt-codex-connector=abc12345')" == "kody-ai" ]] \
+   && [[ "$(k5_run 'kody-ai=stale,chatgpt-codex-connector=stale')" == $'kody-ai\nchatgpt-codex-connector' ]] \
+   && [[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=none')" ]]; then
+  ok "STALE_BOTS blocks kody-ai=none and stale, passes a Codex none"
 else
   fail "STALE_BOTS awk does not block kody-ai=none (prog found: ${K5_PROG:+yes})"
 fi
@@ -1051,9 +1049,15 @@ for _row in "kody-ai=skipped-unlicensed$_cn|abc12345|" "kody-ai=abc12345$_cn|abc
             'kody-ai=abc12345,chatgpt-codex-connector=stale|abc12345|chatgpt-codex-connector' \
             'chatgpt-codex-connector=none|abc12345|kody-ai'; do
   IFS='|' read -r _acks _head _want <<<"$_row"
-  [[ "$(k5_run "$_acks" '' "$_head")" == "$_want" ]] || K5A_BAD="$K5A_BAD [$_row]"
+  [[ "$(k5_run "$_acks" "$_head")" == "$_want" ]] || K5A_BAD="$K5A_BAD [$_row]"
 done
-[[ -z "$(k5_run 'kody-ai=abc12345,chatgpt-codex-connector=stale' 'chatgpt-codex-connector' abc12345)" ]] || K5A_BAD="$K5A_BAD [downgraded codex]"
+# ADR 0077: nothing releases a stale Codex, and the withdrawn argument that did is refused, not ignored.
+[[ "$(printf 'kody-ai=abc12345\nchatgpt-codex-connector=stale\n' | awk -F= -v downgraded=chatgpt-codex-connector -v head=abc12345 "$K5_PROG")" == chatgpt-codex-connector ]] \
+  || K5A_BAD="$K5A_BAD [a stale Codex named as released passed]"
+_rc=0; _err=$(bash "$ACK_REQUERY" 1 o r /nonexistent chatgpt-codex-connector 2>&1) || _rc=$?
+[[ "$_rc" -eq 2 && "$_err" == usage:* ]] || K5A_BAD="$K5A_BAD [fifth argument: rc=$_rc $_err]"
+_rc=0; _left=$(git -C "$SCRIPT_DIR" grep -lE 'DOWNGRADED_BOTS|advisory-(stale-)?downgrade' -- scripts skills agents commands hooks 2>&1) || _rc=$?
+[[ "$_rc" -eq 1 ]] || K5A_BAD="$K5A_BAD [the withdrawn release is still named, or the search failed: rc=$_rc $_left]"   # 1 = no match
 grep -q '^echo "ACK_VERDICT=clean"$' "$ACK_REQUERY" || K5A_BAD="$K5A_BAD [no ACK_VERDICT=clean line]"
 # The clean-marker writer reads this exact phrase as the stale-ack verdict (#1167): keep them in step.
 grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$ACK_REQUERY" && grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$SCRIPT_DIR/scripts/pr-grind-clean-marker.sh" \
@@ -1061,10 +1065,10 @@ grep -qF '❌ BLOCKED: AI reviewer(s) with stale ack at merge time' "$ACK_REQUER
 # (k5b) #1167: a verdict stage that cannot run fails CLOSED (exit 1), never an empty stale list.
 K5B_BLOCK=$(awk '/^STALE_BOTS=\$\(set -o pipefail; echo "\$FRESH_ACKS"/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
 K5B_BIN=$(mktemp -d); printf '#!/bin/sh\nexit 1\n' >"$K5B_BIN/tr"; chmod +x "$K5B_BIN/tr"
-_rc=0; _err=$(FRESH_ACKS='kody-ai=abc12345' PATH="$K5B_BIN:$PATH" bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo reached' 2>&1) || _rc=$?
+_rc=0; _err=$(FRESH_ACKS='kody-ai=abc12345' PATH="$K5B_BIN:$PATH" bash -c "HEAD_SHA=abc12345; $K5B_BLOCK"$'\n''echo reached' 2>&1) || _rc=$?
 [[ -n "$K5B_BLOCK" && "$_rc" -eq 1 && "$_err" == *"cannot classify the acks"* && "$_err" != *reached* ]] \
   || K5A_BAD="$K5A_BAD [failing verdict stage: rc=$_rc]"
-_out=$(FRESH_ACKS='kody-ai=abc12345,chatgpt-codex-connector=none' bash -c "HEAD_SHA=abc12345; REVALIDATED_DOWNGRADE=; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
+_out=$(FRESH_ACKS='kody-ai=abc12345,chatgpt-codex-connector=none' bash -c "HEAD_SHA=abc12345; $K5B_BLOCK"$'\n''echo "reached:$STALE_BOTS"' 2>&1)
 [[ "$_out" == "reached:" ]] || K5A_BAD="$K5A_BAD [working verdict stage: $_out]"
 rm -rf "$K5B_BIN"
 if [[ -n "$K5_PROG" && -z "$K5A_BAD" ]]; then
@@ -1141,7 +1145,7 @@ fi
 # then fails leaves `|| echo stale` on its own line, which the verdict used to skip.
 K5F_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /^'"'"'\) \|\| \{/ {exit}' "$ACK_REQUERY")
 K5F_BAD=""
-_k5f() { FRESH_ACKS=$1 HEAD_SHA=abcd1234 REVALIDATED_DOWNGRADE="" bash -c "$K5F_SRC"$'\n''printf %s "$STALE_BOTS"' 2>&1; }
+_k5f() { FRESH_ACKS=$1 HEAD_SHA=abcd1234 bash -c "$K5F_SRC"$'\n''printf %s "$STALE_BOTS"' 2>&1; }
 [ -n "$(_k5f $'kody-ai=abcd1234\nstale,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a bare stale line passed]"
 [ -n "$(_k5f $'kody-ai=abcd1234\ndetail=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a stray bot=value line passed]"
 [ -n "$(_k5f $'kody-ai=abcd1234\nchatgpt-codex-connector=partial,chatgpt-codex-connector=none')" ] || K5F_BAD="$K5F_BAD [a second record for one bot passed]"
@@ -1205,7 +1209,7 @@ fi
 # and a later successful Kody read supersedes the first.
 K5H_SRC=$(awk '/^STALE_BOTS=/ {on=1} on {print} on && /ack ledger gave no verdict/ {getline; print; getline; print; exit}' "$ACK_REQUERY")
 K5H_BAD=""
-_k5h() { env "$@" HEAD_SHA=abcd1234 HEAD_FULL_SHA=abcd1234abcd1234abcd1234abcd1234abcd1234 REVALIDATED_DOWNGRADE= bash -c "$K5H_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
+_k5h() { env "$@" HEAD_SHA=abcd1234 HEAD_FULL_SHA=abcd1234abcd1234abcd1234abcd1234abcd1234 bash -c "$K5H_SRC"$'\n''echo reached' 2>&1; echo "rc=$?"; }
 _K5H_EXIT=$'completion-ack-requery: the Kody or Codex ack ledger gave no verdict\nrc=1'
 [ "$(_k5h FRESH_ACKS=kody-ai=stale,chatgpt-codex-connector=stale KODY_ACK=abcd1234 KODY_REGRACE=malformed CODEX_REGRACE=none)" = "$_K5H_EXIT" ] \
   || K5H_BAD="$K5H_BAD [post-wait Kody failure after a failed head lookup]"

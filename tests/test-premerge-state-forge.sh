@@ -166,7 +166,7 @@ assert_ok "bash scripts/design-clear.sh --skip $M --yes" 'the audited drain stay
 # The litmus writer allowlist clears only its own invocation, never the rest of the line.
 assert_ok 'bash /opt/p/skills/litmus/scripts/write-review-marker.sh builtin' 'the litmus marker writer call stays allowed'
 assert_block Bash command "bash /opt/p/skills/litmus/scripts/write-review-marker.sh builtin; printf '12 abc' > .claude/$M" "$M" 'a marker write riding on an allowed litmus call blocks'
-assert_ok '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" 12 "o" "r" "/w" "$REVIEWED_HEAD" ""' 'the writer call stays allowed'
+assert_ok '/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-clean-marker.sh" 12 "o" "r" "/w" "$REVIEWED_HEAD"' 'the writer call stays allowed'
 
 # Every Completion fence that names the marker must pass the guard as the dispatcher
 # pastes it, placeholders substituted (drift in completion.md fails here).

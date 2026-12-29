@@ -720,8 +720,8 @@ eq "ignored docs: one pass lists all of them; a late nested timeout keeps the an
 ('pkg/docs/plans/n.md', True)"
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
-# The listing against git's own of every ignored file: the same docs, less those in node_modules,
-# which git is not sent into. Past 50 ignored directories git walks them all, for the same docs.
+# The listing against git's own of every ignored file: the same docs, less those in node_modules;
+# a node_modules that status names is not passed on. Past 50 ignored directories git walks them all, for the same docs.
 G="$TMP/ign"; mkrepo "$G"
 printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
@@ -753,7 +753,7 @@ print(len(specs), len(specs[0]), sum("node_modules" in s for s in specs[0]))' "$
 }
 NM="kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
 eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "14 10 0 $NM
-1 7 0"
+1 11 0"
 call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new" "$G"
 eq "ignored doc in node_modules written by a script (stated residual): no token" "$(tokens "$G")" 0
 call "\"$PY\" \"$TOOLS/put.py\" private/docs/specs/s.md new" "$G"
@@ -769,8 +769,12 @@ ls = de._ls_ignored
 de._ls_ignored = lambda root, specs: ls(root, specs) if ":(top,icase,glob)docs/**/plans/**/*.md" in specs else None
 docs = ["PLAN.md", "docs/specs/clean.md", "nested/repo/docs/plans/r.md", "private/docs/specs/s.md", ":odd [a]*?\\x/docs/plans/o.md"]
 got = de.dirty_set(sys.argv[2], ".claude", dict.fromkeys(docs, ""))
-print(*[r in got for r in docs])' "$LIB" "$G" 2>&1)"
-eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one nor a nested repository's" "$IGN" "False False False True True"
+n = []
+de._ls_ignored = lambda root, specs: n.append(len(specs))
+for d in ("private/docs/plans/%d/x.md", "docs/plans/%d/x.md", ".claude/specs/%d/x.md", "a/docs/plans/%d/x.md"):
+    de.ignored_docs(sys.argv[2], ".claude", ["private/", "docs/", ".claude/"], [d % i for i in range(60)])
+print(*[r in got for r in docs], *n)' "$LIB" "$G" 2>&1)"
+eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one nor a nested repository's" "$IGN" "False False False True True 6 54 6 4 6 4 6 4"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

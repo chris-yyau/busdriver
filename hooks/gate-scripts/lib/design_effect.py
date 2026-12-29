@@ -275,13 +275,19 @@ def ignored_docs(root, state_dir, ignored, known):
     def below(d, pattern):
         return ":(top,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
 
-    wide = [below(d, "**/*.md") for d in dirs]
     if len(dirs) > 50:  # git tries every pathspec on every path: walk all ignored trees
         wide = _dir_pathspecs(state_dir)
+    else:
+        wide = [below(d, p) for d in dirs
+                for p in (("**/*.md",) if _in_design_dir(d + "x.md", state_dir)
+                          else ("**/plans/**/*.md", "**/specs/**/*.md"))]
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
-    anchored += [below(d, "*.md") for d in sorted({r[:r.rindex("/") + 1] for r in known
-                                                   if _in_design_dir(r, state_dir)})]
+    # shortcut: 50 more directories at most; raise it if a checkout ever holds more
+    below_ignored, listed = tuple(dirs), ("docs/", state_dir + "/")
+    more = {r[:r.rindex("/") + 1] for r in known
+            if r.startswith(below_ignored) and not r.startswith(listed)}
+    anchored += [below(d, "*.md") for d in sorted(more)[:50]]
     for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
         found = _ls_ignored(root, specs)
         ignored += found or []

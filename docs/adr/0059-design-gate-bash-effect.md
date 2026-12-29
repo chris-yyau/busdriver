@@ -40,8 +40,9 @@ running less:
    nothing else. A `node_modules` below another ignored directory is still walked, and with more
    than 50 ignored directories every ignored tree is, as before; the docs in them are dropped
    from the answer. When that call fails, only the top-level `docs/` and `<STATE_DIR>/` are
-   listed, and after the call the directories of the docs seen before it. Ignored files matched only
-   by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
+   listed, and after the call the directories (50 at most) of the docs seen before it; when that
+   fails too, only the ignored files `git status` itself named are compared. Ignored files
+   matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
    `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
    review round that the PASS never prunes. A failed ignored listing only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing

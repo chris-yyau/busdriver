@@ -1,3 +1,15 @@
+# [8.0.0](https://github.com/chris-yyau/busdriver/compare/v7.3.8...v8.0.0) (2026-12-29)
+
+
+* feat(pr-grind)!: withdraw the advisory stale-ack release (ADR 0077) ([#1666](https://github.com/chris-yyau/busdriver/issues/1666)) ([f3cadbe](https://github.com/chris-yyau/busdriver/commit/f3cadbe94ef7f640d2b4ec3e82f5463a2069eeed)), closes [#1183](https://github.com/chris-yyau/busdriver/issues/1183) [#1183](https://github.com/chris-yyau/busdriver/issues/1183) [#1208](https://github.com/chris-yyau/busdriver/issues/1208) [#1209](https://github.com/chris-yyau/busdriver/issues/1209)
+
+
+### BREAKING CHANGES
+
+* .claude/pr-grind-advisory-downgrade.local no longer does
+anything. A Codex review still stale at --max-wait always stops pr-grind for
+the operator.
+
 ## [7.3.8](https://github.com/chris-yyau/busdriver/compare/v7.3.7...v7.3.8) (2026-12-29)
 
 

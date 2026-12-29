@@ -206,6 +206,7 @@ NAMED_SHORT=$(echo "$PARSE_RESULT" | sed -n '4p')
 REPO_DIR=$(gate_repo_dir_lenient "$TARGET_DIR" "$HOOK_CWD")
 # No working tree (inside .git, or a bare repository): the pre-commit gate blocks there, and
 # state written there can sit among the design-review tokens and block every session (#1273).
+# Only on git's own `false`: when git cannot answer, the gate miss is still logged, as "unknown".
 [ "$(git -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>/dev/null || true)" != false ] || exit 0
 
 # #622: after a merge, pull, cherry-pick or revert, is HEAD a commit litmus has no record of?

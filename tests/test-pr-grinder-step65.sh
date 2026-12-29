@@ -16,15 +16,15 @@ T=""
 trap 'rm -rf ${T:+"$T"}' EXIT
 T="$(mktemp -d)" || T=""
 [[ -n "$T" && -d "$T" ]] || { echo "  FAIL  mktemp -d"; exit 1; }
-T="$(cd "$T" && pwd -P)"
-R="$T/repo"
+REAL="$(cd "$T" && pwd -P)" && [[ -n "$REAL" ]] || { echo "  FAIL  resolve $T"; exit 1; }
+R="$REAL/repo"
 PASS=0; FAIL=0
 is() { # is <name> <got> <want>
     if [[ "$2" == "$3" ]]; then PASS=$((PASS + 1)); echo "  ok    $1"
     else FAIL=$((FAIL + 1)); echo "  FAIL  $1: got [$2], want [$3]"; fi
 }
 
-mkdir -p "$R/docs/plans" "$T/plugin/scripts" || exit 1
+mkdir -p "$R/docs/plans" "$REAL/plugin/scripts" || exit 1
 {
     git -C "$R" init -q -b main && echo a > "$R/f" && git -C "$R" add f &&
     git -C "$R" -c user.email=t@t -c user.name=t commit -qm init
@@ -53,10 +53,13 @@ echo '# Design' > "$R/docs/plans/x-design.md"
 hook check-design-document.sh Write file_path "$R/docs/plans/x-design.md" > /dev/null
 is "the design is pending" "$(hook pre-implementation-gate.sh Bash command 'echo x > src.js')" block
 is "design pending: Step 6.5 is allowed as written" "$(hook pre-implementation-gate.sh Bash command "$CMD")" allow
+# Claude Code fills in the plugin root when it loads the agent; the bare variable must pass too.
+# shellcheck disable=SC2016  # the literal text is what is tested
+is "design pending: allowed with \${CLAUDE_PLUGIN_ROOT} left in" "$(hook pre-implementation-gate.sh Bash command "cd $R && $(block '${CLAUDE_PLUGIN_ROOT}')")" allow
 is "design pending: Step 6.5 plus a file write is refused" "$(hook pre-implementation-gate.sh Bash command "$WRITES")" block
 
 echo "=== B. what the block prints ==="
-P="$T/plugin/scripts"
+P="$REAL/plugin/scripts"
 cat > "$P/fetch-pr-state.sh" <<'STUB'
 FETCH_OK="$S_FETCH_OK"; FETCHED_REPO="$S_REPO"; HEAD_FULL_SHA="$S_HEAD"; HEAD_SHA="${S_HEAD:0:8}"
 export FETCH_OK FETCHED_REPO HEAD_FULL_SHA HEAD_SHA
@@ -69,25 +72,25 @@ echo "$v"
 STUB
 # shellcheck disable=SC2016  # the stub expands these when it runs
 echo 'echo "nudge $1 $2" >> "$S_NUDGES"' > "$P/codex-retrigger.sh"
-export S_NUDGES="$T/nudges"
-run() { # run <fetch ok> <repo> <head> <kody> <codex>: "<acks>|<tiers>|<codex>|<nudge>"
+export S_NUDGES="$REAL/nudges"
+run() { # run <fetch ok> <repo> <head> <kody> <codex>: the three lines and the nudge, joined by |
     : > "$S_NUDGES"
     local out
-    out="$(cd "$R" && S_FETCH_OK="$1" S_REPO="$2" S_HEAD="$3" S_KODY="$4" S_CODEX="$5" /bin/bash -c "$(block "$T/plugin")" 2>/dev/null)"
-    printf '%s|%s' "$(sed -E 's/^[^:]*: //' <<<"$out" | paste -sd '|' -)" "$(cat "$S_NUDGES")"
+    out="$(cd "$R" && S_FETCH_OK="$1" S_REPO="$2" S_HEAD="$3" S_KODY="$4" S_CODEX="$5" /bin/bash -c "$(block "$REAL/plugin")" 2>/dev/null)"
+    printf '%s|%s' "${out//$'\n'/|}" "$(cat "$S_NUDGES")"
 }
-is "both acked" "$(run 1 O/R "$HEAD_OID" abcd1234:K abcd1234:F)" "kody-ai=abcd1234|kody-ai=K|abcd1234|"
-is "a waived Kody has no tier" "$(run 1 o/r "$HEAD_OID" skipped-unlicensed none)" "kody-ai=skipped-unlicensed|kody-ai=none|none|"
-is "a ledger that fails reads stale" "$(run 1 o/r "$HEAD_OID" fail abcd1234:F)" "kody-ai=stale|kody-ai=none|abcd1234|"
-is "a failed fetch reads stale" "$(run 0 o/r "$HEAD_OID" abcd1234:K abcd1234:F)" "kody-ai=stale|kody-ai=none|stale|"
-is "another repository reads stale" "$(run 1 x/r "$HEAD_OID" abcd1234:K abcd1234:F)" "kody-ai=stale|kody-ai=none|stale|"
-is "a head that moved reads stale" "$(run 1 o/r "${HEAD_OID//[0-9a-f]/0}" abcd1234:K abcd1234:F)" "kody-ai=stale|kody-ai=none|stale|"
-is "Codex the sole stale ack: nudged" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "kody-ai=abcd1234|kody-ai=K|stale|nudge 7 $HEAD_OID"
-is "Kody stale too: not nudged" "$(run 1 o/r "$HEAD_OID" stale stale)" "kody-ai=stale|kody-ai=none|stale|"
+is "both acked" "$(run 1 O/R "$HEAD_OID" abcd1234:K abcd1234:F)" "Ack ledger: kody-ai=abcd1234|Ack tiers: kody-ai=K|Codex ack: abcd1234|"
+is "a waived Kody has no tier" "$(run 1 o/r "$HEAD_OID" skipped-unlicensed none)" "Ack ledger: kody-ai=skipped-unlicensed|Ack tiers: kody-ai=none|Codex ack: none|"
+is "a ledger that fails reads stale" "$(run 1 o/r "$HEAD_OID" fail abcd1234:F)" "Ack ledger: kody-ai=stale|Ack tiers: kody-ai=none|Codex ack: abcd1234|"
+is "a failed fetch reads stale" "$(run 0 o/r "$HEAD_OID" abcd1234:K abcd1234:F)" "Ack ledger: kody-ai=stale|Ack tiers: kody-ai=none|Codex ack: stale|"
+is "another repository reads stale" "$(run 1 x/r "$HEAD_OID" abcd1234:K abcd1234:F)" "Ack ledger: kody-ai=stale|Ack tiers: kody-ai=none|Codex ack: stale|"
+is "a head that moved reads stale" "$(run 1 o/r "${HEAD_OID//[0-9a-f]/0}" abcd1234:K abcd1234:F)" "Ack ledger: kody-ai=stale|Ack tiers: kody-ai=none|Codex ack: stale|"
+is "Codex the sole stale ack: nudged" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "Ack ledger: kody-ai=abcd1234|Ack tiers: kody-ai=K|Codex ack: stale|nudge 7 $HEAD_OID"
+is "Kody stale too: not nudged" "$(run 1 o/r "$HEAD_OID" stale stale)" "Ack ledger: kody-ai=stale|Ack tiers: kody-ai=none|Codex ack: stale|"
 echo b > "$R/f"; echo n > "$R/untracked"
-is "unstaged and untracked files do not stop the nudge" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "kody-ai=abcd1234|kody-ai=K|stale|nudge 7 $HEAD_OID"
+is "unstaged and untracked files do not stop the nudge" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "Ack ledger: kody-ai=abcd1234|Ack tiers: kody-ai=K|Codex ack: stale|nudge 7 $HEAD_OID"
 git -C "$R" add f
-is "a staged fix: not nudged" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "kody-ai=abcd1234|kody-ai=K|stale|"
+is "a staged fix: not nudged" "$(run 1 o/r "$HEAD_OID" abcd1234:K stale)" "Ack ledger: kody-ai=abcd1234|Ack tiers: kody-ai=K|Codex ack: stale|"
 
 echo
 echo "Results: $PASS passed, $FAIL failed"

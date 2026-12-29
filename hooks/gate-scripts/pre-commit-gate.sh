@@ -436,6 +436,14 @@ fi
 [ "$GATE_RESOLVE_STATUS" = "outside-repo" ] && exit 0
 REPO_DIR="$GATE_REPO_DIR"
 
+# Inside .git and in a bare repository the resolver's check prints `false` but exits 0. Git
+# refuses a plain commit there, and gate state written there can sit among the design-review
+# tokens and block every session (#1273). Block, not allow: `git --work-tree=` still commits.
+if [ "$(git -C "$REPO_DIR" rev-parse --is-inside-work-tree 2>/dev/null || true)" = false ]; then
+    block_emit "Pre-commit gate: this git commit would run where there is no working tree (inside .git, or in a bare repository). Run it from the checkout instead."
+    exit 0
+fi
+
 # #1147: before this commit's own `git add` can run, hide gate state from it.
 # Hygiene only: a missing lib must not trip the ERR trap and block every commit.
 # shellcheck source=lib/exclude-state.sh disable=SC1091

@@ -1074,6 +1074,31 @@ run_marker_test "#887 concatenated-quote heredoc delimiter is scanned → block,
 run_marker_test "#887 git heredoc opener after an escaped word and a comment → block, marker kept" block "@STAGED@" 1 \
     $'git commit -m fix\\ bug # ; git <<\':\'\n/p/run-review-loop.sh\n:'
 
+# #1273: with the shell left inside .git, a state directory made in the design-token directory
+# read as a broken token and blocked every session. Git refuses the commit there itself.
+echo ""
+echo "── the commit hooks write nothing inside .git (#1273) ──────"
+gd_tmp=$(mktemp -d)
+git -C "$gd_tmp" init -q
+git -C "$gd_tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+gd_tokens="$gd_tmp/.git/busdriver/design-review-needed.local.d"
+mkdir -p "$gd_tokens"
+for gd_hook in pre-commit-gate post-commit-consume-marker; do
+    TOTAL=$((TOTAL + 1))
+    gd_rc=0 gd_want=""
+    [ "$gd_hook" = post-commit-consume-marker ] || gd_want="no working tree"
+    gd_out=$(make_hook_input_cwd "git commit -m x" "$gd_tokens" | bash "hooks/gate-scripts/$gd_hook.sh" 2>/dev/null) || gd_rc=$?
+    gd_left=$(ls -A "$gd_tokens")
+    if [ "$gd_rc" = 0 ] && [ -z "$gd_left" ] \
+        && if [ -n "$gd_want" ]; then [[ "$gd_out" == *'"block"'*"$gd_want"* ]]; else [ -z "$gd_out" ]; fi; then
+        printf "  PASS  %s leaves the token directory empty\n" "$gd_hook"; PASS=$((PASS + 1))
+    else
+        printf "  FAIL  %s (rc=%s) left: %s; output: %s\n" "$gd_hook" "$gd_rc" "$gd_left" "$gd_out"; FAIL=$((FAIL + 1))
+    fi
+    rm -rf "$gd_tokens/.claude"
+done
+rm -rf "$gd_tmp"
+
 # ── Results ───────────────────────────────────────────────────────────
 
 echo ""

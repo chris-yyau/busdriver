@@ -265,6 +265,23 @@ def _ls_ignored(root, specs, *opts, timeout=GIT_TIMEOUT_S):
     return [_decode(x) for x in out.split(b"\0") if x]
 
 
+def _doc_tails(d, state_dir):
+    """Glob tails of the design docs below the directory `d` (which ends in a slash)."""
+    if _in_design_dir(d + "x.md", state_dir):
+        return ["**/*.md"]
+    tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
+    if "/" in state_dir or _in_design_dir(d + "plans/x.md", state_dir):
+        return tails
+    return ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
+
+
+def _narrow_specs(dirs, state_dir):
+    """Pathspecs for the design docs below `dirs`; None when `dirs` cannot be narrowed cheaply."""
+    if len(dirs) > 30 or re.search(r"[\\*?\[]", "".join(dirs)):
+        return None
+    return [":(top,icase,glob)" + d + t for d in dirs for t in _doc_tails(d, state_dir)]
+
+
 def _past_node_modules(root, wide, state_dir):
     """(ignored files found, pathspecs for the rest, if any) in place of `wide`, which walks every
     ignored tree, up to 0.3 s for a node_modules. Git first names the ignored directories
@@ -279,17 +296,16 @@ def _past_node_modules(root, wide, state_dir):
         return [], wide
     dirs = [r for r in named if r.endswith("/")]
     kept = [d for d in dirs if not _in_node_modules(d)]
-    if len(kept) == len(dirs) > 0 or len(kept) > 30 or re.search(r"[\\*?\[]", "".join(kept)):
+    if len(kept) == len(dirs) > 0:
         return [], wide
-    specs = []
-    for d in kept:
-        tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
-        if _in_design_dir(d + "x.md", state_dir):
-            tails = ["**/*.md"]
-        elif "/" not in state_dir and not _in_design_dir(d + "plans/x.md", state_dir):
-            tails = ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
-        specs += [":(top,icase,glob)" + d + t for t in tails]
+    specs = _narrow_specs(kept, state_dir)
+    if specs is None:
+        return [], wide
     return [r for r in named if not r.endswith("/")], specs
+
+
+def _is_compared_ignored(rel, state_dir):
+    return _in_design_dir(rel, state_dir) and not _in_node_modules(rel)
 
 
 def ignored_docs(root, state_dir):
@@ -344,7 +360,7 @@ def dirty_set(root, state_dir):
         if lexical_design(rel, state_dir):
             rels.append(rel)
     rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir))
-             if _in_design_dir(r, state_dir) and not _in_node_modules(r)]
+             if _is_compared_ignored(r, state_dir)]
     result, late = {}, False
     for rel in rels:
         abspath = os.path.join(root, rel)

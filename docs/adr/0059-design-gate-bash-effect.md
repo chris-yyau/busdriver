@@ -37,12 +37,14 @@ running less:
    `git ls-files --others --ignored` and compared like any other, except inside a directory
    named `node_modules` (amended 2026-12-29, #1314: see Consequences). A first call with
    `--directory` names the ignored directories without opening them; when a `node_modules` is
-   among them, the listing gets only the others. It walks every ignored tree, as before, with
-   more than 30 others, when the name of one has a glob character, or when that first call
-   fails or names more than 1 MiB. The first calls of one hook run have 0.25 s of their own, on
-   top of the deadline in point 3, so all the rest has the time it had before. Ignored files
-   matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the
-   ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token
+   among them, the listing gets only the others. A `node_modules` below another ignored
+   directory is still walked, though its docs are not compared. The listing walks every
+   ignored tree, as before, with more than 30 others, when the name of one has a glob
+   character, or when that first call fails or names more than 1 MiB. The first calls of one
+   hook run have 0.25 s of their own, on top of the deadline in point 3, so all the rest has
+   the time it had before. Ignored files matched only by basename (`plan*.md`) stay out:
+   blueprint-review's own run rewrites the ignored
+   `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token
    every review round that the PASS never prunes. A failed ignored listing only warns, and
    what the first call found is then not used.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing

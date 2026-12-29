@@ -74,7 +74,7 @@ expect() {   # expect <want> <cwd> <command>
 }
 
 # GitHub, as a stub gh: one "<repo> <ref> <commit>" line per branch, "wait" for no answer in
-# time. {owner}/{repo} is the repository gh picks by itself. Tracking refs say otherwise on
+# time, "late" for "identical" after 3 s. {owner}/{repo} is the repository gh picks by itself. Tracking refs say otherwise on
 # purpose: another checkout force-pushed stale, and nobody here fetched it.
 mkdir "$TMP/bin" || { echo "  FAIL  mkdir"; exit 1; }
 cat > "$TMP/bin/gh" <<STUB
@@ -87,6 +87,7 @@ at=\$(awk -v r="\$repo" -v h="\$ref" '\$1 == r && \$2 == h { print \$3 }' "$TMP/
 case "\$at" in
     "") echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     wait) exec sleep 30 ;;
+    late) sleep 3; echo identical ;;
     "\$base") echo identical ;;
     *) echo ahead ;;
 esac
@@ -100,6 +101,9 @@ cat > "$TMP/branches" <<BRANCHES
 {owner}/{repo} ${HEADS}other $MB
 {owner}/{repo} ${HEADS}stale $MB
 {owner}/{repo} ${HEADS}slow wait
+{owner}/{repo} ${HEADS}late1 late
+{owner}/{repo} ${HEADS}late2 late
+{owner}/{repo} ${HEADS}late3 late
 {owner}/{repo} me%3A${HEADS}topic $TIP
 {owner}/{repo} them%3A${HEADS}topic $MB
 {owner}/{repo} v1 $TIP
@@ -145,6 +149,7 @@ EOF" \
     'gh pr create --fill --title --head' \
     'gh pr create --fill --attach -Hphoto.png' \
     'gh pr create -t "$T" --body "$B"' \
+    'gh pr create -d=t --title "$T" --body "$B"' \
     "gh pr create --title={a,b} --body '-H Authorization: Bearer x'" \
     'gh pr create -t"${T}fix" --body "$B"' \
     'gh pr create --title fix --body "PID: ${!}"' \
@@ -255,6 +260,14 @@ E
     'git status -s; gh pr create --fill --head topic' \
     'gh pr create --head topic --title "$(git log -1 --format=%s)" --body b' \
     'gh pr create -dF fifo -H topic' \
+    "gh pr create --head topic --title t -F =- <<'EOF'
+b
+EOF" \
+    'gh pr create --head topic -t= -F fifo' \
+    'gh pr create --head topic -b= -T fifo' \
+    'gh pr create --head topic -d=t --body-file=fifo' \
+    'gh pr create -f=t --head other' \
+    'gh pr create --fill -d=t -Hother' \
     "cat fifo | gh pr create --head topic --title 'a << b' --body-file -" \
     "gh repo set-default them/repo && gh pr create --fill --head topic" \
     "GIT_DIR=/tmp/other/.git gh pr create --fill --head topic" \
@@ -347,6 +360,15 @@ if [[ "$SECONDS" -ge 5 && "$SECONDS" -lt 10 ]]; then   # it waited for gh, then 
     PASS=$((PASS + 1)); echo "  ok    blocked after ${SECONDS} s"
 else
     FAIL=$((FAIL + 1)); echo "  FAIL  took ${SECONDS} s"
+fi
+# The requests share one deadline (#1552): each of these answers in time, all three together do not.
+expect allow "$R" "gh pr create --fill --head late1"
+SECONDS=0
+expect block:head "$R" "gh pr create --fill --head late1 --head late2 --head late3"
+if [[ "$SECONDS" -ge 5 && "$SECONDS" -lt 10 ]]; then
+    PASS=$((PASS + 1)); echo "  ok    three late answers blocked after ${SECONDS} s"
+else
+    FAIL=$((FAIL + 1)); echo "  FAIL  three late answers took ${SECONDS} s"
 fi
 mv "$TMP/branches" "$TMP/away"
 expect block:head "$R" "gh pr create --fill --head topic"

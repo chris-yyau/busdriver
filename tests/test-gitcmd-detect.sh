@@ -1938,6 +1938,7 @@ OVERRIDE_YES = [
     # A PR URL carries its own owner/repo — a positional selector, no flag involved.
     'gh pr merge https://github.com/other/repo/pull/31',
     'gh pr merge https://github.com/other/repo/pull/31 --squash --admin',
+    'gh pr merge 31 -s=t -R other/repo',            # -s=t is whole: -R is no value of a `t`
 ]
 OVERRIDE_NO = [
     'gh pr merge 31 --squash',                      # plain merge
@@ -1974,6 +1975,7 @@ OVERRIDE_NO = [
     # Cluster ENDING in a value-taking shorthand: the next token is that value.
     'gh pr merge 31 -st -R',                        # -s bool, -t subject "-R"
     'gh pr merge 31 -db -R',                        # -d bool, -b body "-R"
+    'gh pr merge 31 -t=R --squash',                 # -t subject "R"
 ]
 for c in OVERRIDE_YES:
     check(f"override+ {c!r}", g.gh_pr_repo_override(c, 'merge'), True)

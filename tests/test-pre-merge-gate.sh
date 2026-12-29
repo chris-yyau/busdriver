@@ -949,6 +949,7 @@ rm -f "$CLEAN_MARKER"
 for xrepo_shape in \
     'gh pr merge 31 --squash -R other/repo' \
     'gh pr merge 31 --squash -Rother/repo' \
+    'gh pr merge 31 -s=t -R other/repo' \
     'gh pr merge 31 --squash --repo other/repo' \
     'gh pr merge 31 --squash --repo=other/repo' \
     'gh -R other/repo pr merge 31 --squash' \
@@ -1012,6 +1013,7 @@ rm -f "$CLEAN_MARKER"
 # refusal, not marker staleness.
 for auto_shape in \
     'gh pr merge 31 --squash --auto' \
+    'gh pr merge 31 -s=t --auto' \
     'gh pr merge 31 --auto --delete-branch' \
     'gh pr merge 31 --admin --auto'
 do

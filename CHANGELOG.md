@@ -1,3 +1,38 @@
+## [7.3.8](https://github.com/chris-yyau/busdriver/compare/v7.3.7...v7.3.8) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** write no state when git commit runs inside .git ([#1273](https://github.com/chris-yyau/busdriver/issues/1273)) ([#1662](https://github.com/chris-yyau/busdriver/issues/1662)) ([3dcc3dd](https://github.com/chris-yyau/busdriver/commit/3dcc3dde27ab8710786a7ef8e8c6d333803c02bd))
+
+## [7.3.7](https://github.com/chris-yyau/busdriver/compare/v7.3.6...v7.3.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** keep a protected branch guarded when a tag shares its name ([#1654](https://github.com/chris-yyau/busdriver/issues/1654)) ([#1660](https://github.com/chris-yyau/busdriver/issues/1660)) ([1abe4cd](https://github.com/chris-yyau/busdriver/commit/1abe4cd6b72f815512265678dc0527831987ac0d))
+
+## [7.3.6](https://github.com/chris-yyau/busdriver/compare/v7.3.5...v7.3.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** read a short gh flag's `=` value the way gh does ([#1655](https://github.com/chris-yyau/busdriver/issues/1655), [#1657](https://github.com/chris-yyau/busdriver/issues/1657)) ([#1658](https://github.com/chris-yyau/busdriver/issues/1658)) ([5f15bf5](https://github.com/chris-yyau/busdriver/commit/5f15bf53f3fdb63030226239a897ba561006834e))
+
+## [7.3.5](https://github.com/chris-yyau/busdriver/compare/v7.3.4...v7.3.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **pr-grind:** let the design gate read the worker's Step 6.5 ([#1294](https://github.com/chris-yyau/busdriver/issues/1294)) ([#1659](https://github.com/chris-yyau/busdriver/issues/1659)) ([2a65cc1](https://github.com/chris-yyau/busdriver/commit/2a65cc14557a2e5671dcff795ce31237dddaac6e)), closes [#1064](https://github.com/chris-yyau/busdriver/issues/1064)
+
+## [7.3.4](https://github.com/chris-yyau/busdriver/compare/v7.3.3...v7.3.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **litmus:** key the PR review count by the full branch ref ([#1333](https://github.com/chris-yyau/busdriver/issues/1333)) ([#1656](https://github.com/chris-yyau/busdriver/issues/1656)) ([cf0e00c](https://github.com/chris-yyau/busdriver/commit/cf0e00c7de08cca28b9405d4b8f136cd3ed4c2bf)), closes [#1342](https://github.com/chris-yyau/busdriver/issues/1342) [#1341](https://github.com/chris-yyau/busdriver/issues/1341)
+
 ## [7.3.3](https://github.com/chris-yyau/busdriver/compare/v7.3.2...v7.3.3) (2026-12-28)
 
 

@@ -9,6 +9,7 @@
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/tests/lib/gate-cwd-isolation.sh" || exit 1   # #1064
 unset CLAUDE_PLUGIN_ROOT BUSDRIVER_PLUGIN_ROOT
 export BUSDRIVER_STATE_DIR=.claude
 

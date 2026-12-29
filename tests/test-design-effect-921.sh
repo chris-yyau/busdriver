@@ -676,7 +676,7 @@ sys.path.insert(0, sys.argv[1])
 import design_effect
 orig = design_effect.git
 def git(root, args, *a, **k):
-    if ":(top,glob)pkg/docs/plans/**/*.md" in args:
+    if ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
         raise design_effect.GitError("simulated timeout", 124)
     return orig(root, args, *a, **k)
 design_effect.git = git
@@ -692,7 +692,7 @@ orig, late, n = de.git, False, 0
 def git(root, args, *a, **k):
     global n
     n += "ls-files" in args
-    if late and ":(top,glob)pkg/docs/plans/**/*.md" in args:
+    if late and ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
         de._START -= de.DEADLINE_S
         raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
@@ -706,7 +706,7 @@ print(*sorted(de.dirty_set(sys.argv[2], ".claude")))
 de._START = time.monotonic()
 rec = {"root": sys.argv[2], "head": de.resolve_commit(sys.argv[2], "HEAD"), "files": files}
 def git(root, args, *a, **k):
-    if ":(top,glob)pkg/docs/plans/**/*.md" in args:
+    if ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
         raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
 de.git = git
@@ -731,7 +731,7 @@ git -C "$G" worktree add -q "$G/.claude/worktrees/w" -b wt
 mkrepo "$G/nested/repo"
 ODD=':odd [a]*?\x'
 gput docs/plans/p.md docs/plans/deep/er/q.md docs/specs/b.secret.md docs/specs/private/s.md pkg/docs/plans/private/z.md \
-    private/docs/specs/s.md private/PLAN-y.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
+    private/docs/specs/s.md private/PLAN-y.md docs/PLAN-q.secret.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
     mixed/docs/plans/un.md "$ODD/docs/plans/o.md" nested/repo/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
     kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
 listing(){ # <the docs in and out of node_modules git lists, the ones dirty_set lacks, ls-files pathspecs>

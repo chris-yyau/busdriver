@@ -38,11 +38,11 @@ running less:
    named `node_modules` (amended 2026-12-29, #1314: see Consequences). That call gets only the
    ignored directories `git status --ignored=matching` named, less `node_modules`, and git walks
    nothing else. A `node_modules` below another ignored directory is still walked, and with more
-   than 50 ignored directories every ignored tree is, as before; the docs in them are dropped
-   from the answer. When that call fails, only the top-level `docs/` and `<STATE_DIR>/` are
-   listed, and after the call the directories (50 at most) of the docs seen before it; when that
-   fails too, only the ignored files `git status` itself named are compared. Ignored files
-   matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
+   than 50 other ignored directories every ignored tree is, as before; the docs in them are
+   dropped from the answer. When that call fails, and first when little time is left, only the
+   top-level `docs/` and `<STATE_DIR>/` are listed, and after the call the directories (50 at
+   most) of the docs seen before it; when that fails too, only the ignored files `git status`
+   itself named are compared. Ignored files matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
    `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
    review round that the PASS never prunes. A failed ignored listing only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
@@ -112,7 +112,7 @@ running less:
 - A gitignored design doc inside `node_modules` that a script changes arms nothing. Those are
   installed packages, not this project's designs; 24 checkouts held none. The Write/Edit path
   and the redirect parser still cover one, and so does `status` when it is not ignored. In
-  return this hook spends 173 ms of CPU per Bash call instead of 542 ms in a checkout with
+  return this hook spends 163 ms of CPU per Bash call instead of 531 ms in a checkout with
   dependencies installed (medians of 25).
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.

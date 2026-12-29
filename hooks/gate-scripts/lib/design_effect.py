@@ -258,24 +258,22 @@ def _in_node_modules(rel):
     return "node_modules" in rel.split("/")
 
 
-def ignored_docs(root, state_dir, ignored, known):
-    """The files among the `ignored` paths status named, and those in its directories
-    (trailing slash), which it does not open. The wide pass has git walk only these, less
-    node_modules: that cost up to 0.3 s and holds installed packages (ADR 0059). The anchored
-    pass covers the top-level docs/ and <STATE_DIR>/, and the directories of the `known` docs
-    (those seen before the call) so they are still compared after it: it runs only when the
-    wide pass fails, or first when a timeout there would leave it no time.
+def ignored_docs(root, state_dir, dirs, known):
+    """The .md files git lists in the ignored directories `dirs` (trailing slash), those in
+    node_modules left out: walking them cost up to 0.3 s and they hold installed packages
+    (ADR 0059). The anchored pass covers the top-level docs/ and <STATE_DIR>/, and the
+    directories of the `known` docs (those seen before the call) so they are still compared
+    after it: it runs only when the wide pass fails, or first when a timeout there would leave
+    it no time.
     shortcut: a node_modules below another ignored directory is walked, as every one was before;
     skip it too if a checkout shows that costing time (a pathspec cannot, ADR 0059)."""
-    dirs = [r for r in ignored if r.endswith("/") and not _in_node_modules(r)]
-    ignored = [r for r in ignored if not r.endswith("/")]
     if not dirs:
-        return ignored
+        return []
 
     def below(d, pattern):
-        return ":(top,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
+        return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
 
-    if len(dirs) > 50:  # git tries every pathspec on every path: walk all ignored trees
+    if len(dirs) > 50:  # git tries every pathspec on every path
         wide = _dir_pathspecs(state_dir)
     else:
         wide = [below(d, p) for d in dirs
@@ -284,10 +282,13 @@ def ignored_docs(root, state_dir, ignored, known):
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
     # shortcut: 50 more directories at most; raise it if a checkout ever holds more
-    below_ignored, listed = tuple(dirs), ("docs/", state_dir + "/")
-    more = {r[:r.rindex("/") + 1] for r in known
-            if r.startswith(below_ignored) and not r.startswith(listed)}
+    named, more = set(dirs), set()
+    for r in known:
+        ups = [r[:m.end()] for m in re.finditer("/", r)]
+        if not named.isdisjoint(ups) and ups[0] not in ("docs/", state_dir + "/"):
+            more.add(ups[-1])
     anchored += [below(d, "*.md") for d in sorted(more)[:50]]
+    ignored = []
     for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
         found = _ls_ignored(root, specs)
         ignored += found or []
@@ -309,22 +310,30 @@ def dirty_set(root, state_dir, known=()):
 
     A path whose hashing the deadline cuts off gets the `unhashed:` sentinel, so the
     caller still knows it was dirty."""
+    # --ignored=matching names an ignored directory without opening it, so status takes no longer
+    # with it (24 checkouts: 4 to 52 ms either way, at most 3 more directories visited), and
+    # every git that knows --no-renames (2.18) knows it too.
     out = git(root, ["--no-optional-locks", "status", "--porcelain", "-z", "-uall",
                      "--ignored=matching", "--no-renames", "--ignore-submodules=all",
                      "--"] + _pathspecs(state_dir))
-    rels, ignored = [], []
+    rels, dirs = [], []
     for rec in out.split(b"\0"):
         if len(rec) < 4:
             continue
         xy, rel = _decode(rec[:2]), _decode(rec[3:])
         if xy == "!!":
-            ignored.append(rel)
+            if _in_node_modules(rel):
+                continue
+            if rel.endswith("/"):
+                dirs.append(rel)
+            elif _in_design_dir(rel, state_dir):
+                rels.append(rel)
             continue
         if "U" in xy or xy in ("AA", "DD"):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir, ignored, known))
+    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir, dirs, known))
              if _in_design_dir(r, state_dir) and not _in_node_modules(r)]
     result, late = {}, False
     for rel in dict.fromkeys(rels):

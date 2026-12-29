@@ -251,7 +251,8 @@ def _in_node_modules(rel):
 
 
 def _ls_ignored(root, specs, *opts, timeout=GIT_TIMEOUT_S):
-    """Ignored files matching `specs`; None (warned) when they could not be listed."""
+    """Ignored files matching `specs`; None when they could not be listed (warned, unless
+    `opts` says this is the naming call, which ignored_docs can do without)."""
     try:
         out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                          *opts, "--"] + specs, timeout=timeout)
@@ -259,32 +260,27 @@ def _ls_ignored(root, specs, *opts, timeout=GIT_TIMEOUT_S):
         if not opts:
             warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
         return None
+    if opts and len(out) > 1 << 20:  # splitting it would take time from the listing
+        return None
     return [_decode(x) for x in out.split(b"\0") if x]
 
 
-def _below(d, tail):
-    return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + tail
-
-
-def _wide_specs(root, state_dir):
-    """(ignored files already listed, the pathspecs that list the rest, if any). Listing with
-    `_dir_pathspecs` walks every ignored tree, up to 0.3 s for a node_modules. So git first
-    names the ignored directories without opening them, and when a node_modules is among them
-    only the others are listed (ADR 0059).
-    shortcut: git walks a node_modules below another ignored directory, and every tree for more
-    than 30 other directories (it tries every pathspec on every path) or a top-level name with
-    `\\ * ? [` (it stops matching a prefix there); narrow those too if they cost time."""
-    wide = _dir_pathspecs(state_dir)
+def _past_node_modules(root, wide, state_dir):
+    """(ignored files found, pathspecs for the rest, if any) in place of `wide`, which walks every
+    ignored tree, up to 0.3 s for a node_modules. Git first names the ignored directories
+    without opening them; with a node_modules among them, only the others are listed (ADR 0059).
+    shortcut: a node_modules below another ignored directory is still walked, and `wide` stays
+    for more than 30 other directories (git tries every pathspec on every path) or a name with
+    `\\ * ? [` (git stops matching the prefix there); narrow those too if they cost time."""
     named = None
     if _naming_left > 0:
         named = _ls_ignored(root, wide, "--directory", timeout=_naming_left)
     if named is None:
         return [], wide
-    files = [r for r in named if not r.endswith("/")]
     dirs = [r for r in named if r.endswith("/")]
     kept = [d for d in dirs if not _in_node_modules(d)]
-    if len(kept) == len(dirs) > 0 or len(kept) > 30:
-        return files, wide  # listed again, but kept when that listing fails
+    if len(kept) == len(dirs) > 0 or len(kept) > 30 or re.search(r"[\\*?\[]", "".join(kept)):
+        return [], wide
     specs = []
     for d in kept:
         tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
@@ -292,48 +288,37 @@ def _wide_specs(root, state_dir):
             tails = ["**/*.md"]
         elif "/" not in state_dir and not _in_design_dir(d + "plans/x.md", state_dir):
             tails = ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
-        specs += [_below(d, t) for t in tails]
-    return files, specs
+        specs += [":(top,icase,glob)" + d + t for t in tails]
+    return [r for r in named if not r.endswith("/")], specs
 
 
-def ignored_docs(root, state_dir, known):
-    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one. The
-    anchored pass covers the top-level docs/ and <STATE_DIR>/, and the directories of the
-    `known` docs (seen before the call, not named by status after it) so they are still
-    compared: it runs only when the `**/` pass fails, or first when a timeout there would leave
-    it no time."""
+def ignored_docs(root, state_dir):
+    """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
+    walks every ignored tree it gets. In the anchored pass a literal first component
+    lets git prune, so it is fast: it runs only when the `**/` pass fails, or first when a
+    timeout there would leave it no time."""
     global _START, _naming_left
     began = time.monotonic()
-    ignored, wide = _wide_specs(root, state_dir)
-    spent = min(time.monotonic() - began, _naming_left)
+    files, wide = _past_node_modules(root, _dir_pathspecs(state_dir), state_dir)
+    spent = time.monotonic() - began
     _naming_left -= spent
     _START += spent  # so both passes have the time they had without it
     if not wide:
-        return ignored
-
-    def anchored():
-        specs = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
-                 for d in ("docs", state_dir) for k in ("plans", "specs")]
-        # shortcut: 50 known directories at most, none whose top-level name has a glob character
-        # (git would walk every tree for it); raise it if a checkout ever holds more
-        more = set()
-        for r in known:
-            if len(more) == 50 or remaining() <= 0:
-                break
-            if (_in_design_dir(r, state_dir) and not r.startswith(("docs/", state_dir + "/"))
-                    and not re.search(r"[\\*?\[]", r.split("/")[0])):
-                more.add(r[:r.rindex("/") + 1])
-        return specs + [_below(d, "*.md") for d in more]
-
-    for specs in (wide, None) if remaining() > GIT_TIMEOUT_S + 0.5 else (None, wide):
-        found = _ls_ignored(root, specs or anchored())
+        return files
+    anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
+                for d in ("docs", state_dir) for k in ("plans", "specs")]
+    ignored = []
+    for specs in (wide, anchored) if remaining() > GIT_TIMEOUT_S + 0.5 else (anchored, wide):
+        found = _ls_ignored(root, specs)
         ignored += found or []
-        if specs and found is not None:
+        if specs is wide and found is not None:
+            # Not when it fails: a doc only one half of the call lists looks changed.
+            ignored += files
             break
     return ignored
 
 
-def dirty_set(root, state_dir, known=()):
+def dirty_set(root, state_dir):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
     Gitignored docs are listed separately, and only inside a plans/ or specs/ directory
@@ -358,9 +343,7 @@ def dirty_set(root, state_dir, known=()):
             continue
         if lexical_design(rel, state_dir):
             rels.append(rel)
-    seen = set(rels)
-    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir,
-                                                   (r for r in known if r not in seen)))
+    rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir))
              if _in_design_dir(r, state_dir) and not _in_node_modules(r)]
     result, late = {}, False
     for rel in rels:
@@ -766,7 +749,7 @@ def process_doc(mo, root, rel, downgrade, marker_dir, state_dir, classify=True):
 def candidates_for(rec, state_dir):
     """[(rel, downgrade)] for one recorded root; raises GitError/Deadline on status failure."""
     root, pre = rec["root"], rec["files"]
-    post = dirty_set(root, state_dir, pre)
+    post = dirty_set(root, state_dir)
     decided, pending, nodown = [], {}, set()
     need_pre_head = []
     for rel, entry in post.items():

@@ -1,3 +1,10 @@
+## [7.3.5](https://github.com/chris-yyau/busdriver/compare/v7.3.4...v7.3.5) (2026-12-29)
+
+
+### Bug Fixes
+
+* **pr-grind:** let the design gate read the worker's Step 6.5 ([#1294](https://github.com/chris-yyau/busdriver/issues/1294)) ([#1659](https://github.com/chris-yyau/busdriver/issues/1659)) ([2a65cc1](https://github.com/chris-yyau/busdriver/commit/2a65cc14557a2e5671dcff795ce31237dddaac6e)), closes [#1064](https://github.com/chris-yyau/busdriver/issues/1064)
+
 ## [7.3.4](https://github.com/chris-yyau/busdriver/compare/v7.3.3...v7.3.4) (2026-12-29)
 
 

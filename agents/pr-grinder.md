@@ -402,26 +402,16 @@ non-clean values are advisory and may differ from the dispatcher's final value.
 
 Now compute the ledger, against the HEAD you reviewed. A fix you staged is not on the PR yet; the dispatcher computes the ledger again after it pushes.
 
+Run it as written, under bash and never in the Bash tool's own shell: that can be zsh, where a sourced file cannot locate its own directory (`BASH_SOURCE` is empty) and would look for its helpers in the checkout under review. Substitute the `<...>` literals from your context block first. The block holds no comments and no functions on purpose: with them the design-review gate cannot read it, and refuses it whenever a design in this repository awaits review (#1294).
+
 ```bash
-# Run the whole step under bash, never in the Bash tool's own shell: that can be zsh,
-# where a sourced file cannot locate its own directory (BASH_SOURCE is empty) and
-# would look for its helpers in the checkout under review. The quoted heredoc keeps
-# the outer shell from expanding anything; substitute the <...> literals first.
 bash -s <<'STEP_6_5'
 PR_NUMBER=<PR_NUMBER>
-# <PR_NUMBER>, <OWNER> and <REPO> are the literals from your context block.
-# Source the helper, do not execute it: it sets and exports the ack sources. A failed fetch
-# leaves FETCH_OK=0, and scripts/ack-ledger.sh then reads every bot as `stale` (fail-closed).
-# Acks count only for the commit you reviewed, in the repository you triaged, so record the
-# commit before any network call and clear any earlier snapshot first.
 _reviewed_head=$(git rev-parse HEAD) || _reviewed_head=""
 unset FETCH_OK FETCHED_REPO HEAD_FULL_SHA
-# shellcheck source=scripts/fetch-pr-state.sh disable=SC1091
 . "${CLAUDE_PLUGIN_ROOT}/scripts/fetch-pr-state.sh" <PR_NUMBER> || FETCH_OK=0
-# A push that landed meanwhile, or gh pointing elsewhere, fails closed to `stale`.
 _got=$(printf '%s' "${FETCHED_REPO:-}" | tr '[:upper:]' '[:lower:]') || _got=""
 _want=$(printf '%s' "<OWNER>/<REPO>" | tr '[:upper:]' '[:lower:]') || _want=""
-# A placeholder left unsubstituted would read as a plain mismatch; say so instead.
 case "$_want" in *'<'*|*'>'*) echo "❌ Step 6.5: <OWNER>/<REPO> was not substituted" >&2; _want="" ;; esac
 if [ "${FETCH_OK:-0}" != "1" ] \
    || [ -z "$_reviewed_head" ] || [ "${HEAD_FULL_SHA:-}" != "$_reviewed_head" ] \
@@ -429,36 +419,29 @@ if [ "${FETCH_OK:-0}" != "1" ] \
    || [ -z "$_got" ] || [ "$_got" != "$_want" ]; then
   FETCH_OK=0; export FETCH_OK
 fi
-
-# Per-bot ack: <short-sha> | none | stale (and, for kody-ai only, the ADR 0064 waiver token
-# `skipped-unlicensed`). ACK_EMIT_TIER=1 gives "<sha>:<tier>"; both tags come from that one call.
 ACK_SCRIPT="${CLAUDE_PLUGIN_ROOT}/scripts/ack-ledger.sh"
-_at() { ACK_EMIT_TIER=1 bash "$ACK_SCRIPT" "$1" 2>/dev/null || echo stale; }
-_ackpart() { printf '%s' "${1%%:*}"; }                                    # token before ":"
-_tierpart() { case "$1" in *:*) printf '%s' "${1##*:}" ;; *) printf 'none' ;; esac; }  # after ":", else "none"
-_kody=$(_at kody-ai)
-ACKS="kody-ai=$(_ackpart "$_kody")"
-ACK_TIERS="kody-ai=$(_tierpart "$_kody")"
+_kody=$(ACK_EMIT_TIER=1 bash "$ACK_SCRIPT" kody-ai 2>/dev/null) || _kody=stale
+_tier=none
+if [ "${_kody#*:}" != "$_kody" ]; then _tier="${_kody##*:}"; fi
+ACKS="kody-ai=${_kody%%:*}"
+ACK_TIERS="kody-ai=$_tier"
 echo "Ack ledger: $ACKS"
 echo "Ack tiers: $ACK_TIERS"
-# Codex is tracked in its OWN field, NOT folded into ACKS (see Step 2.5).
-CODEX_ACK=$(_ackpart "$(_at chatgpt-codex-connector)")
+_codex=$(ACK_EMIT_TIER=1 bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null) || _codex=stale
+CODEX_ACK="${_codex%%:*}"
 echo "Codex ack: $CODEX_ACK"
-
-# --- Codex sole-stale-blocker auto-re-trigger (bounded N per HEAD, ADR 0005) ---
-# Codex re-reviews only on a *push*. On a WAIT-round (nothing staged, so HEAD will not move)
-# where Codex is the SOLE stale ack, ask it to re-review HEAD, or the gate dead-ends at
-# --max-wait. Call this on EVERY qualifying wait-round: the helper owns the budget, cooldown
-# and opt-out. Do NOT add a caller-side "already nudged" check (#673) or a sleep (#679).
-# `git diff --cached --quiet` is the WHOLE predicate, the same expression the dispatcher
-# routes on. Do NOT re-add clauses for unstaged or untracked files: neither can become a push,
-# and testing them silenced the nudge for weeks (#678).
 if git diff --cached --quiet 2>/dev/null \
-   && [ "$CODEX_ACK" = "stale" ] && ! printf '%s' "$ACKS" | grep -q '=stale'; then
+   && [ "$CODEX_ACK" = "stale" ] && [ "${ACKS#*=stale}" = "$ACKS" ]; then
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-retrigger.sh" "$PR_NUMBER" "${HEAD_FULL_SHA:-$HEAD_SHA}" || true
 fi
 STEP_6_5
 ```
+
+What it does, in order:
+
+- **Fetch.** It sources `fetch-pr-state.sh` (never executes it), because that sets and exports the ack sources. A failed fetch leaves `FETCH_OK=0`, and `ack-ledger.sh` then reads every bot as `stale` (fail-closed). Acks count only for the commit you reviewed, in the repository you triaged: a push that landed meanwhile, or `gh` pointing at another repository, also ends in `stale`.
+- **Per-bot ack.** `<short-sha>`, `none` or `stale` (and, for `kody-ai` only, the ADR 0064 waiver token `skipped-unlicensed`). `ACK_EMIT_TIER=1` gives `<sha>:<tier>`, so both tags come from one call; a value with no `:` is tier `none`. Codex is tracked in its own field, not folded into `ACKS` (see Step 2.5).
+- **Codex re-trigger** (bounded N per HEAD, ADR 0005). Codex re-reviews only on a *push*. On a wait-round (nothing staged, so HEAD will not move) where Codex is the SOLE stale ack, it asks Codex to re-review HEAD, or the gate dead-ends at `--max-wait`. It runs on EVERY qualifying wait-round: the helper owns the budget, cooldown and opt-out. Do NOT add a caller-side "already nudged" check (#673) or a sleep (#679). `git diff --cached --quiet` is the WHOLE test for a wait-round, the same expression the dispatcher routes on. Do NOT re-add clauses for unstaged or untracked files: neither can become a push, and testing them silenced the nudge for weeks (#678).
 
 The block prints three lines. Emit the `Ack ledger:` value (`$ACKS`) verbatim as `RESULT_REVIEWER_ACKS`, the `Ack tiers:` value (`$ACK_TIERS`) verbatim as `RESULT_ACK_TIERS`, and the `Codex ack:` value (`$CODEX_ACK`) verbatim as `RESULT_CODEX_ACK`. The dispatcher feeds `$ACKS` back as next round's `PRIOR_REVIEWER_ACKS` and uses it to gate `clean`; it reads `$ACK_TIERS` only at invariant-check time (Invariant 3's bodyless-ack exemption) and does not echo it back to the next round. `RESULT_CODEX_ACK` is gated identically to a registered bot (a `stale` value blocks `clean`) but is transported separately because Codex is not one of the registered bots in the `RESULT_REVIEWER_ACKS` contract — see Step 2.5.
 
@@ -481,7 +464,7 @@ Stop the round and return `RESULT_STATUS: bail` with the appropriate `RESULT_BAI
 | `gh` CLI auth or rate-limit errors that you can't resolve | `env` |
 | Step 1 returns exit 13 twice in a row: required checks still pending after two full waits | `env` |
 | `WORKTREE_DIR` missing or unreadable | `env` |
-| A PreToolUse gate blocks a Write/Edit/MultiEdit/Bash you cannot route around (design-review, or the freeze guard on Write/Edit/MultiEdit) — surface it, never create a skip file | `env` |
+| A PreToolUse gate blocks a Write/Edit/MultiEdit/Bash you cannot route around (design-review, or the freeze guard on Write/Edit/MultiEdit) — surface it, never create a skip file. Another route is one the block message names; rerunning the refused command from a script file, `bash -c` or another tool is not one (#1294) | `env` |
 
 **Why history-rewrite bails are `judgment`.** The worker physically *can* invoke `git commit --amend` or `git filter-branch` and force-push, but doing so destroys SHAs that downstream consumers (other clones, the PR's review-thread anchors, ack-ledger entries, claude-mem observations) may already reference. That's a blast-radius decision the operator owns. Categorizing as `judgment` forces the operator to choose between a fix-up commit, a manual rewrite, or scoping the fix differently. The trigger is named broadly ("rewriting published git history") rather than enumerating individual git verbs because the test isn't *which command* — it's *whether the action would invalidate any commit SHA already on the remote*. New commits added on top are always fine; anything that re-hashes an existing commit is not.
 

@@ -70,7 +70,7 @@ describe('pr-grinder Step 6.5: wait-round guard predicate', () => {
     // Guards the other half of the condition: the nudge must not fire while a
     // registered bot is also stale (that round is waiting on them, not on Codex).
     expect(guard()).toContain('$CODEX_ACK" = "stale"');
-    expect(guard()).toContain("grep -q '=stale'");
+    expect(guard()).toContain('[ "${ACKS#*=stale}" = "$ACKS" ]');
   });
 
   /**

@@ -35,16 +35,17 @@ running less:
 2. **Ignored docs** (spec "Non-goals", "Residuals"). Gitignored docs inside a `plans/` or
    `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are listed with
    `git ls-files --others --ignored` and compared like any other, except inside a directory
-   named `node_modules` (amended 2026-12-29, #1314: see Consequences). That call gets only the
-   ignored directories `git status --ignored=matching` named, less `node_modules`, and git walks
-   nothing else. A `node_modules` below another ignored directory is still walked, and with more
-   than 50 other ignored directories every ignored tree is, as before; the docs in them are
-   dropped from the answer. When that call fails, and first when little time is left, only the
-   top-level `docs/` and `<STATE_DIR>/` are listed, and after the call the directories (50 at
-   most) of the docs seen before it; when that fails too, only the ignored files `git status`
-   itself named are compared. Ignored files matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
-   `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
-   review round that the PASS never prunes. A failed ignored listing only warns.
+   named `node_modules` (amended 2026-12-29, #1314: see Consequences). When
+   `git status --ignored=matching` names a `node_modules` directory, that call gets only the
+   other ignored directories it named, so git skips the rest. A `node_modules` below another
+   ignored directory is still walked, and with more than 50 other ignored directories every
+   ignored tree is, as before; the docs in them are dropped from the answer. When that call
+   fails, and first when little time is left, only the top-level `docs/` and `<STATE_DIR>/`
+   are listed, and after the call the directories (50 at most) of the docs seen before it;
+   when that fails too, only the ignored files `git status` itself named are compared. Ignored
+   files matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites
+   the ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a
+   token every review round that the PASS never prunes. A failed ignored listing only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting
@@ -112,7 +113,7 @@ running less:
 - A gitignored design doc inside `node_modules` that a script changes arms nothing. Those are
   installed packages, not this project's designs; 24 checkouts held none. The Write/Edit path
   and the redirect parser still cover one, and so does `status` when it is not ignored. In
-  return this hook spends 163 ms of CPU per Bash call instead of 531 ms in a checkout with
+  return this hook spends 165 ms of CPU per Bash call instead of 521 ms in a checkout with
   dependencies installed (medians of 25).
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.

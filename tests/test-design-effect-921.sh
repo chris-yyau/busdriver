@@ -669,14 +669,14 @@ clear_tokens "$Q"
 printf 'pkg/docs/plans/\n' >>"$Q/.gitignore"; commit_all "$Q"
 call "\"$PY\" \"$TOOLS/put.py\" pkg/docs/plans/n.md '# n\\n'" "$Q"
 eq "ignored doc in a nested docs/plans/ written by a script: arms" "$(tokens "$Q")" 1
-# The wide pass failing (a timeout walking a big ignored tree) keeps the top-anchored listing.
+# The `**/` pass failing (a timeout walking node_modules) keeps the top-anchored listing.
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import design_effect
 orig = design_effect.git
 def git(root, args, *a, **k):
-    if ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
+    if "ls-files" in args and any(x.endswith("**/docs/**/plans/**/*.md") for x in args):
         raise design_effect.GitError("simulated timeout", 124)
     return orig(root, args, *a, **k)
 design_effect.git = git
@@ -692,7 +692,7 @@ orig, late, n = de.git, False, 0
 def git(root, args, *a, **k):
     global n
     n += "ls-files" in args
-    if late and ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
+    if late and any(x.endswith("**/docs/**/plans/**/*.md") for x in args) and "ls-files" in args:
         de._START -= de.DEADLINE_S
         raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
@@ -705,23 +705,27 @@ print(*sorted(de.dirty_set(sys.argv[2], ".claude")))
 # After the call the nested doc is compared all the same, as the call before it saw it.
 de._START = time.monotonic()
 rec = {"root": sys.argv[2], "head": de.resolve_commit(sys.argv[2], "HEAD"), "files": files}
+failed = 0
 def git(root, args, *a, **k):
-    if ":(top,icase,glob)pkg/docs/plans/**/*.md" in args:
+    global failed
+    if "ls-files" in args and any(x.endswith("**/docs/**/plans/**/*.md") for x in args):
+        failed += 1
         raise de.GitError("simulated timeout")
     return orig(root, args, *a, **k)
 de.git = git
 print(*de.candidates_for(rec, ".claude"))
 open(sys.argv[2] + "/pkg/docs/plans/n.md", "a").write("changed")
-print(*de.candidates_for(rec, ".claude"))' "$LIB" "$Q" 2>/dev/null)"
+print(*de.candidates_for(rec, ".claude"), failed)' "$LIB" "$Q" 2>/dev/null)"
 eq "ignored docs: one pass lists all of them; a late nested timeout keeps the anchored ones" "$IGN" \
     "1 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
 .claude/plans/p.md docs/specs/private/s.md
 
-('pkg/docs/plans/n.md', True)"
+('pkg/docs/plans/n.md', True) 2"
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
 # The listing against git's own of every ignored file: the same docs, less those in node_modules;
-# a node_modules that status names is not passed on. Past 50 ignored directories git walks them all, for the same docs.
+# a node_modules that status names is not passed on. Past 50 ignored directories git walks them
+# all, for the same docs.
 G="$TMP/ign"; mkrepo "$G"
 printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
@@ -772,7 +776,7 @@ got = de.dirty_set(sys.argv[2], ".claude", dict.fromkeys(docs, ""))
 n = []
 de._ls_ignored = lambda root, specs: n.append(len(specs))
 for d in ("private/docs/plans/%d/x.md", "docs/plans/%d/x.md", ".claude/specs/%d/x.md", "a/docs/plans/%d/x.md"):
-    de.ignored_docs(sys.argv[2], ".claude", ["private/", "docs/", ".claude/"], [d % i for i in range(60)])
+    de.ignored_docs(sys.argv[2], ".claude", ["private/", "docs/", ".claude/", "node_modules/"], [d % i for i in range(60)])
 print(*[r in got for r in docs], *n)' "$LIB" "$G" 2>&1)"
 eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one nor a nested repository's" "$IGN" "False False False True True 6 54 6 4 6 4 6 4"
 

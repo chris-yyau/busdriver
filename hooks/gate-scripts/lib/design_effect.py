@@ -259,30 +259,33 @@ def _in_node_modules(rel):
 
 
 def ignored_docs(root, state_dir, dirs, known):
-    """The .md files git lists in the ignored directories `dirs` (trailing slash), those in
-    node_modules left out: walking them cost up to 0.3 s and they hold installed packages
-    (ADR 0059). The anchored pass covers the top-level docs/ and <STATE_DIR>/, and the
+    """The .md files git lists in the ignored directories `dirs` (trailing slash) for the caller
+    to filter. The wide pass walks every ignored tree, except that git is not sent into a
+    node_modules in `dirs`: that cost up to 0.3 s and holds installed packages (ADR 0059).
+    The anchored pass covers the top-level docs/ and <STATE_DIR>/, and the
     directories of the `known` docs (those seen before the call) so they are still compared
     after it: it runs only when the wide pass fails, or first when a timeout there would leave
     it no time.
     shortcut: a node_modules below another ignored directory is walked, as every one was before;
     skip it too if a checkout shows that costing time (a pathspec cannot, ADR 0059)."""
-    if not dirs:
+    kept = [d for d in dirs if not _in_node_modules(d)]
+    if not kept:
         return []
 
     def below(d, pattern):
         return ":(top,icase,glob)" + re.sub(r"([\\*?\[])", r"\\\1", d) + pattern
 
-    if len(dirs) > 50:  # git tries every pathspec on every path
+    # Git tries every pathspec on every path, so name the directories only to skip some.
+    if len(kept) == len(dirs) or len(kept) > 50:
         wide = _dir_pathspecs(state_dir)
     else:
-        wide = [below(d, p) for d in dirs
+        wide = [below(d, p) for d in kept
                 for p in (("**/*.md",) if _in_design_dir(d + "x.md", state_dir)
                           else ("**/plans/**/*.md", "**/specs/**/*.md"))]
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
     # shortcut: 50 more directories at most; raise it if a checkout ever holds more
-    named, more = set(dirs), set()
+    named, more = set(kept), set()
     for r in known:
         ups = [r[:m.end()] for m in re.finditer("/", r)]
         if not named.isdisjoint(ups) and ups[0] not in ("docs/", state_dir + "/"):
@@ -322,11 +325,9 @@ def dirty_set(root, state_dir, known=()):
             continue
         xy, rel = _decode(rec[:2]), _decode(rec[3:])
         if xy == "!!":
-            if _in_node_modules(rel):
-                continue
             if rel.endswith("/"):
                 dirs.append(rel)
-            elif _in_design_dir(rel, state_dir):
+            elif _in_design_dir(rel, state_dir) and not _in_node_modules(rel):
                 rels.append(rel)
             continue
         if "U" in xy or xy in ("AA", "DD"):

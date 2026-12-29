@@ -37,7 +37,7 @@ has "it applies only after a successful withdrawal" "$CAP" "marker withdrawal ha
 has "the first refusal records the head" "$FIRST" 'add the SHA to `COMPLETION_REENTRY_HEADS`, then re-run the loop'
 has "a re-entry needs both budgets" "$FIRST" '(`fix_round < MAX_FIX` and `wait_round < MAX_WAIT`)'
 has "the second refusal dispatches nothing" "$SECOND" "do NOT dispatch another round"
-has "a spent budget does not repeat the downgrade" "$SECOND" "do not run the downgrade again"
+has "a spent budget is one of the two limits" "$SECOND" "or a budget is spent): do NOT dispatch another round"
 has "the second refusal bails env" "$SECOND" 'BAIL with `RESULT_BAIL_CATEGORY=env`'
 has "the second refusal quotes its reason" "$SECOND" "quote the refusal verbatim"
 has "another head in between (A, B, A) buys nothing" "$CAP" "no later round removes an entry"

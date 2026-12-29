@@ -59,7 +59,7 @@ def git_line(*args):
 
 
 def main_root():
-    """The main checkout, resolved as scripts/advisory-downgrade-optin.sh resolves it; None fails closed.
+    """The main checkout, from `git worktree list`; None fails closed.
     `-z` (git >= 2.36) keeps a path with a tab, quote or newline byte-exact instead of C-quoted."""
     wt, sep = git("worktree", "list", "--porcelain", "-z"), "\0"
     if wt is None:  # git < 2.36 has no -z; an unusual path then fails the work-tree check below

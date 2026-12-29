@@ -160,9 +160,6 @@ test-pass-merge-launder-782	2
 test-ack-ledger-content-identity	1
 test-ack-ledger-resolved	1
 test-adr-0038-tdd-not-default	1
-test-advisory-downgrade-optin	1
-test-advisory-downgrade-revalidate	1
-test-advisory-stale-downgrade	1
 test-agent-effort-tiers	1
 test-agy-prose-lane	1
 test-approver-gap-compose	1
@@ -194,7 +191,6 @@ test-disable-all-hooks-r1	1
 test-dispatch-answer-mode-1223	1
 test-dispatcher-zombie-lock-582	1
 test-docs-context	1
-test-enable-advisory-downgrade	1
 test-excluded-logic-integrity-278	1
 test-fetch-pr-state-shape	1
 test-fetch-pr-state-zsh	1

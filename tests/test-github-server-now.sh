@@ -27,7 +27,7 @@ eq "$(conv 'date: Wed, 08 Jul 2026 16:25:31 GMT')" "2026-07-08T16:25:31Z" "lower
 # Every other case here is hand-typed and CR-free, which is exactly why the live
 # path could return empty forever without a single test noticing: real headers are
 # CRLF-terminated (RFC 7230), and the trailing CR made `$7 == "GMT"` compare
-# against "GMT\r" and fail, so ADR 0012's downgrade could never fire.
+# against "GMT\r" and fail, so every caller failed closed.
 eq "$(conv "$(printf 'Date: Wed, 08 Jul 2026 16:25:31 GMT\r')")" "2026-07-08T16:25:31Z" \
   "CRLF-terminated live header -> ISO"
 eq "$(conv "$(printf 'date: Thu, 16 Jul 2026 19:32:24 GMT\r')")" "2026-07-16T19:32:24Z" \

@@ -26,6 +26,7 @@ import sys
 sys.path[:] = [p for p in sys.path if p not in ("", ".")]
 
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -265,37 +266,41 @@ def ignored_docs(root, state_dir, ignored):
     out as git does, and node_modules: walking it cost up to 0.3 s per half, and it holds
     installed packages (ADR 0059).
 
-    Directories inside a plans/ or specs/ go first, then the top-level docs/, <STATE_DIR>/ and
-    the rest; a walk out of time keeps the docs it found. If the pre-call walk found fewer than
+    Directories inside a plans/ or specs/ go first, then the shallowest, docs/ and then
+    <STATE_DIR>/ before their siblings. A walk out of time keeps the docs it found and loses the
+    rest. If the pre-call walk found fewer than
     the post-call one, the docs in between arm unchanged: whether the call touched them is
     unknown, and unknown arms (ADR 0059, point 3)."""
-    found, failed, queues = [], None, ([], [], [], [])
+    found, failed, heap = [], None, []
+    floor = max(0, remaining() - GIT_TIMEOUT_S)
+
+    def tick():
+        if remaining() <= floor:
+            raise Deadline()
 
     def push(rel):
-        queues[0 if _in_design_dir(rel + "x.md", state_dir) else 1 if rel.startswith("docs/")
-               else 2 if rel.startswith(state_dir + "/") else 3].append(rel)
+        heapq.heappush(heap, (not _in_design_dir(rel + "x.md", state_dir), rel.count("/"),
+                              rel != "docs/", rel != state_dir + "/", rel))
 
-    for rel in ignored:
-        if "node_modules" in rel.split("/"):
-            continue
-        if rel.endswith("/"):
-            push(rel)
-        elif _in_design_dir(rel, state_dir):
-            found.append(rel)
-    floor = max(0, remaining() - GIT_TIMEOUT_S)
     try:
-        while any(queues):
-            if remaining() <= floor:  # here too: an empty directory yields no entry
-                raise Deadline()
-            rel = next(q for q in queues if q).pop()
+        for rel in ignored:
+            tick()
+            if "node_modules" in rel.split("/"):
+                continue
+            if rel.endswith("/"):
+                push(rel)
+            elif _in_design_dir(rel, state_dir):
+                found.append(rel)
+        while heap:
+            tick()  # here too: an empty directory yields no entry
+            rel = heapq.heappop(heap)[-1]
             path = os.path.join(root, rel)
             if os.path.lexists(os.path.join(path, ".git")) and _is_repo(path):
                 continue
             try:
-                with os.scandir(path) as it:
+                with os.scandir(path) as it:  # opened by name, as git opens it
                     for e in it:
-                        if remaining() <= floor:
-                            raise Deadline()
+                        tick()
                         if e.is_dir(follow_symlinks=False):
                             if e.name not in (".git", "node_modules"):
                                 push(rel + e.name + "/")

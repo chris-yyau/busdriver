@@ -704,18 +704,21 @@ for empty in (False, True):
         for n in "12":
             os.makedirs(os.path.join(plans, "empty" + n))
     de._START, read = time.monotonic(), []
-    print(sum(r.startswith("pkg/") for r in de.dirty_set(root, ".claude")), len(read))' "$LIB" "$Q" 2>"$TMP/ign.err")"
+    print(sum(r.startswith("pkg/") for r in de.dirty_set(root, ".claude")), len(read))
+de._START -= de.DEADLINE_S
+print(de.ignored_docs(root, ".claude", ["docs/plans/x.md"]))' "$LIB" "$Q" 2>"$TMP/ign.err")"
 eq "ignored docs: one git call lists all of them; a walk stops when its time is up" "$IGN" \
     "0 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md 1
 1 0
-2 1"
-eq "a walk cut off warns" "$(grep -c "not all listed (deadline)" "$TMP/ign.err")" 2
+2 1
+[]"
+eq "a walk cut off warns" "$(grep -c "not all listed (deadline)" "$TMP/ign.err")" 3
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
 # The listing against git's own (`ls-files --others --ignored`): the same docs, except in
 # node_modules, which is not walked. Nested repositories stop both; a stray .git stops neither.
 G="$TMP/ign"; mkrepo "$G"
-printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nsub/\nnested/\n.claude/\nmixed/\nbuild/\n' >"$G/.gitignore"
+printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nsub/\nnested/\n.claude/\nmixed/\nbuild/\n.build/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
 gput docs/specs/a.md mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md
 git -C "$G" add .gitignore docs; git -C "$G" add -f mixed kept; git -C "$G" commit -qm i
@@ -728,7 +731,7 @@ git -C "$G/private/gone" worktree add -q "$G/private/stale" -b s
 rm -rf "$G/private/gone/.git/worktrees"
 git -C "$G/private/inner" worktree add -q "$G/private/halfwt" -b h
 rm -f "$G/private/inner/.git/worktrees/halfwt/HEAD"
-gput plan-named.secret.md private/noobj/docs/plans/f.md docs/build/plans/b.md docs/plans/p.md docs/plans/deep/er/q.md docs/plans/up.MD docs/specs/b.secret.md docs/specs/new.md \
+gput .build/big/deep/x.txt plan-named.secret.md private/noobj/docs/plans/f.md docs/build/plans/b.md docs/plans/p.md docs/plans/deep/er/q.md docs/plans/up.MD docs/specs/b.secret.md docs/specs/new.md \
     docs/specs/private/s.md pkg/docs/plans/private/z.md private/docs/specs/s.md private/PLAN-y.md \
     .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
     mixed/docs/plans/un.md mixed/docs/plans/more/un2.md 'private/docs/plans/sp ace.md' \
@@ -770,15 +773,15 @@ def scandir(path):
         de._START -= de.GIT_TIMEOUT_S
     return scan(path)
 os.scandir = scandir
-claude = tuple("/.claude/%s/" % d for d in ("x", "ultra-oracle", "worktrees"))
-for slow in ("/docs/build/", claude, "/ign/private/", ""):
+for slow in ("/docs/build/", "/.claude/", "/.build/", "/.build/big/deep/", ""):
     de._START = time.monotonic()
     got = de.dirty_set(sys.argv[2], ".claude")
     print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", "docs/build", ".claude", "private/stray/docs", "private/docs")))' "$LIB" "$G" 2>"$TMP/ign.err")"
-eq "a walk cut off keeps what goes before: plans/ and specs/, docs/, .claude/; a read error loses only its directory" "$IGN" \
-    "docs=1 docs/build=0 .claude=0 private/stray/docs=0 private/docs=0
-docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=0
-docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=0
+eq "a big tree costs no plans/ or specs/ beside it nor a shallower one; a read error loses only its directory" "$IGN" \
+    "docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
+docs=1 docs/build=0 .claude=0 private/stray/docs=0 private/docs=0
+docs=1 docs/build=0 .claude=1 private/stray/docs=0 private/docs=0
+docs=1 docs/build=1 .claude=1 private/stray/docs=0 private/docs=1
 docs=1 docs/build=1 .claude=1 private/stray/docs=1 private/docs=0"
 has "a read error warns" "$(cat "$TMP/ign.err")" "not all listed ([Errno 5] simulated"
 

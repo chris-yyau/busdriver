@@ -61,7 +61,7 @@ def no(m, why):
 def marker(cmd):
     payload = json.dumps({"tool_name": "Bash", "cwd": ARMED, "tool_input": {"command": cmd}})
     t = time.monotonic()
-    r = subprocess.run([sys.executable, os.path.join(LIB, "marker_check.py")], input=payload,
+    r = subprocess.run([sys.executable, os.path.join(HOOK_LIB, "marker_check.py")], input=payload,
                        capture_output=True, text=True, cwd=ARMED, timeout=60)
     if r.returncode != 0:
         return "crashed(rc=%d)" % r.returncode, time.monotonic() - t

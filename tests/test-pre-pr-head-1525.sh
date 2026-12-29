@@ -74,7 +74,7 @@ expect() {   # expect <want> <cwd> <command>
 }
 
 # GitHub, as a stub gh: one "<repo> <ref> <commit>" line per branch, "wait" for no answer in
-# time. {owner}/{repo} is the repository gh picks by itself. Tracking refs say otherwise on
+# time, "late" for "identical" after 3 s. {owner}/{repo} is the repository gh picks by itself. Tracking refs say otherwise on
 # purpose: another checkout force-pushed stale, and nobody here fetched it.
 mkdir "$TMP/bin" || { echo "  FAIL  mkdir"; exit 1; }
 cat > "$TMP/bin/gh" <<STUB
@@ -87,6 +87,7 @@ at=\$(awk -v r="\$repo" -v h="\$ref" '\$1 == r && \$2 == h { print \$3 }' "$TMP/
 case "\$at" in
     "") echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
     wait) exec sleep 30 ;;
+    late) sleep 3; echo identical ;;
     "\$base") echo identical ;;
     *) echo ahead ;;
 esac
@@ -100,6 +101,9 @@ cat > "$TMP/branches" <<BRANCHES
 {owner}/{repo} ${HEADS}other $MB
 {owner}/{repo} ${HEADS}stale $MB
 {owner}/{repo} ${HEADS}slow wait
+{owner}/{repo} ${HEADS}late1 late
+{owner}/{repo} ${HEADS}late2 late
+{owner}/{repo} ${HEADS}late3 late
 {owner}/{repo} me%3A${HEADS}topic $TIP
 {owner}/{repo} them%3A${HEADS}topic $MB
 {owner}/{repo} v1 $TIP
@@ -356,6 +360,15 @@ if [[ "$SECONDS" -ge 5 && "$SECONDS" -lt 10 ]]; then   # it waited for gh, then 
     PASS=$((PASS + 1)); echo "  ok    blocked after ${SECONDS} s"
 else
     FAIL=$((FAIL + 1)); echo "  FAIL  took ${SECONDS} s"
+fi
+# The requests share one deadline (#1552): each of these answers in time, all three together do not.
+expect allow "$R" "gh pr create --fill --head late1"
+SECONDS=0
+expect block:head "$R" "gh pr create --fill --head late1 --head late2 --head late3"
+if [[ "$SECONDS" -lt 10 ]]; then
+    PASS=$((PASS + 1)); echo "  ok    three late answers blocked after ${SECONDS} s"
+else
+    FAIL=$((FAIL + 1)); echo "  FAIL  three late answers took ${SECONDS} s"
 fi
 mv "$TMP/branches" "$TMP/away"
 expect block:head "$R" "gh pr create --fill --head topic"

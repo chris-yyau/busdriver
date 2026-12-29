@@ -735,7 +735,7 @@ git -C "$G" worktree add -q "$G/.claude/worktrees/w" -b wt
 mkrepo "$G/nested/repo"
 ODD=':odd [a]*?\x'
 gput docs/plans/p.md docs/plans/deep/er/q.md docs/specs/b.secret.md docs/specs/private/s.md pkg/docs/plans/private/z.md \
-    private/docs/specs/s.md private/PLAN-y.md docs/PLAN-q.secret.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
+    private/docs/specs/s.md 'private/docs/plans/[d]/g.md' private/PLAN-y.md docs/PLAN-q.secret.md .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
     mixed/docs/plans/un.md "$ODD/docs/plans/o.md" nested/repo/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
     kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
 listing(){ # <the docs in and out of node_modules git lists, the ones dirty_set lacks, ls-files pathspecs>
@@ -756,14 +756,14 @@ print(len(want), len(got), len(got - want), *sorted(want - got))
 print(len(specs), len(specs[0]), sum("node_modules" in s for s in specs[0]))' "$LIB" "$G" 2>&1)
 }
 NM="kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
-eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "14 10 0 $NM
+eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "15 11 0 $NM
 1 11 0"
 call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new" "$G"
 eq "ignored doc in node_modules written by a script (stated residual): no token" "$(tokens "$G")" 0
 call "\"$PY\" \"$TOOLS/put.py\" private/docs/specs/s.md new" "$G"
 eq "ignored doc below an ignored directory written by a script: arms" "$(tokens "$G")" 1
 for i in $(seq 50); do mkdir -p "$G/many/$i"; : >"$G/many/$i/f"; done
-eq "over 50 ignored directories: the same docs from one pass over them all" "$(listing)" "14 10 0 $NM
+eq "over 50 ignored directories: the same docs from one pass over them all" "$(listing)" "15 11 0 $NM
 1 4 0"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
@@ -771,14 +771,14 @@ sys.path.insert(0, sys.argv[1])
 import design_effect as de
 ls = de._ls_ignored
 de._ls_ignored = lambda root, specs: ls(root, specs) if ":(top,icase,glob)docs/**/plans/**/*.md" in specs else None
-docs = ["PLAN.md", "docs/specs/clean.md", "nested/repo/docs/plans/r.md", "private/docs/specs/s.md", ":odd [a]*?\\x/docs/plans/o.md"]
+docs = ["PLAN.md", "docs/specs/clean.md", "nested/repo/docs/plans/r.md", "private/docs/specs/s.md", "private/docs/plans/[d]/g.md", ":odd [a]*?\\x/docs/plans/o.md"]
 got = de.dirty_set(sys.argv[2], ".claude", dict.fromkeys(docs, ""))
 n = []
 de._ls_ignored = lambda root, specs: n.append(len(specs))
 for d in ("private/docs/plans/%d/x.md", "docs/plans/%d/x.md", ".claude/specs/%d/x.md", "a/docs/plans/%d/x.md"):
     de.ignored_docs(sys.argv[2], ".claude", ["private/", "docs/", ".claude/", "node_modules/"], [d % i for i in range(60)])
 print(*[r in got for r in docs], *n)' "$LIB" "$G" 2>&1)"
-eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one nor a nested repository's" "$IGN" "False False False True True 6 54 6 4 6 4 6 4"
+eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one, a nested repository's or one below a top-level glob name" "$IGN" "False False False True True False 6 54 6 4 6 4 6 4"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

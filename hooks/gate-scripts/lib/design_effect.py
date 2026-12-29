@@ -266,8 +266,9 @@ def ignored_docs(root, state_dir, dirs, known):
     directories of the `known` docs (those seen before the call) so they are still compared
     after it: it runs only when the wide pass fails, or first when a timeout there would leave
     it no time.
-    shortcut: a node_modules below another ignored directory is walked, as every one was before;
-    skip it too if a checkout shows that costing time (a pathspec cannot, ADR 0059)."""
+    shortcut: a node_modules below another ignored directory is walked, as every one was before,
+    and so is every one when a top-level ignored name holds `\\ * ? [`, where git stops matching
+    a pathspec's prefix; skip them too if a checkout shows that costing time (ADR 0059)."""
     kept = [d for d in dirs if not _in_node_modules(d)]
     if not kept:
         return []
@@ -284,11 +285,13 @@ def ignored_docs(root, state_dir, dirs, known):
                           else ("**/plans/**/*.md", "**/specs/**/*.md"))]
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
-    # shortcut: 50 more directories at most; raise it if a checkout ever holds more
+    # shortcut: 50 more directories at most, none whose top-level name has a glob character (git
+    # would walk every tree for it, as in the wide pass that failed); raise it if that is too few
     named, more = set(kept), set()
     for r in known:
         ups = [r[:m.end()] for m in re.finditer("/", r)]
-        if not named.isdisjoint(ups) and ups[0] not in ("docs/", state_dir + "/"):
+        if (not named.isdisjoint(ups) and ups[0] not in ("docs/", state_dir + "/")
+                and not re.search(r"[\\*?\[]", ups[0])):
             more.add(ups[-1])
     anchored += [below(d, "*.md") for d in sorted(more)[:50]]
     ignored = []
@@ -313,9 +316,9 @@ def dirty_set(root, state_dir, known=()):
 
     A path whose hashing the deadline cuts off gets the `unhashed:` sentinel, so the
     caller still knows it was dirty."""
-    # --ignored=matching names an ignored directory without opening it, so status takes no longer
-    # with it (24 checkouts: 4 to 52 ms either way, at most 3 more directories visited), and
-    # every git that knows --no-renames (2.18) knows it too.
+    # --ignored=matching names an ignored directory without opening it: status took 4 to 52 ms
+    # with and without it in 24 checkouts, and 200,000 ignored `plan*.md` files add 0.07 s. Every
+    # git that knows --no-renames (2.18) knows it too.
     out = git(root, ["--no-optional-locks", "status", "--porcelain", "-z", "-uall",
                      "--ignored=matching", "--no-renames", "--ignore-submodules=all",
                      "--"] + _pathspecs(state_dir))

@@ -35,17 +35,18 @@ running less:
 2. **Ignored docs** (spec "Non-goals", "Residuals"). Gitignored docs inside a `plans/` or
    `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are listed with
    `git ls-files --others --ignored` and compared like any other, except inside a directory
-   named `node_modules` (amended 2026-12-29, #1314: see Consequences). When
-   `git status --ignored=matching` names a `node_modules` directory, that call gets only the
-   other ignored directories it named, so git skips the rest. A `node_modules` below another
-   ignored directory is still walked, and with more than 50 other ignored directories every
-   ignored tree is, as before; the docs in them are dropped from the answer. When that call
-   fails, and first when little time is left, only the top-level `docs/` and `<STATE_DIR>/`
-   are listed, and after the call the directories (50 at most) of the docs seen before it;
-   when that fails too, only the ignored files `git status` itself named are compared. Ignored
-   files matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites
-   the ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a
-   token every review round that the PASS never prunes. A failed ignored listing only warns.
+   named `node_modules` (amended 2026-12-29, #1314: see Consequences). When `git status
+   --ignored=matching` names a `node_modules` directory, that call gets only the other ignored
+   directories it named, so git skips the rest. A `node_modules` below another ignored
+   directory is still walked. Every ignored tree is, as before, with more than 50 other
+   ignored directories or when a top-level one has a glob character in its name; the docs in
+   them are dropped from the answer. When that call fails, and first when little time is left,
+   only the top-level `docs/` and `<STATE_DIR>/` are listed, and after the call the
+   directories of the docs seen before it (50 at most, none under such a name); when that
+   fails too, only the ignored files `git status` itself named are compared. Ignored files
+   matched only by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the
+   ignored `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token
+   every review round that the PASS never prunes. A failed ignored listing only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting

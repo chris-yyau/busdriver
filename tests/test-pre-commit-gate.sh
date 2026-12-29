@@ -1099,12 +1099,13 @@ for gd_hook in pre-commit-gate post-commit-consume-marker; do
 done
 # The same when git cannot read the repository, so it gives no answer at all.
 TOTAL=$((TOTAL + 1))
+gd_rc=0
 rm "$gd_tmp/.git/HEAD"
-make_hook_input_cwd "git commit -m x" "$gd_tokens" | bash hooks/gate-scripts/post-commit-consume-marker.sh >/dev/null 2>&1 || true
-if [ -z "$(ls -A "$gd_tokens")" ]; then
+make_hook_input_cwd "git commit -m x" "$gd_tokens" | bash hooks/gate-scripts/post-commit-consume-marker.sh >/dev/null 2>&1 || gd_rc=$?
+if [ "$gd_rc" = 0 ] && [ -z "$(ls -A "$gd_tokens")" ]; then
     printf "  PASS  post-commit-consume-marker writes nothing there without git's answer\n"; PASS=$((PASS + 1))
 else
-    printf "  FAIL  post-commit-consume-marker, no answer from git, left: %s\n" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
+    printf "  FAIL  post-commit-consume-marker, no answer from git (rc=%s), left: %s\n" "$gd_rc" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
 fi
 rm -rf "$gd_tmp"
 

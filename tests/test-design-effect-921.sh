@@ -719,16 +719,21 @@ gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >
 gput docs/specs/a.md mixed/docs/plans/tracked.md kept/node_modules/docs/plans/tracked.md
 git -C "$G" add .gitignore docs; git -C "$G" add -f mixed kept; git -C "$G" commit -qm i
 git -C "$G" worktree add -q "$G/.claude/worktrees/w" -b wt
-for p in nested/repo private/inner sub private/gone; do mkrepo "$G/$p"; done
+for p in nested/repo private/inner sub private/gone private/badhead private/linkhead; do mkrepo "$G/$p"; done
+printf 'junk\n' >"$G/private/badhead/.git/HEAD"
+ln -sf refs/heads/unborn "$G/private/linkhead/.git/HEAD"
 git -C "$G/private/gone" worktree add -q "$G/private/stale" -b s
 rm -rf "$G/private/gone/.git/worktrees"
+git -C "$G/private/inner" worktree add -q "$G/private/halfwt" -b h
+rm -f "$G/private/inner/.git/worktrees/halfwt/HEAD"
 gput docs/plans/p.md docs/plans/deep/er/q.md docs/plans/up.MD docs/specs/b.secret.md docs/specs/new.md \
     docs/specs/private/s.md pkg/docs/plans/private/z.md private/docs/specs/s.md private/PLAN-y.md \
     .claude/plans/c.md .claude/x/specs/d.md .claude/ultra-oracle/plan-consult-verdict.md \
     mixed/docs/plans/un.md mixed/docs/plans/more/un2.md 'private/docs/plans/sp ace.md' \
     private/stray/docs/plans/f.md private/strayfile/docs/plans/f.md private/stale/docs/plans/f.md \
+    private/badhead/docs/plans/f.md private/halfwt/docs/plans/f.md \
     private/strayfile/.git private/stray/.git/docs/plans/in.md \
-    nested/repo/docs/plans/r.md private/inner/docs/plans/r.md sub/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
+    private/linkhead/docs/plans/r.md nested/repo/docs/plans/r.md private/inner/docs/plans/r.md sub/docs/plans/r.md .claude/worktrees/w/docs/plans/r.md \
     kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md
 ln -s ../../../docs/plans "$G/private/docs/plans/link"
 mkdir -p "$G/private/locked/docs/plans"; chmod 000 "$G/private/locked"
@@ -743,12 +748,33 @@ old = {r for r in out.decode().split("\0") if de._in_design_dir(r, ".claude")}
 print(len(new), *sorted(new - old))
 print(*sorted(old - new))' "$LIB" "$G" 2>&1)"
 eq "ignored docs match git's own listing, node_modules aside" "$IGN" \
-    "14
+    "16
 kept/node_modules/docs/plans/named-alone.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
 call "\"$PY\" \"$TOOLS/put.py\" node_modules/a/docs/specs/n.md new && \"$PY\" \"$TOOLS/put.py\" sub/docs/plans/r.md new" "$G"
 eq "ignored docs in node_modules or a nested repository written by a script: no token" "$(tokens "$G")" 0
 call "\"$PY\" \"$TOOLS/put.py\" private/stray/docs/plans/f.md new" "$G"
 eq "ignored doc beside a stray .git written by a script: arms" "$(tokens "$G")" 1
+chmod 755 "$G/private/locked"
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import errno, os, sys, time
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+scan, bad = os.scandir, OSError(errno.EIO, "simulated")
+def scandir(path):
+    if slow and path.endswith("/.claude/x/"):
+        de._START -= de.GIT_TIMEOUT_S
+    if not slow and path.endswith("/private/docs/"):
+        raise bad
+    return scan(path)
+os.scandir = scandir
+for slow in (True, False):
+    de._START = time.monotonic()
+    got = de.dirty_set(sys.argv[2], ".claude")
+    print(*("%s=%d" % (d, any(r.startswith(d + "/plans/") for r in got)) for d in ("docs", ".claude", "private/stray/docs", "private/docs")))' "$LIB" "$G" 2>"$TMP/ign.err")"
+eq "a walk cut off in .claude/ keeps docs/; a read error loses only that directory" "$IGN" \
+    "docs=1 .claude=0 private/stray/docs=0 private/docs=0
+docs=1 .claude=1 private/stray/docs=1 private/docs=0"
+has "a read error warns" "$(cat "$TMP/ign.err")" "some ignored directories in $G not listed"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

@@ -240,9 +240,21 @@ def lexical_design(rel, state_dir):
 
 
 def _is_repo(path):
-    """True for a nested repository, where git's own listing stops. A stray `.git` is not one."""
-    common = _fs_common_dir(path)
-    return bool(common and os.path.lexists(os.path.join(common, "HEAD"))
+    """True for a nested repository, where git's own listing stops: a `.git` with a valid HEAD,
+    objects/ and refs/. A stray or broken one is walked, as git does."""
+    gitdir, common = _fs_git_dirs(path)
+    if not common:
+        return False
+    path = os.path.join(gitdir, "HEAD")
+    try:
+        if os.path.islink(path):  # the old form: the link's text names the branch
+            valid = os.readlink(path).startswith("refs/")
+        else:
+            with _open_regular(path) as fh:
+                valid = re.match(rb"ref:[ \t\r\n]*refs/|[0-9a-fA-F]{40}", fh.read(256))
+    except OSError:
+        return False
+    return bool(valid
                 and os.path.isdir(os.path.join(common, "objects"))
                 and os.path.isdir(os.path.join(common, "refs")))
 
@@ -250,7 +262,7 @@ def _is_repo(path):
 def _walk_ignored(root, dirs, floor):
     """The .md files under `dirs`, node_modules and nested repositories left out; raises
     Deadline once only `floor` seconds remain."""
-    found, stack = [], list(dirs)
+    found, stack, failed = [], list(dirs), None
     while stack:
         if remaining() <= floor:  # here too: an empty directory yields no entry
             raise Deadline()
@@ -268,8 +280,12 @@ def _walk_ignored(root, dirs, floor):
                             stack.append(rel + e.name + "/")
                     elif e.name.endswith(".md"):
                         found.append(rel + e.name)
-        except OSError:  # unreadable or just removed: git skips it too
-            continue
+        except (FileNotFoundError, NotADirectoryError, PermissionError):
+            continue  # just removed or unreadable: git skips it too
+        except OSError as e:
+            failed = e
+    if failed:
+        warn("some ignored directories in {} not listed ({})".format(root, failed))
     return found
 
 
@@ -278,15 +294,17 @@ def ignored_docs(root, state_dir, ignored):
     (trailing slash) without listing it, so that is walked here. node_modules is left out:
     walking it cost up to 0.3 s per half, and it holds installed packages (ADR 0059).
 
-    The top-level docs/ and <STATE_DIR>/ go first and each group counts whole or not at all:
-    a walk cut off at a different place in each half would arm docs the call never touched."""
+    The top-level docs/ goes first, then <STATE_DIR>/, and each group counts whole or not at
+    all: a walk cut off at a different place in each half would arm docs the call never touched."""
     ignored = [r for r in ignored if "node_modules" not in r.split("/")]
     found = [r for r in ignored if not r.endswith("/")]
-    dirs = [r for r in ignored if r.endswith("/")]
-    top = {r for r in dirs if r.startswith(("docs/", state_dir + "/"))}
+    groups = [], [], []
+    for r in ignored:
+        if r.endswith("/"):
+            groups[0 if r.startswith("docs/") else 1 if r.startswith(state_dir + "/") else 2].append(r)
     floor = max(0, remaining() - GIT_TIMEOUT_S)
     try:
-        for group in (top, [r for r in dirs if r not in top]):
+        for group in groups:
             found += _walk_ignored(root, group, floor)
     except Deadline:
         warn("ignored design docs in {} not all listed (deadline)".format(root))
@@ -300,7 +318,7 @@ def dirty_set(root, state_dir):
     (an ignored `docs/plans/` or `<STATE_DIR>/specs/`). An ignored file matched only by its
     basename is left out: blueprint-review's own run rewrites the ignored
     `.claude/ultra-oracle/plan-consult-verdict.md`, so covering `plan*.md` would arm a
-    token every review round that its PASS never prunes. Not listing them all only warns.
+    token every review round that its PASS never prunes. A listing cut short only warns.
     shortcut: assume-unchanged / skip-worktree docs stay invisible (spec Residuals); the
     Write/Edit path and the redirect parser still cover them.
 
@@ -613,9 +631,14 @@ def marker_dir_for(root, deadline=False):
 
 
 def _fs_common_dir(root):
-    """The root's common git dir read from the filesystem (`.git` dir, or gitfile →
-    gitdir → `commondir`), or None when the layout is anything else. A file must hold
-    exactly one plain line: git trims what this does not, and None only reruns the lookup."""
+    return _fs_git_dirs(root)[1]
+
+
+def _fs_git_dirs(root):
+    """(git dir, common dir) of `root` read from the filesystem (`.git` dir, or gitfile →
+    gitdir → `commondir`); the common dir is None when the layout is anything else. A file
+    must hold exactly one plain line: git trims what this does not, and None only reruns the
+    lookup, or walks the directory."""
     def one_line(path):
         with _open_regular(path) as fh:
             data = fh.read(4097)
@@ -631,15 +654,15 @@ def _fs_common_dir(root):
         else:
             line = one_line(dotgit)
             if not line or not line.startswith("gitdir: "):
-                return None
+                return None, None
             gitdir = os.path.join(root, line[len("gitdir: "):])
         try:
             rel = one_line(os.path.join(gitdir, "commondir"))
         except FileNotFoundError:
-            return os.path.realpath(gitdir)
-        return os.path.realpath(os.path.join(gitdir, rel)) if rel else None
+            return gitdir, os.path.realpath(gitdir)
+        return gitdir, os.path.realpath(os.path.join(gitdir, rel)) if rel else None
     except (OSError, ValueError):
-        return None
+        return None, None
 
 
 def _recorded_mdir(rec):

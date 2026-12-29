@@ -39,7 +39,7 @@ running less:
    they are in, which is then walked under the deadline. Ignored files matched only
    by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
    `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
-   review round that the PASS never prunes. Not listing them all only warns.
+   review round that the PASS never prunes. A listing cut short only warns.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting

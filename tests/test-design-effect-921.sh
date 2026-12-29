@@ -720,12 +720,12 @@ eq "ignored docs: one pass lists all of them; a late nested timeout keeps the an
     "2 .claude/plans/p.md docs/specs/private/s.md pkg/docs/plans/n.md
 .claude/plans/p.md docs/specs/private/s.md
 
-('pkg/docs/plans/n.md', True) 2"
+('pkg/docs/plans/n.md', True) 4"
 rm -rf "$Q/.claude" "$Q/docs/specs/private" "$Q/pkg"; clear_tokens "$Q"
 
 # The listing against git's own of every ignored file: the same docs, less those in node_modules.
 # Git first names the ignored directories, then gets all but the node_modules ones; past 30 of
-# them it walks every one.
+# them, or when it could not name them, it walks every one.
 G="$TMP/ign"; mkrepo "$G"
 printf 'node_modules/\nprivate/\n/docs/plans/\n*.secret.md\nnested/\n.claude/\nmixed/\n:odd*\nmany/*/\n/cfg/state/\n' >"$G/.gitignore"
 gput(){ local p; for p in "$@"; do mkdir -p "$G/$(dirname "$p")"; printf 'x\n' >"$G/$p"; done; }
@@ -762,7 +762,7 @@ print(*("%d/%d" % (len(s), sum("node_modules" in x for x in s)) for s in specs))
 NM="kept/node_modules/docs/plans/alone.secret.md node_modules/a/docs/specs/n.md pkg/node_modules/b/docs/plans/m.md private/node_modules/c/docs/plans/m.md"
 eq "ignored docs match git's own listing, node_modules aside" "$(listing)" "15 11 0 $NM
 4/0 21/0"
-eq "the ignored directories cannot be named: the top-level docs" "$(listing .claude fail | cut -d ' ' -f 1-3)" "15 6 0
+eq "the ignored directories cannot be named: one pass over every ignored tree, for the same docs" "$(listing .claude fail)" "15 11 0 $NM
 4/0 4/0"
 eq "a state directory of two parts, ignored itself" "$(listing cfg/state | head -1)" "14 10 0 $NM"
 eq "a state directory of two parts, below an ignored one" "$(listing private/st | head -1)" "14 10 0 $NM"
@@ -785,20 +785,40 @@ rm -rf "$O/node_modules"; mkdir -p "$O/skip/docs/plans"; echo x >"$O/skip/docs/p
 eq "no node_modules: one pass over every ignored tree" "$(IGNROOT="$O" listing)" "1 1 0
 4/0 4/0"
 for i in $(seq 50); do gput "a/docs/plans/$i/x.md"; done
+# Naming them may only use time neither pass needs: it is capped, and skipped when that is short.
+IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import design_effect as de
+def run(cmd, **k):  # every git uses up the time it is given
+    print(*[a for a in cmd if a == "--directory"], cmd[cmd.index("--") + 1][-24:], "%.1f" % k["timeout"])
+    de._START -= k["timeout"]
+    raise de.subprocess.TimeoutExpired(cmd, 0)
+de.subprocess.run = run
+for left in (de.DEADLINE_S, 2.2, 1.9):
+    de._START = time.monotonic() - de.DEADLINE_S + left
+    de.ignored_docs(sys.argv[2], ".claude", ())' "$LIB" "$G" 2>/dev/null)"
+eq "naming the ignored directories never costs a pass its time" "$IGN" "--directory **/docs/**/plans/**/*.md 0.2
+**/docs/**/plans/**/*.md 1.5
+ob)docs/**/plans/**/*.md 1.2
+**/docs/**/plans/**/*.md 1.5
+ob)docs/**/plans/**/*.md 0.7
+ob)docs/**/plans/**/*.md 1.5
+**/docs/**/plans/**/*.md 0.4"
 IGN="$(cd "$HOOKCWD" && env -i PATH=/usr/bin:/bin GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null "$SYSPY" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import design_effect as de
 ls = de._ls_ignored
-de._ls_ignored = lambda root, specs, *o: ls(root, specs) if ":(top,icase,glob)docs/**/plans/**/*.md" in specs else None
+de._ls_ignored = lambda root, specs, *o, **k: ls(root, specs) if ":(top,icase,glob)docs/**/plans/**/*.md" in specs else None
 docs = ["PLAN.md", "docs/specs/clean.md", "nested/repo/docs/plans/r.md", "private/docs/specs/s.md", "private/docs/plans/[d]/g.md", ":odd [a]*?\\x/docs/plans/o.md"]
-got = de.dirty_set(sys.argv[2], ".claude", docs + ["a/docs/plans/%d/x.md" % i for i in range(1, 51)])
+got = de.dirty_set(sys.argv[2], ".claude", ["a/docs/plans/%d/x.md" % i for i in range(1, 51)] + docs)
 n = []
-de._ls_ignored = lambda root, specs, *o: n.append(len(specs))
+de._ls_ignored = lambda root, specs, *o, **k: n.append(len(specs))
 for d in ("private/docs/plans/%d/x.md", "docs/plans/%d/x.md", ".claude/specs/%d/x.md", "PLAN-%d.md"):
     de.ignored_docs(sys.argv[2], ".claude", [d % i for i in range(60)])
 print(*[r in got for r in docs], *n)' "$LIB" "$G" 2>&1)"
-eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one, a nested repository's or one below a top-level glob name" "$IGN" "False False False True True False 4 54 4 4 4 4 4 4"
+eq "wide pass fails: an ignored doc seen before is listed, not a clean tracked one, a nested repository's or one below a top-level glob name" "$IGN" "False False False True True False 4 4 54 4 4 4 4 4 4 4 4 4"
 
 call "\"$PY\" \"$TOOLS/rw.py\" DESIGN.md Second Committed && git commit -qam both" "$Q"
 eq "setup: the write-and-commit call committed" "$(git -C "$Q" log -1 --format=%s)" both

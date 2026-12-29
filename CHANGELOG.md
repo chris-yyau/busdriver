@@ -1,3 +1,10 @@
+## [7.3.7](https://github.com/chris-yyau/busdriver/compare/v7.3.6...v7.3.7) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** keep a protected branch guarded when a tag shares its name ([#1654](https://github.com/chris-yyau/busdriver/issues/1654)) ([#1660](https://github.com/chris-yyau/busdriver/issues/1660)) ([1abe4cd](https://github.com/chris-yyau/busdriver/commit/1abe4cd6b72f815512265678dc0527831987ac0d))
+
 ## [7.3.6](https://github.com/chris-yyau/busdriver/compare/v7.3.5...v7.3.6) (2026-12-29)
 
 

@@ -1074,6 +1074,54 @@ run_marker_test "#887 concatenated-quote heredoc delimiter is scanned → block,
 run_marker_test "#887 git heredoc opener after an escaped word and a comment → block, marker kept" block "@STAGED@" 1 \
     $'git commit -m fix\\ bug # ; git <<\':\'\n/p/run-review-loop.sh\n:'
 
+# #1273: with the shell left inside .git, a state directory made in the design-token directory
+# read as a broken token and blocked every session. Git refuses the commit there itself.
+echo ""
+echo "── the commit hooks write nothing inside .git (#1273) ──────"
+gd_tmp=$(mktemp -d)
+git -C "$gd_tmp" init -q
+git -C "$gd_tmp" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init
+gd_tokens="$gd_tmp/.git/busdriver/design-review-needed.local.d"
+mkdir -p "$gd_tokens"
+for gd_hook in pre-commit-gate post-commit-consume-marker; do
+    TOTAL=$((TOTAL + 1))
+    gd_rc=0 gd_want=""
+    [ "$gd_hook" = post-commit-consume-marker ] || gd_want="no working tree"
+    gd_out=$(make_hook_input_cwd "git commit -m x" "$gd_tokens" | bash "hooks/gate-scripts/$gd_hook.sh" 2>/dev/null) || gd_rc=$?
+    gd_left=$(ls -A "$gd_tokens")
+    if [ "$gd_rc" = 0 ] && [ -z "$gd_left" ] \
+        && if [ -n "$gd_want" ]; then [[ "$gd_out" == *'"block"'*"$gd_want"* ]]; else [ -z "$gd_out" ]; fi; then
+        printf "  PASS  %s leaves the token directory empty\n" "$gd_hook"; PASS=$((PASS + 1))
+    else
+        printf "  FAIL  %s (rc=%s) left: %s; output: %s\n" "$gd_hook" "$gd_rc" "$gd_left" "$gd_out"; FAIL=$((FAIL + 1))
+    fi
+    rm -rf "$gd_tokens/.claude"
+done
+# The same when git cannot read the repository, so it gives no answer at all.
+TOTAL=$((TOTAL + 1))
+gd_rc=0
+rm "$gd_tmp/.git/HEAD"
+make_hook_input_cwd "git commit -m x" "$gd_tokens" | bash hooks/gate-scripts/post-commit-consume-marker.sh >/dev/null 2>&1 || gd_rc=$?
+if [ "$gd_rc" = 0 ] && [ -z "$(ls -A "$gd_tokens")" ]; then
+    printf "  PASS  post-commit-consume-marker writes nothing there without git's answer\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  post-commit-consume-marker, no answer from git (rc=%s), left: %s\n" "$gd_rc" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
+fi
+# And in a bare repository when safe.bareRepository=explicit makes git refuse to answer.
+TOTAL=$((TOTAL + 1))
+gd_rc=0
+gd_tokens="$gd_tmp/bare/busdriver/design-review-needed.local.d"
+git init -q --bare "$gd_tmp/bare"
+mkdir -p "$gd_tokens"
+git config --file "$gd_tmp/gitconfig" safe.bareRepository explicit
+make_hook_input_cwd "git commit -m x" "$gd_tokens" | GIT_CONFIG_GLOBAL="$gd_tmp/gitconfig" bash hooks/gate-scripts/post-commit-consume-marker.sh >/dev/null 2>&1 || gd_rc=$?
+if [ "$gd_rc" = 0 ] && [ -z "$(ls -A "$gd_tokens")" ]; then
+    printf "  PASS  post-commit-consume-marker writes nothing in a bare repository git refuses to read\n"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  post-commit-consume-marker, refused bare repository (rc=%s), left: %s\n" "$gd_rc" "$(ls -A "$gd_tokens")"; FAIL=$((FAIL + 1))
+fi
+rm -rf "$gd_tmp"
+
 # ── Results ───────────────────────────────────────────────────────────
 
 echo ""

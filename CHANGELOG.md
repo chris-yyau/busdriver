@@ -1,3 +1,10 @@
+## [7.3.6](https://github.com/chris-yyau/busdriver/compare/v7.3.5...v7.3.6) (2026-12-29)
+
+
+### Bug Fixes
+
+* **gates:** read a short gh flag's `=` value the way gh does ([#1655](https://github.com/chris-yyau/busdriver/issues/1655), [#1657](https://github.com/chris-yyau/busdriver/issues/1657)) ([#1658](https://github.com/chris-yyau/busdriver/issues/1658)) ([5f15bf5](https://github.com/chris-yyau/busdriver/commit/5f15bf53f3fdb63030226239a897ba561006834e))
+
 ## [7.3.5](https://github.com/chris-yyau/busdriver/compare/v7.3.4...v7.3.5) (2026-12-29)
 
 

@@ -724,12 +724,16 @@ compute_pr_diff_hash() {
   git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv --full-index --ignore-submodules=none "${mb}...${tip}" 2>/dev/null | "${_hash_cmd[@]}" | cut -d' ' -f1
 }
 
-# resolve_pr_base_branch: the origin-qualified base branch for PR mode, matching
-# the resolution used elsewhere in this script and in init-review-loop.sh.
+# resolve_pr_base_branch: the base branch for PR mode, as a full ref: git would read a short
+# origin/main as a local branch or tag of that name first (#1625). pre-pr-gate.sh does the same.
+# LITMUS_PR_BASE may leave out origin/ (main → origin/main, feature/foo → origin/feature/foo).
 resolve_pr_base_branch() {
   local b="${LITMUS_PR_BASE:-}"
-  [ -z "$b" ] && b=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")
-  [[ -n "${LITMUS_PR_BASE:-}" && "$b" != origin/* ]] && b="origin/${b}"
+  if [ -n "$b" ]; then
+    b="refs/remotes/origin/${b#origin/}"
+  else
+    b=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || echo "refs/remotes/origin/main")
+  fi
   printf '%s' "$b"
 }
 
@@ -2237,12 +2241,7 @@ if [ "$REVIEW_MODE" = "pr" ]; then
   unset LITMUS_CODEX_EFFORT
 
   # PR mode: check for branch diff against base
-  PR_BASE_BRANCH="${LITMUS_PR_BASE:-$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")}"
-  # Auto-prefix origin/ if user provided a branch name without remote prefix
-  # (e.g. LITMUS_PR_BASE=main → origin/main, LITMUS_PR_BASE=feature/foo → origin/feature/foo)
-  if [[ -n "${LITMUS_PR_BASE:-}" && "$PR_BASE_BRANCH" != origin/* ]]; then
-    PR_BASE_BRANCH="origin/${PR_BASE_BRANCH}"
-  fi
+  PR_BASE_BRANCH=$(resolve_pr_base_branch)
   if git diff --quiet "${PR_BASE_BRANCH}...HEAD" 2>/dev/null; then
     echo "❌ No changes between ${PR_BASE_BRANCH} and HEAD" >&2
     write_terminal_status setup_error

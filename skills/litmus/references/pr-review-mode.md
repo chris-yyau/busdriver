@@ -65,7 +65,8 @@ PR_BASE=${LITMUS_PR_BASE:-}
 [ -z "$PR_BASE" ] && PR_BASE=origin/main
 # Auto-prefix origin/ if bare branch name provided
 [[ -n "${LITMUS_PR_BASE:-}" && "$PR_BASE" != origin/* ]] && PR_BASE="origin/${PR_BASE}"
-MERGE_BASE=$(git merge-base "${PR_BASE}" HEAD)
+# The full ref: a local branch or tag named origin/main is not the base
+MERGE_BASE=$(git merge-base "refs/remotes/${PR_BASE}" HEAD)
 git log --oneline "${MERGE_BASE}..HEAD"
 git diff "${MERGE_BASE}..HEAD" --stat
 gh pr view --json body -q .body 2>/dev/null || true

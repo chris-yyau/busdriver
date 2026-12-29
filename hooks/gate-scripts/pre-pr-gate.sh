@@ -329,12 +329,13 @@ fi
 
 # The base that the review below is checked against: the default branch, as gh takes when no --base is
 # there. LITMUS_PR_BASE is for the reviewer only; it does not change where gh opens the PR.
-PR_BASE="$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's|refs/remotes/||' || echo "origin/main")"
+# A full ref, as in run-review-loop.sh: a local branch or tag named origin/main is not the base (#1625).
+PR_BASE="$(git -C "$REPO_DIR" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || echo "refs/remotes/origin/main")"
 # The PR holds the diff from ITS base, so --base may name no other branch (#1535). As written, so
 # a variable or a second --base blocks too.
 # ACCEPTED MISS: the branch.<name>.gh-merge-base git setting, which gh reads when no --base is there (#1606).
-if [[ -n "$PR_BASES" && "origin/$PR_BASES" != "$PR_BASE" ]]; then
-    block_emit "Pre-PR gate: gh pr create names a base (--base or -B) other than ${PR_BASE#origin/}, the one this gate checks the review against, so the PR could hold changes its review never covered (#1535). Write --base ${PR_BASE#origin/} with no variable, or leave --base out. A -B or --base in the text of a body can count too, as in \"\$(cat <<'EOF' … \"cmake -B build\" … )\": pass that body with --body-file - and a heredoc."
+if [[ -n "$PR_BASES" && "refs/remotes/origin/$PR_BASES" != "$PR_BASE" ]]; then
+    block_emit "Pre-PR gate: gh pr create names a base (--base or -B) other than ${PR_BASE#refs/remotes/origin/}, the one this gate checks the review against, so the PR could hold changes its review never covered (#1535). Write --base ${PR_BASE#refs/remotes/origin/} with no variable, or leave --base out. A -B or --base in the text of a body can count too, as in \"\$(cat <<'EOF' … \"cmake -B build\" … )\": pass that body with --body-file - and a heredoc."
     exit 0
 fi
 

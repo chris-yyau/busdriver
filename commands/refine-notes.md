@@ -25,6 +25,8 @@ If issues found, propose fixes and wait for user approval before proceeding. If 
 
 ## Phase 2: Thematic Analysis
 
+Leave out every note whose lesson still has a row in `~/.claude/rules/lessons.md`, here and in the phases below: the row already loads in every session, and `/reflect` owns both until the row goes.
+
 Read `~/.claude/notes/NOTES.md` and identify thematic groups across all sections (e.g., `## Council Lessons`, `## Behavioral Rules`, etc.). If no thematic sections are found, report that no groupable notes exist and skip to Phase 3.
 
 For each thematic group:
@@ -51,10 +53,9 @@ Present proposals and wait for user approval.
 For approved proposals:
 1. Create or update rule files in `~/.claude/rules/common/`
 2. If a skill is approved, propose it as a follow-up task for the user to run separately via `busdriver:writing-skills` (that skill mandates a full TDD workflow that cannot run inline here)
-3. Archive consumed notes, except a note whose `lessons.md` row step 5 keeps, so the health report still flags it when it goes stale: `mkdir -p ~/.claude/notes/archive/ && mv ~/.claude/notes/<file> ~/.claude/notes/archive/`
+3. Archive consumed notes: `mkdir -p ~/.claude/notes/archive/ && mv ~/.claude/notes/<file> ~/.claude/notes/archive/`
 4. Update NOTES.md: remove archived note entries. If a thematic group was distilled into a rule file, update the group's summary line (e.g., "distributed across rule files above") — do NOT add rule-file links to the index (prune-notes only tracks `./note.md` references)
-5. Delete a lesson's `~/.claude/rules/lessons.md` row only when a rule file or a check covers every place the lesson applies. Keep the row if the rule is limited to one project or to some paths, or exists only in the local `~/.claude/rules/common/`: `rules/install.sh` replaces that directory, so a rule there lasts only once busdriver ships it
-6. Each rule file includes a provenance header linking back to NOTES.md sections
+5. Each rule file includes a provenance header linking back to NOTES.md sections
 
 ## Principles
 

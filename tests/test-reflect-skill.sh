@@ -47,8 +47,7 @@ check "a missing NOTES.md skips only the index check" has "$SKILL" 'skip only th
 check "a similar note is not overwritten before approval" has "$SKILL" 'Change no file in this step'
 check "saving again reuses the similar lesson's note" has "$SKILL" 'one note per lesson, in the file of the similar lesson when that file exists'
 check "saving again leaves one pointer" has "$SKILL" 'has exactly one current pointer to that note'
-check "refine-notes keeps the note of a row it keeps" has "$ROOT/commands/refine-notes.md" 'except a note whose `lessons.md` row step 5 keeps'
-check "refine-notes keeps a row whose rule install.sh would replace" has "$ROOT/commands/refine-notes.md" 'exists only in the local `~/.claude/rules/common/`'
+check "refine-notes leaves a note alone while its row is kept" has "$ROOT/commands/refine-notes.md" 'Leave out every note whose lesson still has a row'
 check "rows live under ~/.claude/rules" test "${row_path#.claude/rules/}" != "$row_path"
 check "rows survive rules/install.sh" survives_install
 }

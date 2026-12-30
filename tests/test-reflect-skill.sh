@@ -25,9 +25,10 @@ survives_install() {
   local home rc
   [ -n "$row_path" ] || return 1
   home="$(mktemp -d)" || return 1
-  mkdir -p "$home/$(dirname "$row_path")" "$home/.claude/rules/common"
-  echo row > "$home/$row_path"
-  echo old > "$home/.claude/rules/common/stale.md" || return 1
+  if ! { mkdir -p "$home/$(dirname "$row_path")" "$home/.claude/rules/common" \
+      && echo row > "$home/$row_path" && echo old > "$home/.claude/rules/common/stale.md"; }; then
+    echo "fixture setup failed"; rm -rf "$home"; return 1
+  fi
   # stale.md must be gone, or the install did nothing and the check proves nothing
   HOME="$home" bash "$ROOT/rules/install.sh" >/dev/null 2>&1 \
     && [ "$(cat "$home/$row_path" 2>/dev/null)" = row ] && [ ! -e "$home/.claude/rules/common/stale.md" ]; rc=$?

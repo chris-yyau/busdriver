@@ -53,7 +53,7 @@ For approved proposals:
 2. If a skill is approved, propose it as a follow-up task for the user to run separately via `busdriver:writing-skills` (that skill mandates a full TDD workflow that cannot run inline here)
 3. Archive consumed notes: `mkdir -p ~/.claude/notes/archive/ && mv ~/.claude/notes/<file> ~/.claude/notes/archive/`
 4. Update NOTES.md: remove archived note entries. If a thematic group was distilled into a rule file, update the group's summary line (e.g., "distributed across rule files above") — do NOT add rule-file links to the index (prune-notes only tracks `./note.md` references)
-5. Delete the `~/.claude/rules/lessons.md` row of any lesson now covered by a rule file or a check
+5. Delete the `~/.claude/rules/lessons.md` row of any lesson now covered by a rule file, or by a check that works everywhere the lesson applies
 6. Each rule file includes a provenance header linking back to NOTES.md sections
 
 ## Principles

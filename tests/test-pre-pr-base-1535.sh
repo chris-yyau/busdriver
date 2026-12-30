@@ -174,6 +174,28 @@ else
     PASS=$((PASS + 1)); echo "  ok    the skip file was consumed"
 fi
 
+echo "=== G. a local branch named origin/main is not the base (#1625) ==="
+# The real base is two commits back. The branch hides the first one, and the review covers only the second.
+{
+    git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main &&
+    git -C "$R" update-ref refs/heads/origin/main HEAD &&
+    printf 'a\nb\nc\n' > "$R/f" && git -C "$R" add f &&
+    git -C "$R" -c user.email=t@t -c user.name=t commit -qm unreviewed-base
+} || { echo "  FAIL  fixture G"; exit 1; }
+review_from() {   # review_from <base commit>: a complete, passing review of <base>...HEAD
+    H=$(git -C "$R" --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff \
+            --no-textconv --full-index --ignore-submodules=none "$1...$(git -C "$R" rev-parse HEAD)" \
+        | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)
+    NOW=$(date +%s)
+    printf '%s' "$H" > "$R/.claude/pr-review-passed.local"
+    printf '{"status":"PASS","model":"codex","diff_hash":"%s","ts":%s}\n' "$H" "$NOW" > "$R/.claude/pr-codex-lead.local.json"
+    printf '{"status":"PASS","model":"opus","diff_hash":"%s","ts":%s,"issues":[]}\n' "$H" "$NOW" > "$R/.claude/pr-backstop-verdict.local.json"
+}
+review_from "$(git -C "$R" rev-parse refs/heads/origin/main)"
+expect block:other "$R" "gh pr create --fill"
+review_from "$(git -C "$R" rev-parse refs/remotes/origin/main)"
+expect allow "$R" "gh pr create --fill --base main"
+
 echo
 echo "Results: $PASS passed, $FAIL failed"
 [[ "$FAIL" -eq 0 ]]

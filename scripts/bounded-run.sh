@@ -18,13 +18,14 @@
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit (also when
 # COMMAND ended before it but this script, stopped or starved meanwhile, sees that only afterwards),
 # 125 when processes could not be counted, capped, started or killed, 126 or 127 when COMMAND
-# could not run, 2 for bad usage or when COMMAND is git or gh.
+# could not run, 2 for bad usage or when COMMAND or an ARG is git or gh.
 set -euo pipefail
 # A descriptor the caller closed would be reused by a pipe below. The test for 2 goes first and
-# has no redirection of its own, which would hide a closed one.
+# has no redirection of its own, which would hide a closed one. The others copy to 3, because bash
+# skips a copy onto the same number and would call a closed one open.
 { : >&2; } || exec 2>/dev/null
-{ : <&0; } 2>/dev/null || exec </dev/null
-{ : >&1; } 2>/dev/null || exec >/dev/null
+{ : 3<&0; } 2>/dev/null || exec </dev/null
+{ : 3>&1; } 2>/dev/null || exec >/dev/null
 
 # COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
 # calls use the system PATH. Linux counts threads against the limit, so they are counted there.
@@ -55,9 +56,9 @@ cap() (
 [ "${2:-}" = --procs ] || set -- "$1" --procs 200 "${@:2}"
 [[ "${3:-}" =~ ^[1-9][0-9]{0,4}$ ]] && [ "${4:-}" = -- ] && [ $# -gt 4 ] || usage
 # The commit, PR and merge gates read the typed command and would not see these behind this one.
-case "${5##*/}" in
-  [Gg][Ii][Tt] | [Gg][Hh]) quit 2 "run ${5##*/} directly, so that the gates see it" ;;
-esac
+# Any argument counts, because COMMAND can be a wrapper such as env, sudo or nohup.
+(for a in "${@:5}"; do case "${a##*/}" in [Gg][Ii][Tt] | [Gg][Hh]) exit 1 ;; esac; done) \
+  || quit 2 "an argument names git or gh: run it directly, so that the gates see it"
 set -- "$1" "$(cap "$3" 2>/dev/null)" "${@:5}"
 [ -n "$2" ] || quit 125 "cannot count this user's processes"
 

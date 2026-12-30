@@ -1278,7 +1278,29 @@ in_repo gate_marker_pending "$REPO" >"$RECS_DOCS"
 RENDER="$(printf '%b' "$(in_repo gate_render_pending_records "$RECS_DOCS" "$REPO")")"
 check "anomaly cut: disclosed in the block message" "1" \
   "$(printf '%s\n' "$RENDER" | grep -c '\[anomaly-overflow\]' || true)"
-rm -f "$MARKER_DIR"/*
+rm -f "${MARKER_DIR:?}"/*
+
+# ── #644: "nothing here" must say where it looked ─────────────────────────────
+# Outside a work tree there is no token store to read, which is not an all-clear.
+arm "$REPO/docs/plans/alpha-design.md"
+mkdir "$TMP/no-repo" || { echo "ERROR: fixture mkdir failed" >&2; exit 1; }
+for _args in "" "$REPO/docs/plans/alpha-design.md --yes"; do
+  # shellcheck disable=SC2086  # the fixture path has no spaces; "" must pass no argument
+  OUT="$(cd "$TMP/no-repo" && GIT_CEILING_DIRECTORIES="$TMP" bash "$CLEAR" $_args 2>&1 </dev/null)"; RC=$?
+  check "outside a repo: exits 2 (args: ${_args:-none})" "2" "$RC"
+  case "$OUT" in
+    *"not inside a git work tree"*) ok "outside a repo: says so (args: ${_args:-none})" ;;
+    *) no "outside a repo: says so (args: ${_args:-none})" "$OUT" ;;
+  esac
+done
+check "outside a repo: nothing cleared" "1" "$(token_count)"
+rm -f "${MARKER_DIR:?}"/*
+OUT="$(no_tty_run 2>&1)"; RC=$?
+check "empty listing: exit 1" "1" "$RC"
+case "$OUT" in
+  *"No pending design-review tokens"*"$(git -C "$REPO" rev-parse --show-toplevel)"*) ok "empty listing: names the repository" ;;
+  *) no "empty listing: names the repository" "$OUT" ;;
+esac
 
 printf "\n%d passed, %d failed\n" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

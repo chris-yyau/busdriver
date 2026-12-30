@@ -456,6 +456,8 @@ if [ "$MARKER_ACTION" = "BLOCK_MARKER" ]; then
     # (direct redirect instead of the trusted wrapper) lands here; without a
     # pointer to the real command it tends to reach for the skip file instead.
     WRITER_HINT=""
+    # #516 — a leftover skip file can be removed, but only through the logged drain.
+    _DRAIN_HINT="To remove a leftover one (logged; the next gate then runs its normal review): bash \"$(cd "$_GATE_LIBDIR/../../.." && pwd)/scripts/design-clear.sh\" --skip $MARKER_TARGET --yes"
     case "$MARKER_TARGET" in
         pr-review-passed.local)
             WRITER_HINT="
@@ -464,6 +466,9 @@ To write this marker correctly: finish the PR deep review, then run the trusted 
         litmus-passed.local)
             WRITER_HINT="
 This marker is written automatically when the /litmus commit review passes — re-run the review loop to completion instead of writing it by hand." ;;
+        skip-litmus.local|skip-design-review.local)
+            WRITER_HINT="
+$_DRAIN_HINT" ;;
         pr-backstop-verdict.local.json)
             WRITER_HINT="
 This is the PR security/bugs backstop artifact. It is written ONLY by --run-backstop, which dispatches the read-only backstop as a captured claude -p subprocess and pipes the result to an internal strict writer (re-derives the diff hash, fails closed on stale/bad input). There is no manual writer subcommand — that would let the verdict be forged by hand (#350):
@@ -479,7 +484,8 @@ This is the PR Codex-lead artifact. It is written ONLY by the litmus PR review, 
     _OPTIN=""
     case "$MARKER_TARGET" in
         skip-pr-grind.local)
-            _OPTIN="This is the user's pre-merge escape hatch. Run /pr-grind to clear the merge gate. Only the user creates this file, in their own terminal; it is valid from 30s after creation." ;;
+            _OPTIN="This is the user's pre-merge escape hatch. Run /pr-grind to clear the merge gate. Only the user creates this file, in their own terminal; it is valid from 30s after creation.
+$_DRAIN_HINT" ;;
         .merge-bypass-pending.local)
             _OPTIN="This is the pre-merge gate's record of a skip-pr-grind.local use. The pre-merge and post-merge hooks write and consume it; there is nothing to do by hand." ;;
         pr-grind-clean.local)

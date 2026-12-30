@@ -226,6 +226,21 @@ else
 fi
 TOTAL=$((TOTAL + 1))
 
+# #516: a leftover skip file can be removed, but only through the logged drain, so a
+# refused rm has to name it, and the gate has to let the named command through (#539).
+_DRAIN="$(cd "$(dirname "$GATE")/../.." && pwd)/scripts/design-clear.sh"
+for _skip in skip-litmus.local skip-design-review.local skip-pr-grind.local; do
+    _REASON=$(reason_of "rm -f .claude/$_skip")
+    if [[ "$_REASON" == *"bash \"$_DRAIN\" --skip $_skip --yes"* ]]; then
+        printf "  PASS  %s\n" "#516 refused rm of $_skip names the drain"; PASS=$((PASS + 1))
+    else
+        printf "  FAIL  %s\n" "#516 refused rm of $_skip names the drain"; FAIL=$((FAIL + 1))
+    fi
+    TOTAL=$((TOTAL + 1))
+    run_test "#516 the named drain of $_skip is allowed" "allow" \
+        "$(bash_input "bash \\\"$_DRAIN\\\" --skip $_skip --yes")"
+done
+
 # An unparseable mention gets the fail-closed/could-not-parse message instead —
 # and must NOT claim a write was attempted.
 UNPARSED_REASON=$(reason_of "git commit -F - <<'EOF'\nOperator's $SKIPF was used\nEOF")

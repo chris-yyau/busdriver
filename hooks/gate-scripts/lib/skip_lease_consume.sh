@@ -78,11 +78,12 @@ _skip_lease_note_rejected() {
     python3 -I -c '
 import itertools, os, sys, time
 now = time.time_ns()
-names = [e.name for e in itertools.islice(os.scandir(sys.argv[1]), 200)]
+found = list(itertools.islice(os.scandir(sys.argv[1]), 200))
+names = [e.name for e in found if e.is_dir(follow_symlinks=False)]
 made, rejected = max((int(k), use == "poison") for k, _, use in (n.partition(".") for n in names)
                      if k.isdecimal() and (use == "poison" or use.isdecimal()) and int(k) <= now)
 fresh = now - made <= int(sys.argv[2]) * 10 ** 9
-sys.exit(0 if rejected and fresh and len(names) < 200 else 1)
+sys.exit(0 if rejected and fresh and len(found) < 200 else 1)
 ' "$_LEASE_DIR" "$LEASE_MAX_AGE" 2>/dev/null || return 0
     _LEASE_GONE_NOTE="[skip file: the last one here was rejected]
 

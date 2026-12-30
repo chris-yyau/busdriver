@@ -754,6 +754,7 @@ run_docs "src/x.ts changed and the base tip moved → error" error
 echo "── prose wiring ─────────────────────────────────────────────"
 COMP=skills/pr-grind/references/completion.md
 SKILL=skills/pr-grind/SKILL.md
+NOTES=skills/pr-grind/references/dispatcher-loop-notes.md
 QUAL='only when Shipping routing exited 0'
 line_of() { grep -nF -- "$2" "$1" | head -1 | cut -d: -f1; }
 # t <label> <command...>: pass when the command succeeds.
@@ -939,8 +940,8 @@ t "kicker call states its Bash timeout" has "$KICK_TEXT" 'Run it with a Bash tim
 # shellcheck disable=SC2016  # literal backticks being searched for
 t "routing names imported files" has "$ROUTE_TEXT" 'import with `@path` (#936)'
 # shellcheck disable=SC2016  # literal backticks being searched for
-t "SKILL.md names imported files" grep -qF 'files an agent-config file imports with `@path`' "$SKILL"
-t "SKILL.md names the #950 tripwire" grep -qF 'makes every path agent config (#950)' "$SKILL"
+t "the notes name imported files" grep -qF 'files an agent-config file imports with `@path`' "$NOTES"
+t "the notes name the #950 tripwire" grep -qF 'makes every path agent config (#950)' "$NOTES"
 t "routing names the #950 tripwire" has "$ROUTE_TEXT" 'makes every path agent config (#950)'
 t "kicker CLASSIFIER_TIMEOUT is 1700" grep -q '^CLASSIFIER_TIMEOUT = 1700 ' scripts/shipping-kick.py
 

@@ -76,18 +76,19 @@ INVOCATION_START_EPOCH=$(date +%s)
 # and no merge is ever allowed by it.
 common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) && ( cd "$d" && pwd -P ); }
 withdraw_clean_marker() ( # <checkout root> <common dir of this clone>
+  [ ! -L "$1/.claude" ] || exit 0   # the gate refuses every marker behind this symlink
   here=$(printf %q "$1")   # one line whatever the path holds: stdout carries the records below
   # Opened as the pre-merge gate opens it: neither .claude nor the marker through a symlink, and
-  # never waiting on a FIFO. Exit 3 means there is no marker, or no checkout (deleted by hand and
-  # not pruned yet); any other error (an unsearchable or symlinked dir, I/O) is a failure, never
-  # read as absence.
+  # never waiting on a FIFO. Exit 3 means there is no marker, no state dir (.claude is a plain
+  # file) or no checkout (deleted by hand and not pruned yet); any other error (an unsearchable
+  # dir, I/O) is a failure, never read as absence.
   marker_pr=$(python3 -I -c '
 import os, stat, sys
 try:
     root = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
     state = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
     fd = os.open("pr-grind-clean.local", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
-except FileNotFoundError:
+except (FileNotFoundError, NotADirectoryError):
     sys.exit(3)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
     sys.exit("the clean marker is not a regular file")
@@ -134,7 +135,6 @@ withdraw_clean_markers() ( # tries every checkout, even when one fails
       OK) listed=1 ;;
       "worktree "*)
         root=${field#worktree }
-        [ ! -L "$root/.claude" ] || continue  # the gate refuses every marker behind this symlink
         withdraw_clean_marker "$root" "$common" </dev/null || rc=1 ;;
     esac
   done < <(git worktree list --porcelain -z && printf 'OK\0')

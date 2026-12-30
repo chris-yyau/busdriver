@@ -12,7 +12,7 @@ RUN="$ROOT/scripts/bounded-run.sh"
 TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 fail=0
-unset SEEN
+unset SEEN DEPTH
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi; }
 # left() must not pass on the group of an earlier run.
 new_run() { : > "$TMP/groups"; }

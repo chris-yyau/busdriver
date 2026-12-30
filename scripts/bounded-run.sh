@@ -75,8 +75,8 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   my $anchor;
   my $cannot = sub {
     my $why = "bounded-run: $_[0]: $!\n";
-    if ($anchor) { kill "KILL", $anchor; waitpid($anchor, 0) }
     $SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { POSIX::_exit(125) }; alarm 2;
+    if ($anchor) { kill "KILL", $anchor; waitpid($anchor, 0) }
     print STDERR $why; exit 125;
   };
   my $now = sub { clock_gettime(CLOCK_MONOTONIC) };
@@ -124,8 +124,8 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   $kill->();
   # Report after the cleanup: writing to a closed or full stderr must not stop the cleanup.
   $SIG{PIPE} = "IGNORE";
-  my $gone = 0;
-  $SIG{ALRM} = sub { waitpid($_, WNOHANG) for $c, $anchor; POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
+  my ($gone, $status) = (0, 125);   # 125 until the group is gone and both children are reaped
+  $SIG{ALRM} = sub { waitpid($_, WNOHANG) for $c, $anchor; POSIX::_exit($status) }; alarm 8;   # whatever blocks below
   my $until = $now->() + 5;
   until ($gone || $now->() > $until) {
     $kill->(); sleep 0.02;
@@ -134,9 +134,9 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     $gone = 1 if !$? && @ps && !grep { /^\s*$anchor\s+[^Z\s]/ } @ps;
   }
   waitpid($_, 0) for $c, $anchor;
-  $rc = 125 unless $gone;
+  $status = $rc if $gone;
   alarm 2;
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
-  exit $rc;
+  exit $status;
 ' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 125; shift; exec -- "$@"' bounded-run "$cap" "$@"

@@ -4502,7 +4502,7 @@ if [ -n "$CYCLE_ID" ]; then
 fi
 
 # Log metrics for persistent trend analysis
-log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$((ADDITION_LINES + DELETION_LINES))}"
+log_review_metrics "$REVIEW_STATUS" "$ISSUE_COUNT" "$ITERATION" "$REVIEW_MODE" "$RESOLVED_CLI" "$JSON_OUTPUT" "${_MERGE_VIEW:+$((ADDITION_LINES + DELETION_LINES))}" "${_PR_BASE_REF:+$_PR_BASE_REF...$_PR_TIP}"
 
 # Record the verdict against the commit it reviewed so the next PR-mode run can
 # start from it instead of cold (#811). Here rather than in the PASS/FAIL

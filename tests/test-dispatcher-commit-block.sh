@@ -868,6 +868,26 @@ test_m_wait_round_classifier() {
 
     fail_test "test_m wait-round no-staged path should return result_commit_sha=none with refreshed acks (kody-ai stale: no Kody check-run, compulsory) and all-none tiers; got exit=$dispatcher_exit json=$dispatcher_json"
 }
+test_m2_wait_round_acks_only_local_head() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    git -C "$sandbox" commit --no-gpg-sign -qm "consume staged fixture"
+    git -C "$sandbox" push -q
+    # Control: the fixture has no Codex activity, so a snapshot of HEAD reads none.
+    run_dispatcher_capture needs_more "none"
+    printf '%s\n' "$dispatcher_json" | jq -e '.result_codex_ack == "none"' >/dev/null || {
+        fail_test "test_m2 control should read Codex none; got $dispatcher_json"; return 1; }
+    # The same snapshot of another head must not count: everything reads stale.
+    sed -i.bak "s/^HEAD_FULL_SHA=.*/HEAD_FULL_SHA=$initial_sha/" "$plugin_root/scripts/fetch-pr-state.sh"
+    run_dispatcher_capture needs_more "none"
+    printf '%s\n' "$dispatcher_json" | jq -e \
+        '.status == "success" and .result_commit_sha == "none"
+         and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+        fail_test "test_m2 acks of another head must read stale; got $dispatcher_json"; return 1; }
+}
 test_668_reinvoked_fix_round_reports_landed_sha() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json head_sha

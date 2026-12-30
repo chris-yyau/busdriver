@@ -313,7 +313,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        and RESULT_BOT_LEDGER whose ack value is a <short-sha>
   │        (acked HEAD) — i.e., the bot definitely reviewed something
   │        on this PR AND has an enumeration entry — that ledger entry
-  │        MUST have `n_total >= 1`.
+  │        MUST have `n_total >= 1`. Skip a bot whose WORKER_REVIEWER_ACKS value is
+  │        `stale`: it acked after enumeration; the next round judges it.
   │
   │        **Asymmetry: ledger and ack registry are not 1:1.** For ledger entries
   │        whose login is NOT in RESULT_REVIEWER_ACKS, this invariant
@@ -336,8 +337,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        because they would split into phantom entries and could hide
   │        a HEAD-acked bot's `0/0` from this gate)".
   │
-  │        Then for each entry where the corresponding RESULT_REVIEWER_ACKS
-  │        value exists AND looks like a short SHA (regex `^[0-9a-f]{7,40}$`).
+  │        Then for each entry not skipped above whose RESULT_REVIEWER_ACKS
+  │        value looks like a short SHA (regex `^[0-9a-f]{7,40}$`).
   │          - if n_total == 0:
   │              **Bodyless-ack exemption (ADR 0001).** Look up the bot's
   │              tier in RESULT_ACK_TIERS (worker tag; parse as
@@ -531,7 +532,8 @@ BAIL:
 
 ### Dispatcher invocation (envelope wrapper)
 
-The dispatcher call for a fix-round or a wait-round. Every line runs in ONE Bash tool call.
+The dispatcher call for a fix-round or a wait-round. Every line runs in ONE Bash tool call. First set the other
+variables it reads: `RESULT_*` from this round's worker tags, by quoted heredoc like `PR_BRANCH`.
 
 - `PRIOR_COMMIT_SHA` (#668): the dispatcher's remembered LAST FIX-ROUND SHA —
   conversation state, so template-substitute the literal (shell vars do not survive

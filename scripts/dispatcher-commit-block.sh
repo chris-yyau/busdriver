@@ -343,6 +343,10 @@ case "$RESULT_STATUS" in
                 || [[ "${FETCH_OK:-0}" != "1" ]]; then
                 emit_bail "env" "wait-round: post-push GitHub-state fetch failed; cannot refresh acks"
             fi
+            # Acks count only for the local HEAD (a push can land meanwhile, or gh can
+            # point at another repository): FETCH_OK=0 makes ack-ledger.sh read stale.
+            _local_head=$(git rev-parse HEAD 2>/dev/null) || _local_head=""
+            if [[ -z "$_local_head" || "${HEAD_FULL_SHA:-}" != "$_local_head" ]]; then FETCH_OK=0; fi
             export FETCH_OK ALL_THREADS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES \
                 ALL_REACTIONS HEAD_COMMITTED_DATE HEAD_PUSH_DATE HEAD_CHECKS_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT
             wait_entries=()

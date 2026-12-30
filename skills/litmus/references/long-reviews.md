@@ -128,6 +128,6 @@ Bash("git commit") #   you are committing while review is still running
 LITMUS_MODE=pr /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/init-review-loop.sh" --force 10
 ```
 
-**A settled FAIL changes mode with a plain init, without `--force`:** see `SKILL.md`.
+**A settled FAIL changes mode with a plain init, without `--force`:** see `../SKILL.md`.
 
 **Note:** If project has pre-commit hooks, just use `git commit` normally.

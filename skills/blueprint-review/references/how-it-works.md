@@ -32,7 +32,7 @@ Claude validates them against the codebase and renders a verdict.
 
 Until v3.2 the arbiter was the calling session itself — the same Claude that wrote (or
 commissioned) the plan. That is author-as-judge: the arbiter has investment in its own plan
-passing, and the class-roll incident (2026-03-10, see the EXTREMELY-IMPORTANT block in `SKILL.md`) showed
+passing, and the class-roll incident (2026-03-10, see the EXTREMELY-IMPORTANT block in `../SKILL.md`) showed
 the bias is real, not theoretical. The prose prohibitions at the top of this skill suppressed
 the bias with willpower; v3.3 removes it structurally. The arbiter is a freshly dispatched
 Claude subagent that never saw the plan being written, carries none of the authoring session's

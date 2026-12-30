@@ -1,6 +1,6 @@
 # Blueprint Review: Convergence and Coverage
 
-> Loaded on demand by `blueprint-review/SKILL.md` when a review parks, stops at its ceiling, withholds a PASS or reports DEGRADED coverage.
+> Loaded on demand by `blueprint-review/SKILL.md` when the arbiter's verdict has a HIGH or MEDIUM finding, or a review parks, stops at its ceiling, withholds a PASS or reports DEGRADED coverage.
 
 ## Quick Reference
 

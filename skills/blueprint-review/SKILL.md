@@ -50,7 +50,7 @@ Each file below holds one part of this skill. Read it completely when its row ap
 | When | Read |
 |---|---|
 | **Every review**, when the loop pauses for arbitration (exit 2, `awaiting_claude_validation`), before you dispatch the arbiter | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md` |
-| The review parks, stops at its ceiling, withholds a PASS, or reports DEGRADED coverage | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/convergence.md` |
+| The arbiter's verdict has a HIGH or MEDIUM finding (before you fix it or read the result as a PASS), or the review parks, stops at its ceiling, withholds a PASS, or reports DEGRADED coverage | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/convergence.md` |
 | A round was killed or needs a different time budget, or you want the steps of the loop | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/review-loop.md` |
 | You choose reviewer CLIs, or the ultra-oracle advisory is on | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/configuration.md` |
 | An error, a stale output, or a question about a state file | `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/troubleshooting.md` |

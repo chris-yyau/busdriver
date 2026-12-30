@@ -33,6 +33,7 @@ for phrase in 'YOU MUST WAIT FOR ALL THREE REVIEWERS BEFORE MARKING PASS.' \
               'When the loop pauses, Read `arbiter-dispatch.md`' \
               'never add conversation context to the dispatch prompt' \
               'Never background it by choice.' \
+              "| The arbiter's verdict has a HIGH or MEDIUM finding" \
               '| `parked_no_progress`, `degraded_coverage` | **NOT a pass.**' \
               'init-design-review.sh --continue <design_file>' \
               'Only the user creates `.claude/skip-design-review.local`'; do

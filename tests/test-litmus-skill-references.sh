@@ -40,14 +40,19 @@ for phrase in 'A SETTLED FAIL changes mode without `--force` (#847).' \
               'remove that state, the ledger needs no repair'; do
   check "cycle-ledger.md holds: $phrase" moved "$phrase" "$REFS/cycle-ledger.md"
 done
-check "not-converging.md points at the PR history section" has "$REFS/not-converging.md" 'See `references/pr-review-mode.md` → "Cross-Run PR History".'
+check "not-converging.md points at the PR history section" has "$REFS/not-converging.md" 'See `pr-review-mode.md` → "Cross-Run PR History".'
 check "pr-review-mode.md has the PR history section" has "$REFS/pr-review-mode.md" '## Cross-Run PR History'
 check "pr-review-mode.md holds the PR history limits" moved 'LITMUS_PR_HISTORY_MAX_AGE' "$REFS/pr-review-mode.md"
+
+for doc in "$REFS"/*.md "$ROOT"/skills/blueprint-review/references/*.md; do
+  # shellcheck disable=SC2016  # a literal backtick, not an expansion
+  check "$(basename "$doc") names its siblings without references/" lacks "$doc" '`(references/[a-z-]+|SKILL)\.md`'
+done
 
 # #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
 for doc in "$SKILL" "$REFS"/*.md; do
   check "$(basename "$doc") claims no 10-minute cap" \
-    lacks "$doc" 'harness caps?([^a-z]|$)|CAPS .?timeout|(Bash|10-minute) cap|(^|[^a-z])(past|exceeds|fit|inside|under|at) the cap|clamped (to|,)|clamped, not|silently clamped|killed at 10 min|cannot fit in 10 min|, it has no effect\.'
+    lacks "$doc" 'harness caps?([^a-z]|$)|CAPS .?timeout|(Bash|10-minute) cap|(^|[^a-z])(past|exceeds|fit|inside|under|at) the cap|clamped (to|,)|clamped, not|silently clamped|killed at 10 min|cannot fit in 10 min|has no effect\.'
 done
 check "long-reviews.md states the real limit once" [ "$(grep -oF '3600000 ms' "$REFS/long-reviews.md" | wc -l)" -eq 1 ]
 check "long-reviews.md says there is no 10-minute wall" moved 'There is no fixed 10-minute wall (#864)' "$REFS/long-reviews.md"

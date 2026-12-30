@@ -1,3 +1,10 @@
+## [8.1.2](https://github.com/chris-yyau/busdriver/compare/v8.1.1...v8.1.2) (2026-12-30)
+
+
+### Performance Improvements
+
+* **skills:** keep the pr-grind page whole after a compaction ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1697](https://github.com/chris-yyau/busdriver/issues/1697)) ([90c2b86](https://github.com/chris-yyau/busdriver/commit/90c2b86bcf91e766b9b524541acbe25231a42233))
+
 ## [8.1.1](https://github.com/chris-yyau/busdriver/compare/v8.1.0...v8.1.1) (2026-12-30)
 
 

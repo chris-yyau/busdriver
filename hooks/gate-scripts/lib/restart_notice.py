@@ -43,7 +43,8 @@ def notice(since, boot, now):
 
 
 if __name__ == '__main__':
+    now = time.time()   # first: the payload's age counts from when it was sent
     payload = json.load(sys.stdin)
-    text = notice(payload.get('seconds_since_last_response'), boot_time(), time.time())
+    text = notice(payload.get('seconds_since_last_response'), boot_time(), now)
     if text:
         print(text)

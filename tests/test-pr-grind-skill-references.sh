@@ -63,6 +63,7 @@ flat_has() { grep -qF -- "$1" <<<"$FLAT"; }
 for rule in 'Never pipe this call; never count its lines yourself.' \
             'Copy ALL THREE verbatim into the context block below. Do NOT re-resolve the head in a later block' \
             '**Evaluated on the WORKER'"'"'s values (ADR 0058 Decision 3), not the refreshed ones.**' \
+            'If RESULT_STATUS=clean AND RESULT_REVIEWER_ACKS has `kody-ai=none` → BAIL judgment' \
             'For ledger entries whose login is NOT in RESULT_REVIEWER_ACKS, this invariant does not apply' \
             'the number of entries MUST equal 3; if it doesn'"'"'t, BAIL with reason "malformed bot ledger' \
             'Caps are INCLUSIVE — 5 dismissals and 3 spawned issues are the maximum ALLOWED (worker can use the full budget); the 6th dismissal / 4th spawn is what BAILs.' \

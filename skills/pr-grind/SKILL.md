@@ -305,6 +305,9 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        BAIL with reason "subagent reported clean but reviewer ack
   │        ledger has stale entries: <list>" (include `chatgpt-codex-connector`
   │        in <list> when RESULT_CODEX_ACK=stale).
+  │        If RESULT_STATUS=clean AND RESULT_REVIEWER_ACKS has `kody-ai=none` →
+  │        BAIL judgment: Kody never reads `none`, so the worker's ledger was
+  │        not refreshed (ADR 0058 Decision 7).
   │     3. Bot-ledger coverage gate (Bug 1 — prose-review enumeration):
   │        For every bot in the **intersection** of RESULT_REVIEWER_ACKS
   │        and RESULT_BOT_LEDGER whose ack value is a <short-sha>

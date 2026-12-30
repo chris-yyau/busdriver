@@ -460,7 +460,7 @@ if [ "$MARKER_ACTION" = "BLOCK_MARKER" ]; then
     # Single-quoted like gate_render_pending_records' hint, so any install path is safe to paste.
     _DRAIN="${_GATE_LIBDIR%/hooks/gate-scripts/lib}/scripts/design-clear.sh"
     _DRAIN="${_DRAIN//\'/\'\\\'\'}"
-    _DRAIN_HINT="To remove a leftover one (logged; the next gate then runs its normal review): bash '$_DRAIN' --skip $MARKER_TARGET --yes"
+    _DRAIN_HINT="To remove a leftover one (run in the checkout that holds the file; logged; the next gate then runs its normal review): bash '$_DRAIN' --skip $MARKER_TARGET --yes"
     case "$MARKER_TARGET" in
         pr-review-passed.local)
             WRITER_HINT="

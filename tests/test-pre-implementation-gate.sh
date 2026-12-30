@@ -230,7 +230,7 @@ TOTAL=$((TOTAL + 1))
 # refused rm has to name it, and the gate has to let the named command through (#539).
 for _skip in skip-litmus.local skip-design-review.local skip-pr-grind.local; do
     _REASON=$(reason_of "rm -f .claude/$_skip")
-    if [[ "$_REASON" == *"/scripts/design-clear.sh' --skip $_skip --yes"* ]]; then
+    if [[ "$_REASON" == *"run in the checkout that holds the file"*"/scripts/design-clear.sh' --skip $_skip --yes"* ]]; then
         printf "  PASS  %s\n" "#516 refused rm of $_skip names the drain"; PASS=$((PASS + 1))
     else
         printf "  FAIL  %s\n" "#516 refused rm of $_skip names the drain"; FAIL=$((FAIL + 1))

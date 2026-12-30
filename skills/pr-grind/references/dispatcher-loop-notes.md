@@ -138,8 +138,8 @@ Rail A / ADR 0036. This is what makes #620's proportionality gate fire
 across invocations instead of only within one.
 
 It must sit HERE, pre-dispatch. `scripts/dispatcher-commit-block.sh` is
-a subprocess invoked AFTER the worker returns and only on fix-rounds,
-so a call placed there could never populate a wait-round or the round-1
+a subprocess invoked AFTER the worker returns, so a call placed there
+could never reach the worker of its own round, nor the round-1
 re-invocation this exists to fix — which is #620's defect repeating.
 
 `BASH_ENV= ENV= command bash` closes two specific cheap vectors that

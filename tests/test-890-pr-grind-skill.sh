@@ -120,7 +120,7 @@ test_wrapper_extraction() {
     ck "no diagram prefix in block" lacks "$(wrapper_block)" '│'
     local diagram
     diagram=$(awk '/^## The Dispatcher Loop$/{d=1} d && /^```text$/{on=1; next} on && /^```$/{exit} on' "$SKILL")
-    ck "diagram keeps the pointer" has "$diagram" 'Fix-round delegation: run the "Dispatcher invocation (envelope wrapper)" bash block below'
+    ck "diagram keeps the pointer" has "$diagram" 'Delegation, fix-round or wait-round: run the "Dispatcher invocation (envelope wrapper)" bash block below'
     ck "diagram has no invocation" lacks "$diagram" 'bash "$CLAUDE_PLUGIN_ROOT/scripts/dispatcher-commit-block.sh"'
     build_wrapper
     ck "placeholders substituted" lacks "$(cat "$WRAPPER")" '<P'

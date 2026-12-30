@@ -49,7 +49,7 @@ For each lesson, draft a feedback memory with:
 Before presenting to the user, check existing memories for overlap:
 - Read `~/.claude/rules/lessons.md`, if it exists. A lesson with a row there is a repeat (Step 3).
 - Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip only this index check (Step 5 will create it).
-- If a similar lesson exists, overwrite the existing file in-place with updated content and update the NOTES.md index entry if the description changed
+- If a similar lesson exists, propose updating its file instead of adding a new one. Change no file in this step: Step 5 makes the update once the user approves saving
 - If the new lesson contradicts an existing memory, flag it to the user
 
 ### Step 3: Route Each Lesson
@@ -97,7 +97,7 @@ For each lesson approved for saving, add its row, or update the row it already h
 
 Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop, any row the user picks, before adding any. Without asking, delete a row only when its check covers every place the rule applies; a check in one repository does not.
 
-Then write its incident record:
+Then write its incident record. If Step 2 found a similar lesson, overwrite that file in place, and update its NOTES.md entry if the description changed, instead of adding a new file and entry:
 
 ```markdown
 ---

@@ -52,10 +52,15 @@ done
 # A bare name resolves against the reviewed repo, not the plugin.
 for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
   check "$(basename "$(dirname "$doc")") page names references by plugin-root path" \
-    lacks "$doc" '(Read|see) `?(references/)?[a-z-]+\.md'
+    lacks "$doc" '`(references/)?[a-z-]+\.md`|([Rr]ead|[Ss]ee) (references/)?[a-z-]+\.md'
 done
 check "skill keeps: an inactive loop's exit 0 is not a PASS" \
   has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
+check "skill checks why an inactive loop stopped before a new init" \
+  has "$SKILL" 'has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md`'
+
+check "not-converging.md says how to confirm a rescue over an inactive loop" \
+  has "$REFS/not-converging.md" 'run a plain init once, then make that one confirming run'
 
 # #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
 for doc in "$SKILL" "$REFS"/*.md; do

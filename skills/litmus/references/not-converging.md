@@ -45,7 +45,7 @@ When `terminal_status` indicates Claude could not converge — **not** when code
 1. Read the failing issues from `.claude/litmus-state.md` and the iteration history (`.claude/litmus-iteration-history.local.jsonl`)
 2. Dispatch the `codex:codex-rescue` subagent via the **Agent tool** (NOT the `/codex:rescue` slash command — slash commands require user input; NOT `Skill(codex:rescue)` either — that re-enters the slash command and can hang). The codex plugin exposes rescue as an agent for programmatic dispatch. Pass: the issues, the staged diff (`git diff --cached`), and prior iteration history as context in the agent prompt.
 3. Apply codex's recommended fix
-4. Re-run `run-review-loop.sh` **exactly once** — confirm PASS or surface to user
+4. Re-run `run-review-loop.sh` **exactly once** — confirm PASS or surface to user. If it says `Review loop is not active`, nothing was reviewed (a stopped state file with no `cycle_id`): run a plain init once, then make that one confirming run
 5. **Hard cap: one rescue dispatch per litmus session.** No rescue-then-rescue loops. If the post-rescue run still fails, surface to user with both the original findings and codex's diagnosis. This is a within-session Claude instruction — no file marker is needed; Claude tracks whether it has already dispatched rescue in the current litmus session.
 
 **Anti-patterns:**

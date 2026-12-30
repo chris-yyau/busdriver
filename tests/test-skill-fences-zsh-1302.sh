@@ -42,7 +42,7 @@ cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_LOG"
 case "$*" in
-  "api graphql "*) jq -cn --arg o "$FAKE_OID" --arg c "$FAKE_CONCLUSION" '{data: {repository: {object: {__typename: "Commit", oid: $o, statusCheckRollup: {contexts: {
+  "api graphql --hostname github.com --paginate -f owner=O -f name=R -f oid=$FAKE_OID -f query="*) jq -cn --arg o "$FAKE_OID" --arg c "$FAKE_CONCLUSION" '{data: {repository: {object: {__typename: "Commit", oid: $o, statusCheckRollup: {contexts: {
     totalCount: 1, nodes: [{__typename: "CheckRun", id: "1", name: "build", status: "COMPLETED", conclusion: $c, detailsUrl: null}],
     pageInfo: {hasNextPage: false, endCursor: null}}}}}}}' ;;
   "pr merge "*) exit 1 ;;   # its exit code must not decide anything

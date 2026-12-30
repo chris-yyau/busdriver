@@ -50,6 +50,18 @@ fi
 # Stale reviews persist until explicitly completed or manually skipped.
 DESIGN_CLEANUP_MSG=""
 HOOK_LIB_DIR="$(cd "$(dirname "$0")" && pwd)/lib"
+
+# #1681: tell a resumed session that the machine restarted since its last response. Only a
+# resumed session's payload has the field, and only from Claude Code 2.1.251 on.
+RESTART_MSG=""
+HOOK_PAYLOAD=""
+# read, not $(cat): with stdin closed, cat gets its own output pipe as stdin and hangs.
+[ -t 0 ] || IFS= read -r -d '' HOOK_PAYLOAD || true   # read returns 1 at end of input
+case "$HOOK_PAYLOAD" in
+    *'"seconds_since_last_response"'*)
+        RESTART_MSG=$(printf '%s' "$HOOK_PAYLOAD" | python3 "$HOOK_LIB_DIR/restart_notice.py") \
+            || echo "[load-orchestrator] restart_notice.py failed" >&2 ;;
+esac
 # Task 2 (Step 4): the pending state now lives in the shared git-common-dir, not a
 # CWD-relative file. Drop the old `[ -f .claude/design-review-needed.local.md ]`
 # pre-check (it missed the shared location) and always run the warn-only cleanup,
@@ -105,6 +117,13 @@ if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
 
 ## Scripts You Write To Trace, Time Or Load Something
 Run them through \`/bin/bash -p \"${CLAUDE_PLUGIN_ROOT}/scripts/bounded-run.sh\" 60 -- <command>\`. It kills the script and its child processes at the time limit (here 60 s) and limits how many processes it can add; its header lists what it does not cover. Run heavy load tests on another machine."
+fi
+
+# First, so it is read before anything else
+if [ -n "$RESTART_MSG" ]; then
+    content="${RESTART_MSG}
+
+${content}"
 fi
 
 # Append design review cleanup message if any

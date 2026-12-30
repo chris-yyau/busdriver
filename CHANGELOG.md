@@ -1,3 +1,10 @@
+## [8.0.8](https://github.com/chris-yyau/busdriver/compare/v8.0.7...v8.0.8) (2026-12-30)
+
+
+### Performance Improvements
+
+* **skills:** make litmus and blueprint-review one page each ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1678](https://github.com/chris-yyau/busdriver/issues/1678)) ([e7b3d3c](https://github.com/chris-yyau/busdriver/commit/e7b3d3cd25ae29f954d1466e52f9e21a5e9017be))
+
 ## [8.0.7](https://github.com/chris-yyau/busdriver/compare/v8.0.6...v8.0.7) (2026-12-30)
 
 

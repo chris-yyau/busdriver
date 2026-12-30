@@ -418,6 +418,13 @@ done
 git update-ref refs/other/x HEAD; git symbolic-ref HEAD refs/other/x
 check "a HEAD outside refs/heads/ has no key" '[ "$(git symbolic-ref HEAD)" = refs/other/x ] && ! LIB lineage_key'
 
+echo "── 18. A local branch named origin/main is not the PR base (#1625)"
+new_sandbox
+git update-ref refs/heads/origin/main HEAD
+LITMUS_MODE="pr" INIT 3 >/dev/null 2>&1; CUR=$(fm cycle_id)
+RUN_PR || true
+check "the diff from the real base is reviewed, not an empty one" 'dispatched'
+
 echo ""
 echo "  $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

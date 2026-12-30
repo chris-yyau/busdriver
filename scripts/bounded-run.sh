@@ -15,7 +15,8 @@
 # reap, what COMMAND left behind stays as zombies. A pipe on stderr stays open until the end, because
 # the message about the time limit goes there. Run heavy load tests on another machine.
 #
-# Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
+# Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit (also when
+# COMMAND ended before it but this script, stopped or starved meanwhile, sees that only afterwards),
 # 125 when processes could not be counted, capped, started or killed, 126 or 127 when COMMAND
 # could not run, 2 for bad usage or when COMMAND is git or gh.
 set -euo pipefail

@@ -1,3 +1,10 @@
+## [8.0.6](https://github.com/chris-yyau/busdriver/compare/v8.0.5...v8.0.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **pr-grind:** withdraw an earlier clean marker when a grind starts ([#1670](https://github.com/chris-yyau/busdriver/issues/1670)) ([#1676](https://github.com/chris-yyau/busdriver/issues/1676)) ([494630d](https://github.com/chris-yyau/busdriver/commit/494630dc714e626b439b82f1321b09c788b25fb6))
+
 ## [8.0.5](https://github.com/chris-yyau/busdriver/compare/v8.0.4...v8.0.5) (2026-12-30)
 
 

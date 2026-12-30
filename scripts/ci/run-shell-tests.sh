@@ -541,14 +541,18 @@ SUBSKIP_RE='^[^[:alnum:]]*([[:alnum:]_.-]+:[[:space:]]*)?\[?SKIP\]?([:[:space:]]
 
 # #1300: the operator's two live logs are in .claude, so only that dir is checked. A run under
 # another BUSDRIVER_STATE_DIR, the caller's or the suite's own, writes a private log; CI sets none.
-# This detects a leak; CI, where the checkout is always fresh, is what enforces it. A bypass log
-# that already exists may be an operator's audit trail that other sessions append to, so its
-# growth proves nothing about a suite: say the check is off rather than guess or delete it.
-bypass_log=.claude/bypass-log.jsonl bypass_seen=0
-if [[ -e "$bypass_log" ]]; then
-  bypass_seen=1
-  echo "NOTE: $bypass_log already exists here, so suites are not checked for writing it (CI checks)."
-fi
+# A bypass log that exists before the run may be an operator's audit trail that other sessions
+# append to, so its growth is only reported; in a checkout without one, as always in CI, it fails.
+bypass_log=.claude/bypass-log.jsonl
+bypass_size() {
+  if [[ -f "$bypass_log" ]]; then wc -c <"$bypass_log"
+  elif [[ -e "$bypass_log" ]]; then echo "not a file"   # never open a FIFO: it would block
+  else echo none; fi
+}
+bypass_before="$(bypass_size)" bypass_live=0
+[[ "$bypass_before" == none ]] || bypass_live=1
+# The one suite that reads the operator's HOME: it tests against an installed codex plugin.
+export SHELL_TEST_CALLER_HOME="$HOME"
 
 # ${tests[@]+…}: a shard can own zero tests, and bash 3.2 treats an empty "${tests[@]}"
 # as unbound under set -u.
@@ -565,9 +569,15 @@ for t in ${tests[@]+"${tests[@]}"}; do
     [[ "$rc" -ne 0 ]] || rc=1
   fi
   rm -rf "$test_home"
-  if [[ "$bypass_seen" -eq 0 && -e "$bypass_log" ]]; then
-    echo "FAIL: $base wrote $bypass_log in this checkout; run its gate calls in a scratch repo" >>"$out_file"
-    bypass_seen=1; [[ "$rc" -ne 0 ]] || rc=1
+  bypass_now="$(bypass_size)"
+  if [[ "$bypass_now" != "$bypass_before" ]]; then
+    bypass_before="$bypass_now"
+    if [[ "$bypass_live" -eq 1 ]]; then
+      echo "NOTE: $bypass_log changed while $base ran: that suite or another session wrote it"
+    else
+      echo "FAIL: $base wrote $bypass_log in this checkout; run its gate calls in a scratch repo" >>"$out_file"
+      [[ "$rc" -ne 0 ]] || rc=1
+    fi
   fi
   dur=$((SECONDS - started))
   last="$(grep -vE '^[[:space:]]*$' "$out_file" | tail -n1)"

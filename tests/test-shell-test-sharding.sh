@@ -81,6 +81,7 @@ dispatch='"$DISPATCH_1300" --cli grok --model noproviderprefix --prompt p >/dev/
 printf '%s\n' "$dispatch" 'echo done' >"$S/tests/test-leaky.sh"
 printf '%s\n' 'H="$(mktemp -d)" || exit 1' "HOME=\"\$H\" $dispatch" '[ -s "$H/.claude/homunculus/dispatch-log.jsonl" ]; rc=$?; rm -rf "$H"; exit $rc' >"$S/tests/test-isolated.sh"
 printf '%s\n' 'mkdir -p .claude && echo x >>.claude/bypass-log.jsonl' >"$S/tests/test-bypass.sh"
+cp "$S/tests/test-bypass.sh" "$S/tests/test-bypass-2.sh"
 mkdir "$TMP/callerhome"
 guard="$(HOME="$TMP/callerhome" BUSDRIVER_STATE_DIR=.claude /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
 if [ "$rc" -eq 1 ] && grep -q '^FAIL (rc=1): test-leaky ' <<<"$guard" \
@@ -88,10 +89,13 @@ if [ "$rc" -eq 1 ] && grep -q '^FAIL (rc=1): test-leaky ' <<<"$guard" \
   && grep -q 'test-leaky wrote to the inherited HOME' <<<"$guard"; then
   ok "a suite that logs to the inherited HOME fails; one with its own HOME passes"
 else bad "dispatch-log guard (rc=$rc)"; printf '%s\n' "$guard" | sed 's/^/      /' | tail -n 20; fi
-grep -q '^FAIL (rc=1): test-bypass ' <<<"$guard" && ok "a suite that creates the checkout's bypass log fails" || bad "bypass-log guard"
-rm "$S"/tests/test-*.sh; echo 'echo done' >"$S/tests/test-quiet.sh"
-grep -q '^NOTE: .claude/bypass-log.jsonl already exists' <<<"$(/bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)" \
-  && ok "an existing bypass log turns that check off out loud" || bad "no notice that the bypass-log check is off"
+grep -q '^FAIL (rc=1): test-bypass ' <<<"$guard" && grep -q '^FAIL (rc=1): test-bypass-2 ' <<<"$guard" && ok "every suite that writes the checkout's bypass log fails" || bad "bypass-log guard"
+rm "$S"/tests/test-leaky.sh "$S"/tests/test-bypass-2.sh; echo 'echo done' >"$S/tests/test-quiet.sh"
+live="$(/bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q '^PASS: test-bypass ' <<<"$live" && grep -q '^PASS: test-quiet ' <<<"$live" \
+  && [ "$(grep '^NOTE: ' <<<"$live" | sed 's/ ran:.*//')" = "NOTE: .claude/bypass-log.jsonl changed while test-bypass" ]; then
+  ok "growth of a bypass log that was already there is reported, not failed"
+else bad "existing bypass log (rc=$rc)"; printf '%s\n' "$live" | sed 's/^/      /' | tail -n 20; fi
 [ -z "$(ls -A "$TMP/callerhome")" ] && ok "the caller's HOME is never written" || bad "the runner let a suite write the caller's HOME"
 
 echo "── reconcile ──"

@@ -10,6 +10,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS=0; FAIL=0
 ok() { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
 no() { FAIL=$((FAIL + 1)); printf '  FAIL  %s :: %s\n' "$1" "${2:-}"; }
+# The shell that runs the fences lifted from completion.md. test-skill-fences-zsh-1302.sh runs this
+# suite again with FENCE_SHELL=zsh, the shell the Bash tool uses on macOS.
+FENCE_SH=(bash); [ "${FENCE_SHELL:-bash}" != zsh ] || FENCE_SH=(zsh -f)
 
 T="$(mktemp -d)" && [ -d "$T" ] || { echo "cannot create a temp dir" >&2; exit 1; }
 trap 'rm -rf "$T"' EXIT
@@ -263,7 +266,7 @@ for _case in 'exit 0|1|kept' 'echo "kody: unknown"|1|kept' 'printf "kody: ack\\n
   IFS='|' read -r _cmd _want_rc _want <<<"$_case"
   printf '#!/bin/bash\n%s\n' "$_cmd" >"$P4/scripts/pr-grind-clean-marker.sh"
   reset; mkdir -p "$MAIN/.claude"; : >"$MAIN/.claude/pr-pending-grind.local"
-  ( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P4" bash -e -c "$WF1" ) >/dev/null 2>"$T/err"; RC=$?
+  ( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P4" "${FENCE_SH[@]}" -e -c "$WF1" ) >/dev/null 2>"$T/err"; RC=$?
   _st=kept; [ -e "$MAIN/.claude/pr-pending-grind.local" ] || _st=gone
   if [ -n "$WF1" ] && [ "$RC" -eq "$_want_rc" ] && [ "$_st" = "$_want" ]; then ok "writer fence with a writer that runs '$_cmd': exit $RC, pending marker $_st"
   else no "writer fence with '$_cmd'" "rc=$RC pending=$_st err=$(cat "$T/err")"; fi
@@ -285,7 +288,7 @@ FENCE=$(printf '%s\n' "$FENCE" | sed -E \
 # The fence's cleanup target is ../pr-grind-12 beside the original checkout: it must survive a refusal.
 G -C "$MAIN" worktree add -q "$T/pr-grind-12" -b pg12
 reset; seed
-( cd "$MAIN" && GIT_DIR="$WT2/.git" GIT_WORK_TREE="$WT2" CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && GIT_DIR="$WT2/.git" GIT_WORK_TREE="$WT2" CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$WT2" ] && [ -d "$T/pr-grind-12" ]; then
   ok "a refusing second writer: exit 1 kept, session marker withdrawn, worktree kept"
 else
@@ -295,7 +298,7 @@ fi
 # A second writer that exits 0 without its kody: line certified nothing: withdrawn the same way.
 P3="$T/plugin3"; cp -R "$P2" "$P3"; printf '#!/bin/bash\nexit 0\n' >"$P3/scripts/pr-grind-clean-marker.sh"
 reset; seed
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ] && grep -qx 'the second writer exited 0 without a kody: ack or kody: waived line' "$T/err"; then
   ok "a second writer with exit 0 and no kody: line: refused, session marker withdrawn, worktree kept"
 else
@@ -303,25 +306,25 @@ else
 fi
 
 reset; seed; printf '#!/bin/bash\necho "kody: unknown"\n' >"$P3/scripts/pr-grind-clean-marker.sh"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ]; then ok "  ...and so is one that prints an unknown kody: value"
 else no "--no-merge fence with kody: unknown" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"; fi
 
 reset; seed; printf '#!/bin/bash\necho "kody: ack"\necho "kody: waived"\n' >"$P3/scripts/pr-grind-clean-marker.sh"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && [ -d "$T/pr-grind-12" ]; then ok "  ...and so is one that prints two verdicts"
 else no "--no-merge fence with two kody: lines" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"; fi
 
 # A session that drifted to another clone: refused (repo) before any writer or rollback runs.
 FENCE_CLONE=$(printf '%s\n' "$FENCE" | sed 's|common_dir "'"$WT"'"|common_dir "'"$OTHER"'"|')
 reset; seed
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE_CLONE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE_CLONE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ -f "$MK" ] && grep -q "repo: the session checkout is not a checkout of the grind's clone" "$T/err"; then
   ok "the --no-merge block refuses a session outside the grind's clone and drains nothing"
 else no "--no-merge block with the session in another clone" "rc=$RC marker=$(cat "$MK" 2>/dev/null) err=$(cat "$T/err")"; fi
 # Another PR's marker in the session checkout is not this rollback's to remove: left, writer status kept.
 reset; mkdir -p "$MAIN/.claude"; printf '99 %s\n' "$SHA" >"$MK"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ "$(cat "$MK" 2>/dev/null)" = "99 $SHA" ] && ! grep -q 'pr-grind-clean-marker: drain:' "$T/err"; then
   ok "the rollback leaves another PR's marker in place and keeps the writer's status"
 else
@@ -334,7 +337,7 @@ P5="$T/plugin5"; cp -R "$P2" "$P5"; printf '#!/bin/bash\necho "kody: ack"\n' >"$
 FENCE_OK=$(printf '%s\n' "$FENCE" | sed 's|^  git worktree remove .*|  :|')
 reset; seed; mkdir -p "$WT2/.claude"; : >"$WT2/.claude/pr-pending-grind.local"
 [ -e "$WT2/.claude/pr-pending-grind.local" ] || { echo "FAIL: could not seed the pending marker"; exit 1; }
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P5" bash -e -c "$FENCE_OK" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P5" "${FENCE_SH[@]}" -e -c "$FENCE_OK" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 0 ] && [ ! -e "$WT2/.claude/pr-pending-grind.local" ] && [ -d "$T/pr-grind-12" ]; then
   ok "--no-merge with a certified second writer removes the original checkout's pending marker"
 else
@@ -344,20 +347,20 @@ rm -f "$WT2/.claude/pr-pending-grind.local" "$MK"
 # --no-worktree: the session checkout must resolve before the pending marker is removed.
 FENCE_NW=$(printf '%s\n' "$FENCE" | sed 's/^NO_WORKTREE=0/NO_WORKTREE=1/')
 reset; seed; : >"$MAIN/.claude/pr-pending-grind.local"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE_NW" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE_NW" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 0 ] && [ -f "$MK" ] && [ ! -e "$MAIN/.claude/pr-pending-grind.local" ]; then ok "--no-worktree: this head's marker is reported ready"
 else no "--no-worktree with this head's marker" "rc=$RC err=$(cat "$T/err")"; fi
 rm -f "$MK"
 # A pending marker the checkout tracks is left in place (rm would delete repository contents).
 reset; seed; : >"$MAIN/.claude/pr-pending-grind.local"; G -C "$MAIN" add -f .claude/pr-pending-grind.local
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE_NW" ) >"$T/out" 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE_NW" ) >"$T/out" 2>"$T/err"; RC=$?
 if [ "$RC" -eq 0 ] && [ -e "$MAIN/.claude/pr-pending-grind.local" ] && grep -q 'repository tracks it' "$T/out"; then
   ok "--no-worktree leaves a tracked pending marker in place and says so"
 else no "--no-worktree with a tracked pending marker" "rc=$RC out=$(cat "$T/out") err=$(cat "$T/err")"; fi
 G -C "$MAIN" rm -q -f --cached .claude/pr-pending-grind.local; rm -f "$MK" "$MAIN/.claude/pr-pending-grind.local"
 # A call whose cwd moved to another clone is refused (repo) and clears nothing there.
 reset; mkdir -p "$OTHER/.claude"; : >"$OTHER/.claude/pr-pending-grind.local"
-( cd "$OTHER" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE_NW" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$OTHER" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE_NW" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ -e "$OTHER/.claude/pr-pending-grind.local" ] && grep -q "repo: the session checkout is not a checkout of the grind's clone" "$T/err"; then
   ok "--no-worktree refuses a cwd in another clone and clears nothing there"
 else no "--no-worktree from another clone" "rc=$RC err=$(cat "$T/err")"; fi
@@ -371,7 +374,7 @@ if [ -z "$_unguarded" ]; then ok "every clean-marker drain in completion.md and 
 else no "every clean-marker drain checks the PR field" "unguarded: $_unguarded"; fi
 # A session marker the checkout tracks is not drained by the rollback; it is reported (drain).
 reset; seed; G -C "$MAIN" add -f .claude/pr-grind-clean.local
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ -f "$MK" ] && grep -q 'pr-grind-clean-marker: drain:' "$T/err"; then
   ok "the rollback leaves a tracked session marker in place and reports drain (exit 1)"
 else
@@ -382,7 +385,7 @@ G -C "$MAIN" rm -q -f --cached .claude/pr-grind-clean.local
 # The original worktree vanished between the two steps: the session marker is still withdrawn.
 FENCE_GONE=$(printf '%s\n' "$FENCE" | sed 's|"'"$WT2"'"|"'"$T"'/gone"|g')
 reset; seed
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$FENCE_GONE" ) >/dev/null 2>"$T/err"; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$FENCE_GONE" ) >/dev/null 2>"$T/err"; RC=$?
 if [ "$RC" -eq 1 ] && [ ! -e "$MK" ] && grep -q 'repo: cannot resolve the original worktree' "$T/err"; then
   ok "an unresolvable original worktree still withdraws the session marker (exit 1, repo)"
 else
@@ -395,12 +398,12 @@ WDF=$(printf '%s\n' "$WDF" | sed -E -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e 's/
 # A re-query worktree of another clone: neither root is this grind's to drain.
 WDF_CLONE=$(printf '%s\n' "$WDF" | sed 's|common_dir "'"$WT"'"|common_dir "'"$OTHER"'"|')
 reset; seed
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF_CLONE" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF_CLONE" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 1 ] && [ -f "$MK" ]; then ok "the withdrawal drains nothing when the re-query ran in another clone (exit 1)"
 else no "withdrawal with a re-query worktree of another clone" "rc=$RC marker=$(cat "$MK" 2>/dev/null)"; fi
 # Another PR's marker in the original checkout survives a withdrawal for this PR.
 reset; seed; mkdir -p "$WT2/.claude"; printf '99 %s\n' "$SHA" >"$WT2/.claude/pr-grind-clean.local"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 0 ] && [ ! -e "$MK" ] && [ "$(cat "$WT2/.claude/pr-grind-clean.local")" = "99 $SHA" ]; then
   ok "the withdrawal leaves another PR's marker in place and still withdraws this PR's"
 else
@@ -410,42 +413,42 @@ rm -f "$WT2/.claude/pr-grind-clean.local"
 # An unreadable marker is a withdrawal failure, never drained as this PR's.
 if [ "$CAN_DENY" = 1 ]; then
 reset; seed; chmod 000 "$MK"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?; chmod 644 "$MK"
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?; chmod 644 "$MK"
 if [ "$RC" -eq 1 ] && [ -f "$MK" ]; then ok "the withdrawal fails (exit 1) on an unreadable marker and leaves it"
 else no "withdrawal with an unreadable marker" "rc=$RC"; fi
 else ok "skipped (chmod denies nothing to this user): the withdrawal on an unreadable marker"; fi
 # Another PR's tracked marker is left and does not fail the withdrawal.
 reset; mkdir -p "$MAIN/.claude"; printf '41 %s\n' "$SHA" >"$MK"; G -C "$MAIN" add -f .claude/pr-grind-clean.local
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 0 ] && [ "$(cat "$MK")" = "41 $SHA" ]; then ok "the withdrawal leaves another PR's tracked marker and exits 0"
 else no "withdrawal with another PR's tracked marker" "rc=$RC"; fi
 G -C "$MAIN" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$MK"
 # A provenance helper that cannot run (exit 127, not 1) is never read as "untracked".
 P3="$T/plugin3"; cp -R "$P2" "$P3"; : >"$P3/hooks/gate-scripts/lib/resolve-repo-dir.sh"
 reset; seed
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P3" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 1 ] && [ -f "$MK" ]; then ok "the withdrawal does not drain when the provenance helper cannot run"
 else no "withdrawal with a missing provenance helper" "rc=$RC marker=$(cat "$MK" 2>/dev/null)"; fi
 # An unsearchable state dir is a withdrawal failure, never an absent marker.
 if [ "$CAN_DENY" = 1 ]; then
 reset; seed; chmod 000 "$MAIN/.claude"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?; chmod 755 "$MAIN/.claude"
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?; chmod 755 "$MAIN/.claude"
 if [ "$RC" -eq 1 ] && [ -f "$MK" ]; then ok "the withdrawal fails (exit 1) on an unsearchable state dir"
 else no "withdrawal with an unsearchable state dir" "rc=$RC"; fi
 else ok "skipped (chmod denies nothing to this user): the withdrawal on an unsearchable state dir"; fi
 # The gate strips CR before reading the PR field: a '12\r' marker is this PR's, and is withdrawn.
 reset; mkdir -p "$MAIN/.claude"; printf '12\r %s\n' "$SHA" >"$MK"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 0 ] && [ ! -e "$MK" ]; then ok "the withdrawal removes a CR-carrying marker for this PR"
 else no "withdrawal of a CR-carrying marker" "rc=$RC marker=$(od -c "$MK" 2>/dev/null | head -1)"; fi
 # A root with a submodule under .claude but no marker has nothing to withdraw: not a failure.
 reset; seed; G -C "$WT2" update-index --add --cacheinfo "160000,$(G -C "$WT2" rev-parse HEAD),.claude/vendor"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 G -C "$WT2" update-index --force-remove .claude/vendor
 if [ "$RC" -eq 0 ] && [ ! -e "$MK" ]; then ok "the withdrawal passes a root with a submodule under .claude and no marker"
 else no "withdrawal with a submodule and no marker" "rc=$RC"; fi
 reset; seed; mkdir -p "$WT2/.claude"; printf '12 %s\n' "$SHA" >"$WT2/.claude/pr-grind-clean.local"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ -n "$WDF" ] && [ "$RC" -eq 0 ] && [ ! -e "$MK" ] && [ ! -e "$WT2/.claude/pr-grind-clean.local" ] && [ -d "$WT2" ]; then
   ok "the marker withdrawal drains both checkouts and keeps the worktrees"
 else
@@ -454,7 +457,7 @@ fi
 # A tracked marker is left alone by the withdrawal (the gate refuses it; its contents are the repo's).
 reset; mkdir -p "$WT2/.claude"; printf '12 tracked\n' >"$WT2/.claude/pr-grind-clean.local"
 G -C "$WT2" add -f .claude/pr-grind-clean.local
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 1 ] && [ "$(cat "$WT2/.claude/pr-grind-clean.local")" = "12 tracked" ]; then ok "the withdrawal leaves a tracked marker untouched and fails (exit 1)"
 else no "withdrawal with a tracked marker" "rc=$RC"; fi
 G -C "$WT2" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$WT2/.claude/pr-grind-clean.local"
@@ -462,7 +465,7 @@ G -C "$WT2" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$WT2/.claude/
 reset; OTHER="$T/other-clone"; rm -rf "$OTHER"; G init -q "$OTHER"; mkdir -p "$OTHER/.claude"
 printf '42 x\n' >"$OTHER/.claude/pr-grind-clean.local"
 WDF_OTHER=$(printf '%s\n' "$WDF" | sed 's|"'"$WT2"'"|"'"$OTHER"'"|g')
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF_OTHER" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF_OTHER" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 1 ] && [ -f "$OTHER/.claude/pr-grind-clean.local" ]; then ok "the withdrawal refuses an original path holding another repository (exit 1, untouched)"
 else no "withdrawal with a foreign original path" "rc=$RC"; fi
 rm -rf "$OTHER"
@@ -470,7 +473,7 @@ rm -rf "$OTHER"
 reset; mkdir -p "$WT2/.claude"; printf '12 tracked\n' >"$WT2/.claude/pr-grind-clean.local"
 G -C "$WT2" add -f .claude/pr-grind-clean.local; G -C "$WT2" commit -q -m tracked-marker
 G -C "$WT2" rm -q --cached .claude/pr-grind-clean.local; printf '12 edited\n' >"$WT2/.claude/pr-grind-clean.local"
-( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" bash -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
+( cd "$MAIN" && CLAUDE_PLUGIN_ROOT="$P2" "${FENCE_SH[@]}" -e -c "$WDF" ) >/dev/null 2>&1; RC=$?
 if [ "$RC" -eq 1 ] && [ "$(cat "$WT2/.claude/pr-grind-clean.local")" = "12 edited" ]; then ok "the withdrawal leaves a HEAD-tracked marker with an index removal untouched and fails"
 else no "withdrawal with a HEAD-tracked marker" "rc=$RC"; fi
 G -C "$WT2" reset -q --soft HEAD~1; G -C "$WT2" rm -q -f --cached .claude/pr-grind-clean.local 2>/dev/null; rm -f "$WT2/.claude/pr-grind-clean.local"
@@ -518,5 +521,5 @@ else
   no "completion-ack-requery.sh reads HEAD once" "$(grep -n 'rev-parse HEAD' "$RQ")"
 fi
 
-printf '\n════ pr-grind-clean-marker: %d passed, %d failed ════\n' "$PASS" "$FAIL"
+printf '\n════ pr-grind-clean-marker (fences under %s): %d passed, %d failed ════\n' "${FENCE_SH[0]}" "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

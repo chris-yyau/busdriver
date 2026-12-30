@@ -62,7 +62,7 @@ log_review_metrics() {
   if [[ -n "$lines" ]]; then
     diff_lines=$lines
   elif [[ "$mode" == "pr" ]]; then
-    diff_lines=$(git diff "${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
+    diff_lines=$(git diff "refs/remotes/${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
     diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   fi

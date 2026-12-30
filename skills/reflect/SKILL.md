@@ -1,17 +1,18 @@
 ---
 name: reflect
 description: >-
-  Reflect on conversation mistakes, corrections, or lessons and save them as
-  feedback notes to ~/.claude/notes/ (high trust, always loaded). Triggers
-  include reflect on that, remember this mistake, learn from that, what went
-  wrong, or after a correction/failure in the session. Tool-use observation
-  logs are handled by the ECC v2 observer.
+  Reflect on conversation mistakes, corrections, or lessons and add each one
+  to the always-loaded ~/.claude/rules/lessons.md, propose a check for those that
+  can be detected, and record the incident in ~/.claude/notes/. Triggers include
+  reflect on that, remember this mistake, learn from that, what went wrong, or
+  after a correction/failure in the session. Tool-use observation logs are handled
+  by the ECC v2 observer.
 
 ---
 
 # /reflect — Session Reflection
 
-Analyze mistakes, corrections, and lessons from the current conversation and save them as feedback memories. These are high-trust, always-loaded memories that prevent repeating the same mistakes.
+Analyze mistakes, corrections, and lessons from the current conversation and make each one hard to repeat. Nothing loads `~/.claude/notes/` into a session: a note is the record of the incident, not the fix. The fix is a row in `~/.claude/rules/lessons.md`, which Claude Code loads in every session, and a check wherever one can detect the mistake.
 
 ## When to Use
 
@@ -46,11 +47,22 @@ For each lesson, draft a feedback memory with:
 ### Step 2: Check for Duplicates
 
 Before presenting to the user, check existing memories for overlap:
-- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip the duplicate check (Step 4 will create it).
-- If a similar lesson exists, overwrite the existing file in-place with updated content and update the NOTES.md index entry if the description changed
+- Read `~/.claude/rules/lessons.md`, if it exists. A lesson with a row there is a repeat (Step 3).
+- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip only this index check (Step 5 will create it).
+- If a similar lesson exists, propose updating its file instead of adding a new one. Change no file in this step: Step 5 makes the update once the user approves saving
 - If the new lesson contradicts an existing memory, flag it to the user
 
-### Step 3: Present for Confirmation
+### Step 3: Route Each Lesson
+
+Every lesson gets a row in `~/.claude/rules/lessons.md`, so it takes effect in the next session.
+
+If the mistake can be detected, also propose a mechanism, because a row only works when it is followed: remove the wrong path, or add a type, lint, hook, script or test whose error names the fix. Propose it as a GitHub issue in the repository that would hold it, naming the past mistake the check must fail on. Search the open issues first; if one covers it, propose a comment there instead.
+
+For a repeat, keep the one row and do not just reword it: propose the mechanism, or say why nothing can detect the mistake.
+
+This step only drafts. Post nothing before the user approves it in Step 4. Write every draft as if the repository were public: describe the mistake in general terms instead of quoting the conversation, and leave out credentials, customer data, and private names and paths. If the check makes no sense without them, propose no issue and say why.
+
+### Step 4: Present for Confirmation
 
 Show each proposed memory to the user before saving:
 
@@ -60,15 +72,32 @@ Proposed memory: [name]
   Why: [what happened]
   How to apply: [when this matters]
   Duplicate check: [none found | updating existing: <name>]
+  Row: [new | replaces: <row>] [the lessons.md row]
+  Mechanism: [new issue | comment on #N] in <repo>: <check, and the past mistake it must fail on> | none: <why nothing can detect it>
+  Outgoing text: [the exact issue or comment, if any]
 
-Save this? [yes/skip/edit]
+Save locally? [yes/skip/edit]   Post the issue or comment? [yes/no/edit]
 ```
 
-This confirmation step prevents bad reflections from becoming permanent behavioral distortions. The user can approve, skip, or request edits.
+The two answers are separate: saving a lesson does not approve posting it. This confirmation step prevents bad reflections from becoming permanent behavioral distortions. The user can approve, skip, or request edits.
 
-### Step 4: Save Approved Memories
+### Step 5: Save Approved Memories
 
-For each approved lesson, write a memory file:
+Post each issue or comment whose text was approved, whether or not its lesson is saved.
+
+For each lesson approved for saving, add its row, or update the row it already has. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
+
+```markdown
+# Lessons
+
+| Rule | When | Enforced by | Note |
+|------|------|-------------|------|
+| [what to do, one line] | [trigger] | nothing yet \| [issue or check] | [filename of its incident record, below] |
+```
+
+Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop, any row the user picks, before adding any. Without asking, delete a row only when its check covers every place the rule applies; a check in one repository does not.
+
+Then write its incident record: one note per lesson, in the file of the similar lesson when that file exists, otherwise in a new file:
 
 ```markdown
 ---
@@ -88,18 +117,19 @@ last_validated: YYYY-MM-DD
 
 > **Naming convention:** The `reflect` prefix distinguishes session reflections from other lesson types (`lesson-review-` for code reviews, `lesson-council-` for council sessions; legacy `lesson-roundtable-*.md` files exist from before the council rename and are still indexed in `NOTES.md`).
 
-Then add a one-line pointer to `~/.claude/notes/NOTES.md` (if the file doesn't exist, create it with a `# Notes` header and a `## Reflections` section) using this format:
+Then make sure `~/.claude/notes/NOTES.md` has exactly one current pointer to that note, adding or correcting it (if the file doesn't exist, create it with a `# Notes` header and a `## Reflections` section), in this format:
 ```
 - [Title](./filename.md) — one-line description
 ```
 
-### Step 5: Report
+### Step 6: Report
 
 Show the user:
 1. How many lessons identified
 2. Which were saved (with names)
-3. Which were skipped and why
-4. Any duplicates found and updated
+3. Which issues and comments were posted (with links)
+4. Which were skipped and why
+5. Any duplicates found and updated
 
 ## Quality Guidelines
 

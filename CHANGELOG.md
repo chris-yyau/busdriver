@@ -1,3 +1,24 @@
+## [8.0.4](https://github.com/chris-yyau/busdriver/compare/v8.0.3...v8.0.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **reflect:** put lessons where sessions load them ([#1680](https://github.com/chris-yyau/busdriver/issues/1680)) ([3cf6091](https://github.com/chris-yyau/busdriver/commit/3cf6091c8d380d9c106bb3409ce216c62eae0f10))
+
+## [8.0.3](https://github.com/chris-yyau/busdriver/compare/v8.0.2...v8.0.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **gates:** say where design-clear looked, and how to remove a skip file ([#644](https://github.com/chris-yyau/busdriver/issues/644), [#516](https://github.com/chris-yyau/busdriver/issues/516)) ([#1684](https://github.com/chris-yyau/busdriver/issues/1684)) ([5cb2112](https://github.com/chris-yyau/busdriver/commit/5cb21124547bc9f9df3c52abba9eb9fa8bb8ab24))
+
+## [8.0.2](https://github.com/chris-yyau/busdriver/compare/v8.0.1...v8.0.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **gates:** read the PR base by its full ref name ([#1625](https://github.com/chris-yyau/busdriver/issues/1625)) ([#1668](https://github.com/chris-yyau/busdriver/issues/1668)) ([e1a065a](https://github.com/chris-yyau/busdriver/commit/e1a065ad83bf0051429bde65b7f3f00f18207771))
+
 ## [8.0.1](https://github.com/chris-yyau/busdriver/compare/v8.0.0...v8.0.1) (2026-12-29)
 
 

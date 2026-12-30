@@ -1007,6 +1007,16 @@ ok "$?" "1" "empty diff fails closed"
 ok "$(has_art)" "n" "no artifact on empty diff"
 git checkout -q feature
 
+echo "== 11b. --run-backstop: a local branch named origin/main is not the base (#1625) =="
+rm -f "$BS"; seed_codex_lead
+git update-ref refs/heads/origin/main HEAD
+for base in main origin/main ""; do
+  rm -f "$BS"
+  STUB_VERDICT='{"status":"PASS","issues":[]}' LITMUS_PR_BASE="$base" bash "$RL" --run-backstop >/dev/null 2>&1
+  ok "$?/$(has_art)" "0/y" "the real base is reviewed (LITMUS_PR_BASE='$base')"
+done
+git update-ref -d refs/heads/origin/main
+
 echo "== 12. seal: no public --write-backstop-verdict subcommand (#350 forge closed) =="
 ok "$(grep -cE '"--write-backstop-verdict"' "$RL")" "0" "no public --write-backstop-verdict guard in the script"
 ok "$(grep -cE '^_persist_backstop_verdict\(\) \{' "$RL")" "1" "writer is an internal function"

@@ -73,7 +73,6 @@ Proposed memory: [name]
   How to apply: [when this matters]
   Duplicate check: [none found | updating existing: <name>]
   Row: [new | replaces: <row>] [the lessons.md row]
-  Drops: [the row to remove, if this lesson and the others proposed now would pass 20 rows | none]
   Mechanism: [new issue | comment on #N] in <repo>: <check, and the past mistake it must fail on> | none: <why nothing can detect it>
   Outgoing text: [the exact issue or comment, if any]
 
@@ -84,7 +83,9 @@ The two answers are separate: saving a lesson does not approve posting it. This 
 
 ### Step 5: Save Approved Memories
 
-For each lesson approved for saving, add its row, or update the row it already has. Post an issue or comment only if that text was approved. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
+Post each issue or comment whose text was approved, whether or not its lesson is saved.
+
+For each lesson approved for saving, add its row, or update the row it already has. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
 
 ```markdown
 # Lessons
@@ -94,9 +95,9 @@ For each lesson approved for saving, add its row, or update the row it already h
 | [what to do, one line] | [trigger] | nothing yet \| [issue or check] |
 ```
 
-Keep at most 20 rows, because every session pays for them: remove the approved row to drop before adding. Delete a row once its check has landed.
+Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop before adding any. Delete a row once its check has landed.
 
-Then write the incident record:
+Then write its incident record:
 
 ```markdown
 ---
@@ -125,9 +126,10 @@ Then add a one-line pointer to `~/.claude/notes/NOTES.md` (if the file doesn't e
 
 Show the user:
 1. How many lessons identified
-2. Which were saved (with names), and the issue or comment each one got
-3. Which were skipped and why
-4. Any duplicates found and updated
+2. Which were saved (with names)
+3. Which issues and comments were posted (with links)
+4. Which were skipped and why
+5. Any duplicates found and updated
 
 ## Quality Guidelines
 

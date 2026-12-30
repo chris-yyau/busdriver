@@ -243,7 +243,8 @@ ADR was written against; they locate code, they do not pin it.
      next worker's own Step 6.5 pass sees the acks and returns `clean`, and
      Invariants 2 and 3 apply to that envelope as usual. This is not specific
      to Kody: any bot that finishes between the worker's snapshot and the
-     refresh hit the same bail before.
+     refresh hit the same bail before. Invariant 3 likewise skips a bot whose
+     worker ack was `stale`: the worker's ledger predates that ack (#1698).
    - Invariant 2 refuses `clean` while Kody is `stale`.
    - Completion's `FRESH_ACKS` re-runs `ack-ledger.sh kody-ai` on the final
      fetch (and after the Codex grace), so `STALE_BOTS` blocks the clean

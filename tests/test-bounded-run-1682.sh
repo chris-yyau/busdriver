@@ -86,6 +86,12 @@ new_run
 rc=$( { bash "$RUN" 1 -- "$TMP/stubborn"; echo $? > "$TMP/rc"; } 2>&1 | true; sleep 3; cat "$TMP/rc")
 check "a closed stderr does not stop the cleanup" "124 0" "$rc $(left)"
 
+rc=0; out=$(bash "$RUN" 20 -- /bin/bash -c 'sleep 0.5; echo out' 0<&- 2>&-) || rc=$?
+check "closed input and stderr" "0 out" "$rc $out"
+
+rc=0; out=$(bash "$RUN" 2>&1) || rc=$?
+check "bad usage says how to call it" "2 1" "$rc $(printf '%s\n' "$out" | grep -c '^bounded-run: usage: ')"
+
 rc=0; bash "$RUN" 20 -- /bin/bash -c 'exit 124' 2>"$TMP/err" || rc=$?
 check "a command's own 124 is not called a time limit" "124 0" "$rc $(grep -c 'stopped at' "$TMP/err")"
 

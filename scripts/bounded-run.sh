@@ -17,7 +17,24 @@
 # 125 when processes could not be counted, started or killed, 126 or 127 when COMMAND
 # could not run, 2 for bad usage or when COMMAND is git or gh.
 set -euo pipefail
-usage() { echo "usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]" >&2; exit 2; }
+# A descriptor the caller closed would be reused for the pipe below. The test for 2 goes first and
+# has no redirection of its own, which would hide a closed one.
+{ : >&2; } || exec 2>/dev/null
+{ : <&0; } 2>/dev/null || exec </dev/null
+{ : >&1; } 2>/dev/null || exec >/dev/null
+
+# COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
+# calls use the system PATH. Linux counts threads against the limit, so they are counted there.
+# The caller may have blocked or ignored the alarm that bounds them.
+sys() {
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -MPOSIX=:signal_h -e '
+    $SIG{ALRM} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));
+    alarm 10; exec @ARGV or exit 127' "$@"
+}
+# quit <status> <message>: bounded too, because stderr can be a pipe nobody reads. This shell's own
+# note about the stopped printf must not go there.
+quit() { exec 3>&2 2>/dev/null; sys printf 'bounded-run: %s\n' "$2" >&3 || true; exit "$1"; }
+usage() { quit 2 "usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]"; }
 
 [[ "${1:-}" =~ ^[1-9][0-9]{0,5}$ ]] || usage
 secs=$1; shift
@@ -31,23 +48,15 @@ shift
 [ $# -gt 0 ] || usage
 # The commit, PR and merge gates read the typed command and would not see these behind this one.
 case "${1##*/}" in
-  [Gg][Ii][Tt] | [Gg][Hh]) echo "bounded-run: run ${1##*/} directly, so that the gates see it" >&2; exit 2 ;;
+  [Gg][Ii][Tt] | [Gg][Hh]) quit 2 "run ${1##*/} directly, so that the gates see it" ;;
 esac
 
-# COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
-# calls use the system PATH. Linux counts threads against the limit, so they are counted there.
-# The caller may have blocked or ignored the alarm that bounds them.
-sys() {
-  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -MPOSIX=:signal_h -e '
-    $SIG{ALRM} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));
-    alarm 10; exec @ARGV or exit 127' "$@"
-}
 count() {
   local uid
   uid=$(sys id -ru) || return 1
   if [ -r /proc/stat ]; then sys ps -L -U "$uid" -o lwp=; else sys ps -U "$uid" -o pid=; fi | sys wc -l
 }
-running=$(count) && [ "$running" -gt 0 ] || { echo "bounded-run: cannot count this user's processes" >&2; exit 125; }
+running=$(count) && [ "$running" -gt 0 ] || quit 125 "cannot count this user's processes"
 cap=$((running + procs))
 now=$(ulimit -u)
 if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
@@ -67,14 +76,14 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
     print STDERR $why; exit 125;
   };
   pipe(my $r, my $w) or $cannot->("pipe");
-  # The anchor leads the group. It is never reaped here, so the group number stays ours until exit.
+  # The anchor leads the group. It is reaped last, so the group number stays ours until then.
   $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap the anchor
   my $sup = $$;
   my $end = clock_gettime(CLOCK_MONOTONIC) + $secs;
   my $anchor = fork; defined $anchor or $cannot->("fork");
   if (!$anchor) {
     close $r;
-    my $fail = sub { syswrite $w, pack("i", 126 << 8); POSIX::_exit(126) };
+    my $fail = sub { syswrite $w, pack("i", 125 << 8); POSIX::_exit(125) };
     setpgrp(0, 0) or $fail->();
     my $c = fork; defined $c or $fail->();
     if (!$c) {
@@ -124,5 +133,6 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
   alarm 2;
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
+  waitpid($anchor, 0) if $gone;
   exit $rc;
 ' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 126; shift; exec -- "$@"' bounded-run "$cap" "$@"

@@ -71,7 +71,7 @@ if [ -t 0 ]; then exec </dev/null; fi
 exec /usr/bin/perl -t -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
   no warnings "taint";
   my ($secs, @cmd) = @ARGV;
-  delete @ENV{qw(SHELLOPTS BASHOPTS)};   # when the caller exported them, bash -p has put its own options there
+  delete @ENV{qw(SHELLOPTS BASHOPTS)};   # when the caller exported them, they hold the options of the shell above by now
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
   sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));   # the caller may have blocked it

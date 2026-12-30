@@ -113,7 +113,7 @@ rc=0; out=$(PERL5OPT=-Mnosuchmodule cap=mine /bin/bash -p "$RUN" 20 -- /bin/bash
 check "the caller's settings reach the command and not bounded-run" "0 -Mnosuchmodule mine" "$rc $out"
 
 # bash -p has lost the caller's options by then; its own, -p among them, must not take their place.
-rc=0; out=$(env SHELLOPTS=noglob /bin/bash -p "$RUN" 20 -- /bin/bash -c 'case "$-" in (*p*) echo privileged ;; (*) echo plain ;; esac; ! env | grep -E "^(SHELL|BASH)OPTS="') || rc=$?
+rc=0; out=$(env SHELLOPTS=noglob BASHOPTS=extglob /bin/bash -p "$RUN" 20 -- /bin/bash -c 'case "$-" in (*p*) echo privileged ;; (*) echo plain ;; esac; ! env | grep -E "^(SHELL|BASH)OPTS="') || rc=$?
 check "the runner's shell options do not reach the command" "0 plain" "$rc $out"
 
 echo 'echo started >> "$STARTS"' > "$TMP/startup"

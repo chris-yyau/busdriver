@@ -64,6 +64,19 @@ chmod +x "$TMP/bin/git"
 PATH="$TMP/bin:$PATH" log_in "$MAIN/sub" > /dev/null
 check "a git without --path-format records in the shared log too" 9 "$(jq -s length "$FILE" 2>/dev/null)"
 
+# PR mode measures against the base the review uses (#1677), so take the loop's own resolver.
+RESOLVER=$(sed -n '/^resolve_pr_base_branch() {$/,/^}$/p' "$ROOT/skills/litmus/scripts/run-review-loop.sh"); export RESOLVER
+git init -q "$TMP/up"
+(cd "$TMP/up" && git symbolic-ref HEAD refs/heads/master && echo 1 > f && git add f \
+  && git -c user.email=t@t -c user.name=t commit -q -m one && git branch old \
+  && echo 2 >> f && git -c user.email=t@t -c user.name=t commit -qa -m two)
+git clone -q "$TMP/up" "$TMP/clone"
+(cd "$TMP/clone" && printf '3\n4\n5\n' >> f && git -c user.email=t@t -c user.name=t commit -qa -m three)
+pr_lines() { (cd "$TMP/clone" && bash -ec 'eval "$RESOLVER"; source "$LIB"; log_review_metrics PASS 0 1 pr test "{}"' 2>/dev/null
+  tail -n 1 .git/busdriver/review-metrics.jsonl | jq -r .diff_lines); }
+check "PR mode measures against a default branch that is not main" 3 "$(unset LITMUS_PR_BASE; pr_lines)"
+check "PR mode measures against a base given without origin/" 4 "$(LITMUS_PR_BASE=old pr_lines)"
+
 log_in "$TMP/plain" > /dev/null
 check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"
 rm -r "$MAIN/.git/busdriver"; : > "$MAIN/.git/busdriver"

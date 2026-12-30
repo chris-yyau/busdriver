@@ -50,19 +50,14 @@ log_review_metrics() {
   commit_sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
   branch_name=$(git branch --show-current 2>/dev/null || echo "unknown")
 
-  # Normalize PR base (match run-review-loop.sh normalization)
-  local pr_base="${LITMUS_PR_BASE:-origin/main}"
-  if [[ "$mode" == "pr" && -n "${LITMUS_PR_BASE:-}" && "$pr_base" != origin/* ]]; then
-    pr_base="origin/${pr_base}"
-  fi
-
   # Diff size (lines changed) — match both singular and plural forms from git stat
   # shellcheck disable=SC2312
   local diff_lines
   if [[ -n "$lines" ]]; then
     diff_lines=$lines
   elif [[ "$mode" == "pr" ]]; then
-    diff_lines=$(git diff "refs/remotes/${pr_base}...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
+    # The caller, run-review-loop.sh, defines resolve_pr_base_branch: the base it reviewed (#1677).
+    diff_lines=$(git diff "$(resolve_pr_base_branch)...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
     diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   fi

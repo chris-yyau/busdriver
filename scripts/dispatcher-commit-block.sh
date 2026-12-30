@@ -1559,10 +1559,13 @@ unset -f _bd890_dest_id _bd890_transport_cred_ok _bd890_endpoint_identity _bd890
 _fetch_ok=0
 # shellcheck disable=SC1090
 if . "$FETCH_PR_STATE_SCRIPT" "$PR_NUMBER" 2>/dev/null; then
-    if [ "${FETCH_OK:-0}" = "1" ]; then
-        _fetch_ok=1
-    else
+    # As on a wait-round, acks count only for our own commit, here the one just pushed.
+    if [ "${FETCH_OK:-0}" != "1" ]; then
         printf 'warning: post-push GitHub-state fetch completed but FETCH_OK!=1; degrading to stale acks\n' >&2
+    elif [ "${HEAD_FULL_SHA:-}" != "$NEW_COMMIT_SHA" ]; then
+        printf 'warning: fetched PR head is not the pushed commit; degrading to stale acks\n' >&2
+    else
+        _fetch_ok=1
     fi
 else
     printf 'warning: post-push GitHub-state helper failed; degrading to stale acks\n' >&2

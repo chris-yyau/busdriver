@@ -46,7 +46,7 @@ check "trigger: solo opt-in" has "$PAGE" 'references/solo-admin-opt-in.md`; read
 check "unusable-worker-output.md holds the alias order" moved unusable-worker-output.md '**Resolution order (matters):**'
 check "unusable-worker-output.md holds the file fallback" moved unusable-worker-output.md 'The fallback fires on EITHER missing OR invalid `RESULT_STATUS`'
 check "unusable-worker-output.md: the file of the same outcome replaces stdout whole (#1701)" \
-  has "$REFS/unusable-worker-output.md" 'When its `RESULT_STATUS` is the one you are using and it holds all five of these tags, use that file'"'"'s whole tag set in place of stdout'"'"'s'
+  has "$REFS/unusable-worker-output.md" 'When its `RESULT_STATUS` is the one you are using and it holds all five of these tags and every additive tag stdout has, use that file'"'"'s whole tag set in place of stdout'"'"'s'
 check "unusable-worker-output.md: a tag missing from both bails (#1701)" \
   has "$REFS/unusable-worker-output.md" 'Otherwise bail "subagent output unparseable" and name the tag; never fill in a default'
 check "unusable-worker-output.md: a worker's own bail is kept (#1701)" \

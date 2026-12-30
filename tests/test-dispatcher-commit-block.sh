@@ -888,6 +888,26 @@ test_m2_wait_round_acks_only_local_head() {
          and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
         fail_test "test_m2 acks of another head must read stale; got $dispatcher_json"; return 1; }
 }
+test_m3_fix_round_acks_only_pushed_commit() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    # Control: a snapshot of the pushed commit reads Codex none.
+    run_dispatcher_capture
+    printf '%s\n' "$dispatcher_json" | jq -e '.status == "success" and .result_codex_ack == "none"' >/dev/null || {
+        fail_test "test_m3 control should read Codex none; got $dispatcher_json"; return 1; }
+    # A snapshot of another head must not count: everything reads stale.
+    printf 'changed again\n' > "$sandbox/file.txt"
+    git -C "$sandbox" add file.txt
+    sed -i.bak "s/^HEAD_FULL_SHA=.*/HEAD_FULL_SHA=$initial_sha/" "$plugin_root/scripts/fetch-pr-state.sh"
+    run_dispatcher_capture
+    printf '%s\n' "$dispatcher_json" | jq -e --arg sha "$(git -C "$sandbox" rev-parse HEAD)" \
+        '.status == "success" and .result_commit_sha == $sha
+         and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+        fail_test "test_m3 acks of another head must read stale; got $dispatcher_json"; return 1; }
+}
 test_668_reinvoked_fix_round_reports_landed_sha() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json head_sha

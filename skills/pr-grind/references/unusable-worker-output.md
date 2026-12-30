@@ -33,7 +33,7 @@ If after both probes `RESULT_STATUS` is still missing or its value still isn't o
 
 ## Another required tag is missing
 
-This covers a usable `RESULT_STATUS` without `RESULT_COMMIT_SHA`, `RESULT_FIXES`, `RESULT_REMAINING`, `RESULT_REVIEWER_ACKS` or `RESULT_BOT_LEDGER`, after alias resolution. Read `$RESULT_FILE` by the same rules. When its `RESULT_STATUS` is the one you are using and it holds all five of these tags, use that file's whole tag set in place of stdout's; never fill single tags from it, because damaged stdout can also hold wrong values. Otherwise bail "subagent output unparseable" and name the tag; never fill in a default. An absent value would read as "nothing to report": without `RESULT_REMAINING`, for example, the flaky-check bail after three rounds can never fire.
+This covers a usable `RESULT_STATUS` without `RESULT_COMMIT_SHA`, `RESULT_FIXES`, `RESULT_REMAINING`, `RESULT_REVIEWER_ACKS` or `RESULT_BOT_LEDGER`, after alias resolution. Read `$RESULT_FILE` by the same rules. When its `RESULT_STATUS` is the one you are using and it holds all five of these tags and every additive tag stdout has, use that file's whole tag set in place of stdout's; never fill single tags from it, because damaged stdout can also hold wrong values. Otherwise bail "subagent output unparseable" and name the tag; never fill in a default. An absent value would read as "nothing to report": without `RESULT_REMAINING`, for example, the flaky-check bail after three rounds can never fire.
 
 One exception: when `RESULT_STATUS` is `bail`, keep the worker's bail and its reason, and report the missing tag next to it.
 

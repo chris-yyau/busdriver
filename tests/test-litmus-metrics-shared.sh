@@ -64,18 +64,18 @@ chmod +x "$TMP/bin/git"
 PATH="$TMP/bin:$PATH" log_in "$MAIN/sub" > /dev/null
 check "a git without --path-format records in the shared log too" 9 "$(jq -s length "$FILE" 2>/dev/null)"
 
-# PR mode measures against the base the review uses (#1677), so take the loop's own resolver.
-RESOLVER=$(sed -n '/^resolve_pr_base_branch() {$/,/^}$/p' "$ROOT/skills/litmus/scripts/run-review-loop.sh"); export RESOLVER
-git init -q "$TMP/up"
-(cd "$TMP/up" && git symbolic-ref HEAD refs/heads/master && echo 1 > f && git add f \
-  && git -c user.email=t@t -c user.name=t commit -q -m one && git branch old \
-  && echo 2 >> f && git -c user.email=t@t -c user.name=t commit -qa -m two)
-git clone -q "$TMP/up" "$TMP/clone"
-(cd "$TMP/clone" && printf '3\n4\n5\n' >> f && git -c user.email=t@t -c user.name=t commit -qa -m three)
-pr_lines() { (cd "$TMP/clone" && bash -ec 'eval "$RESOLVER"; source "$LIB"; log_review_metrics PASS 0 1 pr test "{}"' 2>/dev/null
-  tail -n 1 .git/busdriver/review-metrics.jsonl | jq -r .diff_lines); }
-check "PR mode measures against a default branch that is not main" 3 "$(unset LITMUS_PR_BASE; pr_lines)"
-check "PR mode measures against a base given without origin/" 4 "$(LITMUS_PR_BASE=old pr_lines)"
+# PR mode records the range the review pinned (#1677): run the loop's own call to the log.
+CALL=$(grep '^log_review_metrics "$REVIEW_STATUS"' "$ROOT/skills/litmus/scripts/run-review-loop.sh"); export CALL
+git init -q "$TMP/pr"
+(cd "$TMP/pr" && git symbolic-ref HEAD refs/heads/master && git config user.email t@t && git config user.name t \
+  && echo 1 > f && git add f && git commit -q -m base && printf '2\n3\n4\n' >> f && git commit -qa -m reviewed \
+  && echo 5 >> f && git commit -qa -m later && echo 6 >> f && echo 7 >> f && git add f)
+loop_call() { (cd "$TMP/pr" && REVIEW_MODE=$1 _PR_BASE_REF=$2 _PR_TIP=$3 bash -ec 'source "$LIB"; REVIEW_STATUS=PASS ISSUE_COUNT=0
+  ITERATION=1 RESOLVED_CLI=test JSON_OUTPUT="{}" _MERGE_VIEW=""; eval "$CALL"' 2>/dev/null
+  tail -n 1 .git/busdriver/review-metrics.jsonl | jq -r '"\(.mode) \(.diff_lines)"'); }
+check "PR mode records the reviewed range, whatever the default branch is called" "pr 3" \
+  "$(loop_call pr "$(git -C "$TMP/pr" rev-parse HEAD~2)" "$(git -C "$TMP/pr" rev-parse HEAD~1)")"
+check "commit mode records the staged diff" "commit 2" "$(loop_call commit "" "")"
 
 log_in "$TMP/plain" > /dev/null
 check "outside a repository the state directory is used" 1 "$(jq -s length "$TMP/plain/.claude/review-metrics.jsonl" 2>/dev/null)"

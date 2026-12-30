@@ -10,8 +10,9 @@ case "$STATE_DIR" in ""|-*|/*|*..*|*[!a-zA-Z0-9._/-]*) STATE_DIR=".claude" ;; es
 #
 # Usage (sourced):
 #   source "$SCRIPT_DIR/lib/log-metrics.sh"
-#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$lines"]
+#   log_review_metrics "$status" "$issue_count" "$iteration" "$mode" "$cli" "$json_output" ["$lines"] ["$range"]
 #   lines: the size to record, when the review did not read the whole staged diff
+#   range: base...tip of a PR review; without it the staged diff is measured
 #
 # Output: appends one JSON line to <git common dir>/busdriver/review-metrics.jsonl, or to
 #         $STATE_DIR/review-metrics.jsonl when BUSDRIVER_STATE_DIR is customized or there is no repository
@@ -36,6 +37,7 @@ log_review_metrics() {
   local cli="${5:-unknown}"       # codex | claude | etc
   local json_output="${6:-"{}"}"
   local lines="${7:-}"
+  local range="${8:---cached}"
 
   mkdir -p "$(dirname "$METRICS_FILE")" || true  # a record that cannot be written must not end the review
 
@@ -55,12 +57,8 @@ log_review_metrics() {
   local diff_lines
   if [[ -n "$lines" ]]; then
     diff_lines=$lines
-  elif [[ "$mode" == "pr" ]]; then
-    # The caller, run-review-loop.sh, defines resolve_pr_base_branch: the base it reviewed (#1677).
-    # It always prints a ref, and the loop has already stopped if that range was empty.
-    diff_lines=$(git diff "$(resolve_pr_base_branch)...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
-    diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
+    diff_lines=$(git diff "$range" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   fi
 
   # Use jq to build JSON safely (handles escaping of branch names, etc.)

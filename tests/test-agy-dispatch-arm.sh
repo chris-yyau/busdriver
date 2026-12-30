@@ -37,7 +37,11 @@ prose_tmp="$(mktemp -d /tmp/agy-arm-prose.XXXXXX)" || { echo "FAIL — mktemp -d
 chmod 700 "$prose_tmp"
 # The ONE cleanup trap for every fixture in this file (a second `trap ... EXIT`
 # would replace it). `${var:-}` keeps it set -u safe for fixtures not yet made.
-trap 'rm -rf "${prose_tmp:-}" "${wd_stub:-}" "${pr_stub:-}" "${tmp_home:-}" "${ags_stub:-}" "${ags_cwd:-}" "${er_cwd:-}" "${er_stub:-}" "${er_ng:-}" "${agy_stub_dir:-}" "${agyv_stub:-}" "${agyh_decoy:-}" "${agyh_stub:-}"' EXIT
+trap 'rm -rf "${prose_tmp:-}" "${log_home:-}" "${wd_stub:-}" "${pr_stub:-}" "${tmp_home:-}" "${ags_stub:-}" "${ags_cwd:-}" "${er_cwd:-}" "${er_stub:-}" "${er_ng:-}" "${agy_stub_dir:-}" "${agyv_stub:-}" "${agyh_decoy:-}" "${agyh_stub:-}"' EXIT
+# dispatch.sh logs every run under $HOME: keep the stub runs out of the operator's log (#1300).
+# agy-prose ignores $HOME and still logs to the password-DB home (#1299).
+log_home="$(mktemp -d)" || { echo "FAIL — mktemp -d failed for log_home"; exit 1; }
+export HOME="$log_home"
 
 # ── 1. agy-read is withdrawn, not silently remapped ─────────────
 # A stale caller must get a loud refusal — never a dispatch on plain agy, which

@@ -47,6 +47,8 @@ case "$TMP" in
 esac
 trap 'rm -rf "$TMP"' EXIT
 STUB="$TMP/stub"; mkdir -p "$STUB"
+# dispatch.sh logs every run under $HOME: keep the stub runs out of the operator's log (#1300).
+export HOME="$TMP/home"; mkdir -p "$HOME"
 
 # A codex stub that succeeds, and one that fails. dispatch_one's codex arm
 # passes flags the stub ignores; all that matters is stdout + exit status.

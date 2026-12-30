@@ -56,8 +56,10 @@ for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
 done
 check "skill keeps: an inactive loop's exit 0 is not a PASS" \
   has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
+check "init prints the state file path the skill sends readers to" \
+  has "$ROOT/skills/litmus/scripts/init-review-loop.sh" 'echo "   State file: $STATE_DIR/litmus-state.md"'
 check "skill names the configured state dir for the state file" \
-  has "$SKILL" '`.claude/litmus-state.md` on this page and in its references; in `BUSDRIVER_STATE_DIR` instead'
+  has "$SKILL" '`.claude/litmus-state.md` on this page and in its references; with `BUSDRIVER_STATE_DIR` set, use the path that init prints as `State file:`)'
 check "skill checks why an inactive loop stopped before a new init" \
   has "$SKILL" 'if the state file has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md`'
 

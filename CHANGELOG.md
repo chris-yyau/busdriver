@@ -1,3 +1,10 @@
+## [8.0.2](https://github.com/chris-yyau/busdriver/compare/v8.0.1...v8.0.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* **gates:** read the PR base by its full ref name ([#1625](https://github.com/chris-yyau/busdriver/issues/1625)) ([#1668](https://github.com/chris-yyau/busdriver/issues/1668)) ([e1a065a](https://github.com/chris-yyau/busdriver/commit/e1a065ad83bf0051429bde65b7f3f00f18207771))
+
 ## [8.0.1](https://github.com/chris-yyau/busdriver/compare/v8.0.0...v8.0.1) (2026-12-29)
 
 

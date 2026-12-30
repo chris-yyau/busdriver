@@ -14,8 +14,8 @@
 # the process cap; memory, disk and CPU have no cap. Run heavy load tests on another machine.
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
-# 125 when processes could not be counted or killed, 126 or 127 when COMMAND could not run, 2 for
-# bad usage or when COMMAND is git or gh.
+# 125 when processes could not be counted, started or killed, 126 or 127 when COMMAND
+# could not run, 2 for bad usage or when COMMAND is git or gh.
 set -euo pipefail
 usage() { echo "usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]" >&2; exit 2; }
 
@@ -61,12 +61,17 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
   sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));   # the caller may have blocked it
-  pipe(my $r, my $w) or die "bounded-run: pipe: $!\n";
+  my $cannot = sub {
+    my $why = "bounded-run: $_[0]: $!\n";
+    $SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { POSIX::_exit(125) }; alarm 2;
+    print STDERR $why; exit 125;
+  };
+  pipe(my $r, my $w) or $cannot->("pipe");
   # The anchor leads the group. It is never reaped here, so the group number stays ours until exit.
   $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap the anchor
   my $sup = $$;
   my $end = clock_gettime(CLOCK_MONOTONIC) + $secs;
-  my $anchor = fork; defined $anchor or die "bounded-run: fork: $!\n";
+  my $anchor = fork; defined $anchor or $cannot->("fork");
   if (!$anchor) {
     close $r;
     my $fail = sub { syswrite $w, pack("i", 126 << 8); POSIX::_exit(126) };
@@ -91,7 +96,8 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
   close $w;
   open STDIN, "<", "/dev/null";
   my ($rc, $late);
-  $SIG{INT} = sub { $rc = 130 }; $SIG{TERM} = sub { $rc = 143 }; $SIG{HUP} = sub { $rc = 129 };
+  # The first reason to stop decides the status.
+  $SIG{INT} = sub { $rc //= 130 }; $SIG{TERM} = sub { $rc //= 143 }; $SIG{HUP} = sub { $rc //= 129 };
   sigprocmask(SIG_UNBLOCK, $set);
   until (defined $rc) {
     my $left = $end - clock_gettime(CLOCK_MONOTONIC);

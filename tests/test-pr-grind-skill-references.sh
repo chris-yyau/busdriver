@@ -45,6 +45,13 @@ check "trigger: solo opt-in" has "$PAGE" 'references/solo-admin-opt-in.md`; read
 
 check "unusable-worker-output.md holds the alias order" moved unusable-worker-output.md '**Resolution order (matters):**'
 check "unusable-worker-output.md holds the file fallback" moved unusable-worker-output.md 'The fallback fires on EITHER missing OR invalid `RESULT_STATUS`'
+check "unusable-worker-output.md: a missing tag comes from the file of the same outcome (#1701)" \
+  has "$REFS/unusable-worker-output.md" 'Take the missing tag from `$RESULT_FILE`, read by the same rules, but only when the `RESULT_STATUS` in that file is the one you are using'
+check "unusable-worker-output.md: a tag missing from both bails (#1701)" \
+  has "$REFS/unusable-worker-output.md" 'If the tag is still missing, bail "subagent output unparseable" and name the tag; never fill in a default'
+check "unusable-worker-output.md: a worker's own bail is kept (#1701)" \
+  has "$REFS/unusable-worker-output.md" 'when `RESULT_STATUS` is `bail`, keep the worker'"'"'s bail and its reason'
+check "page no longer skips the script on a wait-round (#1698)" lacks "$PAGE" 'skip commit-block'
 check "skip-pr-grind.md holds the deferred consumption" moved skip-pr-grind.md '**Deferred consumption**'
 check "skip-pr-grind.md holds the explicit-PR rule" moved skip-pr-grind.md '**Explicit-PR requirement when using the bypass**'
 check "solo-admin-opt-in.md holds the snapshot conditions" moved solo-admin-opt-in.md '**Anti-self-bypass (snapshot-anchored, three conditions):**'
@@ -64,6 +71,7 @@ done
 FLAT="$(python3 -I -c 'import re, sys; print(re.sub(r"\n[ │#]*", " ", open(sys.argv[1], encoding="utf-8").read()))' "$PAGE")"
 flat_has() { grep -qF -- "$1" <<<"$FLAT"; }
 for rule in 'Never pipe this call; never count its lines yourself.' \
+            'RESULT_STATUS=needs_more + no staged changes → Wait-round: invoke the same script. It commits nothing and refreshes the acks.' \
             'Copy ALL THREE verbatim into the context block below. Do NOT re-resolve the head in a later block' \
             '**Evaluated on the WORKER'"'"'s values (ADR 0058 Decision 3), not the refreshed ones.**' \
             'If RESULT_STATUS=clean AND RESULT_REVIEWER_ACKS has `kody-ai=none` → BAIL judgment' \

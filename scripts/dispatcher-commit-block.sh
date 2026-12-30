@@ -257,7 +257,7 @@ fi
 
 # --- Routing: RESULT_STATUS validation + non-fix-round shortcuts ---
 # Known Residual #4 — the script is the single defensive entry point.
-# SKILL.md routes only fix-rounds (needs_more + staged) here, but the
+# SKILL.md routes fix-rounds and wait-rounds (needs_more) here, but the
 # script must self-validate: bail on unknown statuses, pass-through on
 # clean (worker acks authoritative, no recompute), refresh acks only on
 # wait-rounds (needs_more + clean index).
@@ -371,9 +371,9 @@ case "$RESULT_STATUS" in
             # Matches the registered-bot `|| echo "stale"` fallback above.
             wait_codex_raw=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo "stale")
             wait_codex_ack="${wait_codex_raw%%:*}"
-            # #668: the dispatcher routes this script ONLY on fix-rounds
-            # (needs_more + staged changes + RESULT_FIXES populated). A clean
-            # index at this point means the round's fix ALREADY LANDED before
+            # #668: a clean index is a wait-round, for which the worker reports
+            # RESULT_FIXES as "none". With a fix named there and the checks below
+            # met, it means the round's fix ALREADY LANDED before
             # this invocation — the lost-envelope re-invocation shape, where a
             # first invocation committed and pushed the fix (Grind-PR trailer
             # stamped) but its envelope was never parsed, so the dispatcher

@@ -121,7 +121,7 @@ check "a command's own 124 is not called a time limit" "124 0" "$rc $(grep -c 's
 
 rc=0; /bin/bash -p "$RUN" 5 -- "$TMP/missing" 2>/dev/null || rc=$?
 # bash 3.2 (macOS) says 126 for a missing path, newer ones 127
-check "a command that does not exist" yes "$(case "$rc" in 126 | 127) echo yes ;; *) echo "no, $rc" ;; esac)"
+check "a command that does not exist" yes "$(case "$rc" in (126 | 127) echo yes ;; (*) echo "no, $rc" ;; esac)"
 for bad in "5 -- git status" "5 -- /usr/bin/GIT status" "5 -- gh --version" "5 -- env git status" "5 --procs 9 -- sudo -n /usr/bin/gh pr" "0 -- true" "5 true" "5 --" "5 --procs x -- true" "-- true" ""; do
   rc=0
   # shellcheck disable=SC2086  # split on purpose

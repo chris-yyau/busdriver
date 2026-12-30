@@ -953,6 +953,46 @@
       "status": "local"
     },
     {
+      "path": "skills/blueprint-review/references/arbiter-dispatch.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/confidence-scoring.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/configuration.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/convergence.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/how-it-works.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/review-loop.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/skip-file-protocol.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/blueprint-review/references/troubleshooting.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
       "path": "skills/blueprint-review/scripts/init-design-review.sh",
       "source": "local",
       "status": "local"
@@ -1168,7 +1208,37 @@
       "status": "local"
     },
     {
+      "path": "skills/litmus/references/background.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/litmus/references/builtin-fallback.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/litmus/references/configuration.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
       "path": "skills/litmus/references/cycle-ledger.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/litmus/references/large-diffs.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/litmus/references/long-reviews.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/litmus/references/not-converging.md",
       "source": "local",
       "status": "local"
     },

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # tests/test-litmus-skill-references.sh
 #
-# skills/litmus/SKILL.md loads before every commit, so the rules only a refused cycle or a
-# PR review needs live in references/ (#1316). Pins that the skill still routes to them,
+# skills/litmus/SKILL.md loads before every commit and again after every compaction, so it is
+# one page and the rest lives in references/ (#1316). Pins that the page still routes to them,
 # that they hold the rules, and that the text has not drifted back inline. Also pins one
 # answer on the Bash timeout: raise it, never background the review (#1473).
 # CEILING: a golden-grep over document text, not proof of what an agent does.
@@ -40,20 +40,28 @@ for phrase in 'A SETTLED FAIL changes mode without `--force` (#847).' \
               'remove that state, the ledger needs no repair'; do
   check "cycle-ledger.md holds: $phrase" moved "$phrase" "$REFS/cycle-ledger.md"
 done
-check "skill points at the PR history section" has "$SKILL" 'See `references/pr-review-mode.md` → "Cross-Run PR History".'
+check "not-converging.md points at the PR history section" has "$REFS/not-converging.md" 'See `references/pr-review-mode.md` → "Cross-Run PR History".'
 check "pr-review-mode.md has the PR history section" has "$REFS/pr-review-mode.md" '## Cross-Run PR History'
 check "pr-review-mode.md holds the PR history limits" moved 'LITMUS_PR_HISTORY_MAX_AGE' "$REFS/pr-review-mode.md"
 
 # #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
-for doc in "$SKILL" "$REFS/troubleshooting.md"; do
+for doc in "$SKILL" "$REFS"/*.md; do
   check "$(basename "$doc") claims no 10-minute cap" \
-    lacks "$doc" 'harness caps?([^a-z]|$)|CAPS .?timeout|(Bash|10-minute) cap|(^|[^a-z])(past|exceeds|fit|inside|under|at) the cap|clamped (to|,)|clamped, not|silently clamped|killed at 10 min|cannot fit in 10 min|has no effect\.'
+    lacks "$doc" 'harness caps?([^a-z]|$)|CAPS .?timeout|(Bash|10-minute) cap|(^|[^a-z])(past|exceeds|fit|inside|under|at) the cap|clamped (to|,)|clamped, not|silently clamped|killed at 10 min|cannot fit in 10 min|, it has no effect\.'
 done
-check "skill states the real limit once" [ "$(grep -oF '3600000 ms' "$SKILL" | wc -l)" -eq 1 ]
-check "skill says there is no 10-minute wall" has "$SKILL" 'There is no fixed 10-minute wall (#864)'
+check "long-reviews.md states the real limit once" [ "$(grep -oF '3600000 ms' "$REFS/long-reviews.md" | wc -l)" -eq 1 ]
+check "long-reviews.md says there is no 10-minute wall" moved 'There is no fixed 10-minute wall (#864)' "$REFS/long-reviews.md"
 check "skill keeps: never proceed during a review" has "$SKILL" 'NEVER PROCEED WHILE THE REVIEW IS RUNNING'
-check "skill keeps: never background at any budget" has "$SKILL" 'Backgrounding remains forbidden regardless of budget'
-check "skill keeps: nothing holds the gate past the call" has "$SKILL" 'no verified way to hold the gate across a pass that outlives its call'
+check "never background at any budget" moved 'Backgrounding remains forbidden regardless of budget' "$REFS/long-reviews.md"
+check "nothing holds the gate past the call" moved 'no verified way to hold the gate across a pass that outlives its call' "$REFS/long-reviews.md"
+check "skill keeps: verify the mode before a PR review" has "$SKILL" 'check first that `.claude/litmus-state.md` shows `review_mode: "pr"`'
+check "skill keeps: a refused init stops the review" has "$SKILL" 'If init refuses, do not run the review'
+check "skill keeps: no background task" has "$SKILL" 'with no background task, poll or `Monitor`'
+check "large-diffs.md holds the split steps" moved '**What to do on exit code 2' "$REFS/large-diffs.md"
+check "not-converging.md holds the one-rescue cap" moved '**Hard cap: one rescue dispatch per litmus session.**' "$REFS/not-converging.md"
+check "builtin-fallback.md holds the exit-3 steps" moved '## Builtin Fallback (Exit Code 3)' "$REFS/builtin-fallback.md"
+check "configuration.md holds the variables" moved '`LITMUS_CODEX_RETRIES=3`' "$REFS/configuration.md"
+check "background.md holds the violation recovery" moved '## Violation Recovery' "$REFS/background.md"
 check "a timeout raises the budget before splitting" has "$SKILL" 'split into smaller commits only if that still times out'
 # #1486: the messages the script prints must give the same answer.
 check "script never advises a detached pass or a split first" \
@@ -86,11 +94,16 @@ run124 pr; check "exit-124 branch exits 124 in PR mode" [ "$?" -eq 124 ]
 check "PR mode still advises the larger budget" has "$TMP/pr.out" 'Raise LITMUS_TIMEOUT'
 check "PR mode prints no staged-index split plan" lacks "$TMP/pr.out" 'SPLIT-PLAN|suggested split'
 
-# Match the whole path, so another skill's references/ file is not looked up under litmus.
-named=$(grep -oE '[[:alnum:]_./{}$-]*references/[a-z-]+\.md' "$SKILL" | sed 's#^.*skills/litmus/##; s#^\./##' | grep '^references/' | sort -u)
-count=$(printf '%s\n' "$named" | grep -c .) || count=0
-check "skill names at least three references" [ "$count" -ge 3 ]
-for ref in $named; do check "$ref exists" test -f "$ROOT/skills/litmus/$ref"; done
+# The harness puts this file back after every compaction, for the rest of the session.
+check "skill stays one page (at most 12000 bytes)" [ "$(wc -c < "$SKILL")" -le 12000 ]
+
+# The table is the only way to a reference: each file has one row, and each row a file. A row
+# spells the plugin-root path, because a relative one does not resolve in the reviewed repo.
+# shellcheck disable=SC2016  # literal strings searched for, not expansions
+routed=$(sed -n 's#^| .* | `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/\([a-z-]*\.md\)` |$#\1#p' "$SKILL" | sort)
+check "the table routes to every reference, and only to those" [ "$routed" = "$(cd "$REFS" && ls)" ]
+check "the skill gives the real plugin root for the references" \
+  has "$SKILL" 'Put this path in its place: `${CLAUDE_PLUGIN_ROOT}`'
 
 echo "Results: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

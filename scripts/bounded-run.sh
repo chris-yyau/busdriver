@@ -119,14 +119,14 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     $rc //= $got != $c ? 125 : $? & 127 ? 128 + ($? & 127) : $? >> 8;
   };
   setitimer(ITIMER_REAL, 0);   # before the handler below, which must not run for the time limit
-  # Kill first and report after: writing to a closed or full stderr must not stop the cleanup.
+  my $alive = waitpid($c, WNOHANG) == 0;   # COMMAND itself may have left the group
+  my $kill = sub { kill "KILL", -$anchor, $alive ? $c : () };
+  $kill->();
+  # Report after the cleanup: writing to a closed or full stderr must not stop the cleanup.
   $SIG{PIPE} = "IGNORE";
   my $gone = 0;
   $SIG{ALRM} = sub { waitpid($_, WNOHANG) for $c, $anchor; POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
   my $until = $now->() + 5;
-  my $alive = waitpid($c, WNOHANG) == 0;   # COMMAND itself may have left the group
-  my $kill = sub { kill "KILL", -$anchor, $alive ? $c : () };
-  $kill->();
   until ($gone || $now->() > $until) {
     $kill->(); sleep 0.02;
     # Zombies are dead already. A ps that fails or hangs (killed after 2 s) proves nothing, so go round again.

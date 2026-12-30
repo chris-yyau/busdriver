@@ -68,9 +68,9 @@ rc=0; bash "$RUN" 1 -- "$TMP/stubborn" 2>/dev/null || rc=$?
 check "a command that ignores signals is killed" "124 0" "$rc $(left)"
 
 SECONDS=0; rc=0
-bash "$RUN" 1 -- /usr/bin/perl -MPOSIX -e 'setsid(); open F, ">", shift; print F $$; close F; sleep 30' "$TMP/own" 2>"$TMP/err" || rc=$?
+bash "$RUN" 1 -- /usr/bin/perl -MPOSIX -e 'setsid() == $$ && open(F, ">", shift) && print(F $$) && close F or exit 3; sleep 30' "$TMP/own" 2>"$TMP/err" || rc=$?
 check "a command that leaves the group is killed" "124 1 yes gone" \
-  "$rc $(grep -c 'stopped at' "$TMP/err") $([ "$SECONDS" -le 5 ] && echo yes || echo "no, $SECONDS s") $(kill -0 "$(cat "$TMP/own")" 2>/dev/null || echo gone)"
+  "$rc $(grep -c 'stopped at' "$TMP/err") $([ "$SECONDS" -le 5 ] && echo yes || echo "no, $SECONDS s") $([ -s "$TMP/own" ] && ! kill -0 "$(cat "$TMP/own")" 2>/dev/null && echo gone)"
 
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!

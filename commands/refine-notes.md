@@ -7,6 +7,8 @@ description: Analyze notes health and upgrade thematic groups — distill to rul
 
 Analyze `~/.claude/notes/` health, then upgrade lessons: actionable principles become rules, reusable patterns become skills, and stale/consumed notes get archived.
 
+While a lesson has a row in `~/.claude/rules/lessons.md`, keep both that row and the lesson's note, whether or not the row names the note: in every phase, do not archive the note or change the row. The lesson can still be re-validated, or proposed as a rule or a skill.
+
 ## Phase 1: Health Analysis
 
 Run the health analysis script:

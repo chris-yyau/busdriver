@@ -13,13 +13,16 @@ TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi; }
-# Processes started from $TMP: every script below runs by its full path there. Zombies are gone.
+# Every script records its process group, so left() also sees tools it started. Zombies are gone.
+script() {
+  printf '#!/bin/bash\n[ -n "${SEEN:-}" ] || { ps -o pgid= -p $$ >> "%s" || exit 99; export SEEN=1; }\n%s\n' "$TMP/groups" "$2" > "$TMP/$1"
+  chmod +x "$TMP/$1"
+}
 left() {
   sleep 0.3
-  ps -axo stat=,args= > "$TMP/ps" && [ -s "$TMP/ps" ] || { echo "ps failed"; return; }
-  grep -F "$TMP/" "$TMP/ps" | grep -vc '^Z' || true
+  ps -axo pgid=,stat= > "$TMP/ps" && [ -s "$TMP/ps" ] && [ -s "$TMP/groups" ] || { echo "ps failed"; return; }
+  awk 'NR == FNR { g[$1]; next } ($1 in g) && $2 !~ /^Z/ { n++ } END { print n + 0 }' "$TMP/groups" "$TMP/ps"
 }
-script() { printf '#!/bin/bash\n%s\n' "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
 
 rc=0; out=$(printf 'in' | bash "$RUN" 20 -- /bin/bash -c 'cat; echo " out"; exit 3') || rc=$?
 check "output, input and exit status pass through" "3 in out" "$rc $out"
@@ -44,10 +47,10 @@ if [ "$(id -u)" -eq 0 ]; then
   echo "SKIP: the process cap does not bind root"
 else
   # Wide margins: a busy machine starts and ends dozens of other processes meanwhile.
-  rc=0; bash "$RUN" 3 --procs 100 -- "$TMP/spawn" 2>/dev/null || rc=$?
+  rc=0; LC_ALL=C bash "$RUN" 3 --procs 100 -- "$TMP/spawn" 2>"$TMP/err" || rc=$?
   n=$(find "$TMP" -name 'spawn.child.*' | wc -l | tr -d ' ')
-  check "the process cap lets some of 300 children start and refuses the rest" "124 yes" \
-    "$rc $([ "$n" -gt 0 ] && [ "$n" -lt 250 ] && echo yes || echo "no, $n started")"
+  check "the process cap lets some of 300 children start and refuses the rest" "124 yes refused" \
+    "$rc $([ "$n" -gt 0 ] && [ "$n" -lt 250 ] && echo yes || echo "no, $n started") $(grep -q 'fork:.*Resource temporarily unavailable' "$TMP/err" && echo refused)"
   check "and none is left behind" 0 "$(left)"
 fi
 
@@ -82,7 +85,7 @@ check "a command's own 124 is not called a time limit" "124 0" "$rc $(grep -c 's
 rc=0; bash "$RUN" 5 -- "$TMP/missing" 2>/dev/null || rc=$?
 # bash 3.2 (macOS) says 126 for a missing path, newer ones 127
 check "a command that does not exist" yes "$(case "$rc" in 126 | 127) echo yes ;; *) echo "no, $rc" ;; esac)"
-for bad in "0 -- true" "5 true" "5 --" "5 --procs x -- true" "-- true" ""; do
+for bad in "5 -- git status" "5 -- /usr/bin/GIT status" "5 -- gh --version" "0 -- true" "5 true" "5 --" "5 --procs x -- true" "-- true" ""; do
   rc=0
   # shellcheck disable=SC2086  # split on purpose
   bash "$RUN" $bad 2>/dev/null || rc=$?

@@ -14,7 +14,8 @@
 # the process cap; memory, disk and CPU have no cap. Run heavy load tests on another machine.
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
-# 125 when processes could not be counted or killed, 126 or 127 when COMMAND could not run, 2 for bad usage.
+# 125 when processes could not be counted or killed, 126 or 127 when COMMAND could not run, 2 for
+# bad usage or when COMMAND is git or gh.
 set -euo pipefail
 usage() { echo "usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]" >&2; exit 2; }
 
@@ -28,13 +29,20 @@ fi
 [ "${1:-}" = -- ] || usage
 shift
 [ $# -gt 0 ] || usage
+# The commit, PR and merge gates read the typed command and would not see these behind this one.
+case "${1##*/}" in
+  [Gg][Ii][Tt] | [Gg][Hh]) echo "bounded-run: run ${1##*/} directly, so that the gates see it" >&2; exit 2 ;;
+esac
 
 # COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
 # calls use the system PATH. Linux counts threads against the limit, so they are counted there.
 sys() { PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -e 'alarm 10; exec @ARGV or exit 127' "$@"; }
-list=(ps -U "$(sys id -ru)" -o pid=)
-if [ -r /proc/stat ]; then list=(ps -L -U "$(sys id -ru)" -o lwp=); fi
-running=$(sys "${list[@]}" | sys wc -l) && [ "$running" -gt 0 ] || { echo "bounded-run: cannot count this user's processes" >&2; exit 125; }
+count() {
+  local uid
+  uid=$(sys id -ru) || return 1
+  if [ -r /proc/stat ]; then sys ps -L -U "$uid" -o lwp=; else sys ps -U "$uid" -o pid=; fi | sys wc -l
+}
+running=$(count) && [ "$running" -gt 0 ] || { echo "bounded-run: cannot count this user's processes" >&2; exit 125; }
 cap=$((running + procs))
 now=$(ulimit -u)
 if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
@@ -43,19 +51,21 @@ if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
 if [ -t 0 ]; then exec </dev/null; fi
 
 # shellcheck disable=SC2016  # perl and the inner bash expand these
-exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,sleep -e '
+exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
   my ($secs, @cmd) = @ARGV;
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
+  sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));   # the caller may have blocked it
   pipe(my $r, my $w) or die "bounded-run: pipe: $!\n";
   # The anchor leads the group. It is never reaped here, so the group number stays ours until exit.
+  $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap the anchor
   my $sup = $$;
+  my $end = clock_gettime(CLOCK_MONOTONIC) + $secs;
   my $anchor = fork; defined $anchor or die "bounded-run: fork: $!\n";
   if (!$anchor) {
     close $r;
     my $fail = sub { syswrite $w, pack("i", 126 << 8); POSIX::_exit(126) };
     setpgrp(0, 0) or $fail->();
-    $SIG{CHLD} = sub { };   # ends the sleep below
     my $c = fork; defined $c or $fail->();
     if (!$c) {
       sigprocmask(SIG_UNBLOCK, $set);
@@ -63,16 +73,14 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
       POSIX::_exit(127);
     }
     # When the supervisor is killed, or stopped with Ctrl-Z, nothing else enforces the limit, so the
-    # group ends itself: at once, or 10 s after the limit.
-    $SIG{ALRM} = sub { kill "KILL", -$$ }; alarm $secs + 10;
+    # group ends itself: within a second, or 10 s after the limit.
+    $SIG{ALRM} = sub { kill "KILL", -$$ if getppid() != $sup || clock_gettime(CLOCK_MONOTONIC) > $end + 10 };
+    setitimer(ITIMER_REAL, 0.5, 0.5);
     open STDIN, "<", "/dev/null";   # only COMMAND holds its input open
-    $SIG{PIPE} = "IGNORE";   # it may go before it reads the status
-    my $told = 0;
-    while (getppid() == $sup) {
-      if (!$told && waitpid($c, WNOHANG) == $c) { syswrite $w, pack("i", $?); $told = 1 }
-      sleep 0.2;
-    }
-    kill "KILL", -$$;
+    $SIG{PIPE} = "IGNORE";          # the supervisor may go before it reads the status
+    waitpid($c, 0);
+    syswrite $w, pack("i", $?);
+    sleep 60 while 1;
   }
   setpgrp($anchor, $anchor);   # the same again, whichever runs first; it may fail when the child was first
   close $w;
@@ -80,7 +88,6 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   my ($rc, $late);
   $SIG{INT} = sub { $rc = 130 }; $SIG{TERM} = sub { $rc = 143 }; $SIG{HUP} = sub { $rc = 129 };
   sigprocmask(SIG_UNBLOCK, $set);
-  my $end = clock_gettime(CLOCK_MONOTONIC) + $secs;
   until (defined $rc) {
     my $left = $end - clock_gettime(CLOCK_MONOTONIC);
     if ($left <= 0) { $rc = 124; $late = 1; last }
@@ -106,4 +113,4 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
   exit $rc;
-' "$secs" /bin/bash -c 'ulimit -u "$1" || exit 126; shift; exec -- "$@"' bounded-run "$cap" "$@"
+' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 126; shift; exec -- "$@"' bounded-run "$cap" "$@"

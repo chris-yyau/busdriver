@@ -1,3 +1,10 @@
+## [8.0.7](https://github.com/chris-yyau/busdriver/compare/v8.0.6...v8.0.7) (2026-12-30)
+
+
+### Bug Fixes
+
+* **litmus:** let init reuse a loop that stopped on size ([#1683](https://github.com/chris-yyau/busdriver/issues/1683)) ([#1688](https://github.com/chris-yyau/busdriver/issues/1688)) ([948be4f](https://github.com/chris-yyau/busdriver/commit/948be4f0dffcf56f6aacefdea241a5471c1d401e))
+
 ## [8.0.6](https://github.com/chris-yyau/busdriver/compare/v8.0.5...v8.0.6) (2026-12-30)
 
 

@@ -552,7 +552,7 @@ bypass_size() {
 bypass_before="$(bypass_size)" bypass_live=0
 [[ "$bypass_before" == none ]] || bypass_live=1
 # The one suite that reads the operator's HOME: it tests against an installed codex plugin.
-export SHELL_TEST_CALLER_HOME="$HOME"
+export SHELL_TEST_CALLER_HOME="${HOME:-}"
 
 # ${tests[@]+…}: a shard can own zero tests, and bash 3.2 treats an empty "${tests[@]}"
 # as unbound under set -u.

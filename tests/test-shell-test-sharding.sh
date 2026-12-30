@@ -90,8 +90,8 @@ if [ "$rc" -eq 1 ] && grep -q '^FAIL (rc=1): test-leaky ' <<<"$guard" \
   ok "a suite that logs to the inherited HOME fails; one with its own HOME passes"
 else bad "dispatch-log guard (rc=$rc)"; printf '%s\n' "$guard" | sed 's/^/      /' | tail -n 20; fi
 grep -q '^FAIL (rc=1): test-bypass ' <<<"$guard" && grep -q '^FAIL (rc=1): test-bypass-2 ' <<<"$guard" && ok "every suite that writes the checkout's bypass log fails" || bad "bypass-log guard"
-rm "$S"/tests/test-leaky.sh "$S"/tests/test-bypass-2.sh; echo 'echo done' >"$S/tests/test-quiet.sh"
-live="$(/bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
+rm "$S"/tests/test-leaky.sh "$S"/tests/test-bypass-2.sh; echo '[ "$SHELL_TEST_CALLER_HOME" = "$CALLER_1300" ] && [ "$HOME" != "$CALLER_1300" ]' >"$S/tests/test-quiet.sh"
+live="$(HOME="$TMP/callerhome" CALLER_1300="$TMP/callerhome" BUSDRIVER_STATE_DIR=.claude /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
 if [ "$rc" -eq 0 ] && grep -q '^PASS: test-bypass ' <<<"$live" && grep -q '^PASS: test-quiet ' <<<"$live" \
   && [ "$(grep '^NOTE: ' <<<"$live" | sed 's/ ran:.*//')" = "NOTE: .claude/bypass-log.jsonl changed while test-bypass" ]; then
   ok "growth of a bypass log that was already there is reported, not failed"

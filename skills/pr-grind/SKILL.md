@@ -1146,7 +1146,7 @@ When emitting the verbatim message template (from the canonical protocol — see
 
 **Stale-file recovery (pr-grind only):** If `gh pr merge` blocks after the user has already run `touch` and Claude has waited the 35s, the skip file may have expired (≥3600s since `touch`). The gate silently deletes stale files without bypassing — there's no "stale" message. Ask the user to `touch` again and restart the 35s wait. Note that with deferred consumption, a failed merge no longer requires a re-touch unless the file actually aged past 3600s — or unless GitHub reports the PR `MERGED` anyway (the `--delete-branch` worktree-conflict shape), in which case the token is correctly spent on the merge it authorized (#664).
 
-**Full protocol** — verbatim message template (with `<GATE>` substitution), `Monitor`-based 35s wait pattern, and hard rules — lives canonically in `skills/blueprint-review/SKILL.md` → "User-Created Skip File". The protocol is identical across all busdriver gates; only the pre-merge specifics in the bullets above differ.
+**Full protocol** — verbatim message template (with `<GATE>` substitution), `Monitor`-based 35s wait pattern, and hard rules — lives canonically in `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/skip-file-protocol.md`. The protocol is identical across all busdriver gates; only the pre-merge specifics in the bullets above differ.
 
 ## Integration
 

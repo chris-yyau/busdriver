@@ -26,7 +26,8 @@ SKILL="$DIR/skills/blueprint-review/SKILL.md"
 FAIL=0
 [[ -f "$SKILL" ]] || { echo "FAIL SKILL.md not found: $SKILL"; exit 1; }
 
-BODY="$(cat "$SKILL")"
+# The dispatch rules live in references/ (#1316); the retired tokens must appear in neither.
+BODY="$(cat "$SKILL" "$DIR"/skills/blueprint-review/references/*.md)" || { echo "FAIL blueprint-review text could not be read"; exit 1; }
 
 present() { if grep -qF -- "$2" <<<"$BODY"; then echo "  PASS  $1"
   else echo "  FAIL  $1"; echo "        missing from body: $2"; FAIL=1; fi; }

@@ -36,7 +36,8 @@ For each thematic group:
 3. Read 2-3 representative lessons to assess whether the group's summary accurately captures the principles
 4. Groups marked "distributed across rule files above" (e.g., Engineering Principles) are already handled — skip distillation proposals for these
 
-**Existing distilled rule files:** Scan `~/.claude/rules/` and its subdirectories at runtime and list all `.md` files except `lessons.md` and `README.md` as candidate distilled rule files. Do not rely on a hardcoded list — files may be added, renamed, or removed between sessions.
+**Existing distilled rule files:** Scan `~/.claude/rules/` and its subdirectories at runtime and list all `.md` files except `lessons.md` and `README.md` as candidate distilled rule files. Do not rely on a hardcoded list — files may be added, renamed, or removed between sessions. A match found only in a language pack the plugin has retired (such as `~/.claude/rules/typescript/`, see `${CLAUDE_PLUGIN_ROOT}/rules/README.md`) does not count, because the user is told to delete those; if a directory may be the user's own, ask.
+
 ## Phase 3: Upgrade Proposals
 
 For any thematic group WITHOUT a corresponding rule file, or with new lessons not reflected in the existing rule file:

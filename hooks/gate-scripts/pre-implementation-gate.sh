@@ -1520,7 +1520,7 @@ fi
 # costs another 35s wait plus a fresh 30s self-bypass window. Leading with the
 # refusal is what stops that loop. Empty for every other block, so the ordinary
 # "you have a pending review" message is byte-identical to before.
-_LEASE_NOTE=""
+_LEASE_NOTE="$_LEASE_GONE_NOTE"
 if [ -n "$_LEASE_REFUSAL" ]; then
     _LEASE_NOTE="$_LEASE_REFUSAL
 

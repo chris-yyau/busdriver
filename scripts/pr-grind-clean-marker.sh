@@ -9,8 +9,7 @@
 # Issue: #1167.
 #
 # Usage (from the checkout the operator merges from; Completion runs it at the session cwd):
-#   /bin/bash -p pr-grind-clean-marker.sh <PR> <OWNER> <REPO> <WORKTREE_DIR> <REVIEWED_HEAD> <DOWNGRADED_BOTS>
-#   DOWNGRADED_BOTS is required and may be "" (ADR 0012 released logins, comma-separated).
+#   /bin/bash -p pr-grind-clean-marker.sh <PR> <OWNER> <REPO> <WORKTREE_DIR> <REVIEWED_HEAD>
 # Steps: bind both checkouts to OWNER/REPO and one clone; drain any existing marker through
 # design-clear.sh; completion-ack-requery.sh must pass at REVIEWED_HEAD; the ADR 0064 waiver
 # when the requery asks for it; the live PR head must still be REVIEWED_HEAD; then publish.
@@ -41,7 +40,7 @@ NAME=pr-grind-clean.local
 STATE=.claude
 
 usage() {
-  echo "usage: pr-grind-clean-marker.sh <PR> <OWNER> <REPO> <WORKTREE_DIR> <REVIEWED_HEAD> <DOWNGRADED_BOTS>" >&2
+  echo "usage: pr-grind-clean-marker.sh <PR> <OWNER> <REPO> <WORKTREE_DIR> <REVIEWED_HEAD>" >&2
   exit 2
 }
 refuse() {   # <check> <reason>
@@ -49,8 +48,8 @@ refuse() {   # <check> <reason>
   exit 1
 }
 
-[ "$#" -eq 6 ] || usage
-PR=$1; OWNER=$2; REPO=$3; WORKTREE_DIR=$4; REVIEWED_HEAD=$5; DOWNGRADED_BOTS=$6
+[ "$#" -eq 5 ] || usage
+PR=$1; OWNER=$2; REPO=$3; WORKTREE_DIR=$4; REVIEWED_HEAD=$5
 [[ $PR =~ ^[1-9][0-9]*$ ]] || usage
 for _v in "$OWNER" "$REPO"; do
   [[ $_v =~ ^[A-Za-z0-9._-]+$ ]] && [ "$_v" != . ] && [ "$_v" != .. ] || usage
@@ -58,9 +57,6 @@ done
 case "$WORKTREE_DIR" in /*) ;; *) usage ;; esac
 REVIEWED_HEAD=$(printf '%s' "$REVIEWED_HEAD" | tr 'A-F' 'a-f')
 [[ $REVIEWED_HEAD =~ ^[0-9a-f]{40}$ ]] || usage
-# A bracket expression that opens with ']': a backslash escapes nothing inside one in ERE.
-_bots_re='^[][A-Za-z0-9_.,-]+$'
-[ -z "$DOWNGRADED_BOTS" ] || [[ $DOWNGRADED_BOTS =~ $_bots_re ]] || usage
 
 # Siblings by this file's own location, before any cd -- never through PATH or an inherited root.
 # Not through a file symlink: its directory, not the installed plugin's, would supply the siblings.
@@ -151,24 +147,11 @@ if [ -e "$F" ]; then
   if [ -n "$_mpr" ] && [ "$_mpr" != "$PR" ]; then OTHER_PR=$_mpr; else drain_marker; fi
 fi
 
-# ── 2b. ADR 0012 consent, when bots were released ────────────────────────────────────────
-# advisory-stale-downgrade.sh logs a release from caller-asserted env alone, so only the operator's
-# per-repo opt-in makes DOWNGRADED_BOTS consent. The resolver finds the clone from its CWD. The
-# opt-in, the release log and the marker are all read under .claude here, so a release recorded
-# under another BUSDRIVER_STATE_DIR is refused by name rather than half-read.
-if [ -n "$DOWNGRADED_BOTS" ]; then
-  [ "${BUSDRIVER_STATE_DIR:-$STATE}" = "$STATE" ] \
-    || refuse acks "downgraded bots need their ADR 0012 state under $STATE, where this writer reads it, not BUSDRIVER_STATE_DIR '${BUSDRIVER_STATE_DIR}'"
-  _optin=$(cd "$WORKTREE_DIR" && "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" /bin/bash -p "$ROOT/scripts/advisory-downgrade-optin.sh" 2>/dev/null) \
-    || _optin=""   # a resolver that failed after printing gives no consent
-  [ "$_optin" = 1 ] || refuse acks "downgraded bots given but ADR 0012 is not opted in here"
-fi
-
 # ── 3. The ack ledger, at the reviewed head ──────────────────────────────────────────────
 # The installed ack-ledger classifies, not a copy in the checkout under review.
 requery_acks() {
   _OUT=$(cd "$WORKTREE_DIR" && BUSDRIVER_DISABLE_ACK_SELF_RESOLVE=1 \
-    "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" bash "$ROOT/scripts/completion-ack-requery.sh" "$PR" "$OWNER" "$REPO" "$WORKTREE_DIR" "$DOWNGRADED_BOTS" 2>&1)
+    "${CLEAN_ENV[@]}" BUSDRIVER_STATE_DIR="$STATE" bash "$ROOT/scripts/completion-ack-requery.sh" "$PR" "$OWNER" "$REPO" "$WORKTREE_DIR" 2>&1)
   _rc=$?
   if [ "$_rc" -ne 0 ]; then
     _why=$(printf '%s\n' "$_OUT" | grep -E 'BLOCKED|completion-ack-requery:' | tail -n 1)

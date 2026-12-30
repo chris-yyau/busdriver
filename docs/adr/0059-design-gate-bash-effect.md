@@ -34,10 +34,19 @@ running less:
    comment on a marker line, change a doc without arming it.
 2. **Ignored docs** (spec "Non-goals", "Residuals"). Gitignored docs inside a `plans/` or
    `specs/` directory (`docs/**/plans`, `<STATE_DIR>/**/specs`, …) are listed with
-   `git ls-files --others --ignored` and compared like any other. Ignored files matched only
-   by basename (`plan*.md`) stay out: blueprint-review's own run rewrites the ignored
-   `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token every
-   review round that the PASS never prunes. A failed ignored listing only warns.
+   `git ls-files --others --ignored` and compared like any other, except inside a directory
+   named `node_modules` (amended 2026-12-29, #1314: see Consequences). A first call with
+   `--directory` names the ignored directories without opening them; when a `node_modules` is
+   among them, the listing gets only the others. A `node_modules` below another ignored
+   directory is still walked, though its docs are not compared. The listing walks every
+   ignored tree, as before, with more than 30 others, when the name of one has a glob
+   character, or when that first call fails or names more than 1 MiB. The first calls of one
+   hook run have 0.25 s of their own, on top of the deadline in point 3, so all the rest has
+   the time it had before. Ignored files matched only by basename (`plan*.md`) stay out:
+   blueprint-review's own run rewrites the ignored
+   `.claude/ultra-oracle/plan-consult-verdict.md`, and covering it would arm a token
+   every review round that the PASS never prunes. A failed ignored listing only warns, and
+   what the first call found is then not used.
 3. **Deadline** (spec "Deadline", "Error handling", "Residuals: Deadline overrun"). Nothing
    discovered is dropped. A doc whose hashing the deadline cuts off, before or after the
    call, keeps an `unhashed:` sentinel and is armed after the call; candidates still waiting
@@ -95,9 +104,26 @@ running less:
 - **Deny-list risky git config for `cd` targets** (partial clone, promisor keys). Tried and
   dropped: each round found another key (`remote.<name>.partialclonefilter` alone creates a
   promisor). `GIT_ALLOW_PROTOCOL` closes the transport class whatever the config says.
+- **Other ways past `node_modules`** (#1314). An exclude pathspec does not stop git walking it.
+  `git status --ignored=matching` names the ignored directories with no extra git start (about
+  5 ms per half), but ties the tracked docs to the ignored listing. A Python walk has to rebuild
+  what git gives: where a nested repository starts, symlinks, a time limit that costs no
+  `plans/`.
+- **More docs when the ignored listing fails** (#1314). It leaves the call comparing only the
+  ignored docs of the top-level `docs/` and `<STATE_DIR>/`, as before that change. Also listing
+  the directories of docs seen before the call was tried and dropped: a slow one takes the
+  time of the top-level docs, of the hashing, or of the next repository. So was keeping the
+  docs the first `--directory` call found: one that the pre-call half missed looks new, and an
+  unchanged doc loses its PASS.
 
 ## Consequences
 
+- A gitignored design doc inside `node_modules` that a script changes arms nothing. Those are
+  installed packages, not this project's designs; 25 checkouts held none. The Write/Edit path
+  and the redirect parser still cover one, and so does `status` when it is not ignored. In
+  return this hook spends 186 ms of CPU per Bash call instead of 515 ms in a checkout with
+  dependencies installed (medians of 25). One whose `node_modules` is small or missing pays for
+  the first call: 8 to 16 ms in the checkouts measured.
 - More Bash calls arm than the spec describes: ignored plans/specs docs, deadline overruns,
   and text added on a marker line. Each is the over-arm direction ADR 0017 accepts.
 - A cd'd-into repository with a filter driver is not compared; the session repository still

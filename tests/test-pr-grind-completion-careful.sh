@@ -61,7 +61,6 @@ if ! awk -v dir="$T" '
     gsub(/<(REVIEWED_HEAD|full 40-char[^<>]*)>/, "0123456789abcdef0123456789abcdef01234567")
     gsub(/<ADMIN_FLAG_PASSED>/, "0")
     gsub(/<PR_BASE_BRANCH>/, "main")
-    gsub(/<DOWNGRADED_BOTS>/, "")  # empty on a clean run
     if (match($0, /<[A-Z][A-Z0-9_]*>/)) {  # an upper-case identifier is a placeholder, not a file
       print "unfilled placeholder at line " NR ": " substr($0, RSTART, RLENGTH) > "/dev/stderr"
       bad = 1

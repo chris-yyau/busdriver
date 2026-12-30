@@ -7500,9 +7500,7 @@ try:
         # agent, each loosens the merge path it guards. The scripts only read them, so
         # listing them disarms nothing. Residual: Step 0 also honours
         # PR_GRIND_ALLOW_NON_MAIN_BASE=1, which an inline assignment on the Bash call
-        # running it sets. pr-grind-advisory-downgrade.local is not listed: its shipped
-        # bulk enroller writes it without naming it, so listing it needs a defence in
-        # the enroller first. Matched as a substring, like every entry here.
+        # running it sets. Matched as a substring, like every entry here.
         "skip-baseref-check.local",
         "pr-grind-auto-admin-solo.local",
         # #1167 — the pre-merge gate's proof that pr-grind's Completion ran. Written only by

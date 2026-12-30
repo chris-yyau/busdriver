@@ -30,12 +30,14 @@ check "the skill gives the real plugin root for the references" \
 
 for phrase in 'YOU MUST WAIT FOR ALL THREE REVIEWERS BEFORE MARKING PASS.' \
               'the session that authored the plan must NOT write claude.json itself' \
-              'When the loop pauses, Read `arbiter-dispatch.md`' \
+              'When the loop pauses, Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md`' \
               'never add conversation context to the dispatch prompt' \
               'Never background it by choice.' \
               "| The arbiter's verdict has a HIGH or MEDIUM finding" \
               '| `parked_no_progress`, `degraded_coverage` | **NOT a pass.**' \
+              '| `status: passed`, and the loop exits 0 | PASS.' \
               'init-design-review.sh --continue <design_file>' \
+              'A ceiling stop also needs `--max-iterations N`' \
               'Only the user creates `.claude/skip-design-review.local`'; do
   check "skill keeps: $phrase" has "$SKILL" "$phrase"
 done

@@ -9,7 +9,7 @@ description: >
 
 # Blueprint Review (Three-Tier, Claude Arbiter)
 
-AI-powered design review using Agy + Codex + Grok (parallel) with a **fresh Claude subagent** as the arbiter (never the plan-authoring session — see `arbiter-dispatch.md`).
+AI-powered design review using Agy + Codex + Grok (parallel) with a **fresh Claude subagent** as the arbiter (never the plan-authoring session — see `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md`).
 
 <EXTREMELY-IMPORTANT>
 YOU MUST WAIT FOR ALL THREE REVIEWERS BEFORE MARKING PASS.
@@ -27,7 +27,7 @@ DO NOT rationalize skipping reviewers. These thoughts are violations:
 EVERY design review MUST:
 1. Run `run-design-review-loop.sh` as a BLOCKING bash call
 2. Wait for ALL reviewer outputs (agy.json, codex.json, grok.json, plus claude.json from the arbiter) — grok.json is always written by the loop, even when grok was unavailable (it contains an error-status JSON in that case).
-3. Dispatch a FRESH Claude arbiter subagent (Read `arbiter-dispatch.md` first) to validate Agy/Codex/Grok findings against the codebase — the session that authored the plan must NOT write claude.json itself
+3. Dispatch a FRESH Claude arbiter subagent (Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md` first) to validate Agy/Codex/Grok findings against the codebase — the session that authored the plan must NOT write claude.json itself
 4. Mark PASS ONLY when the arbiter's verdict has no HIGH/MEDIUM issues (confidence >= 0.5)
 </EXTREMELY-IMPORTANT>
 
@@ -68,7 +68,7 @@ The reference files write the plugin root as a variable, and a Bash call does no
 /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/scripts/init-design-review.sh" docs/plans/PLAN.md
 ```
 
-A review that parked or stopped at its ceiling is continued with `init-design-review.sh --continue <design_file>`, never started again (#948).
+A review that parked or stopped at its ceiling is continued with `init-design-review.sh --continue <design_file>`, never started again (#948). A ceiling stop also needs `--max-iterations N`, with N higher than the old ceiling.
 
 ### 2. Run Review Loop
 
@@ -80,7 +80,7 @@ Run it as a BLOCKING call and pass the Bash tool's maximum `timeout`. Never back
 
 ### 3. Arbitrate
 
-When the loop pauses, Read `arbiter-dispatch.md`, dispatch the fresh arbiter subagent exactly as it says, check `claude.json`, and re-run the loop with `--claude-only`. Never write `claude.json` yourself, and never add conversation context to the dispatch prompt.
+When the loop pauses, Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md`, dispatch the fresh arbiter subagent exactly as it says, check `claude.json`, and re-run the loop with `--claude-only`. Never write `claude.json` yourself, and never add conversation context to the dispatch prompt.
 
 ### 4. Address Issues & Iterate
 
@@ -90,11 +90,12 @@ Fix the design document from the arbiter's findings, then run step 2 again. The 
 - OR trajectory auto-stop fires (plan-blocking HIGH or MEDIUM didn't decrease from prior iteration, for whichever severity is currently blocking)
 - OR max iterations reached (default: 5)
 
-| Final status | Meaning |
+| State | Meaning |
 |---|---|
-| `passed`, `low_issues_only` | PASS. Implementation may start |
+| `status: passed`, and the loop exits 0 | PASS. Implementation may start |
+| `progress_status: low_issues_only` or `passed` alone | Not yet a pass: a coverage or receipt check can still withhold it |
 | `blocked_by_high_issues`, `medium_issues_remaining` | Fix the document and iterate |
-| `parked_no_progress`, `degraded_coverage` | **NOT a pass.** The PASS is withheld and the gate stays armed. Read `convergence.md` |
+| `parked_no_progress`, `degraded_coverage` | **NOT a pass.** The PASS is withheld and the gate stays armed. Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/convergence.md` |
 
 ## User-Created Skip File
 

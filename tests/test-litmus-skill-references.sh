@@ -49,6 +49,14 @@ for doc in "$REFS"/*.md "$ROOT"/skills/blueprint-review/references/*.md; do
   check "$(basename "$doc") names its siblings without references/" lacks "$doc" '`(references/[a-z-]+|SKILL)\.md`'
 done
 
+# A bare name resolves against the reviewed repo, not the plugin.
+for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
+  check "$(basename "$(dirname "$doc")") page names references by plugin-root path" \
+    lacks "$doc" '(Read|see) `?(references/)?[a-z-]+\.md'
+done
+check "skill keeps: an inactive loop's exit 0 is not a PASS" \
+  has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
+
 # #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
 for doc in "$SKILL" "$REFS"/*.md; do
   check "$(basename "$doc") claims no 10-minute cap" \

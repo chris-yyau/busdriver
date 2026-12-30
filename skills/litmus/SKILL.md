@@ -83,20 +83,20 @@ Use this only if pre-commit hooks aren't available:
 Bash(
     command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
     timeout=600000  # covers the 540s default plus setup; for a longer pass raise it
-                    # together with LITMUS_TIMEOUT (see long-reviews.md)
+                    # together with LITMUS_TIMEOUT (see ${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/long-reviews.md)
 )
 ```
 
 **3. Auto-Continue Loop (fully silent):**
-- **PASS (exit 0)** → Proceed to step 4 (tests & commit)
+- **PASS (exit 0, and the log does not say `Review loop is not active`)** → Proceed to step 4 (tests & commit)
 - **FAIL (exit 1)** → **Silently** fix all issues, stage, re-run step 2
   - Do NOT show user each iteration
   - Do NOT ask for permission between iterations
   - Do NOT use background tasks or polling
   - Just fix → stage → re-run in a tight loop
-- **TOO LARGE (exit 2)** → Auto-split into smaller commits: Read `large-diffs.md`
+- **TOO LARGE (exit 2)** → Auto-split into smaller commits: Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/large-diffs.md`
 - **TIMEOUT (exit 124)** → Raise `LITMUS_TIMEOUT` and the call's `timeout` together to a generous budget (e.g. `LITMUS_TIMEOUT=1800` with `timeout=1900000`) and re-run; split into smaller commits only if that still times out
-- **Max iterations (10)** → Read `not-converging.md` — dispatch `/codex:rescue` once before surfacing to user
+- **Max iterations (10)** → Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md` — dispatch `/codex:rescue` once before surfacing to user
 - **Branch PR budget spent (`pr_branch_cap`, #1259)** → stop. No rescue, no re-run; the operator's `.claude/skip-litmus.local` is the route past it. One exception the cap message names: when this cycle's own lower ceiling set the cap and the cycle has no attempts charged, a PR init with the earlier, higher ceiling restores the remaining budget instead
 - **Budget spent, completion owed (#1259)** — the run refuses with "is owed its completion" and leaves `terminal_status` as it was. The lead already passed: do not fix or re-run. Finish the cycle while HEAD is unchanged: `--write-pr-marker`, after `--run-backstop` only if no passing backstop for this HEAD exists yet (the marker refuses without one); a fix commit changes HEAD and can strand the lead artifact. If that backstop FAILs and the run says the FAIL was recorded, the cycle is no longer owed: fix and commit through a plain commit-mode init (#1429), which works only while the lineage itself has attempts left (the retirement keeps them and the ceiling). If that is no longer possible, stop and report (the operator's skip file is the route)
 - **Only talk to user when:** PASS, setup_error, pr_branch_cap, codex quota error, infra_failure (codex→builtin chain exhausted OR JSON/schema/timeout fault), or post-rescue still failing
@@ -110,8 +110,8 @@ git commit -m "Message"
 ## While a Review Runs
 
 - NEVER PROCEED WHILE THE REVIEW IS RUNNING: no staging, committing or editing. Make one blocking call, with no background task, poll or `Monitor`.
-- Initialize once before the first run of a commit, and not before a re-run after a FAIL. `run-review-loop.sh` takes `review_mode` from the state file over `$LITMUS_MODE`, so a leftover state file reviews the wrong diff (#363). If init refuses, do not run the review: Read `long-reviews.md`. For a PR review, check first that `.claude/litmus-state.md` shows `review_mode: "pr"`.
-- Run the script directly, without `; echo` or a pipe after it, or the exit code is not the review's. Only exit 0 is success: a PASS line with another exit code is not. A call killed at its `timeout` is not a verdict.
+- Initialize once before the first run of a commit, and not before a re-run after a FAIL. `run-review-loop.sh` takes `review_mode` from the state file over `$LITMUS_MODE`, so a leftover state file reviews the wrong diff (#363). If init refuses, do not run the review: Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/long-reviews.md`. For a PR review, check first that `.claude/litmus-state.md` shows `review_mode: "pr"`.
+- Run the script directly, without `; echo` or a pipe after it, or the exit code is not the review's. Only exit 0 is success: a PASS line with another exit code is not. `Review loop is not active` also exits 0, but nothing was reviewed: initialize and run again. A call killed at its `timeout` is not a verdict.
 - Talk to the user only on a PASS or on the stops listed in step 3.
 
 **A settled FAIL changes mode with a plain init, without `--force`** (#847): a state file with a `cycle_id`, `review_status: "FAIL"` and `terminal_status: "review_findings"`, or a cycle whose newest ledger record is a `backstop` FAIL (#1429). For anything else about cycles, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/cycle-ledger.md`: when init, the loop or the marker writer refuses over a cycle, the lineage ledger, a missing branch key or an owed completion; and before you remove `.claude/litmus-state.md`. If you cannot read that file, stop and report the refusal.
@@ -122,7 +122,7 @@ When the pre-PR gate blocks `gh pr create`, run the deep review: a **Codex deep 
 
 The backstop is dispatched as a **captured `claude -p` subprocess** by `run-review-loop.sh --run-backstop` — not via the Agent tool with the model retyping the verdict. That retype was indistinguishable from a fabricated verdict (the orchestrating model marking its own required check); capturing the subprocess stdout makes the backstop symmetric with the captured Codex lead (#350).
 
-**Full PR deep-review procedure** — Fast Path, pre-commit-coverage detection (Step 0.5), Codex deep pass, scope-drift detection, the single captured Opus backstop dispatch (`--run-backstop`) + strict verdict artifact, gate decision, degraded states, and marker encoding: **Read `references/pr-review-mode.md`** when the pre-PR gate fires. It is not needed on the common commit path.
+**Full PR deep-review procedure** — Fast Path, pre-commit-coverage detection (Step 0.5), Codex deep pass, scope-drift detection, the single captured Opus backstop dispatch (`--run-backstop`) + strict verdict artifact, gate decision, degraded states, and marker encoding: **Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/pr-review-mode.md`** when the pre-PR gate fires. It is not needed on the common commit path.
 
 ## User-Created Skip File
 

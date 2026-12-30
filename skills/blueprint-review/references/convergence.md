@@ -32,9 +32,9 @@ Replaces binary FAIL/PASS with explicit severity breakdown. **Counts are categor
 |--------|---------|--------|
 | `blocked_by_high_issues` | Plan-blocking HIGH issues remain | Must fix before proceeding |
 | `medium_issues_remaining` | Plan-blocking MEDIUM issues remain | Should fix before proceeding |
-| `low_issues_only` | Only LOW or deferred issues | PASS — proceed to implementation |
+| `low_issues_only` | Only LOW or deferred issues | PASS — proceed to implementation, once the loop exits 0 with `status: passed` |
 | `parked_no_progress` | Trajectory auto-stop fired with plan-blocking issues still open, OR the arbiter verdict was not countable at the write site | **NOT a pass** — PASS withheld, tokens stay armed, exit 1 (#656). `early_stopped` distinguishes the two: `no_improvement_trajectory` vs `arbiter_verdict_uncountable`. Resume with `init-design-review.sh --continue <design_file>`; a plain re-run is refused (#948) |
-| `passed` | No issues | PASS — proceed to implementation |
+| `passed` | No issues | PASS — proceed to implementation, once the loop exits 0 with `status: passed` |
 
 **Plan-blocking vs. deferred:**
 - **Plan-blocking categories** (block convergence): `architecture`, `clarity`, `completeness`, `security`, `design`, `correctness`, and any other category not listed below.

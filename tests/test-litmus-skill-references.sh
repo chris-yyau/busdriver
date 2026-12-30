@@ -56,15 +56,17 @@ for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
 done
 check "skill keeps: an inactive loop's exit 0 is not a PASS" \
   has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
-check "init prints the state file path the skill sends readers to" \
-  has "$ROOT/skills/litmus/scripts/init-review-loop.sh" 'echo "   State file: $STATE_DIR/litmus-state.md"'
 check "skill names the configured state dir for the state file" \
-  has "$SKILL" '`.claude/litmus-state.md` on this page and in its references; with `BUSDRIVER_STATE_DIR` set, use the path that init prints as `State file:`)'
+  has "$SKILL" 'That file is `<state-dir>/litmus-state.md` under the repository root'
+check "skill reads terminal_status before a fix round" \
+  has "$SKILL" 'any value but `review_findings` → no fix round'
 check "skill checks why an inactive loop stopped before a new init" \
   has "$SKILL" 'if the state file has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md`'
 
 check "not-converging.md says how to confirm a rescue over an inactive loop" \
   has "$REFS/not-converging.md" 'run a plain init once, then make that one confirming run'
+check "not-converging.md makes no confirming run when no attempt is left" \
+  has "$REFS/not-converging.md" 'After `max_iterations` with a `cycle_id` in the state file, skip this step'
 
 # #1473: the skill said both "600000 ms is a hard cap" and "there is no cap" (#864).
 for doc in "$SKILL" "$REFS"/*.md; do
@@ -76,7 +78,7 @@ check "long-reviews.md says there is no 10-minute wall" moved 'There is no fixed
 check "skill keeps: never proceed during a review" has "$SKILL" 'NEVER PROCEED WHILE THE REVIEW IS RUNNING'
 check "never background at any budget" moved 'Backgrounding remains forbidden regardless of budget' "$REFS/long-reviews.md"
 check "nothing holds the gate past the call" moved 'no verified way to hold the gate across a pass that outlives its call' "$REFS/long-reviews.md"
-check "skill keeps: verify the mode before a PR review" has "$SKILL" 'check first that `.claude/litmus-state.md` shows `review_mode: "pr"`'
+check "skill keeps: verify the mode before a PR review" has "$SKILL" 'check first that the state file shows `review_mode: "pr"`'
 check "skill keeps: a refused init stops the review" has "$SKILL" 'If init refuses, do not run the review'
 check "skill keeps: no background task" has "$SKILL" 'with no background task, poll or `Monitor`'
 check "large-diffs.md holds the split steps" moved '**What to do on exit code 2' "$REFS/large-diffs.md"

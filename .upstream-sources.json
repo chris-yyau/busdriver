@@ -1243,6 +1243,11 @@
       "status": "local"
     },
     {
+      "path": "skills/litmus/references/pr-review-mode.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
       "path": "skills/litmus/references/troubleshooting.md",
       "source": "local",
       "status": "local"

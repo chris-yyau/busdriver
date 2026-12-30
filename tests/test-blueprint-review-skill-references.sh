@@ -36,6 +36,7 @@ for phrase in 'YOU MUST WAIT FOR ALL THREE REVIEWERS BEFORE MARKING PASS.' \
               "| The arbiter's verdict has a HIGH or MEDIUM finding" \
               '| `parked_no_progress`, `degraded_coverage` | **NOT a pass.**' \
               '| `status: passed`, and the loop exits 0 | PASS.' \
+              'Run this and every loop call from the repository root' \
               'init-design-review.sh --continue <design_file>' \
               'A ceiling stop also needs `--max-iterations N`' \
               'Only the user creates `.claude/skip-design-review.local`'; do

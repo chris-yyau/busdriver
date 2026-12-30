@@ -68,6 +68,8 @@ The reference files write the plugin root as a variable, and a Bash call does no
 /bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/scripts/init-design-review.sh" docs/plans/PLAN.md
 ```
 
+Run this and every loop call from the repository root: the scripts keep their state in `docs/reviews/` under the current directory.
+
 A review that parked or stopped at its ceiling is continued with `init-design-review.sh --continue <design_file>`, never started again (#948). A ceiling stop also needs `--max-iterations N`, with N higher than the old ceiling.
 
 ### 2. Run Review Loop

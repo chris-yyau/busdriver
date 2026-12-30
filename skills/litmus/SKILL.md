@@ -27,7 +27,7 @@ EVERY commit MUST:
 1. Run `run-review-loop.sh` as a BLOCKING bash call (timeout=600000 covers the default
    review budget; for a longer pass raise `LITMUS_TIMEOUT` and the call's `timeout` together)
 2. Wait for the result — NEVER proceed while it runs. Backgrounding to keep working is forbidden.
-3. If FAIL: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` (including a finished cycle) — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
+3. If FAIL with `terminal_status: review_findings`: fix issues silently, re-run — do NOT ask user between iterations (except `terminal_status: pr_branch_cap`: the branch's PR budget is spent — stop and report; and except a spent budget whose cycle "is owed its completion": finish it with `--run-backstop` / `--write-pr-marker` at the same HEAD, never a fix commit; and except `PR-mode review refused:` (including a finished cycle) — nothing was dispatched, so any findings still in the state are not this run's: follow the message, do not fix)
 4. If PASS: proceed to tests and commit
 5. NEVER use `--no-verify` or skip hooks to bypass review
 </EXTREMELY-IMPORTANT>
@@ -89,11 +89,10 @@ Bash(
 
 **3. Auto-Continue Loop (fully silent):**
 - **PASS (exit 0, and the log does not say `Review loop is not active`)** → Proceed to step 4 (tests & commit)
-- **FAIL (exit 1)** → **Silently** fix all issues, stage, re-run step 2
+- **FAIL (exit 1)** → If the run refused, follow its message. Otherwise read `terminal_status` in the state file: any value but `review_findings` → no fix round, go by the table above and the stops below. `review_findings` → **silently** fix all issues, stage, re-run step 2
   - Do NOT show user each iteration
   - Do NOT ask for permission between iterations
   - Do NOT use background tasks or polling
-  - Just fix → stage → re-run in a tight loop
 - **TOO LARGE (exit 2)** → Auto-split into smaller commits: Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/large-diffs.md`
 - **TIMEOUT (exit 124)** → Raise `LITMUS_TIMEOUT` and the call's `timeout` together to a generous budget (e.g. `LITMUS_TIMEOUT=1800` with `timeout=1900000`) and re-run; split into smaller commits only if that still times out
 - **Max iterations (10)** → Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md` — dispatch `/codex:rescue` once before surfacing to user
@@ -110,7 +109,7 @@ git commit -m "Message"
 ## While a Review Runs
 
 - NEVER PROCEED WHILE THE REVIEW IS RUNNING: no staging, committing or editing. Make one blocking call, with no background task, poll or `Monitor`.
-- Initialize once before the first run of a commit, and not before a re-run after a FAIL. `run-review-loop.sh` takes `review_mode` from the state file (`.claude/litmus-state.md` on this page and in its references; with `BUSDRIVER_STATE_DIR` set, use the path that init prints as `State file:`) over `$LITMUS_MODE`, so a leftover state file reviews the wrong diff (#363). If init refuses, do not run the review: Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/long-reviews.md`. For a PR review, check first that `.claude/litmus-state.md` shows `review_mode: "pr"`.
+- Initialize once before the first run of a commit, and not before a re-run after a FAIL. `run-review-loop.sh` takes `review_mode` from the state file over `$LITMUS_MODE`, so a leftover state file reviews the wrong diff (#363). That file is `<state-dir>/litmus-state.md` under the repository root; `<state-dir>` is `.claude`, as this page and its references write it, or the `BUSDRIVER_STATE_DIR` that the scripts accepted. If init refuses, do not run the review: Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/long-reviews.md`. For a PR review, check first that the state file shows `review_mode: "pr"`.
 - Run the script directly, without `; echo` or a pipe after it, or the exit code is not the review's. Only exit 0 is success: a PASS line with another exit code is not. `Review loop is not active` also exits 0, but nothing was reviewed: if the state file has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md` before anything else; if it has none, initialize and run again. A call killed at its `timeout` is not a verdict.
 - Talk to the user only on a PASS or on the stops listed in step 3.
 

@@ -54,4 +54,27 @@ describe('isWithinRoot', () => {
       fs.rmSync(base, { recursive: true, force: true });
     }
   });
+
+  it('rejects a parent-directory component, not a name that starts with two dots (#1651)', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ps-'));
+    try {
+      const root = path.join(base, 'root');
+      const twoDots = path.join(root, '..fixtures');
+      fs.mkdirSync(twoDots, { recursive: true });
+      fs.mkdirSync(path.join(base, '..sibling'));
+      fs.symlinkSync(path.join(base, '..sibling'), path.join(root, '..escape'));
+
+      expect(isWithinRoot(twoDots, root)).toBe(true);
+      expect(isWithinRoot(path.join(twoDots, 'x.js'), root)).toBe(true);
+      expect(isWithinRoot(path.join(root, '...', 'x.js'), root)).toBe(true);
+
+      expect(isWithinRoot(base, root)).toBe(false); // relative path is exactly '..'
+      expect(isWithinRoot(path.join(base, 'x.js'), root)).toBe(false);
+      expect(isWithinRoot(path.join(base, '..sibling', 'x.js'), root)).toBe(false);
+      expect(isWithinRoot(`${twoDots}/../../x.js`, root)).toBe(false);
+      expect(isWithinRoot(path.join(root, '..escape', 'x.js'), root)).toBe(false);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

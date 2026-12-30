@@ -1,3 +1,10 @@
+# [8.1.0](https://github.com/chris-yyau/busdriver/compare/v8.0.9...v8.1.0) (2026-12-30)
+
+
+### Features
+
+* **hooks:** tell a resumed session that the machine restarted ([#1681](https://github.com/chris-yyau/busdriver/issues/1681)) ([#1690](https://github.com/chris-yyau/busdriver/issues/1690)) ([f509a16](https://github.com/chris-yyau/busdriver/commit/f509a1612d11886d145a338d1d0a45b1b0c8dced))
+
 ## [8.0.9](https://github.com/chris-yyau/busdriver/compare/v8.0.8...v8.0.9) (2026-12-30)
 
 

@@ -36,7 +36,12 @@ esac
 
 # COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
 # calls use the system PATH. Linux counts threads against the limit, so they are counted there.
-sys() { PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -e 'alarm 10; exec @ARGV or exit 127' "$@"; }
+# The caller may have blocked or ignored the alarm that bounds them.
+sys() {
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -MPOSIX=:signal_h -e '
+    $SIG{ALRM} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));
+    alarm 10; exec @ARGV or exit 127' "$@"
+}
 count() {
   local uid
   uid=$(sys id -ru) || return 1
@@ -78,7 +83,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
     setitimer(ITIMER_REAL, 0.5, 0.5);
     open STDIN, "<", "/dev/null";   # only COMMAND holds its input open
     $SIG{PIPE} = "IGNORE";          # the supervisor may go before it reads the status
-    waitpid($c, 0);
+    1 while waitpid($c, 0) != $c && $!{EINTR};   # the timer above interrupts it
     syswrite $w, pack("i", $?);
     sleep 60 while 1;
   }
@@ -99,8 +104,9 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
     $rc = $st & 127 ? 128 + ($st & 127) : $st >> 8 unless defined $rc;
   }
   # Kill first and report after: writing to a closed or full stderr must not stop the cleanup.
-  $SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { POSIX::_exit($rc) };
+  $SIG{PIPE} = "IGNORE";
   my $gone = 0;
+  $SIG{ALRM} = sub { POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
   my $stop = clock_gettime(CLOCK_MONOTONIC) + 5;
   until ($gone || clock_gettime(CLOCK_MONOTONIC) > $stop) {
     kill "KILL", -$anchor; sleep 0.02;

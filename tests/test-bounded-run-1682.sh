@@ -12,11 +12,14 @@ RUN="$ROOT/scripts/bounded-run.sh"
 TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 fail=0
+unset SEEN
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi; }
+# left() must not pass on the group of an earlier run.
+new_run() { : > "$TMP/groups"; }
 # Every script records its process group, so left() also sees tools it started. Zombies are gone.
 script() {
   printf '#!/bin/bash\n[ -n "${SEEN:-}" ] || { ps -o pgid= -p $$ >> "%s" || exit 99; export SEEN=1; }\n%s\n' "$TMP/groups" "$2" > "$TMP/$1"
-  chmod +x "$TMP/$1"
+  chmod +x "$TMP/$1"; new_run
 }
 left() {
   sleep 0.3
@@ -60,13 +63,16 @@ rc=0; bash "$RUN" 20 -- "$TMP/leaves" || rc=$?
 check "a background child does not outlive the command" "0 0" "$rc $(left)"
 
 script stubborn 'trap "" TERM INT HUP; while :; do sleep 0.2; done'
+new_run
 rc=0; bash "$RUN" 1 -- "$TMP/stubborn" 2>/dev/null || rc=$?
 check "a command that ignores signals is killed" "124 0" "$rc $(left)"
 
+new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
 sleep 1; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
 check "stopping bounded-run stops the command" "143 0" "$rc $(left)"
 
+new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
 sleep 1; before=$(left); kill -KILL "$pid"; wait "$pid" 2>/dev/null; sleep 1
 check "killing bounded-run outright still ends the command" "yes 0" "$([ "$before" -gt 0 ] && echo yes || echo no) $(left)"
@@ -76,6 +82,7 @@ SECONDS=0
   | bash "$RUN" 20 -- /bin/bash -c 'exec < /dev/null; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/fed"; rc=$?
 check "a command that closes its input lets the producer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
 
+new_run
 rc=$( { bash "$RUN" 1 -- "$TMP/stubborn"; echo $? > "$TMP/rc"; } 2>&1 | true; sleep 3; cat "$TMP/rc")
 check "a closed stderr does not stop the cleanup" "124 0" "$rc $(left)"
 

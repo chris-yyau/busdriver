@@ -71,6 +71,35 @@ else
   bad "--shard record wrong"; sed 's/^/      /' "$TMP/written.tsv" "$TMP/shard.out" 2>/dev/null | tail -n 12
 fi
 
+echo "── live-log guard (#1300) ──"
+# A staged checkout whose suites make the same real dispatch.sh run (grok refuses --model
+# before any launch: offline, and it still logs a row). Only test-isolated sets its own HOME.
+S="$TMP/staged"; mkdir -p "$S/scripts" "$S/tests"
+cp -R "$ROOT/scripts/ci" "$ROOT/scripts/lib" "$S/scripts/"; cp "$R" "$S/scripts/ci/run-shell-tests.sh"
+export DISPATCH_1300="$ROOT/skills/dispatch-cli/scripts/dispatch.sh"
+dispatch='"$DISPATCH_1300" --cli grok --model noproviderprefix --prompt p >/dev/null 2>&1'
+printf '%s\n' "$dispatch" 'echo done' >"$S/tests/test-leaky.sh"
+printf '%s\n' 'H="$(mktemp -d)" || exit 1' "HOME=\"\$H\" $dispatch" '[ -s "$H/.claude/homunculus/dispatch-log.jsonl" ]; rc=$?; rm -rf "$H"; exit $rc' >"$S/tests/test-isolated.sh"
+printf '%s\n' 'mkdir -p .claude && echo x >>.claude/bypass-log.jsonl' >"$S/tests/test-bypass.sh"
+cp "$S/tests/test-bypass.sh" "$S/tests/test-bypass-2.sh"
+mkdir "$TMP/callerhome"
+guard="$(HOME="$TMP/callerhome" BUSDRIVER_STATE_DIR=.claude /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
+if [ "$rc" -eq 1 ] && grep -q '^FAIL (rc=1): test-leaky ' <<<"$guard" \
+  && grep -q '^PASS: test-isolated ' <<<"$guard" \
+  && grep -q 'test-leaky wrote to the inherited HOME' <<<"$guard"; then
+  ok "a suite that logs to the inherited HOME fails; one with its own HOME passes"
+else bad "dispatch-log guard (rc=$rc)"; printf '%s\n' "$guard" | sed 's/^/      /' | tail -n 20; fi
+grep -q '^FAIL (rc=1): test-bypass ' <<<"$guard" && grep -q '^FAIL (rc=1): test-bypass-2 ' <<<"$guard" && ok "every suite that writes the checkout's bypass log fails" || bad "bypass-log guard"
+rm "$S"/tests/test-leaky.sh "$S"/tests/test-bypass-2.sh; echo '[ "$SHELL_TEST_CALLER_HOME" = "$CALLER_1300" ] && [ "$HOME" != "$CALLER_1300" ]' >"$S/tests/test-quiet.sh"
+live="$(HOME="$TMP/callerhome" CALLER_1300="$TMP/callerhome" BUSDRIVER_STATE_DIR=.claude /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" 2>&1)"; rc=$?
+if [ "$rc" -eq 0 ] && grep -q '^PASS: test-bypass ' <<<"$live" && grep -q '^PASS: test-quiet ' <<<"$live" \
+  && [ "$(grep '^NOTE: ' <<<"$live" | sed 's/ ran:.*//')" = "NOTE: .claude/bypass-log.jsonl changed while test-bypass" ]; then
+  ok "growth of a bypass log that was already there is reported, not failed"
+else bad "existing bypass log (rc=$rc)"; printf '%s\n' "$live" | sed 's/^/      /' | tail -n 20; fi
+rm "$S"/tests/test-*.sh; echo 'echo done' >"$S/tests/test-quiet.sh"
+env -u HOME /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" >/dev/null 2>&1 && ok "a caller without HOME can still run the suites" || bad "the runner needs the caller's HOME"
+[ -z "$(ls -A "$TMP/callerhome")" ] && ok "the caller's HOME is never written" || bad "the runner let a suite write the caller's HOME"
+
 echo "── reconcile ──"
 mkrec() {   # <dir> <n> — a complete, passing record set for the real partition
   local d="$1" n="$2" i t

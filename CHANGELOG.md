@@ -1,3 +1,17 @@
+## [8.1.4](https://github.com/chris-yyau/busdriver/compare/v8.1.3...v8.1.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **gates:** say when a skip file was rejected, and that sessions share it ([#1297](https://github.com/chris-yyau/busdriver/issues/1297)) ([#1699](https://github.com/chris-yyau/busdriver/issues/1699)) ([3d3a847](https://github.com/chris-yyau/busdriver/commit/3d3a8473aeb118f2137d6841b4396c34b507ceab))
+
+## [8.1.3](https://github.com/chris-yyau/busdriver/compare/v8.1.2...v8.1.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **litmus:** size PR metrics against the base the review used ([#1677](https://github.com/chris-yyau/busdriver/issues/1677)) ([#1691](https://github.com/chris-yyau/busdriver/issues/1691)) ([d85d0fe](https://github.com/chris-yyau/busdriver/commit/d85d0fe713af67ac47ab55bc96c3eb971477f6ec))
+
 ## [8.1.2](https://github.com/chris-yyau/busdriver/compare/v8.1.1...v8.1.2) (2026-12-30)
 
 

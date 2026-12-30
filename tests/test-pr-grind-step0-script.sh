@@ -157,6 +157,10 @@ mkdir "$T/holder/gone/.claude"
 echo "12 $SHA" >"$T/holder/gone/.claude/pr-grind-clean.local"
 grind "$R"
 if [ "$RC" = 0 ] && [ -e "$T/holder/gone/.claude/pr-grind-clean.local" ]; then ok "  ...a listed path that now holds another clone keeps its marker"; else no "  ...a listed path that now holds another clone keeps its marker" "rc=$RC out=$OUT"; fi
+rm -f "$T/holder/gone/.claude/pr-grind-clean.local"
+mkfifo "$T/holder/gone/.claude/pr-grind-clean.local"
+grind "$R"
+if [ "$RC" = 0 ] && [ -p "$T/holder/gone/.claude/pr-grind-clean.local" ]; then ok "  ...even one that cannot be read, which does not stop Step 0"; else no "  ...even one that cannot be read, which does not stop Step 0" "rc=$RC out=$OUT"; fi
 rm -rf "$T/holder"
 git -C "$R" worktree add -q -b nested "$R/.claude/nested"
 rm -rf "$R/.claude/nested"
@@ -180,6 +184,30 @@ verdict "another PR's marker with a CR right after the number is left alone" 0 "
 echo "41 $SHA" >"$MK"
 grind "$R"
 verdict "another PR's marker is left alone" 0 "41 $SHA"
+# The drain fails: once because another run of this grind removed the marker first, once for real.
+mv "$P/scripts/design-clear.sh" "$T/design-clear.real"
+printf 'rm -f .claude/pr-grind-clean.local\nexit 1\n' >"$P/scripts/design-clear.sh"
+echo "12 $SHA" >"$MK"
+grind "$R"
+verdict "a marker another run removed first does not stop Step 0" 0 gone
+echo 'exit 1' >"$P/scripts/design-clear.sh"
+echo "12 $SHA" >"$MK"
+grind "$R"
+verdict "  ...but one that is still there after a failed removal does" 1 "12 $SHA"
+mv "$T/design-clear.real" "$P/scripts/design-clear.sh"
+rm -f "$MK"
+# git before 2.36 has no `worktree list -z`. The stub hands everything else to the real git by path.
+cat >"$T/bin/git" <<EOF
+#!/usr/bin/env bash
+[ "\$1 \$2" != "worktree list" ] || exit 129
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$T/bin/git"
+grind "$R"
+rm -f "$T/bin/git"
+hash -r
+verdict "a git that cannot list the worktrees stops Step 0" 1 gone
+case "$OUT" in *"git 2.36 or newer"*) ok "  ...and the message names the git version it needs" ;; *) no "  ...and the message names the git version it needs" "$OUT" ;; esac
 echo "12 $SHA" >"$MK"
 git -C "$R" add -f .claude/pr-grind-clean.local
 grind "$R"

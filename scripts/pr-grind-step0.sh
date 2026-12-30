@@ -75,14 +75,22 @@ INVOCATION_START_EPOCH=$(date +%s)
 # the drain is removed too. The direction is safe: its merge is blocked until it is ground again,
 # and no merge is ever allowed by it.
 common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) && ( cd "$d" && pwd -P ); }
-withdraw_clean_marker() ( # <checkout root> <common dir of this clone>
-  [ ! -L "$1/.claude" ] || exit 0   # the gate refuses every marker behind this symlink
-  here=$(printf %q "$1")   # one line whatever the path holds: stdout carries the records below
-  # Opened as the pre-merge gate opens it: neither .claude nor the marker through a symlink, and
-  # never waiting on a FIFO. Exit 3 means there is no marker, no state dir (.claude is a plain
-  # file) or no checkout (deleted by hand and not pruned yet); any other error (an unsearchable
-  # dir, I/O) is a failure, never read as absence.
-  marker_pr=$(python3 -I -c '
+# 0: proven not to be a checkout of this clone. A listed path can hold another clone by now, whose
+# same-numbered PR is not ours, or be a plain directory inside a checkout: the gate never reads a
+# marker there, and the drain would act on the enclosing checkout. 1: it is one. 2: cannot tell.
+not_our_checkout() { # <path> <common dir of this clone>
+  local theirs up
+  theirs=$(common_dir "$1") && [ -n "$theirs" ] || return 2
+  [ "$theirs" = "$2" ] || return 0
+  up=$(git -C "$1" rev-parse --show-cdup) || return 2
+  [ -n "$up" ]
+}
+# Prints the PR number in <checkout root>'s clean marker. Opened as the pre-merge gate opens it:
+# neither .claude nor the marker through a symlink, and never waiting on a FIFO. Exit 3 means there
+# is no marker, no state dir (.claude is a plain file) or no checkout (deleted by hand and not pruned
+# yet); any other error (an unsearchable dir, I/O) is a failure, never read as absence.
+read_clean_marker() {
+  python3 -I -c '
 import os, stat, sys
 try:
     root = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
@@ -100,25 +108,30 @@ while len(data) <= 4096:            # one read may be short; a cut PR number wou
     data += chunk
 words = data.replace(b"\r", b"").split(b"\n")[0].split()
 print(words[0].decode() if words else "")
-' "$1")
-  case $? in 0) ;; 3) exit 0 ;; *) echo "❌ cannot inspect the clean marker in $here"; exit 1 ;; esac
-  if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
-  # A listed path can hold another clone by now: that one's same-numbered PR is not ours.
-  theirs=$(common_dir "$1") && [ -n "$theirs" ] || { echo "❌ cannot tell which clone $here belongs to"; exit 1; }
-  [ "$theirs" = "$2" ] || exit 0
+' "$1"
+}
+withdraw_clean_marker() ( # <checkout root> <common dir of this clone>
+  [ ! -L "$1/.claude" ] || exit 0   # the gate refuses every marker behind this symlink
+  here=$(printf %q "$1")   # one line whatever the path holds: stdout carries the records below
+  marker_pr=$(read_clean_marker "$1"); read_rc=$?
+  [ "$read_rc" -ne 3 ] || exit 0
+  if [ "$read_rc" -eq 0 ] && [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
+  # Before a marker that cannot be read counts as a failure: in another clone it is not ours to judge.
+  not_our_checkout "$1" "$2"
+  case $? in 0) exit 0 ;; 1) ;; *) echo "❌ cannot tell which clone $here belongs to"; exit 1 ;; esac
+  [ "$read_rc" -eq 0 ] || { echo "❌ cannot inspect the clean marker in $here"; exit 1; }
   cd -P "$1" || exit 1
-  # Nor is it a checkout when it is now a plain directory inside one: the gate never reads a marker
-  # there, and the drain would act on the enclosing checkout.
-  up=$(git rev-parse --show-cdup) || exit 1
-  [ -z "$up" ] || exit 0
   # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
   . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
   gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local
   # Only 1 proves untracked; the drain would delete repository contents.
   [ $? -eq 1 ] || { echo "❌ the clean marker in $here is tracked by the repository, or git could not tell"; exit 1; }
-  # The drain exits 0 only once its unlink has succeeded.
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null \
-    || { echo "❌ could not remove the clean marker in $here"; exit 1; }
+  # The drain exits 0 only once its unlink has succeeded. It also fails when another run of this
+  # grind removed the marker first; only proven absence (3) excuses that.
+  if ! bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null; then
+    read_clean_marker . >/dev/null
+    [ $? -eq 3 ] || { echo "❌ could not remove the clean marker in $here"; exit 1; }
+  fi
   echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker in $here; this grind writes a new one if it ends clean."
 )
 withdraw_clean_markers() ( # tries every checkout, even when one fails
@@ -138,7 +151,7 @@ withdraw_clean_markers() ( # tries every checkout, even when one fails
         withdraw_clean_marker "$root" "$common" </dev/null || rc=1 ;;
     esac
   done < <(git worktree list --porcelain -z && printf 'OK\0')
-  [ "$listed" = 1 ] || { echo "❌ cannot list the worktrees of this clone"; rc=1; }
+  [ "$listed" = 1 ] || { echo "❌ cannot list the worktrees of this clone (this needs git 2.36 or newer: worktree list --porcelain -z)"; rc=1; }
   exit "$rc"
 )
 if ! withdraw_clean_markers; then

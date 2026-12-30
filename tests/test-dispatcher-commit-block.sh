@@ -2191,7 +2191,7 @@ EOF
         "PR_HEAD_HOST=github.com" "PR_HEAD_OWNER=bd890-fixture" "PR_HEAD_NAME=repo" \
         "BUSDRIVER_ALLOW_NO_COMMITLINT=1" \
         python3 -c 'import ctypes, os, sys
-if sys.platform == "linux" and ctypes.CDLL(None).prctl(36, 1, 0, 0, 0): sys.exit("prctl failed")
+if sys.platform == "linux": ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # refused: only matters if nothing reaps
 os.execvp(sys.argv[1], sys.argv[1:])' \
         bash "$SCRIPT" >/dev/null 2>&1 &
     dispatcher_pid=$!

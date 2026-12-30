@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # tests/test-pr-grind-stall-redispatch-558.sh — pins the #558 rule in
-# skills/pr-grind/SKILL.md: a worker killed as "[Request interrupted by user]"
+# skills/pr-grind/references/unusable-worker-output.md: a worker killed as "[Request interrupted by user]"
 # after a stall is re-dispatched once, never treated as an operator stop.
 #
 # shellcheck disable=SC2016  # backticks are literal markdown being matched
 set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
-SKILL="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/skills/pr-grind/SKILL.md"
+PAGE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/skills/pr-grind/SKILL.md"
+SKILL="${PAGE%/*}/references/unusable-worker-output.md"   # the rule moved there (#1316)
 FAIL=0
 need() { if grep -qF -- "$1" "$SKILL"; then echo "PASS: $1"; else echo "FAIL: missing: $1"; FAIL=1; fi; }
 
@@ -46,6 +47,15 @@ if [[ -n "$bail" && -n "$rule" && "$rule" -gt "$bail" ]]; then
   echo "PASS: #558 exception follows the unparseable bail"
 else
   echo "FAIL: #558 exception not placed after the unparseable bail (bail=$bail rule=$rule)"; FAIL=1
+fi
+
+# The page must send the dispatcher there on the same signal, before it acts on it.
+trigger=$(grep -F 'came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558)' "$PAGE")
+lead=$(grep -F 'references/unusable-worker-output.md` before you bail on a worker' "$PAGE")
+if [[ -n "$trigger" && -n "$lead" ]]; then
+  echo "PASS: the page routes a killed worker to the rule"
+else
+  echo "FAIL: the page does not route a killed worker to the rule"; FAIL=1
 fi
 
 exit "$FAIL"

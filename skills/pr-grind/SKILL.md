@@ -21,7 +21,7 @@ origin: custom
 ## Authority Hierarchy
 
 **Merge gate (authoritative — all must be satisfied):**
-- Required status checks: green — per `.github/required-checks.lock` `required[]` when present (allowlist mode: only those names block); otherwise all checks except `ADVISORY_PATTERN`/CodeScene (advisory-fallback mode). The lock is the single source of truth for both the pre-merge gate and pr-grind, computed by `scripts/relevant-check-status.sh`. **In allowlist mode, "green" means every lock-required check REPORTED green** — a required check with no run on this HEAD counts as pending, not as absent (#515). Non-reporting is the normal state of a `CONFLICTING` PR (GitHub stops firing `pull_request` workflows), and counting only the checks that did report let one still-posting app check certify a PR whose CI had never run. Consequence to know about: a required check that is legitimately never posted (a `paths`-filtered workflow with no dummy job) now blocks pr-grind rather than being ignored — which is what branch protection does anyway.
+- Required status checks: green — per `.github/required-checks.lock` `required[]` when present (allowlist mode: only those names block); otherwise all checks except `ADVISORY_PATTERN`/CodeScene (advisory-fallback mode). The lock is the single source of truth for both the pre-merge gate and pr-grind, computed by `scripts/relevant-check-status.sh`. **In allowlist mode, "green" means every lock-required check REPORTED green** — a required check with no run on this HEAD counts as pending, not as absent (#515).
 - Actionable findings on YOUR PR's changed lines: addressed (fix or justified reply)
 - PR title/body: conventional commit + scope
 
@@ -30,40 +30,30 @@ origin: custom
 
 **External policy gates (NOT something pr-grind can resolve — surfaces to the operator):**
 
-GitHub branch-protection settings encode org policy that pr-grind has no automated recourse for. Required `required_approving_review_count` is the canonical axis: the rules API can demand `N >= 1` human APPROVED reviews on the PR before merge, and a solo author cannot self-approve their own PR. The fix-rounds budget (`--max-fix`) and wait-rounds budget (`--max-wait`) are both irrelevant — there is nothing to fix and nothing to wait for; the gap is structural. When this is the sole remaining blocker (CI green, bots ack HEAD, threads resolved), the dispatcher BAILs with `RESULT_BAIL_CATEGORY=policy` and surfaces operator-decision options (see "Approver-Gap Detection" later in this file). pr-grind NEVER auto-bypasses org policy; the `--admin-on-approver-gap` flag is the explicit opt-in for the narrow case where the operator has admin/maintain permission AND the repo carries an audit workflow.
+GitHub branch-protection settings encode org policy that pr-grind has no automated recourse for. When this is the sole remaining blocker (CI green, bots ack HEAD, threads resolved), the dispatcher BAILs with `RESULT_BAIL_CATEGORY=policy` and surfaces operator-decision options (see "Approver-Gap Detection" later in this file). pr-grind NEVER auto-bypasses org policy; the `--admin-on-approver-gap` flag is the explicit opt-in for the narrow case where the operator has admin/maintain permission AND the repo carries an audit workflow.
 
 **Best-effort (low priority, addressed if fix budget allows — counts against `--max-fix`, not `--max-wait`):**
 - Style/nit findings: typically fixed because the effort is low
 
-**Invariant:** required status checks are the merge authority. AI reviewer acks are bounded-wait advisory signals — apps rate-limit, freeze, or fail; `--max-wait` is the backstop. On exhaustion the loop **bails to the operator** (does NOT silently merge AND does NOT wait forever). Never wait indefinitely for any single reviewer app. The infra-error downgrade in `scripts/ack-ledger.sh` (`ever_approved=0` defense) handles the specific case of a frozen review that the bot can't self-recover from; `--max-wait` is the broader safety net for slow-bot scenarios outside that pattern.
-
-**Why:** helmet PR #35 stuck for a full session because a frozen Copilot review couldn't be classified by the pre-v1.30.1 ack ledger (introduced v1.29.1, PR #70). v1.30.1 added the body-text infra-error downgrade with the `ever_approved=0` admin-bypass guard (PR #77, three sub-commits); v1.31 extracted the algorithm into `scripts/ack-ledger.sh` for single-source maintenance + added a fail-CLOSED `|| echo stale` guard at the new call sites (PR #79); v1.33 added the `--max-wait` budget (PR #84). Codifying the principle prevents regression — a future "tighten the gate" PR must not reintroduce unbounded waits, must not silently merge past stale acks, and must not treat reviewer acks as co-equal with required checks.
+**Invariant:** required status checks are the merge authority. AI reviewer acks are bounded-wait advisory signals — apps rate-limit, freeze, or fail; `--max-wait` is the backstop. On exhaustion the loop **bails to the operator** (does NOT silently merge AND does NOT wait forever). Never wait indefinitely for any single reviewer app.
 
 ## Architecture: Dispatcher + Per-Round Worker
 
-This skill is a **thin dispatcher**. The actual round work runs in a fresh `pr-grinder` subagent (opus, like every Claude route — ADR 0046), dispatched once per round. The split survives the model unification because neither of its reasons was price:
+This skill is a **thin dispatcher**. The actual round work runs in a fresh `pr-grinder` subagent (opus, like every Claude route — ADR 0046), dispatched once per round.
 
-- Flattens conversation context — each round starts with O(1) tokens instead of O(N) accumulation across rounds
-- Separates author from reviewer: the dispatcher keeps triage of subagent results, bail handling, merge decisions, and the skip-file protocol out of the worker's context
+**This file is dispatcher-only. The worker does not read it.**
 
-**This file is dispatcher-only. The worker does not read it.** `agents/pr-grinder.md`
-is self-contained for Steps 1–6.5 — the 3-phase check verification, the four feedback
-sources, the triage table, the ack ledger, and the bail table are all inline there.
-This file holds no worker step protocol at all (no Step 1, no Phase 0/1/2 block, no
-ack-ledger function). A worker contract that ordered a wholesale Read of this file was
-paying ~25k tokens per round for dispatcher control flow it never executes; that order
-was removed. Do not restore it — if the worker needs the dispatcher's side of a contract
-it emits into, it reads the *named section*.
-
-**This skill is four files.** The merge path — everything from `RESULT_STATUS=clean`
+**This page is all a normal round needs.** The other files are in
+`${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/`. The merge path — everything from `RESULT_STATUS=clean`
 through the `pr-grind-clean.local` marker and `gh pr merge` — lives in
 `references/completion.md`, and is **mandatory reading before any merge-path
-action**. It is split out because it is ~48% of the document and is consulted
-exactly once per grind, at the end; keeping it inline made every fix and wait
-round re-read ~23k tokens of merge machinery it never uses. Read it when the
+action**. Read it when the
 loop exits clean — not before, and never skip it. The manual push recovery lives in
 `references/push-bail-recovery.md`; read it only to help an operator recover a push bail.
 `references/out-of-scope-dismissals.md` is for the worker, not for you.
+`unusable-worker-output.md`, `solo-admin-opt-in.md` and `skip-pr-grind.md` are for the cases named where this page
+points to them. `dispatcher-loop-notes.md` (the reasons behind these rules) and `commit-block-contract.md` are
+not needed to run a grind: read them before you change this page or a script it calls.
 
 ## Anti-Patterns (DO NOT)
 
@@ -80,9 +70,9 @@ loop exits clean — not before, and never skip it. The manual push recovery liv
 
 ## Safety Rails
 
-- **Max iterations:** Two independent budgets — **fix-rounds** (default 5, override with `--max-fix N`) cap how many dispatcher-owned fix commits can be pushed; **wait-rounds** (default 8, override with `--max-wait N`) cap how many polling rounds spent waiting for slow bots to ack HEAD. A round is classified as a *fix round* when `RESULT_COMMIT_SHA != "none"` and as a *wait round* otherwise. Bail when EITHER counter exhausts its budget. Both `--max-fix` and `--max-wait` must be `>= 1` — there is no "zero means unlimited" or "zero disables this class" form; if you want a larger budget, pass a larger number. The legacy `--max N` flag is accepted as a deprecated alias that sets both budgets to N (emits a deprecation warning). The split exists because under the old unified `--max`, every wait-round consumed a fix slot — so a PR with 3 fix iterations + 4 slow-bot polls would exhaust at MAX=5 even though only 3 fixes happened.
+- **Max iterations:** Two independent budgets — **fix-rounds** (default 5, override with `--max-fix N`) cap how many dispatcher-owned fix commits can be pushed; **wait-rounds** (default 8, override with `--max-wait N`) cap how many polling rounds spent waiting for slow bots to ack HEAD. A round is classified as a *fix round* when `RESULT_COMMIT_SHA != "none"` and as a *wait round* otherwise. Bail when EITHER counter exhausts its budget. The legacy `--max N` flag is accepted as a deprecated alias that sets both budgets to N (emits a deprecation warning).
 - **Autonomous by default:** Grinds without pausing between rounds
-- **Merges by default:** After grinding clean, pr-grind merges the PR. Pass `--no-merge` to skip the merge and just declare "Ready for merge". This is NOT GitHub auto-merge — pr-grind merges *after* all checks pass and all comments are addressed, inside its own control flow. **Exception — Shipping routing (ADR 0054, amended by ADR 0055):** in a repo whose base branch tip carries `.cursor/skills/verify-*/`, a PR that touches anything outside the built-in skip list (docs, root `*.md`, tests; agent-config paths, and files an agent-config file imports with `@path`, are never skipped; a JSON, JSONC, TOML or YAML file in an agent directory or any `.mcp.json` (`.cursor/environment.json` exempt), a `hooks`, `mcpServers`, `lspServers`, `monitors` or `settings` key or unreadable frontmatter in agent Markdown, a `!` command in a skill or command body, or a `!` or backtick in a skill or command path, makes every path agent config (#950)) stops at "Ready for Shipping" instead, even with `--no-merge`: no merge, no clean marker. pr-grind then posts one Cursor Shipping kick when the PR is eligible (`scripts/shipping-kick.py`), and the cloud agent lands it; pr-grind watches for that merge in the background and then offers the operator cleanup commands without running them (`scripts/shipping-merge-watch.sh`); with `--no-merge` it still removes the markers but posts no kick. See `scripts/needs-shipping.py`.
+- **Merges by default:** After grinding clean, pr-grind merges the PR. Pass `--no-merge` to skip the merge and just declare "Ready for merge". This is NOT GitHub auto-merge — pr-grind merges *after* all checks pass and all comments are addressed, inside its own control flow. **Exception — Shipping routing (ADR 0054, amended by ADR 0055):** in a repo whose base branch tip carries `.cursor/skills/verify-*/`, a PR that touches anything outside the built-in skip list stops at "Ready for Shipping" instead, even with `--no-merge`: no merge, no clean marker. pr-grind then posts one Cursor Shipping kick when the PR is eligible (`scripts/shipping-kick.py`), and the cloud agent lands it; pr-grind watches for that merge in the background and then offers the operator cleanup commands without running them (`scripts/shipping-merge-watch.sh`); with `--no-merge` it still removes the markers but posts no kick. See `scripts/needs-shipping.py`.
 - **Branch updates (ADR 0075):** when a clean PR is only `BEHIND` its base, Completion updates the branch with a merge commit, asks Kody for a review and grinds the new head, at most 3 times per PR (counted in the PR's commits, so a new run does not reset it). Never with `--no-merge`, never by rebase or force-push.
 - **Bail triggers:** Stop immediately and clean up worktree if:
   - A comment is a design/scope question (not a code fix)
@@ -95,15 +85,13 @@ loop exits clean — not before, and never skip it. The manual push recovery liv
   - ADR 0064 waiver refused (`not-docs-only`/`incomplete`) → `policy`; waiver step error → `env`. Both remove any clean marker first; the merge decision is the operator's
   - External policy gap (branch protection requires `N >= 1` human APPROVED reviews the author cannot self-provide, org-level rule blocks merge, or similar non-resolvable structural blocker). Excluded from `MAX_FIX`/`MAX_WAIT` accounting — there is nothing to fix and nothing to wait for. Dispatcher emits `RESULT_BAIL_CATEGORY=policy`; the operator decides via the surfaced decision message (see "Approver-Gap Detection").
   - **On any bail:** if Step 0 created an ephemeral worktree, `cd "<original-worktree-path>"` and `git worktree remove "../pr-grind-<PR_NUMBER>" --force 2>/dev/null || true` before exiting. Skip when `NO_WORKTREE=1` — i.e. either `--no-worktree` was passed OR Step 0's auto-fallback engaged because the branch was already checked out. The `|| true` keeps cleanup idempotent if the worktree was already removed.
-- **Out-of-scope-acknowledged discipline rails:** the worker can dismiss a finding on YOUR PR's changed lines with one of 6 enumerated reasons (`schema-refactor`, `external-research`, `follow-up-deferred`, `cross-cutting-style`, `pre-existing-on-touched-line`, `false-positive`) — see `agents/pr-grinder.md` Step 3. Three rails bound the carve-out: (a) worker per-round cap of ≤3 dismissals, self-enforced; (b) dispatcher cumulative cap of ≤5 dismissals across the whole grind (Invariant 4); (c) dispatcher cumulative cap of ≤3 follow-up issues spawned (Invariant 4). Hitting either dispatcher cap BAILs with `RESULT_BAIL_CATEGORY=judgment` regardless of round status. The default is FIX — dismissal is the carve-out. The rails exist precisely so workers can't relabel tedious-but-real findings as out-of-scope to "ship faster," leaving real bugs tracked-but-unaddressed in spawned follow-up issues.
+- **Out-of-scope-acknowledged discipline rails:** the worker can dismiss a finding on YOUR PR's changed lines with one of 6 enumerated reasons (`schema-refactor`, `external-research`, `follow-up-deferred`, `cross-cutting-style`, `pre-existing-on-touched-line`, `false-positive`) — see `agents/pr-grinder.md` Step 3. Three rails bound the carve-out: (a) worker per-round cap of ≤3 dismissals, self-enforced; (b) dispatcher cumulative cap of ≤5 dismissals across the whole grind (Invariant 4); (c) dispatcher cumulative cap of ≤3 follow-up issues spawned (Invariant 4). Hitting either dispatcher cap BAILs with `RESULT_BAIL_CATEGORY=judgment` regardless of round status. The default is FIX — dismissal is the carve-out.
 
 ## CWD Reset Across Bash Calls
 
-**The Claude Code Bash tool does not reliably preserve CWD across tool calls.** Every NEW bash block added to this SKILL.md that touches the worktree MUST start with `cd "$WORKTREE_DIR"` (template-substituted to the literal absolute path resolved in Step 0). CWD inheritance can break on intervening Edit/Write/Read calls (verified empirically — interleaving non-Bash tool calls between Bash blocks can reset CWD to the session launch directory), subagent dispatches (each starts in whatever CWD the SDK chose, NOT necessarily the worktree), session boundaries (`/save-session` + `/resume-session` does not preserve CWD), and dispatcher↔worker handoffs (the dispatcher-owned commit block runs as its own fresh Bash process). Even when CWD happens to carry over between two back-to-back Bash calls, relying on it is fragile because the next intervening tool call breaks the chain silently. The failure mode is silent state corruption — commits land in the wrong repo, `gh` queries the wrong PR, file-writes land in the wrong location — not a loud error, which is the most expensive class of bug.
+**The Claude Code Bash tool does not reliably preserve CWD across tool calls.** Every NEW bash block added to this SKILL.md that touches the worktree MUST start with `cd "$WORKTREE_DIR"` (template-substituted to the literal absolute path resolved in Step 0).
 
-**Shell state — environment variables, aliases, functions, shell options — does NOT persist across Bash tool calls.** `export FOO=1` in one block does NOT survive into the next, even back-to-back. See "Resolve flag-to-state translations" in START for the template-substitution convention this SKILL.md uses for boolean flags (`ADMIN_FLAG_PASSED`, `NO_WORKTREE`) — Claude template-substitutes the literal 0/1 into each block before the bash executes.
-
-**The rule (forward-looking):** every NEW bash tool call added to this SKILL.md that calls `git`, `gh`, or touches a worktree-relative path opens with `cd "$WORKTREE_DIR"`. The rule applies at Bash-tool-call boundaries, not to every embedded code-fence within a larger template. Pre-existing bash blocks in this SKILL.md predate this rule and rely on context-level CWD established by their parent dispatcher flow; they are not retroactively required to update.
+**Shell state — environment variables, aliases, functions, shell options — does NOT persist across Bash tool calls.** `export FOO=1` in one block does NOT survive into the next, even back-to-back.
 
 ## The Dispatcher Loop
 
@@ -132,10 +120,6 @@ START
   │     Validate budgets after resolution:
   │       If MAX_FIX < 1 or MAX_WAIT < 1 →
   │         BAIL with reason "invalid budget: --max-fix and --max-wait must be positive integers (>= 1)"
-  │     # The lower bound is 1, not 0. A grind with budget 0 has no useful
-  │     # semantics: the dispatcher would either bail before doing any work
-  │     # (if zero meant "no rounds") or run forever (if zero meant "unlimited"),
-  │     # neither of which a sensible operator wants. Reject at the boundary.
   ├── Resolve flag-to-state translations (consumed by downstream bash blocks):
   │     ADMIN_FLAG_PASSED       = 1 if `--admin-on-approver-gap` was passed, else 0
   │     NO_WORKTREE             = 1 if `--no-worktree`             was passed, else 0
@@ -154,44 +138,19 @@ START
   │                               session cwd, before Step 0). It is the
   │                               `<original-worktree-path>` placeholder in
   │                               references/completion.md and the bail cleanup.
-  │                               Step 0 creates `pr-grind-<PR_NUMBER>` beside this
-  │                               root (scripts/resolve-pr-worktree.sh), which is why
-  │                               the cleanup runs `git worktree remove
-  │                               "../pr-grind-<PR_NUMBER>"` from it. Not used when
+  │                               Not used when
   │                               NO_WORKTREE=1 (#1209).
   │     # These are NOT exported as shell env vars — bash exports do NOT survive
   │     # across Claude Bash tool calls (each tool call gets a fresh shell). The
   │     # dispatcher (Claude) MUST remember each flag's resolved value in
   │     # conversation context and template-substitute the literal 0/1 into every
-  │     # downstream Bash block that needs it. Concretely:
-  │     #   - Completion's approver-gap caller block emits
-  │     #     `ADMIN_FLAG_PASSED=<0|1 from above>` (literal value, NOT
-  │     #     `${ADMIN_FLAG_PASSED:-0}` which always resolves to 0 in a fresh shell).
-  │     #   - Step 0's auto-fallback and BAIL/COMPLETION cleanup branches read
-  │     #     NO_WORKTREE from this state, NOT from `${NO_WORKTREE:-0}` env-fallback.
-  │     # Same substitution convention as `<PR_NUMBER>` / `<owner>` / `<repo>`
-  │     # template values used throughout this SKILL.md — Claude substitutes the
-  │     # literal value at run time before executing the bash.
+  │     # downstream Bash block that needs it.
   └── Initialize: PRIOR_COMMIT_SHA=none, PRIOR_ATTEMPTS=[],
                    fix_round=0, wait_round=0,
                    round_number=0,
                    # "Grinding again" (references/completion.md) says which of these values it keeps.
-                   # round_number is pre-incremented at the TOP of each loop
-                   # iteration (before dispatch), so the first dispatch receives
-                   # ROUND=1, the second ROUND=2, etc. It is the N in
-                   # "ROUND=<N>" and "Round N" in PRIOR_ATTEMPTS template strings.
                    total_scope_skipped=0,
                    total_issues_spawned=0,
-                   # total_scope_skipped accumulates this-round contributions
-                   # parsed out of every `scope-skipped:<reason>:<count>`
-                   # segment in RESULT_BOT_LEDGER (segments are `+`-joined
-                   # within a disposition; outer entry split is `,`).
-                   # total_issues_spawned accumulates the comma-count of
-                   # RESULT_ISSUES_SPAWNED ("none" → 0). Both gate Invariant 4
-                   # (discipline rails — cumulative caps of 5 dismissals and
-                   # 3 spawned issues per grind). Reset on each invocation,
-                   # never persisted across invocations or surfaced in
-                   # PRIOR_ATTEMPTS — the worker doesn't need to see them.
                    PRIOR_REVIEWER_ACKS="kody-ai=none",
                    COMPLETION_REENTRY_HEADS=[],
                    # COMPLETION_REENTRY_HEADS lists every head Completion has sent
@@ -199,47 +158,16 @@ START
                    # BAILs `env`: see "Re-entry cap" in references/completion.md.
                    # No round removes an entry.
                    PRIOR_CODEX_ACK="none"
-                   # PRIOR_CODEX_ACK persists Codex's RESULT_CODEX_ACK across
-                   # rounds (parallel to PRIOR_REVIEWER_ACKS), so the max-wait
-                   # bail's STALE_AT_BAIL can name Codex when a Codex-only wait
-                   # exhausts the budget. Reset per invocation.
 
 LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │
   ├── round_number += 1                  # pre-increment so ROUND=<N> is 1-indexed at dispatch time
   │
   ├── Derive durable grind provenance — BEFORE the Agent dispatch, EVERY round:
-  │     # Rail A / ADR 0036. This is what makes #620's proportionality gate fire
-  │     # across invocations instead of only within one.
-  │     #
-  │     # It must sit HERE, pre-dispatch. `scripts/dispatcher-commit-block.sh` is
-  │     # a subprocess invoked AFTER the worker returns and only on fix-rounds,
-  │     # so a call placed there could never populate a wait-round or the round-1
-  │     # re-invocation this exists to fix — which is #620's defect repeating.
-  │     #
   │     # Substitute the literals remembered from Step 0 (<WORKTREE_DIR>,
   │     # <BASE_SHA>, which a branch update replaces, ADR 0075); shell state does not
   │     # survive across Bash tool calls.
   │     #
-  │     # `BASH_ENV= ENV= command bash` closes two specific cheap vectors that
-  │     # the helper cannot close from inside itself: an inherited `bash`
-  │     # FUNCTION (`command` bypasses function lookup) and a startup file
-  │     # sourced into the helper's own shell before its first line runs.
-  │     #
-  │     # It is NOT an environment-sanitization boundary, and must not be read
-  │     # as one. PATH is still whatever the caller had, inherited BASH_FUNC_*
-  │     # entries still reach the child, and a PATH shim can forge
-  │     # `GRIND_SHAS=none` / `STATUS=ok` outright.
-  │     #
-  │     # Do NOT reach for `env -i` here, and do NOT cite ADR 0016: that
-  │     # wrapper protects auto-firing GATES and explicitly does not transfer
-  │     # to dispatcher prose, which runs in the operator session's ambient
-  │     # environment. **ADR 0026 settled this as an accepted residual** for
-  │     # every credentialed call on this path (issue #475, closed as
-  │     # documented, deliberately not wrapped) — a plugin cannot sanitize the
-  │     # session it runs inside, and a dispatcher-wide wrapper would be false
-  │     # assurance. Rail A inherits that bound rather than reopening it; the
-  │     # two prefixes above are cheap defense-in-depth within it, nothing more.
   │     HEAD_SHA=$(git -C <WORKTREE_DIR> rev-parse HEAD) \
   │       || { echo "GRIND_PROVENANCE_FAILED rev-parse"; exit 1; }
   │     BASH_ENV= ENV= command bash "${CLAUDE_PLUGIN_ROOT}/scripts/grind-pr-commits.sh" --context \
@@ -254,28 +182,14 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │     #         NEWER commit, which the consumer accepts — recreating the very
   │     #         bypass the binding closes. The scanner emits it so all three
   │     #         come from one scan.
-  │     #         The certified set is a
-  │     #         SNAPSHOT: pr-grind supports concurrent runs, so another
-  │     #         invocation can advance the shared worktree between this scan
-  │     #         and the worker's blame, and its new commit would be in neither
-  │     #         GRIND_SHAS nor this invocation's PRIOR_ATTEMPTS. Binding the
-  │     #         set to the HEAD it was derived at turns that into a visible
-  │     #         BAIL instead of a silently inert gate. All THREE fields travel
+  │     #         All THREE fields travel
   │     #         together or none do.
   │     # rc ≠ 0 → BAIL `env` BEFORE dispatching. The worker is never launched on
   │     #         an unverifiable set. Do NOT substitute
   │     #         `GRIND_SHAS_STATUS=unavailable` and dispatch anyway — that
   │     #         value exists only to make the worker-side contract explicit.
   │     #
-  │     # Use `--context`, not a bare call: it is what makes "an empty set renders
-  │     # `none`" executable rather than a rule in the caller's head. `helper |
-  │     # wc -l` returns 1 on empty output, and a pipeline would mask the
-  │     # helper's exit 3 as rc 0 — fail-open on the exact property Rail A rests
-  │     # on. Never pipe this call; never count its lines yourself.
-  │     #
-  │     # Re-derived every round, not cached per invocation: one rev-list pair is
-  │     # cheap, and re-deriving removes any need to reason about whether this
-  │     # invocation's own pushes are already reflected. They are, by construction.
+  │     # Never pipe this call; never count its lines yourself.
   │
   ├── Write-block preflight (every round, BEFORE dispatch) — #625:
   │     # Optimization only; fail-OPEN. The PreToolUse gates stay fail-CLOSED;
@@ -308,11 +222,6 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │     RESULT_STATUS=needs_more  → route as fix-round or wait-round below
   │
   ├── Update discipline-rail counters (runs on EVERY status, including bail/clean):
-  │     # Out-of-scope-acknowledged accumulator. The worker may have dismissed
-  │     # findings even on rounds it ultimately bails or marks clean; those
-  │     # dismissals count toward the cumulative cap regardless of round
-  │     # status. Updating here (before the bail/recovery branch and before
-  │     # invariant checks) ensures Invariant 4 sees a fresh total.
   │     scope_skipped_this_round = sum of every integer N matched by the
   │                                regex `scope-skipped:[a-z-]+:(\d+)` across
   │                                ALL bot-ledger entries this round.
@@ -325,21 +234,6 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │                                   OR == "none") ? 0
   │                                  : count of comma-separated tokens.
   │     total_issues_spawned += issues_spawned_this_round
-  │     # Missing-tag handling matters for the in-flight upgrade case: a
-  │     # worker on the old contract never emitted RESULT_ISSUES_SPAWNED,
-  │     # and the dispatcher must treat that as zero contribution rather
-  │     # than bailing "subagent output unparseable". The protocol is
-  │     # ADDITIVE — old workers operate under old semantics for the rest
-  │     # of their grind (Invariant 4 simply doesn't enforce, bounded by
-  │     # the worker's per-round cap of ≤3); new workers opt into
-  │     # Invariant 4 by emitting the new tags. Same reasoning applies to
-  │     # `scope-skipped:*:*` segments — old workers never produced them,
-  │     # so the regex match returns 0 contributions, which is correct.
-  │     # The two contributions ARE related (every spawn is also a skip
-  │     # under one of the spawn-eligible reasons), but tracked separately
-  │     # because skips and spawns have different caps (5 vs 3) and the
-  │     # worker decides per-finding whether to spawn. The dispatcher does
-  │     # not infer one from the other.
   │
   ├── Dispatcher commit/state-synthesis block (post-inversion):
   │     Evaluate guards first:
@@ -377,31 +271,16 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │         result_reviewer_acks (ADR 0001 core invariant): fix-rounds and
   │         wait-rounds compute both freshly from the post-push / refresh
   │         ACK_EMIT_TIER=1 pass; the clean pass-through carries the worker's
-  │         acks and tiers verbatim (one worker Step 6.5 pass). Because the two
-  │         are same-pass, the dispatcher uses RESULT_ACK_TIERS directly — no
-  │         reset, no fail-closed crutch. Invariant 3's bodyless-ack exemption
-  │         then fires iff a registered bot acked the CURRENT HEAD via tier D
-  │         (check-run) or E (commit-status) with n_total==0 — including on a
-  │         fix/wait round where a check-run-only bot's check registers
-  │         before slower bots (<bot>=<sha> tier=D exempts; the others stay
-  │         stale).
+  │         acks and tiers verbatim (one worker Step 6.5 pass).
   │         Backward-compat: if `result_ack_tiers` is absent (legacy
   │         commit-block), reset RESULT_ACK_TIERS to the all-`none` default
   │         (fail-CLOSED — strict pre-ADR-0001 behavior).
-  │         result_codex_ack is ALWAYS recomputed from the same post-push /
-  │         refresh fetch pass as the registered bots (fix-rounds and
-  │         wait-rounds) or passed through from the worker (clean path). This
-  │         closes the fix-round staleness gap: without recomputing here, the
-  │         dispatcher's PRIOR_CODEX_ACK would be the worker's pre-commit
-  │         value, which predates the push. Backward-compat: if the
+  │         Backward-compat: if the
   │         `result_codex_ack` key is absent from the JSON envelope (legacy
   │         commit-block that predates Codex gating), the DISPATCHER preserves
   │         its stored RESULT_CODEX_ACK from the worker unchanged — old workers'
   │         Codex acks remain stale-until-next-round (same pre-fix behavior),
-  │         not silently promoted to "none". Distinct from the commit-block
-  │         input fallback in the "Outputs" section below, which describes what
-  │         the script itself emits when the caller omits the RESULT_CODEX_ACK
-  │         env var (a different layer: script output vs. dispatcher state).
+  │         not silently promoted to "none".
   │       - Bail: set RESULT_BAIL_CATEGORY / RESULT_BAIL_REASON from
   │         `bail_category` / `bail_reason`, then go to BAIL.
   │
@@ -419,62 +298,27 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        any bot finishing in that gap does the same. That is progress,
   │        not its absence: dispatch the next round normally; its worker's
   │        own Step 6.5 pass sees the acks and returns `clean`, and
-  │        Invariants 2 and 3 judge that envelope as usual. The invariant
-  │        exists to catch a WORKER that emitted `needs_more` with no reason
-  │        to wait, and only the worker's values show that.
-  │        Legitimate `needs_more` rounds always have either a new commit
-  │        SHA (dispatcher pushed a fix) OR at least one `stale` ack — a
-  │        registered bot in RESULT_REVIEWER_ACKS, OR Codex via
-  │        RESULT_CODEX_ACK=stale (Codex is gated but tracked outside
-  │        RESULT_REVIEWER_ACKS, so a Codex-only wait-round — every
-  │        registered bot acked HEAD but Codex is still reviewing — is
-  │        legitimate and must NOT be misread as no-progress). A round with
-  │        none of these is broken — re-dispatching would loop forever on no
-  │        progress. (Backward-compat: a worker that omits RESULT_CODEX_ACK
-  │        leaves it empty, which is `!= stale`, so the check reduces to its
-  │        prior registered-bot-only behavior.)
-  │        Note: a bot whose review was downgraded to `none` by the
-  │        infra-error path (see scripts/ack-ledger.sh) will not appear as
-  │        `stale`. If that downgraded bot was the ONLY reason the worker
-  │        considered the round incomplete, the worker should return
-  │        `clean` (or `bail`), not `needs_more` with all-`none` acks —
-  │        the invariant correctly catches that misuse.
+  │        Invariants 2 and 3 judge that envelope as usual.
   │     2. If RESULT_STATUS=clean AND (any registered bot in
   │        RESULT_REVIEWER_ACKS has value `stale` OR RESULT_CODEX_ACK
   │        is `stale`) →
   │        BAIL with reason "subagent reported clean but reviewer ack
   │        ledger has stale entries: <list>" (include `chatgpt-codex-connector`
-  │        in <list> when RESULT_CODEX_ACK=stale). Slow-reviewer
-  │        race protection — clean cannot ship while a registered bot OR
-  │        Codex hasn't acked HEAD. Codex is checked here even though it lives
-  │        outside RESULT_REVIEWER_ACKS (its clean signal is a Tier-F reaction,
-  │        not a SHA-keyed structured ack — see RESULT_CODEX_ACK in the tag set).
-  │        Backward-compat: a worker that omits RESULT_CODEX_ACK leaves it empty
-  │        (`!= stale`), reducing this to its prior registered-bot-only behavior.
+  │        in <list> when RESULT_CODEX_ACK=stale).
   │     3. Bot-ledger coverage gate (Bug 1 — prose-review enumeration):
   │        For every bot in the **intersection** of RESULT_REVIEWER_ACKS
   │        and RESULT_BOT_LEDGER whose ack value is a <short-sha>
   │        (acked HEAD) — i.e., the bot definitely reviewed something
   │        on this PR AND has an enumeration entry — that ledger entry
-  │        MUST have `n_total >= 1`. A `0/0` ledger entry for a
-  │        HEAD-acked bot means the worker didn't enumerate the bot's
-  │        body; merging would risk a Codex-style prose coverage gap
-  │        (PR with buried actionable findings the worker silently
-  │        skipped).
+  │        MUST have `n_total >= 1`.
   │
-  │        **Asymmetry: ledger and ack registry are not 1:1.** The
-  │        ledger includes `codescene-delta-analysis` (it posts findings
-  │        as Source 2 review threads) while the ack registry does not
-  │        (codescene has no /reviews entries, so its HEAD-ack signal
-  │        doesn't go through scripts/ack-ledger.sh). For ledger entries
+  │        **Asymmetry: ledger and ack registry are not 1:1.** For ledger entries
   │        whose login is NOT in RESULT_REVIEWER_ACKS, this invariant
   │        does not apply — codescene and chatgpt-codex-connector are
   │        enumerated for content but their coverage is gated through the
   │        default-ledger "always include codescene and
   │        chatgpt-codex-connector in the default ledger" rule, not through this
-  │        invariant. The intersection rule keeps Invariant 3 strictly
-  │        scoped to the registered ack-bots that the worker can
-  │        cross-correlate.
+  │        invariant.
   │
   │        Parse RESULT_BOT_LEDGER as comma-separated entries of shape
   │        `<login>=<n_actionable>/<n_total>:<disposition>`.
@@ -487,16 +331,10 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        entries, got <N> — possible disposition comma corruption (the
   │        worker contract requires dispositions to contain no commas
   │        because they would split into phantom entries and could hide
-  │        a HEAD-acked bot's `0/0` from this gate)". This count check
-  │        is what makes "MUST NOT contain commas" enforceable instead
-  │        of a soft hope.
+  │        a HEAD-acked bot's `0/0` from this gate)".
   │
   │        Then for each entry where the corresponding RESULT_REVIEWER_ACKS
   │        value exists AND looks like a short SHA (regex `^[0-9a-f]{7,40}$`).
-  │        (`kody-ai=skipped-unlicensed`, the ADR 0064 waiver, is not SHA-shaped,
-  │        so this invariant does not apply to it: Kody reviewed nothing, so
-  │        there is nothing to enumerate, and its ledger entry is normally
-  │        `kody-ai=0/0:none`.)
   │          - if n_total == 0:
   │              **Bodyless-ack exemption (ADR 0001).** Look up the bot's
   │              tier in RESULT_ACK_TIERS (worker tag; parse as
@@ -505,32 +343,13 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │                  including D, E and K (ADR 0058: Kody always leaves an
   │                  artifact, and a worker-supplied tier letter must not
   │                  excuse it), with the reason below.
-  │                - if tier is `D` or `E` and the login is not `kody-ai` → PASS. The HEAD-ack came from a
-  │                  bodyless structured signal (D=check-run, E=commit-status)
-  │                  with no enumerable Source 2/3/4 body — e.g., a
-  │                  clean-only check-run bot. By ack-ledger's tier order (A→E,
-  │                  first hit wins), reaching D/E proves the bot has zero
-  │                  live Source-2 inline threads, so this exemption cannot
-  │                  mask an inline finding. See agents/pr-grinder.md Step 2.6
-  │                  "Bodyless check-run/status acks".
+  │                - if tier is `D` or `E` and the login is not `kody-ai` → PASS.
   │                - otherwise (tier A/B/C/K, tier `none`, RESULT_ACK_TIERS
   │                  missing, OR the bot's tier missing/unknown —
   │                  **fail-CLOSED**) → BAIL with reason "worker did not
   │                  enumerate findings for <bot> despite ack on <short-sha>
   │                  (tier <tier-or-?>) — possible prose-review coverage gap;
   │                  manual review required".
-  │                  A body-bearing tier (A/B/C) with n_total==0 is a genuine
-  │                  enumeration gap. Tier `none` (or a missing tier map) on a
-  │                  HEAD-acked bot should NOT happen under same-pass computation
-  │                  — acks and tiers always come from one ack-ledger pass, so a
-  │                  HEAD-sha ack is always paired with a D/E (or A/B/C) tier. It
-  │                  can only arise from a legacy commit-block that emits no
-  │                  `result_ack_tiers` (dispatcher defaults to all-`none`) or a
-  │                  degraded post-push fetch (all-`stale` acks + all-`none`
-  │                  tiers — but then the ack is `stale`, not a HEAD-sha, so this
-  │                  branch isn't reached). In every one of these cases the
-  │                  strict pre-ADR-0001 behavior (always bail) is the safe
-  │                  default.
   │          - if n_total >= 1 → pass (worker enumerated; disposition
   │            is its decision)
   │
@@ -538,13 +357,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        `stale` means bot hasn't re-reviewed yet (Invariant 2 already
   │        gates on this for clean status); `none` means bot never posted,
   │        or only posted infra-error markers, or only a non-actionable
-  │        PR-overview summary on an older commit. The
-  │        matching ledger shapes are `<bot>=0/0:none` for bots that posted
-  │        nothing, OR `<bot>=0/N:no-findings` for bots whose N>=1 artifacts
-  │        were Case-1/2 downgraded with zero actionable findings (per
-  │        the n_actionable/n_total contract at pr-grinder.md:200). Only
-  │        HEAD-acked bots
-  │        prove a body exists that should have been enumerated.
+  │        PR-overview summary on an older commit.
   │
   │     4. Discipline rails — cumulative caps for the out-of-scope-
   │        acknowledged flow (see agents/pr-grinder.md Step 3
@@ -553,27 +366,13 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        Runs on EVERY round status, including `clean` AND `bail`
   │        (Invariants 1-3 run on `needs_more`/`clean` only — see the
   │        "Parse subagent output" comment above; Invariant 4 is the
-  │        explicit exception). Accumulated breaches block ship even
-  │        when this round's classification is clean, AND surface
-  │        operator-visible context when the worker over-dismisses
-  │        findings and then bails — a worker that dismisses 5+
-  │        findings must still surface to the operator regardless of
-  │        whether it ultimately declared clean or bailed.
+  │        explicit exception).
   │
-  │        Both bails are dispatcher-emitted with category=`judgment`. This
-  │        widens the dispatcher emit set from `{budget}` to
-  │        `{budget, judgment}` — see agents/pr-grinder.md "Bail Triggers"
-  │        category enum doc.
+  │        Both bails are dispatcher-emitted with category=`judgment`.
   │
   │        Caps are INCLUSIVE — 5 dismissals and 3 spawned issues are
   │        the maximum ALLOWED (worker can use the full budget); the
-  │        6th dismissal / 4th spawn is what BAILs. The conditions below
-  │        use strict-greater-than so the cap value itself remains a
-  │        legal grind state. The natural-language wording ("≤5", "≤3")
-  │        in Safety Rails and agents/pr-grinder.md reflects
-  │        this inclusive reading; the pseudocode's `>` (not `>=`) is
-  │        what makes that wording true. Earlier drafts had `>=` which
-  │        BAILed the legal 5th/3rd — fixed in review.
+  │        6th dismissal / 4th spawn is what BAILs.
   │
   │        - If total_scope_skipped > 5 →
   │            BAIL with reason "out-of-scope dismissal count is
@@ -587,53 +386,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │            exceeds discipline rail of 3; PR scope is too narrow or
   │            worker is misclassifying", RESULT_BAIL_CATEGORY=judgment.
   │
-  │        The thresholds are deliberate: 5 dismissals = roughly one per
-  │        round at MAX_FIX=5, well above the per-round cap of 3 the
-  │        worker self-enforces (so honest workers won't trip it); 3
-  │        spawned issues = the point at which "this PR has scope creep
-  │        worth deferring" tips into "this PR's scope is wrong, replan."
-  │        Tightening the caps without operator data risks bailing
-  │        legitimate grinds; loosening them silently allows the
-  │        relabel-as-out-of-scope failure mode the rails exist to catch.
-  │
   ├── Codex first-engagement nudge on the CLEAN path (bounded-N per HEAD, ADR 0005 #673) — issue #467.
-  │     # Fire the `none`-case nudge the INSTANT a round converges to clean, decoupled
-  │     # from the COMPLETION merge machinery. Be precise about the gap this closes:
-  │     # within a faithful top-to-bottom COMPLETION run the nudge ALREADY precedes the
-  │     # branch-currency step and the Approver-Gap bail (in references/completion.md,
-  │     # document order: nudge < branch currency < approver-gap), so ordering-within-COMPLETION is not the
-  │     # bug. The bug is that COMPLETION can be SKIPPED WHOLESALE: a dispatcher that
-  │     # front-runs a cheap read-only merge-state probe (`gh pr view --json
-  │     # mergeStateStatus` + relevant-check-status.sh) to pick the merge path, sees
-  │     # BEHIND / approver-gap, and surfaces that decision WITHOUT ever entering
-  │     # COMPLETION — so COMPLETION's nudge never runs and a never-engaged Codex is
-  │     # silently skipped on exactly the PRs that end in an operator bail. Firing here,
-  │     # before any merge-path branching, makes the nudge independent of that shortcut;
-  │     # the bounded grace POLL stays in COMPLETION (it only matters right before merge).
-  │     # Safe against the COMPLETION re-nudge: codex-retrigger.sh's per-(PR,HEAD) attempt
-  │     # markers plus its cooldown bound the POST, so the two call sites cannot compound —
-  │     # at most PR_GRIND_CODEX_RETRIGGER_MAX (default 3) `@codex review` posts per HEAD,
-  │     # spaced by PR_GRIND_CODEX_RETRIGGER_COOLDOWN (default 180s). Pre-#673 this was a
-  │     # hard one-shot; that made a single dropped nudge terminal for the PR (see ADR 0005).
-  │     # COST (stated honestly, per the #467 review): on a clean `none` round this block runs
-  │     # the wrapper's detection (`gh repo view` + the Codex-active GraphQL probe) ONCE, and
-  │     # COMPLETION later re-derives active-ness independently — so a Codex-active / force-on
-  │     # repo pays ONE extra codex-active probe per clean-none merge vs. pre-#467. This is a
-  │     # deliberate, bounded tradeoff: the attempt markers + cooldown bound the POST (at most
-  │     # PR_GRIND_CODEX_RETRIGGER_MAX per HEAD, never unbounded), but NOT the detection, because
-  │     # COMPLETION needs genuine active-ness for its
-  │     # "engaged on recent PRs" warning + full-grace wait and a nudge-marker cannot supply
-  │     # that (it conflates force-on/kill-switched with historical activity). A detection-result
-  │     # breadcrumb WOULD remove the extra probe but is not worth another per-HEAD state
-  │     # artifact + arg plumbing on an already network-heavy merge path (codex-rescue concurred).
-  │     # The kill-switch gate below zeros BOTH probes for a Codex-less repo that sets
-  │     # PR_GRIND_CODEX_RETRIGGER=0 (Codex integration off) — the same switch gates COMPLETION's
-  │     # detection. Force-on repos under the kill switch are still covered by COMPLETION's
-  │     # force-on path when it is reached.
-  │     # Guard uses the worker-emitted RESULT_CODEX_ACK: on the clean path Invariant 2
-  │     # already proved it is not `stale`, so it is a <short-sha> (Codex engaged — no
-  │     # nudge) or `none` (never engaged — nudge). Empty (legacy worker) is `!= none`,
-  │     # so old-contract workers no-op exactly as before.
   │     If RESULT_STATUS == clean AND RESULT_CODEX_ACK == "none" AND the Codex kill switch
   │        is off (`${PR_GRIND_CODEX_RETRIGGER:-1}` != "0"), run this block BEFORE
   │        proceeding to COMPLETION. Per the "CWD Reset Across Bash Calls" contract it
@@ -641,21 +394,12 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        root under --no-worktree) so the wrapper's CWD-derived force-on root and the
   │        delegated CWD-relative marker resolve against the PR's own repo. `$PR_NUMBER`
   │        is the Step 0 literal; HEAD is read inside the correct worktree after the cd.
-  │        CONTAIN gh routing FIRST (issue #470 P1 / #416): a committed .claude/settings.json
-  │        `env` block is repo-controlled, and GH_HOST / GH_REPO steer OUTBOUND credentialed
-  │        `gh` calls — GH_HOST sends them to an arbitrary host, GH_REPO re-points the target
-  │        repo. So the subshell PINS the host and CLEARS the repo override before any `gh`
+  │        So the subshell PINS the host and CLEARS the repo override before any `gh`
   │        runs (covering the wrapper's delegated codex-active-repo.sh / codex-retrigger `gh`
-  │        calls too), exactly as codex-nudge-premerge.sh:85-102 does. This routing pin is
-  │        deliberately scoped to the nudge, NOT extended dispatcher-wide: the dispatcher runs
-  │        in the operator session's ambient env, which a poisoned settings.json compromises
-  │        wholesale (PATH/BASH_ENV, every Bash call), so a broad env wrapper would be false
-  │        assurance — accepted residual, ADR 0026 (#475). Do NOT derive the repo
+  │        calls too), exactly as codex-nudge-premerge.sh:85-102 does. Do NOT derive the repo
   │        from an ambient `gh repo view` — that call is itself routable by GH_REPO/GH_HOST;
   │        pass the dispatcher-resolved `<owner>/<repo>` PR metadata (same template values the
-  │        context block and COMPLETION use). owner/repo is passed so codex-active-repo.sh can
-  │        auto-detect — an empty repo arg is treated as inactive, silently dropping auto-detect
-  │        to force-on-only. The subshell ABORTS on a bad worktree (`|| exit 0`); the outer
+  │        context block and COMPLETION use). The subshell ABORTS on a bad worktree (`|| exit 0`); the outer
   │        `|| true` keeps a failed nudge from ever blocking the clean path:
   │          ( cd "$WORKTREE_DIR" || exit 0
   │            export GH_HOST=github.com; unset GH_REPO
@@ -664,15 +408,9 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │
   ├── Classify round and increment the appropriate counter:
   │     # ONLY runs on RESULT_STATUS=needs_more — bail and clean rounds skip this
-  │     # block via the earlier branch in "Parse subagent output". This is
-  │     # intentional: bail terminates the loop (no future round to budget for)
-  │     # and clean ships the PR (same — no future round). Only needs_more
-  │     # rounds consume budget because only they cause another dispatch.
+  │     # block via the earlier branch in "Parse subagent output".
   │     If RESULT_COMMIT_SHA != "none" → fix_round  += 1   # dispatcher pushed a fix
   │     If RESULT_COMMIT_SHA == "none" → wait_round += 1   # worker waiting for bots
-  │     # Classification reads RESULT_COMMIT_SHA, not the alias RESULT_HEAD_SHA —
-  │     # the dispatcher's tag-resolution step already canonicalized aliases
-  │     # before this point (see "Resolution order" in Dispatch a Round below).
   │
   │     # Codex sole-stale-blocker auto-re-trigger (bounded-N per HEAD, #673) — ADR 0005.
   │     # On this WAIT-round (RESULT_COMMIT_SHA == "none", so HEAD is unchanged)
@@ -683,30 +421,18 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │     # 0 reactions; its thread resolutions predate the push, Tier-A.2 fail-closed),
   │     # so the next wait-rounds would just burn --max-wait and BAIL. Post `@codex
   │     # review` so Codex re-reviews HEAD before the next round (→ fresh
-  │     # 👍/Tier-F ack → converge, or new findings → worker triages). The helper is
-  │     # deduped by attempt markers + cooldown (at most PR_GRIND_CODEX_RETRIGGER_MAX
-  │     # posts per (PR,HEAD)) so this is safe even though the
-  │     # worker's Step 6.5 mirrors the same call. Opt out: PR_GRIND_CODEX_RETRIGGER=0;
-  │     # phrase override (forks): PR_GRIND_CODEX_RETRIGGER_PHRASE. `|| true` keeps a
-  │     # failed post from ever staling the gate. Distinct from the COMPLETION
-  │     # first-engagement grace, which only RE-POLLS a `none` Codex (never a `stale`).
+  │     # 👍/Tier-F ack → converge, or new findings → worker triages). Opt out: PR_GRIND_CODEX_RETRIGGER=0;
+  │     # phrase override (forks): PR_GRIND_CODEX_RETRIGGER_PHRASE.
   │     # #679 — post via the ordinary helper (skip-when-hot; no sleep — preserves
   │     # worker→dispatcher mirror dedupe). Then --await-cooldown with the INTEGER
   │     # remaining wait rounds AFTER this round (`MAX_WAIT - wait_round`, template-
   │     # substituted — these are dispatcher conversation counters, NOT shell
   │     # variables; `$(( MAX_WAIT - wait_round ))` in a fresh Bash would read as 0
-  │     # and skip pacing). If the marker is still hot and further rounds remain,
-  │     # SLEEP out the cooldown in the dispatcher loop so the next wait-round can
-  │     # spend attempt 2..N.
+  │     # and skip pacing).
   │     # Pass a Bash tool timeout of at least 540000ms on this invocation: the
   │     # await sleeps at most AWAIT_SLEEP_CAP (480s) plus a 60s margin, whatever
   │     # COOLDOWN is (#867; tests/test-codex-retrigger.sh case 21 reads this
-  │     # figure). The post call also returns without posting while Codex's
-  │     # summary shows a review still running on HEAD, and the await then paces that
-  │     # review instead of letting wait-rounds run back to back (#830). A killed await leaves attempts
-  │     # 2..N unreachable — the #679 defect. Same class as COMPLETION's 480s Codex
-  │     # grace block: the long wait lives in a dispatcher-owned Bash call with an
-  │     # explicit raised timeout, never in the worker.
+  │     # figure).
   │     If RESULT_COMMIT_SHA == "none" AND RESULT_CODEX_ACK == "stale"
   │        AND RESULT_REVIEWER_ACKS has no `stale` entry, run this block. Per the
   │        "CWD Reset Across Bash Calls" contract it MUST open with `cd "$WORKTREE_DIR"`
@@ -721,43 +447,17 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │            bash "${CLAUDE_PLUGIN_ROOT}/scripts/codex-retrigger.sh" --await-cooldown "$PR_NUMBER" "$_head" "<MAX_WAIT - wait_round>" || true )
   │
   └── Update state:
-        # PRIOR_COMMIT_SHA is the last FIX-ROUND's reported SHA and is RETAINED
-        # on wait-rounds: RESULT_COMMIT_SHA is "none" there, and overwriting
-        # would reset the #668 double-count guard — a later clean round sitting
-        # on the same Grind-PR commit would pass PRIOR_COMMIT_SHA=none and
-        # count the already-counted fix again.
         PRIOR_COMMIT_SHA    = RESULT_COMMIT_SHA if RESULT_COMMIT_SHA != "none"; retained otherwise
         PRIOR_REVIEWER_ACKS = RESULT_REVIEWER_ACKS
-        PRIOR_CODEX_ACK     = RESULT_CODEX_ACK   # on fix/wait-rounds: overwrite with result_codex_ack from commit-block envelope (post-push); on clean path: use worker-emitted value. Backward-compat: if result_codex_ack absent from envelope (legacy commit-block), retain worker RESULT_CODEX_ACK unchanged — do NOT default to "none" (that would lose a stale signal from the worker).
+        PRIOR_CODEX_ACK     = RESULT_CODEX_ACK   # on fix/wait-rounds: overwrite with result_codex_ack from commit-block envelope (post-push); on clean path: use worker-emitted value.
         PRIOR_ATTEMPTS     += "Round N (fix=<fix_round>/<MAX_FIX>, wait=<wait_round>/<MAX_WAIT>): commit=<RESULT_COMMIT_SHA>; fixes=<RESULT_FIXES>; failures=<RESULT_REMAINING>; acks=<RESULT_REVIEWER_ACKS>; scope-skipped=<scope_skipped_this_round>; spawned=<issues_spawned_this_round>"
         # commit= is the per-round provenance record: the SHA this round pushed,
-        # or the literal `none` on a wait-round. Without it the worker has only
-        # free-form `fixes=` prose plus PRIOR_COMMIT_SHA (the LATEST push), so it
-        # cannot map a finding back to the round that wrote the line — the Step 3
-        # proportionality gate's authorship discriminator then falls through to
-        # its uncertainty branch every time and can never fire (Codex + CodeRabbit,
-        # PR #620). Emit the SHA verbatim; the worker attributes a finding by
+        # or the literal `none` on a wait-round. Emit the SHA verbatim; the worker attributes a finding by
         # blaming its LINE (`git blame -L`) and testing the resulting SHA against
         # these values — not by the summary text, and not by which files a commit
         # touched (a grind commit and an author finding can share a file).
         # failures= is required — subagent's flaky-check bail (3+ rounds)
-        # reads it. Dropping it makes that bail unreachable and the loop
-        # will grind to MAX rounds instead of stopping early on a flaky
-        # check.
-        # acks= is preserved for diagnostics / human review of the loop
-        # transcript; the worker does NOT bail on stale-ack streaks (every
-        # commit-round emits all-stale by design, so a streak is the
-        # healthy case). Genuinely stuck bots fall out via MAX_WAIT.
-        # The fix=/wait= prefix in the round summary lets the worker (which
-        # gets PRIOR_ATTEMPTS in its context block) see budget pressure
-        # without needing the dispatcher to pass MAX_FIX/MAX_WAIT separately.
-        # scope-skipped= and spawned= record this-round contributions to
-        # Invariant 4's cumulative counters — visibility for the operator
-        # reading PRIOR_ATTEMPTS at bail time. Per-thread permalinks and
-        # spawn-issue numbers live in the spawned issues themselves
-        # (filter via `gh issue list --label scope-deferred`); duplicating
-        # them in PRIOR_ATTEMPTS would balloon the worker's context block
-        # for marginal clarity.
+        # reads it.
 
 # Loop exits naturally when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT
 # without ever seeing RESULT_STATUS=clean → fail-CLOSED to BAIL, NOT to
@@ -790,25 +490,12 @@ ON_LOOP_EXHAUSTED — two flavors, branch on which counter overflowed.
                           the thread; otherwise check the Kody check-run and the
                           Kodus dashboard (app installed, branch configured, file limit)" (ADR 0058
                           Decision 6 — a plain `@kody start-review` skips again on a merge-only HEAD).
-  # If both counters happen to overflow on the same round (impossible by
-  # construction — only one increments per round — but defensive), prefer
-  # the fix-round message since fix-rounds represent active engineering
-  # progress that the operator likely cares about more.
-  # NOTE on persistence: STALE_AT_BAIL is derived from PRIOR_REVIEWER_ACKS and
-  # PRIOR_CODEX_ACK, NOT from Step 6.5's transient $STALE_BOTS bash variable —
-  # that variable lives only inside the bash invocation that runs the ledger
-  # snippet and does not survive into the dispatcher's bail handler. Both
-  # PRIOR_REVIEWER_ACKS and PRIOR_CODEX_ACK ARE persisted across rounds (updated
-  # in the Update state block above on every needs_more round), so parsing their
-  # `stale` entries at bail time gives a reliable answer.
 
 COMPLETION:
   ├── Verify checks one more time (defense in depth)
   ├── Recompute ack ledger and assert all entries are <HEAD-SHA> or `none`
   │   (`kody-ai`: <HEAD-SHA> or the ADR 0064 waiver `skipped-unlicensed` only;
   │   the waiver is granted only by the waiver step below)
-  │   (defense in depth — invariant check 2 already gated this, but the
-  │   bot may have re-posted between subagent return and merge time).
   │   A bot that is now `stale` blocks (it re-posted): back into the LOOP
   │   once per reviewed head while a budget remains, else BAIL `env` (#1363,
   │   "Re-entry cap" in references/completion.md).
@@ -826,12 +513,7 @@ COMPLETION:
   │   Ready for Shipping, STOP (or grind again when the kick finds it BEHIND); anything
   │   else → rm both markers, BAIL env. Never merge.
   ├── Write .claude/pr-grind-clean.local at repo root (exit 0 only), only through scripts/pr-grind-clean-marker.sh,
-  │   which re-runs the ack re-query and the ADR 0064 waiver and checks the live head first (#1167). ⚠ The marker MUST stay exactly
-  │   TWO whitespace-separated fields — `<PR_NUMBER> <REVIEWED_HEAD>` (#505). `pre-merge-gate.sh`
-  │   reads field 1 as the PR (any non-digit ⇒ corrupt: marker deleted, merge blocked) and
-  │   field 2 as the 40-hex commit the grind actually validated, which it compares against
-  │   the PR's live `headRefOid` (mismatch or missing ⇒ blocked). Adding a third field is
-  │   harmless to the parser but the SHA must never move off field 2.
+  │   which re-runs the ack re-query and the ADR 0064 waiver and checks the live head first (#1167).
   ├── default → gh pr merge --squash --delete-branch
   ├── --no-merge (exit 0 only) → run the writer at the original-worktree repo root when it differs, report ready
   └── Cleanup ephemeral worktree (skip if NO_WORKTREE=1)
@@ -845,12 +527,7 @@ BAIL:
 
 ### Dispatcher invocation (envelope wrapper)
 
-The fix-round dispatcher call. Every line runs in ONE Bash tool call. The wrapper
-persists the dispatcher's raw stdout byte for byte to a fresh 0600 file in the git
-common directory (shared by every worktree, so it survives the ephemeral worktree's
-removal on bail), relays those bytes to stdout unchanged — "parse the last stdout
-line" above is unaffected — and prints the recovery coordinates on **stderr**, so
-they can never become the last stdout line.
+The fix-round dispatcher call. Every line runs in ONE Bash tool call.
 
 - `PRIOR_COMMIT_SHA` (#668): the dispatcher's remembered LAST FIX-ROUND SHA —
   conversation state, so template-substitute the literal (shell vars do not survive
@@ -864,22 +541,7 @@ they can never become the last stdout line.
   instead of parsing as a shell redirection.
 - `PR_BRANCH` (#890 review): the value Step 0 printed after `PR_BRANCH=`, verbatim, as the
   single line between the `BD890 PR BRANCH END` heredoc markers (the space keeps any
-  valid branch name from ending the heredoc early). The dispatcher pins
-  `full_ref` from HEAD, so the wrapper first requires HEAD to still be that branch —
-  a worker that switched branches mid-round bails `env` before anything is committed
-  or pushed. The quoted heredoc keeps the name out of shell parsing; an unsubstituted
-  placeholder never matches, so it bails too.
-- `PR_NUMBER` is checked with `[ ]` tests, not `printf | grep` (#935): a pipe inside the `if`
-  makes the pre-implementation gate treat every later command as a possible pipe
-  receiver, which is correct fail-closed behaviour under `lastpipe`, and it blocked
-  the whole wrapper. Keep this check pipe-free. The branch-check bail writes its
-  envelope and its stdout copy as two writes, not `| tee`, for the same reason (#889);
-  stdout still gets the bail if the file write fails.
-- No `case` statement anywhere in the wrapper (#1075). The worker's `RESULT_FIXES` and
-  the PR branch are free text pasted into this block. The word `hash` in either makes
-  the gate treat the block as possibly re-pointed, after which it cannot resolve a
-  `case /*)` arm and refuses the whole wrapper. Prefix tests (`${x#/}`) do the same job;
-  `tests/test-marker-glob-specificity.sh` section G pins it.
+  valid branch name from ending the heredoc early).
 
 ```bash
 # bd890-envelope-wrapper:begin
@@ -938,9 +600,7 @@ exit "$_bd890_rc"
 # bd890-envelope-wrapper:end
 ```
 
-The file is never deleted automatically (one small untracked 0600 file per
-dispatch, invisible to `git status`, never pushed, read by no gate); remove it after
-recovery. If the common directory cannot be resolved or `mktemp` fails, the
+If the common directory cannot be resolved or `mktemp` fails, the
 dispatcher never runs — no commit, no push — and the block's last stdout line is an
 `env` bail.
 
@@ -950,7 +610,7 @@ dispatcher never runs — no commit, no push — and the block's last stdout lin
 
 Create an isolated worktree so the user's main workspace stays free for their next task.
 
-Step 0 lives in `scripts/pr-grind-step0.sh` (#1078: inline, its `case` patterns made the helper guard refuse it): the withdrawal of this PR's clean marker from an earlier `--no-merge` run, in this checkout and in every other one `git worktree list` names (#1670; the listing needs git 2.36 or newer; it does not name a main checkout made with `--separate-git-dir`, whose own grinds withdraw its marker: whatever this run ends with, only its own clean verdict may authorize a merge), the base-branch guard, the one contained `gh pr view` (github.com only, #890), the fork refusal, the PR home repository (`pr-head-identity.sh`, #890), worktree resolution (`resolve-pr-worktree.sh`, #421), the grind-provenance base floor (ADR 0036) and the solo-admin opt-in snapshot. Run it as its own Bash call at the session cwd — no `cd` first; the `cd` into the worktree it makes lasts only for the script. Pass the URL argument only when START's "Resolve PR #" recorded a URL invocation, verbatim and inside the single quotes:
+Step 0 is `scripts/pr-grind-step0.sh`. Run it as its own Bash call at the session cwd — no `cd` first; the `cd` into the worktree it makes lasts only for the script. Pass the URL argument only when START's "Resolve PR #" recorded a URL invocation, verbatim and inside the single quotes:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-step0.sh" <PR_NUMBER>
@@ -964,40 +624,11 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-step0.sh" <PR_NUMBER> '<PR_INVOCATI
 - **Exit 1** — a hard BAIL: surface the printed reason and HALT pr-grind. Do not proceed to any later step. A non-trunk base (anything but main/master/develop) bails here unless the operator opted in — `touch .claude/skip-baseref-check.local` in their own terminal, or `export PR_GRIND_ALLOW_NON_MAIN_BASE=1` in the PARENT shell before launching claude (inline `PR_GRIND_ALLOW_NON_MAIN_BASE=1 claude` does not work, same rule as SKIP_LITMUS); never create the skip file yourself.
 - **Exit 2** — bad arguments (nothing on stdout): fix the substitution and re-run.
 
-**Why a worktree:** pr-grind is a different operational mode from the pipeline. Pre-PR phases optimize for local delivery; post-PR grind optimizes for async iteration. An ephemeral worktree gives pr-grind its own branch ownership without hijacking the main workspace.
-
-**Skip with `--no-worktree`:** Optional explicit opt-in to in-place mode. The auto-fallback below handles the common case (branch already checked out *here*), so passing this flag is rarely required — use it when you want to suppress the info-level fallback message or skip the worktree-add attempt entirely.
-
-**Auto-fallback to in-place mode:** `scripts/resolve-pr-worktree.sh` splits `git worktree add`'s `already used by worktree at` failure three ways (#421):
-
-| Branch is… | Resolver does | Emits |
-|---|---|---|
-| free | creates `pr-grind-<PR_NUMBER>` beside the repo root | `WORKTREE_DIR=<new worktree>` |
-| checked out in **this** repo | falls back in-place | `ℹ️` info line, `pr-grind-mode: no-worktree`, `WORKTREE_DIR=<repo-root>` |
-| checked out in **another** worktree | **BAILs**, naming the holder | nothing on stdout; exit 1 |
-
-The third row is the fail-CLOSED fix. Previously *any* `already used by worktree at` fell back to the repo root, so a branch held by another worktree pointed the whole grind at whatever the repo root was on — usually `main` — which read the wrong HEAD for the ack ledger and pushed fix commits straight onto `main`, bypassing the PR. An unusable worktree is the failure case, not the happy path.
-
-Whichever row is taken, the resolver **asserts unconditionally**, before it exits 0, that the resolved directory is on `$PR_BRANCH` **AND** at `$PR_HEAD_SHA`. That assertion, not the split, is the load-bearing guard: it catches this bug class even if a fourth case ever appears.
-
-**Both halves are required — do not document or implement only the name check.** Branch-name equality alone is insufficient: `headRefName` is not globally unique, so a stale or wholly unrelated local branch that merely shares the PR head's name satisfies it. That is routine for fork PRs and for a local branch that never fetched the PR's latest push. The SHA equality is what makes "this is the revision the PR is actually at" true rather than merely plausible.
-
-**When the `pr-grind-mode: no-worktree` line appears, the dispatcher MUST treat the rest of the run as if `--no-worktree` was passed** — set `NO_WORKTREE=1` in every subsequent bash block, skip the worktree cleanup at COMPLETION and BAIL, and write `pr-grind-clean.local` to the current repo root rather than copying it across worktrees. This state has to be carried by Claude across bash invocations because shell variables don't persist; treat the printed marker as the source of truth and propagate it explicitly. The final `WORKTREE_DIR=` line is the resolved path the dispatcher should pass to the subagent context block. **Marker-anchor caveat:** whenever `WORKTREE_DIR` (Step 0's resolved dir) is not the Claude session's cwd — e.g. the resolver ran from, or fell back in-place to, a linked worktree while `/pr-grind` was invoked from a different checkout — the pre-merge gate still anchors on the **session cwd**, not on `WORKTREE_DIR`. The COMPLETION marker-write block must therefore run at the ambient session cwd and must NOT `cd "$WORKTREE_DIR"` first, so `git rev-parse --show-toplevel` resolves to the gate's actual anchor (see "Write the pr-grind-clean marker").
+**When the `pr-grind-mode: no-worktree` line appears, the dispatcher MUST treat the rest of the run as if `--no-worktree` was passed** — set `NO_WORKTREE=1` in every subsequent bash block, skip the worktree cleanup at COMPLETION and BAIL, and write `pr-grind-clean.local` to the current repo root rather than copying it across worktrees. The final `WORKTREE_DIR=` line is the resolved path the dispatcher should pass to the subagent context block.
 
 ### Dispatch a Round (default path)
 
 Build the context block and dispatch the subagent. The block must include everything the subagent needs — it has no memory of prior rounds.
-
-**Write-block preflight before every worker dispatch (#625).** A sibling worktree (or this one) can arm a design-review marker or freeze mid-grind; Step 0 does not catch that. Before each `Agent(subagent_type="pr-grinder", …)` call, run:
-
-```bash
-bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-write-block-preflight.sh" -C "$WORKTREE_DIR"
-```
-
-- **exit 0** — clear, or detector state absent/unreadable/unresolvable (**fail OPEN**). Dispatch.
-- **exit 1** — definite write block. Print the script's stdout (blocking doc + `design-clear.sh` release path, or freeze file + `rm .claude/freeze-scope.local`). BAIL `env` without launching the worker. Do not create the operator-only design-review skip file; do not drain a live sibling marker unless abandoned.
-- **exit 2** — malformed CLI usage only (missing/empty `-C` or unknown arguments). Treat as **fail OPEN**: dispatch. A missing, non-directory, or unresolvable `-C` target returns **exit 0** and also fails open — never invent a block from a malformed or unusable probe target.
-- This check is read-only: it may observe an already-active operator skip lease (mtime + remaining slots) so a definite-block decision stays accurate, but it must not claim/consume a lease slot. The worker's PreToolUse → `env` bail path in `agents/pr-grinder.md` is unchanged.
 
 **Generate a unique `RESULT_FILE` path BEFORE dispatch** so the worker's belt-and-suspenders RESULT-block backup (per `agents/pr-grinder.md` "Output Format") is uniquely scoped to this dispatch attempt. Use `mktemp -t pr-grinder-result.XXXXXXXX` (preferred) or compose `/tmp/pr-grinder-result-${PR_NUMBER}-${ROUND}-$$-$(date +%s%N).txt`; either form prevents a stale leftover from a prior round / session / concurrent grind from being mis-parsed as the current round's output.
 
@@ -1027,17 +658,13 @@ Agent invocation:
 
 After the subagent returns, **scan the response for lines matching `^RESULT_<NAME>: ` and extract each tag's value**. Don't rely on a fixed line count — `RESULT_BAIL_REASON` is only present on bail. Parsing by tag prefix is robust to additions/omissions. If the same tag appears multiple times (e.g., the subagent quotes a review comment that happens to contain `RESULT_STATUS:`), use the **last** occurrence — the canonical block is at the end of the response.
 
-**Legacy tag aliases (deprecated, accepted with warning):** Older worker contracts and third-party adapters use different names for three of the canonical fields. When the canonical tag is missing but its alias is present, treat the alias as a synonym AND emit a one-line `⚠️  deprecated tag <alias>; use <canonical>` notice so the operator can prompt the worker to update.
+**Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/unusable-worker-output.md` before you bail on a worker's output, guess at it, or dispatch again**, when any of these holds:
 
-| Canonical | Legacy alias |
-|---|---|
-| `RESULT_STATUS` | `RESULT_VERDICT` |
-| `RESULT_COMMIT_SHA` | `RESULT_HEAD_SHA` |
-| `RESULT_REVIEWER_ACKS` | `RESULT_ROUND_ACKS` |
+- after that scan there is no `RESULT_STATUS`, or its value is not `clean`, `needs_more` or `bail`;
+- `RESULT_COMMIT_SHA` or `RESULT_REVIEWER_ACKS` is missing, or a legacy tag (`RESULT_VERDICT`, `RESULT_HEAD_SHA`, `RESULT_ROUND_ACKS`) appears;
+- the worker was killed, failed, or came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558).
 
-**Resolution order (matters):** apply alias resolution **first**, then last-occurrence-within-a-name, then validate required tags are present. If you check the bail rule below ("`RESULT_STATUS` missing → bail unparseable") before resolving aliases, a worker that emitted only `RESULT_VERDICT` would be falsely bailed and the alias rule never fires.
-
-**On dual emission:** if BOTH the canonical name and its alias appear in the same response, prefer the canonical and emit `⚠️  worker emitted both <canonical> and <alias>; using canonical — file a worker-contract bug` so the inconsistency surfaces. (Last-occurrence-wins still applies *within* a single name; canonical-vs-alias preference overrides it *across* the pair.)
+It holds the alias rules, the `RESULT_FILE` fallback and the one re-dispatch a stalled round gets.
 
 The full tag set:
 
@@ -1047,48 +674,30 @@ RESULT_COMMIT_SHA: <sha or "none">                    (always present; dispatche
 RESULT_FIXES: <one-line summary>                      (always present)
 RESULT_REMAINING: <one-line or "none">                (always present)
 RESULT_REVIEWER_ACKS: <login=value,login=value,...>   (always present; dispatcher-synthesized on fix-round and wait-round paths; worker-advisory on clean path; values: <short-sha> | none | stale, plus `skipped-unlicensed` for `kody-ai` only — the ADR 0064 waiver, not an ack; early-bail paths emit the all-`none` default initialized before Step 0)
-RESULT_ACK_TIERS: <login=tier,login=tier,...>         (worker tag, additive/backward-compatible; tier ∈ {A,B,C,D,E,K,none} = the ack-ledger tier that produced each bot's HEAD-ack, or `none` when the bot is not HEAD-acked. Invariant 3 reads it ONLY to exempt a HEAD-acked bot with n_total==0 when its tier is D (check-run) or E (commit-status) — bodyless structured acks, see ADR 0001 — and the login is not `kody-ai` (ADR 0058: a HEAD-acked `kody-ai` entry with n_total==0 always bails; a stale or none ack skips this gate (stale waits; `kody-ai=none` on the clean path is an unrefreshed default and bails, Decision 7)). A `kody-ai` waived under ADR 0064 (`skipped-unlicensed`) is tier `none`; the token is never a tier letter. MISSING TAG (old-contract worker) → Invariant 3 falls back to its strict pre-ADR-0001 behavior (n_total==0 on a HEAD-ack always bails); do NOT bail "subagent output unparseable" on a missing RESULT_ACK_TIERS — additive, not version-pinned.)
-RESULT_CODEX_ACK: <short-sha | stale | none>          (Codex's ack, gated like a registered bot but tracked SEPARATELY from RESULT_REVIEWER_ACKS because none of its three ack tiers are the SHA-keyed structured acks the other bots use. `stale` blocks `clean` AND counts as a legitimate wait-round in the no-progress invariant (Invariant 1 — a Codex-only wait-round must not be misread as no-progress); `<short-sha>` = acked HEAD via ANY of: a 👍 reaction newer than the last push (Tier F, timestamp-keyed — the freshness check is specific to this tier), a clean-verdict issue comment naming HEAD (Tier G, #690, SHA-keyed — no freshness window, the SHA equality IS the proof), or a resolved-and-current-head inline thread (Tier A, resolution-state-keyed). Codex findings (unresolved/outdated threads, COMMENTED /reviews) resolve to `stale`, never a SHA; `none` = not on this PR, non-gating. Additive/backward-compatible: MISSING TAG (old-contract worker) → treat as empty (`!= stale`), so Invariant 1 falls back to its registered-bot-only behavior. Do NOT bail "subagent output unparseable" on a missing RESULT_CODEX_ACK — additive, not version-pinned.)
-RESULT_BOT_LEDGER: <login=n_act/n_total:disp,...>     (always present; entries shape: `<login>=<n_actionable>/<n_total>:<disposition>`; early-bail paths emit the all-`0/0:none` default; gates Invariant 3 — see Dispatcher Loop. n_actionable and n_total are different units — findings (decided per-finding) vs artifacts (review/comment entries examined); a single artifact can contain multiple findings, so n_actionable > n_total (e.g., `<bot>=2/1:fixed both`) is legitimate, not a typo. Invariant 3 only requires n_total >= 1 for HEAD-acked bots; it does NOT enforce n_actionable <= n_total. See `agents/pr-grinder.md` Step 3 worked examples. Disposition prose MUST NOT contain commas; entries are split on `,` and a comma inside a disposition would corrupt the parse. Disposition MAY carry `+`-joined `scope-skipped:<reason>:<count>` segments — Invariant 4 sums those counts across all bots/rounds against the ≤5 cumulative cap)
-RESULT_ISSUES_SPAWNED: <issue,issue,... or "none">    (always present in the new contract; comma-separated GitHub issue numbers spawned this round via the out-of-scope-acknowledged workflow; gates Invariant 4 — cumulative count across rounds caps at 3. Backward compatibility: missing tag entirely → treat as "none" / zero contribution. Old-contract workers (pre-out-of-scope-flow) never emitted this tag and operate under pre-Invariant-4 semantics for the rest of their grind; new-contract workers always emit it. Do NOT bail "subagent output unparseable" on a missing RESULT_ISSUES_SPAWNED — the protocol is additive, not version-pinned.)
+RESULT_ACK_TIERS: <login=tier,login=tier,...>         (worker tag, additive/backward-compatible; tier ∈ {A,B,C,D,E,K,none} = the ack-ledger tier that produced each bot's HEAD-ack, or `none` when the bot is not HEAD-acked. MISSING TAG (old-contract worker) → Invariant 3 falls back to its strict pre-ADR-0001 behavior (n_total==0 on a HEAD-ack always bails); do NOT bail "subagent output unparseable" on a missing RESULT_ACK_TIERS — additive, not version-pinned.)
+RESULT_CODEX_ACK: <short-sha | stale | none>          (Codex's ack, gated like a registered bot but tracked SEPARATELY from RESULT_REVIEWER_ACKS because none of its three ack tiers are the SHA-keyed structured acks the other bots use. Additive/backward-compatible: MISSING TAG (old-contract worker) → treat as empty (`!= stale`), so Invariant 1 falls back to its registered-bot-only behavior. Do NOT bail "subagent output unparseable" on a missing RESULT_CODEX_ACK — additive, not version-pinned.)
+RESULT_BOT_LEDGER: <login=n_act/n_total:disp,...>     (always present; entries shape: `<login>=<n_actionable>/<n_total>:<disposition>`; early-bail paths emit the all-`0/0:none` default; gates Invariant 3 — see Dispatcher Loop. Disposition prose MUST NOT contain commas; entries are split on `,` and a comma inside a disposition would corrupt the parse. Disposition MAY carry `+`-joined `scope-skipped:<reason>:<count>` segments — Invariant 4 sums those counts across all bots/rounds against the ≤5 cumulative cap)
+RESULT_ISSUES_SPAWNED: <issue,issue,... or "none">    (always present in the new contract; comma-separated GitHub issue numbers spawned this round via the out-of-scope-acknowledged workflow; gates Invariant 4 — cumulative count across rounds caps at 3. Backward compatibility: missing tag entirely → treat as "none" / zero contribution. Do NOT bail "subagent output unparseable" on a missing RESULT_ISSUES_SPAWNED — the protocol is additive, not version-pinned.)
 RESULT_BAIL_REASON: <one-line free-form prose>        (present only when status=bail; for human consumption — NEVER substring-matched for control flow)
 RESULT_BAIL_CATEGORY: judgment | env | budget | policy  (present only when status=bail; `budget` and `policy` are dispatcher-only — emitted when the loop exhausts or when an external org-policy gate blocks merge that pr-grind cannot resolve via fix-rounds or wait-rounds, e.g. required-approver gap)
 ```
 
 ### Dispatcher commit-block contract (`scripts/dispatcher-commit-block.sh`)
 
-Inputs (env vars, required):
-- `WORKTREE_DIR`, `CLAUDE_PLUGIN_ROOT`, `PR_NUMBER`, `RESULT_STATUS`, `RESULT_FIXES`.
-- `PR_HEAD_HOST`, `PR_HEAD_OWNER`, `PR_HEAD_NAME` (#890) — the PR's home repository from Step 0's `pr-head-identity.sh`. Validated on every invocation before routing; missing or malformed → `env` bail. The fix-round push goes only to named `origin` whose single effective push URL is this repository, as `NEW_COMMIT_SHA:refs/heads/<branch>` (no upstream, `pushDefault` or `push.default` dependence). Every post-commit push bail carries a `[full_ref=… NEW_COMMIT_SHA=… pr_number=… push_dest_id=… push_repo_id=… pre_push_tip=… tip_lookup=…]` trailer for "Push bail recovery (manual only)".
+The required inputs are the ones the wrapper above sets. The success envelopes, key by key, are in `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/commit-block-contract.md`.
 
 Inputs (env vars, optional; default 0/empty):
 - `NO_WORKTREE` - `1` enables the pre-dispatch baseline check for no-worktree mode (worker runs in the repo root and shares the parent index).
 - `PRE_DISPATCH_BASELINE` - JSON array of paths staged before worker dispatch; required when `NO_WORKTREE=1`.
 - `BUSDRIVER_ALLOW_NO_COMMITLINT` - `1` allows a missing local commitlint binary.
-- `PRIOR_COMMIT_SHA` - the last FIX-round's reported commit SHA (dispatcher state, default `none`; retained across wait-rounds, which report `none`). The wait-round landed-fix check (#668) uses it to bind the reported SHA to THIS round: a clean-index invocation whose pinned HEAD equals `PRIOR_COMMIT_SHA` is sitting on an already-counted fix and must report `none`, never double-count it.
 
 Outputs (stdout, exactly one JSON object on the last line):
-Every success envelope carries `result_ack_tiers` AND `result_codex_ack`, ALWAYS computed from the same ack-ledger pass as `result_reviewer_acks` (ADR 0001 core invariant — they are never desynced):
-- Success (fix-round): `{"status":"success","result_commit_sha":"<sha>","result_reviewer_acks":"login=value,...","result_ack_tiers":"login=tier,...","result_codex_ack":"<sha|stale|none>"}` — post-push synthesis computes acks, tiers, AND codex_ack from one ack-ledger pass over the new HEAD. Degrades to all-`stale` acks + all-`none` tiers + `"stale"` codex_ack if the post-push GitHub-state fetch fails (stale-codex on degraded fetch prevents Invariant 1 from misclassifying as no-progress).
-- Success (wait-round): `{"status":"success","result_commit_sha":"none","result_reviewer_acks":"login=value,...","result_ack_tiers":"login=tier,...","result_codex_ack":"<sha|stale|none>"}` — refreshes acks, tiers, AND codex_ack from one ack-ledger pass, so a bot that bodyless-acks HEAD (e.g. <bot>=<sha> tier=D) is exemptible even while slower bots stay stale. Codex ack reflects the current reaction state.
-- Success (clean pass-through): `{"status":"success","result_commit_sha":"none","result_reviewer_acks":"login=value,...","result_ack_tiers":"<worker RESULT_ACK_TIERS verbatim>","result_codex_ack":"<worker RESULT_CODEX_ACK verbatim>"}` — passes the worker's acks, tiers, AND codex_ack through unchanged (one worker Step 6.5 pass). Falls back to all-`none` tiers / `"none"` codex_ack only if the caller omitted the respective tags (fail-CLOSED for tiers; `"none"` default for codex is safe on clean path since a stale Codex would block clean).
 - Bail: `{"bail_category":"judgment|env|budget|policy","bail_reason":"<string>"}`
 
 Exit code:
 - `0` on success envelope.
 - `1` on bail envelope.
 - `2` on internal-error precondition failures.
-
-**Stdout-parse fallback to the dispatcher-allocated `RESULT_FILE`:** if scanning the worker's stdout for `^RESULT_<NAME>: ` produces no `RESULT_STATUS` after alias resolution **OR** produces a `RESULT_STATUS` whose value isn't one of `clean`, `needs_more`, `bail`, DO NOT immediately bail. First try reading `$RESULT_FILE` (the unique path you allocated in the context block above); if it exists and yields a `RESULT_STATUS` whose value IS one of the three canonical values (after the same alias resolution and last-occurrence rules), use those tags. The worker writes this file immediately before stdout emission per the contract in `agents/pr-grinder.md`, so it should be present on the filesystem even when stdout was truncated, reformatted by the SDK, polluted by mid-prompt output, OR contained a malformed `RESULT_STATUS` value. Only bail "subagent output unparseable" if BOTH stdout and the file fail to yield a `RESULT_STATUS` with a canonical value.
-
-The fallback fires on EITHER missing OR invalid `RESULT_STATUS`. A worker that emitted `RESULT_STATUS: garbage` on stdout and `RESULT_STATUS: clean` to the file should be treated as `clean`, not bailed — stdout pollution should not override a well-formed file backup.
-
-If after both probes `RESULT_STATUS` is still missing or its value still isn't one of the three valid options, and the #558 stalled-worker exception below does not apply, then bail "subagent output unparseable" — do not guess.
-
-**Exception — a stalled worker is not an operator stop (#558).** The harness kills a worker whose next model turn never arrives and reports the kill as `[Request interrupted by user]` (or, for a background worker, as a killed/failed task). In every observed case the kill landed exactly 600s after the worker's last event; a genuine operator interrupt lands within ~45s, and it stops this dispatcher's turn too. So treat that result as a stall only when all three hold: your own turn is still running, no operator message has arrived since the dispatch, and the dispatched worker's own transcript shows at least 600s between its last event and the kill. Read exactly one transcript: `~/.claude/projects/<project>/<session>/subagents/agent-<agentId>.jsonl`, where `<agentId>` is the id the dispatch returned (its `agent-<agentId>.meta.json` carries the dispatching call's `toolUseId`, which must match). Never pick one by globbing `agent-*.jsonl` or by recency — another round's or another subagent's gap proves nothing about this worker. If you cannot establish the gap — a worker that failed quickly, an id you cannot bind, or a transcript you cannot read — it is not a stall: use the unparseable bail above. A stall is never the operator's decision, and never ends the run `TERMINAL`.
-1. Apply the `RESULT_FILE` fallback above first. A worker that hung after writing the file finished its round, so use its tags.
-2. If the file yields no canonical `RESULT_STATUS`, confirm the worktree HEAD still equals the `GRIND_HEAD_SHA` you dispatched with. Workers never commit or push (the dispatcher owns both), so a moved HEAD means something else wrote to the branch: BAIL `env`. Otherwise re-dispatch the SAME round once. Keep the same `ROUND`, and charge neither `--max-fix` nor `--max-wait`, because the killed attempt produced no round outcome. Carry `total_scope_skipped` and `total_issues_spawned` forward unchanged. The dispatcher does not add the killed attempt's out-of-scope dispositions itself: that is the same bound a fresh `/pr-grind` invocation already accepts when it resets both counters, and the worker's per-round cap of 3 limits what one attempt can leave uncounted. This is an accepted bound, not a defect: a disposition the killed attempt fully completed (reply posted and thread resolved) is invisible to the retry, which sees only unresolved threads, so Invariant 4 can overshoot either cap by at most 3 after a stall. Do not reconstruct them from GitHub timestamps; concurrent grinds and second-resolution timestamps make that count wrong in both directions. Allocate a fresh `RESULT_FILE`, re-run the provenance and preflight steps, and BAIL `env` if the refreshed `GRIND_HEAD_SHA` differs from the one you dispatched with (the branch moved between the check and the refresh); otherwise add a context line saying the previous attempt stalled, that the worktree and the index may both hold its partial edits (staged, unstaged or untracked), and that the worker must reconcile them and `git add` every fix it keeps, because the dispatcher commits only the index. That context line must also spell out the deduplication below, because the worker does not read this file and its out-of-scope workflow otherwise creates an issue for every spawn-reason dismissal. The new worker re-verifies and stages those edits, and treats a thread that already carries a `pr-grind: out-of-scope` reply, or a `scope-deferred` issue whose body opens with that thread's permalink, as handled instead of spawning another issue: it finishes whatever that disposition left undone (posting the reply citing the issue, resolving the thread). It records each disposition it finishes as its own round's dismissal in `RESULT_BOT_LEDGER` (and the issue it cites in `RESULT_ISSUES_SPAWNED`), so the normal accumulation counts every half-done disposition the retry can see; only one the killed attempt fully completed stays uncounted, within the per-round cap above.
-3. If the re-dispatch stalls too, BAIL `env` with reason `pr-grinder stalled twice on round <N> (#558)`.
 
 ### Push bail recovery (manual only)
 
@@ -1109,9 +718,7 @@ split from memory — `--match-head-commit`, the marker's second field
 marker write and `gh pr merge` be SEPARATE Bash tool calls are all defined only
 in that file.
 
-Reaching this point without reading it is a bug, not a shortcut. It is split
-out solely to keep ~23k tokens of merge-path detail out of every fix/wait round
-— it is not optional, and nothing above replaces it.
+Reaching this point without reading it is a bug, not a shortcut.
 </CRITICAL>
 
 Enter here when the loop returns `RESULT_STATUS=clean` and Invariants 1–4 pass.
@@ -1127,7 +734,7 @@ On BAIL, go to BAIL — not here.
 | `--max N` | **Deprecated alias** that sets both `--max-fix` and `--max-wait` to N. Emits a `⚠️  --max is deprecated; use --max-fix and --max-wait` warning. Cannot be combined with `--max-fix` or `--max-wait` — combining bails with `conflicting flags`. | unset |
 | `--no-worktree` | Skip worktree creation, work in current directory. Same behavior auto-engages without the flag if the branch is already checked out **in this repo**; if another worktree holds it, Step 0 BAILs instead of falling back (#421) — see Step 0 fallback. | Off (creates worktree) |
 | `--no-merge` | Skip merge after grinding clean — just declare "Ready for merge". Reached only when Shipping routing returns `merge`; a Shipping-routed PR stops at Ready for Shipping with no marker regardless (ADR 0054); there `--no-merge` only stops pr-grind from posting the Shipping kick (ADR 0055) | Off (merges by default) |
-| `--admin-on-approver-gap` | Opt-in auto-escalation when the approver gap is the sole remaining merge-gate blocker. Eligibility (ALL must hold): CI green, bots ack HEAD, all threads resolved, no failing required checks; author has `admin` or `maintain` repo permission; `.github/workflows/bypass-audit.yml` exists in the repo. With all gates green, the dispatcher runs `gh pr merge <PR> --squash --delete-branch --admin` and logs the event to `.claude/bypass-log.jsonl` (`event: pr-grind-admin-on-approver-gap`). **Fail-CLOSED when no audit workflow exists** — the flag is ignored without a trail and the dispatcher surfaces the operator-decision message instead. Off by default. **Alternative — per-repo opt-in:** for repos where the operator is structurally the sole human with PR-approval capability (no other humans with write/maintain/admin could ever approve), drop `.claude/pr-grind-auto-admin-solo.local` once (gitignored, same pattern as `skip-litmus.local`) and pr-grind treats the flag as implicit. The same eligibility gates apply, plus a live structural check that `HUMAN_ADMIN_COUNT==1` (counting humans with `permissions.push==true` — write/maintain/admin) and the author is that one approval-capable human. The opt-in self-revokes if a second approval-capable human appears — a contractor with write permission alone is enough to invalidate it. **Anti-self-bypass (snapshot-anchored, three conditions):** the opt-in file must be at least 30s old AT pr-grind INVOCATION START (Step 0), not at Completion. Step 0 snapshots the file's mtime to a per-PR snapshot at `.claude/.pr-grind-solo-opt-in-snapshot-<PR>.local` (written 0600) only when the file is already ≥30s old; Completion auto-fires only when (1) the per-PR snapshot exists, (2) its recorded mtime equals the opt-in file's current mtime, AND (3) the snapshot file's own filesystem mtime is ≥30s after the opt-in file's mtime (defeats a same-NOW forge where an attacker creates both files in one action with identical mtimes). A mid-run touch (no snapshot) or mid-run replacement (mismatch) both invalidate the opt-in for the current run. The per-PR scoping prevents concurrent pr-grind runs on different PRs from racing on shared state. Snapshot and opt-in file both live in the MAIN repo's `.claude/`, not the ephemeral worktree. The audit-log event is distinct: `pr-grind-admin-on-approver-gap-solo-admin-auto` with `trigger: "solo-admin-auto"` and `human_admin_count` recorded (variable name preserved for backward compat; semantic is now "humans with PR-approval capability"). | Off (surfaces decision message) |
+| `--admin-on-approver-gap` | Opt-in auto-escalation when the approver gap is the sole remaining merge-gate blocker. Eligibility (ALL must hold): CI green, bots ack HEAD, all threads resolved, no failing required checks; author has `admin` or `maintain` repo permission; `.github/workflows/bypass-audit.yml` exists in the repo. **Fail-CLOSED when no audit workflow exists** — the flag is ignored without a trail and the dispatcher surfaces the operator-decision message instead. Off by default. **Per-repo opt-in:** `.claude/pr-grind-auto-admin-solo.local` in the MAIN repo makes the flag implicit when the operator is the only human who could approve. Only the operator creates it, in their own terminal. Its conditions are in `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/solo-admin-opt-in.md`; read it when that file exists or the user asks about it. | Off (surfaces decision message) |
 
 ## User-Created Skip File
 
@@ -1137,20 +744,13 @@ When the user wants to bypass the pre-merge gate (e.g., pr-grind stuck in a loop
 
 - Skip file: `.claude/skip-pr-grind.local`
 - Trigger: `gh pr merge`
-- On <30s rejection: gate **deletes** the file (user must `touch` again).
-- **Freshness window: 30s..3600s.** The gate silently deletes files ≥1h old without bypassing — the user has up to 1 hour between `touch` and the merge retry.
-- **Deferred consumption** (unique to pre-merge — added to fix the consume-on-gate-pass-but-API-fail bug surfaced during PR #115's dogfood): the PreToolUse gate writes a pending claim to `.claude/.merge-bypass-pending.local` and leaves the skip file alone. The PostToolUse hook `post-merge-confirm-bypass.sh` consumes the skip file ONLY when `gh pr merge` confirms success. On merge failure (`X Pull request is not mergeable`, conflicts, branch protection) that the GitHub API does not later confirm `MERGED`, ambiguous output, mtime tamper, or PR-number mismatch between the claim and the executed command, the skip file is preserved so the operator can retry without a re-touch. An **accepted** `--auto` queue is not one of these preserved cases (#664): GitHub lands that merge with no further hook event to confirm it later, so the token is consumed immediately (`reason: auto-merge-accepted-token-spent`) rather than left armed for a merge nothing will ever re-check. Audit events all log to `.claude/bypass-log.jsonl` — see the event taxonomy in `docs/observability.md`.
-- **Explicit-PR requirement when using the bypass**: `gh pr merge` (no PR number, auto-detect from current branch) records `merge_pr=unknown` in the pending claim. Confirmation then refuses to consume the bypass token (treated as `-released-mismatch` to prevent cross-PR token reuse via branch-switching). The merge itself proceeds (the gate already authorized it), but the bypass log will show `skip-pr-grind-released-mismatch` rather than `-consumed`, and the skip file remains valid until **1h after the original `touch`** (the 3600s window is anchored to the skip file's mtime, NOT to the failed merge — a released token does not refresh its clock). To get a clean audit trail and consume the bypass token, pass the PR number explicitly: `gh pr merge 42 --squash`.
+- Valid 30s..3600s after the user's `touch`. NEVER create or verify it yourself.
 
-When emitting the verbatim message template (from the canonical protocol — see below), tell the user "the file must be touched within the last hour — the gate rejects ages of 3600s or more" so they don't sit on it indefinitely. Otherwise the protocol is identical to other gates: 35s `Monitor` wait, no Bash verification, NEVER create the skip file yourself, etc.
-
-**Stale-file recovery (pr-grind only):** If `gh pr merge` blocks after the user has already run `touch` and Claude has waited the 35s, the skip file may have expired (≥3600s since `touch`). The gate silently deletes stale files without bypassing — there's no "stale" message. Ask the user to `touch` again and restart the 35s wait. Note that with deferred consumption, a failed merge no longer requires a re-touch unless the file actually aged past 3600s — or unless GitHub reports the PR `MERGED` anyway (the `--delete-branch` worktree-conflict shape), in which case the token is correctly spent on the merge it authorized (#664).
+**Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/skip-pr-grind.md` before you ask the user for this file and before you retry a merge with it.** It says what spends the file, what keeps it, and why the merge must name the PR number.
 
 **Full protocol** — verbatim message template (with `<GATE>` substitution), `Monitor`-based 35s wait pattern, and hard rules — lives canonically in `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/skip-file-protocol.md`. The protocol is identical across all busdriver gates; only the pre-merge specifics in the bullets above differ.
 
 ## Integration
 
-- **Pairs with:** `finishing-a-development-branch` (Phase 6 creates the PR and cleans up its worktree, then `/pr-grind` creates its own ephemeral worktree for the feedback loop)
-- **Worktree lifecycle:** pr-grind owns its worktree from creation to cleanup — independent of the pipeline's Phase 3 worktree.
 - **Gate:** Litmus runs inside the dispatcher-owned commit block before each fix commit; pre-merge gate fires on `gh pr merge` (skip: `.claude/skip-pr-grind.local`)
 - **Subagent:** `pr-grinder` (opus) — receives one-round dispatch, returns RESULT_* tags. See `agents/pr-grinder.md`.

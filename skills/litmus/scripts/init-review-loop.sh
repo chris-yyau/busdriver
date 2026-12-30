@@ -442,10 +442,14 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
                 exit 0
             fi
             # #1683: the run stopped on the diff's size, before any reviewer was asked. The loop
-            # is unspent, so the split reviews its first group in it. Kept as it is, never reset.
-            if [ "$_T_TERM" = too_large ] \
+            # is unspent (iteration 1: a retirement carries spent rounds over), so the split
+            # reviews its first group in it. Kept as it is, never reset. Two checkouts without
+            # a branch key compare equal above, so a key is required here.
+            if [ "$_T_TERM" = too_large ] && [ -n "$(lineage_key || true)" ] \
+               && [ "$(get_yaml_value iteration "$STATE_FILE" 2>/dev/null)" = "1" ] \
                && [ "$(get_yaml_value active "$STATE_FILE" 2>/dev/null)" = "true" ]; then
-                echo "✅ The review loop is ready (mode=$_T_REQ, iteration $(get_yaml_value iteration "$STATE_FILE")/$(get_yaml_value max_iterations "$STATE_FILE")): the last run found the diff too large and reviewed nothing"
+                echo "✅ The review loop is ready (mode=$_T_REQ): the last run found the diff too large and reviewed nothing"
+                echo "   Its limit of $(get_yaml_value max_iterations "$STATE_FILE") rounds and its completion promise stay as first set"
                 echo "   Make that diff smaller, or raise the limit it named, then run: /bin/bash -p $SCRIPT_DIR/run-review-loop.sh"
                 exit 0
             fi

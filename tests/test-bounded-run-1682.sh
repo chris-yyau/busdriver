@@ -78,8 +78,8 @@ check "a command that leaves the group is killed" "124 1 yes gone" \
 started() { for i in $(seq 100); do [ ! -s "$TMP/groups" ] || return 0; sleep 0.1; done; echo "FAIL: the command did not start"; exit 1; }
 new_run
 /bin/bash -p "$RUN" 20 -- "$TMP/stubborn" & pid=$!
-started; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
-check "stopping bounded-run stops the command" "143 0" "$rc $(left)"
+started; SECONDS=0; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
+check "stopping bounded-run stops the command at once" "143 0 yes" "$rc $(left) $([ "$SECONDS" -le 6 ] && echo yes || echo "no, $SECONDS s")"
 
 new_run
 /bin/bash -p "$RUN" 20 -- "$TMP/stubborn" & pid=$!

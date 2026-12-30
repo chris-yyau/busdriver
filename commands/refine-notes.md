@@ -25,7 +25,7 @@ If issues found, propose fixes and wait for user approval before proceeding. If 
 
 ## Phase 2: Thematic Analysis
 
-Leave out every note whose lesson still has a row in `~/.claude/rules/lessons.md`, here and in the phases below: the row already loads in every session, and `/reflect` owns both until the row goes.
+Leave out every note whose lesson still has a row in `~/.claude/rules/lessons.md`, here and in the phases below: the row already loads in every session, and the `busdriver:reflect` skill owns both until the row goes.
 
 Read `~/.claude/notes/NOTES.md` and identify thematic groups across all sections (e.g., `## Council Lessons`, `## Behavioral Rules`, etc.). If no thematic sections are found, report that no groupable notes exist and skip to Phase 3.
 

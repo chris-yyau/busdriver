@@ -950,7 +950,7 @@ dispatcher never runs — no commit, no push — and the block's last stdout lin
 
 Create an isolated worktree so the user's main workspace stays free for their next task.
 
-Step 0 lives in `scripts/pr-grind-step0.sh` (#1078: inline, its `case` patterns made the helper guard refuse it): the base-branch guard, the one contained `gh pr view` (github.com only, #890), the fork refusal, the PR home repository (`pr-head-identity.sh`, #890), worktree resolution (`resolve-pr-worktree.sh`, #421), the grind-provenance base floor (ADR 0036) and the solo-admin opt-in snapshot. Run it as its own Bash call at the session cwd — no `cd` first; the `cd` into the worktree it makes lasts only for the script. Pass the URL argument only when START's "Resolve PR #" recorded a URL invocation, verbatim and inside the single quotes:
+Step 0 lives in `scripts/pr-grind-step0.sh` (#1078: inline, its `case` patterns made the helper guard refuse it): the withdrawal of this PR's clean marker from an earlier `--no-merge` run, in this checkout and in every other one `git worktree list` names (#1670; the listing needs git 2.36 or newer; it does not name a main checkout made with `--separate-git-dir`, whose own grinds withdraw its marker: whatever this run ends with, only its own clean verdict may authorize a merge), the base-branch guard, the one contained `gh pr view` (github.com only, #890), the fork refusal, the PR home repository (`pr-head-identity.sh`, #890), worktree resolution (`resolve-pr-worktree.sh`, #421), the grind-provenance base floor (ADR 0036) and the solo-admin opt-in snapshot. Run it as its own Bash call at the session cwd — no `cd` first; the `cd` into the worktree it makes lasts only for the script. Pass the URL argument only when START's "Resolve PR #" recorded a URL invocation, verbatim and inside the single quotes:
 
 ```bash
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-step0.sh" <PR_NUMBER>
@@ -1146,7 +1146,7 @@ When emitting the verbatim message template (from the canonical protocol — see
 
 **Stale-file recovery (pr-grind only):** If `gh pr merge` blocks after the user has already run `touch` and Claude has waited the 35s, the skip file may have expired (≥3600s since `touch`). The gate silently deletes stale files without bypassing — there's no "stale" message. Ask the user to `touch` again and restart the 35s wait. Note that with deferred consumption, a failed merge no longer requires a re-touch unless the file actually aged past 3600s — or unless GitHub reports the PR `MERGED` anyway (the `--delete-branch` worktree-conflict shape), in which case the token is correctly spent on the merge it authorized (#664).
 
-**Full protocol** — verbatim message template (with `<GATE>` substitution), `Monitor`-based 35s wait pattern, and hard rules — lives canonically in `skills/blueprint-review/SKILL.md` → "User-Created Skip File". The protocol is identical across all busdriver gates; only the pre-merge specifics in the bullets above differ.
+**Full protocol** — verbatim message template (with `<GATE>` substitution), `Monitor`-based 35s wait pattern, and hard rules — lives canonically in `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/skip-file-protocol.md`. The protocol is identical across all busdriver gates; only the pre-merge specifics in the bullets above differ.
 
 ## Integration
 

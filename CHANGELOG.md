@@ -1,3 +1,31 @@
+## [8.0.8](https://github.com/chris-yyau/busdriver/compare/v8.0.7...v8.0.8) (2026-12-30)
+
+
+### Performance Improvements
+
+* **skills:** make litmus and blueprint-review one page each ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1678](https://github.com/chris-yyau/busdriver/issues/1678)) ([e7b3d3c](https://github.com/chris-yyau/busdriver/commit/e7b3d3cd25ae29f954d1466e52f9e21a5e9017be))
+
+## [8.0.7](https://github.com/chris-yyau/busdriver/compare/v8.0.6...v8.0.7) (2026-12-30)
+
+
+### Bug Fixes
+
+* **litmus:** let init reuse a loop that stopped on size ([#1683](https://github.com/chris-yyau/busdriver/issues/1683)) ([#1688](https://github.com/chris-yyau/busdriver/issues/1688)) ([948be4f](https://github.com/chris-yyau/busdriver/commit/948be4f0dffcf56f6aacefdea241a5471c1d401e))
+
+## [8.0.6](https://github.com/chris-yyau/busdriver/compare/v8.0.5...v8.0.6) (2026-12-30)
+
+
+### Bug Fixes
+
+* **pr-grind:** withdraw an earlier clean marker when a grind starts ([#1670](https://github.com/chris-yyau/busdriver/issues/1670)) ([#1676](https://github.com/chris-yyau/busdriver/issues/1676)) ([494630d](https://github.com/chris-yyau/busdriver/commit/494630dc714e626b439b82f1321b09c788b25fb6))
+
+## [8.0.5](https://github.com/chris-yyau/busdriver/compare/v8.0.4...v8.0.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **hooks:** accept names that start with two dots inside the root ([#1651](https://github.com/chris-yyau/busdriver/issues/1651)) ([#1686](https://github.com/chris-yyau/busdriver/issues/1686)) ([b52a26f](https://github.com/chris-yyau/busdriver/commit/b52a26fe2a8c87df523919612aef31cc2ac890cf))
+
 ## [8.0.4](https://github.com/chris-yyau/busdriver/compare/v8.0.3...v8.0.4) (2026-12-30)
 
 

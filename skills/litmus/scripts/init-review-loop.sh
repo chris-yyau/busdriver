@@ -430,15 +430,29 @@ if [ "$FORCE" != "true" ] && [ -f "$STATE_FILE" ]; then
         # successor installed by another checkout would be reported complete here and refused
         # by the writer at every completion afterwards. One skipped test is how a shortcut
         # around a guard becomes a way around the guard.
-        if [ -z "$_T_JOURNAL" ] && [ -n "$(ledger_query successor_of "$_T_CYCLE")" ] \
+        if [ -z "$_T_JOURNAL" ] \
            && [ "$(ledger_query birth_key "$_T_CYCLE")" = "$(lineage_key || true)" ] \
            && { [ "$_T_REQ" != pr ] || [ -n "$(lineage_key || true)" ]; } \
            && _t_live "$_T_CYCLE" \
            && [ "$(ledger_query cycle_attempts "$_T_CYCLE")" = "0" ] \
-           && [ "$(get_yaml_value review_mode "$STATE_FILE" 2>/dev/null)" = "$_T_REQ" ] \
-           && [ -z "$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null)" ]; then
-            echo "✅ Successor cycle $_T_CYCLE is already installed (mode=$_T_REQ)"
-            exit 0
+           && [ "$(get_yaml_value review_mode "$STATE_FILE" 2>/dev/null)" = "$_T_REQ" ]; then
+            _T_TERM=$(get_yaml_value terminal_status "$STATE_FILE" 2>/dev/null || true)
+            if [ -z "$_T_TERM" ] && [ -n "$(ledger_query successor_of "$_T_CYCLE")" ]; then
+                echo "✅ Successor cycle $_T_CYCLE is already installed (mode=$_T_REQ)"
+                exit 0
+            fi
+            # #1683: the run stopped on the diff's size, before any reviewer was asked. The loop
+            # is unspent (iteration 1: a retirement carries spent rounds over), so the split
+            # reviews its first group in it. Kept as it is, never reset. Two checkouts without
+            # a branch key compare equal above, so a key is required here.
+            if [ "$_T_TERM" = too_large ] && [ -n "$(lineage_key || true)" ] \
+               && [ "$(get_yaml_value iteration "$STATE_FILE" 2>/dev/null)" = "1" ] \
+               && [ "$(get_yaml_value active "$STATE_FILE" 2>/dev/null)" = "true" ]; then
+                echo "✅ The review loop is ready (mode=$_T_REQ): the last run found the diff too large and reviewed nothing"
+                echo "   Its limit of $(get_yaml_value max_iterations "$STATE_FILE") rounds and its completion promise stay as first set"
+                echo "   Make that diff smaller, or raise the limit it named, then run: /bin/bash -p $SCRIPT_DIR/run-review-loop.sh"
+                exit 0
+            fi
         fi
     fi
     # Read once: the branch whose cycle this is found to be is the branch its retirement names.

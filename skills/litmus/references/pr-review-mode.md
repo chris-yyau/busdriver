@@ -1,6 +1,6 @@
 # PR Review Mode (Deep — Codex + enforced security backstop)
 
-> Loaded on demand by `litmus/SKILL.md` when the pre-PR gate blocks `gh pr create`. Not needed on the common commit path. The shared env-var configuration stays in `SKILL.md`.
+> Loaded on demand by `litmus/SKILL.md` when the pre-PR gate blocks `gh pr create`. Not needed on the common commit path. The shared env-var configuration is in `configuration.md`.
 
 When the pre-PR gate blocks `gh pr create`, run the full deep review. **Codex owns the deep multi-lens pass over the whole `base...HEAD` diff; a single read-only Opus agent acts as an independent cross-model security/bugs backstop.** The gate passes only when BOTH voices are clear — enforced by machine-checked artifacts, not prose.
 
@@ -164,7 +164,7 @@ The store lives **outside the repository** — `<password-db home>/.claude/litmu
 
 > **Status: planned follow-up — NOT yet wired.** This section is the *spec* for the
 > benchmark, not a description of current behavior: `run-review-loop.sh` does not yet
-> dispatch `LITMUS_PR_BENCHMARK`, so setting it currently has no effect. It is
+> dispatch `LITMUS_PR_BENCHMARK`, so setting it currently does nothing. It is
 > deliberately deferred (ADR 0006): its only purpose is to gather data on whether a
 > third model family earns a gating seat — a question already settled for this
 > solo repo — so building it now would be speculative. Implement it only when a real
@@ -190,4 +190,4 @@ Use the benchmark JSONL + metrics report to decide if a family's *net-new* catch
 
 ## User-Created Skip File
 
-The emergency escape hatch is a user-created `.claude/skip-litmus.local` file that exits 0 ahead of all backstop logic — the one intentional, audited bypass, consistent across all busdriver gates. (The env-based `SKIP_LITMUS` skip was removed in #325 / ADR 0016; gate env is now sanitized.) See `SKILL.md` → "User-Created Skip File" for the per-gate table (pre-PR deletes the file on a <30s rejection) and `skills/blueprint-review/SKILL.md` for the canonical verbatim protocol.
+The emergency escape hatch is a user-created `.claude/skip-litmus.local` file that exits 0 ahead of all backstop logic — the one intentional, audited bypass, consistent across all busdriver gates. (The env-based `SKIP_LITMUS` skip was removed in #325 / ADR 0016; gate env is now sanitized.) See `../SKILL.md` → "User-Created Skip File" for the per-gate table (pre-PR deletes the file on a <30s rejection) and `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/skip-file-protocol.md` for the canonical verbatim protocol.

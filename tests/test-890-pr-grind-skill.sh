@@ -24,6 +24,9 @@ RUN_PATH="$(dirname "$(command -v git)"):$(dirname "$(command -v jq)"):/usr/bin:
 
 SANDBOX_ROOT=$(mktemp -d) || { echo "FAIL: mktemp -d failed"; exit 1; }
 trap 'chmod -R u+w "$SANDBOX_ROOT" 2>/dev/null; rm -rf "$SANDBOX_ROOT"' EXIT
+# git prints resolved paths, and macOS /var is a symlink.
+SANDBOX_REAL=$(cd "$SANDBOX_ROOT" && pwd -P) || { echo "FAIL: cannot resolve $SANDBOX_ROOT"; exit 1; }
+SANDBOX_ROOT=$SANDBOX_REAL
 
 BAD=0
 ck() { local label=$1; shift; if ! "$@"; then echo "  mismatch: $label"; BAD=1; fi; }

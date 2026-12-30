@@ -71,20 +71,28 @@ authorization to match against. Fail-CLOSED; no lease use was spent.
 # file, so the session that finds it missing is often not the one whose call ended it.
 _LEASE_GONE_NOTE=""
 _skip_lease_note_rejected() {
-    [[ -d "$_LEASE_DIR" && ! -L "$_LEASE_DIR" ]] || return 0
+    [[ -d "$_LEASE_DIR" ]] || return 0
     # Entries are <mtime ns>.<use> or <mtime ns>.poison. The note is due when the newest is a
-    # rejection no older than a lease; a working lease since then is newer. The listing is
-    # bounded because a hook that runs out of time lets the call through: past the bound, no note.
+    # rejection no older than a lease. A lease sealed for another reason has a recorded use
+    # beside its poison, and a too-new one never does. If the poison could not be written,
+    # there is no note. The listing is bounded because a hook that runs out of time lets the
+    # call through: past the bound, no note.
     python3 -I -c '
 import itertools, os, re, sys, time
+sys.path.insert(0, sys.argv[1])
+from audit_append import open_state_dir
 now = time.time_ns()
-found = list(itertools.islice(os.scandir(sys.argv[1]), 200))
+sfd = open_state_dir(sys.argv[2])
+if sfd is None:
+    sys.exit(1)
+lfd = os.open(sys.argv[3], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sfd)
+found = list(itertools.islice(os.scandir(lfd), 200))
 names = [re.fullmatch("([1-9][0-9]*)[.](poison|[1-9][0-9]*)", e.name)
          for e in found if e.is_dir(follow_symlinks=False)]
-made, rejected = max((int(m[1]), m[2] == "poison") for m in names if m and int(m[1]) <= now)
-fresh = now - made <= int(sys.argv[2]) * 10 ** 9
-sys.exit(0 if rejected and fresh and len(found) < 200 else 1)
-' "$_LEASE_DIR" "$LEASE_MAX_AGE" 2>/dev/null || return 0
+made, used = max((int(m[1]), m[2] != "poison") for m in names if m and int(m[1]) <= now)
+fresh = now - made <= int(sys.argv[4]) * 10 ** 9
+sys.exit(0 if fresh and not used and len(found) < 200 else 1)
+' "$_GATE_LIBDIR" "$STATE_DIR" "${_LEASE_DIR##*/}" "$LEASE_MAX_AGE" 2>/dev/null || return 0
     _LEASE_GONE_NOTE="[skip file: the last one here was rejected]
 
 A $STATE_DIR/skip-design-review.local was created here, but the gate rejected it, usually

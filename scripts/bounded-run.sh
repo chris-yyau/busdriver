@@ -14,6 +14,8 @@
 # the process cap; memory, disk and CPU have no cap. In a container whose first process does not
 # reap, what COMMAND left behind stays as zombies. A pipe on stderr stays open until the end, because
 # the message about the time limit goes there. Run heavy load tests on another machine.
+# Exported SHELLOPTS and BASHOPTS do not reach COMMAND: bash -p overwrites them before line 1 runs.
+# Set shell options in COMMAND itself (bash -x script).
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit (also when
 # COMMAND ended before it but this script, stopped or starved meanwhile, sees that only afterwards),
@@ -69,6 +71,7 @@ if [ -t 0 ]; then exec </dev/null; fi
 exec /usr/bin/perl -t -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
   no warnings "taint";
   my ($secs, @cmd) = @ARGV;
+  delete @ENV{qw(SHELLOPTS BASHOPTS)};   # when the caller exported them, bash -p has put its own options there
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
   sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));   # the caller may have blocked it

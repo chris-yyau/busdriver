@@ -112,6 +112,10 @@ check "bad usage says how to call it" "2 1" "$rc $(printf '%s\n' "$out" | grep -
 rc=0; out=$(PERL5OPT=-Mnosuchmodule cap=mine /bin/bash -p "$RUN" 20 -- /bin/bash -c 'echo "$PERL5OPT $cap"' 2>&1) || rc=$?
 check "the caller's settings reach the command and not bounded-run" "0 -Mnosuchmodule mine" "$rc $out"
 
+# bash -p has lost the caller's options by then; its own, -p among them, must not take their place.
+rc=0; out=$(env SHELLOPTS=noglob /bin/bash -p "$RUN" 20 -- /bin/bash -c 'case "$-" in (*p*) echo privileged ;; (*) echo plain ;; esac; ! env | grep -E "^(SHELL|BASH)OPTS="') || rc=$?
+check "the runner's shell options do not reach the command" "0 plain" "$rc $out"
+
 echo 'echo started >> "$STARTS"' > "$TMP/startup"
 rc=0; STARTS="$TMP/starts" BASH_ENV="$TMP/startup" "$RUN" 20 -- /bin/bash -c : || rc=$?
 check "a BASH_ENV startup file runs for the command only" "0 1" "$rc $(grep -c started "$TMP/starts")"

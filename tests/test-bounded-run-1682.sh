@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# tests/test-bounded-run-1682.sh
+#
+# A tracing script put wrappers for cat, tail and rm first on PATH, the wrappers called those
+# same names, and the machine had to be rebooted. Runs such a wrapper through
+# scripts/bounded-run.sh: it must be stopped within the limit with no process left behind.
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN="$ROOT/scripts/bounded-run.sh"
+TMP="$(mktemp -d)" || exit 1
+trap 'rm -rf "$TMP"' EXIT
+fail=0
+check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi; }
+# Processes started from $TMP: every script below runs by its full path there. Zombies are gone.
+left() {
+  sleep 0.3
+  ps -axo stat=,args= > "$TMP/ps" && [ -s "$TMP/ps" ] || { echo "ps failed"; return; }
+  grep -F "$TMP/" "$TMP/ps" | grep -vc '^Z' || true
+}
+script() { printf '#!/bin/bash\n%s\n' "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
+
+rc=0; out=$(printf 'in' | bash "$RUN" 20 -- /bin/bash -c 'cat; echo " out"; exit 3') || rc=$?
+check "output, input and exit status pass through" "3 in out" "$rc $out"
+
+# The incident. The wrapper stops by itself at depth 7 (255 processes at most), so a broken
+# bounded-run cannot hang the machine that runs this test.
+mkdir "$TMP/shims"
+script shims/cat '[ "${DEPTH:-0}" -ge 7 ] && exit 0
+export DEPTH=$((${DEPTH:-0} + 1))
+sleep 0.6
+cat & cat & wait'
+SECONDS=0; rc=0
+PATH="$TMP/shims:$PATH" bash "$RUN" 2 -- "$TMP/shims/cat" 2>"$TMP/err" || rc=$?
+check "a wrapper that calls itself is stopped at the limit" "124 1" "$rc $(grep -c 'stopped at the 2 s limit' "$TMP/err")"
+check "within a few seconds of it" yes "$([ "$SECONDS" -le 6 ] && echo yes || echo "no, $SECONDS s")"
+check "with no process left behind" 0 "$(left)"
+
+# bash 3.2 gives up at the first refused fork, so the loop is a subshell and what waits needs no fork.
+script spawn '(for i in $(seq 300); do "$0.child" "$i" & done; wait); exec -a "$0" sleep 30'
+script spawn.child ': > "$0.$1"; exec -a "$0" sleep 30'
+if [ "$(id -u)" -eq 0 ]; then
+  echo "SKIP: the process cap does not bind root"
+else
+  # Wide margins: a busy machine starts and ends dozens of other processes meanwhile.
+  rc=0; bash "$RUN" 3 --procs 100 -- "$TMP/spawn" 2>/dev/null || rc=$?
+  n=$(find "$TMP" -name 'spawn.child.*' | wc -l | tr -d ' ')
+  check "the process cap lets some of 300 children start and refuses the rest" "124 yes" \
+    "$rc $([ "$n" -gt 0 ] && [ "$n" -lt 250 ] && echo yes || echo "no, $n started")"
+  check "and none is left behind" 0 "$(left)"
+fi
+
+script leaves '"$0.child" & exit 0'
+script leaves.child 'exec -a "$0" sleep 30'
+rc=0; bash "$RUN" 20 -- "$TMP/leaves" || rc=$?
+check "a background child does not outlive the command" "0 0" "$rc $(left)"
+
+script stubborn 'trap "" TERM INT HUP; while :; do sleep 0.2; done'
+rc=0; bash "$RUN" 1 -- "$TMP/stubborn" 2>/dev/null || rc=$?
+check "a command that ignores signals is killed" "124 0" "$rc $(left)"
+
+bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
+sleep 1; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
+check "stopping bounded-run stops the command" "143 0" "$rc $(left)"
+
+bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
+sleep 1; before=$(left); kill -KILL "$pid"; wait "$pid" 2>/dev/null; sleep 1
+check "killing bounded-run outright still ends the command" "yes 0" "$([ "$before" -gt 0 ] && echo yes || echo no) $(left)"
+
+SECONDS=0
+( trap '' PIPE; i=0; while [ "$i" -lt 20000 ]; do echo xxxxxxxxxxxxxxxxxxxx || break; i=$((i + 1)); done; : > "$TMP/fed" ) 2>/dev/null \
+  | bash "$RUN" 20 -- /bin/bash -c 'exec < /dev/null; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/fed"; rc=$?
+check "a command that closes its input lets the producer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
+
+rc=$( { bash "$RUN" 1 -- "$TMP/stubborn"; echo $? > "$TMP/rc"; } 2>&1 | true; sleep 3; cat "$TMP/rc")
+check "a closed stderr does not stop the cleanup" "124 0" "$rc $(left)"
+
+rc=0; bash "$RUN" 20 -- /bin/bash -c 'exit 124' 2>"$TMP/err" || rc=$?
+check "a command's own 124 is not called a time limit" "124 0" "$rc $(grep -c 'stopped at' "$TMP/err")"
+
+rc=0; bash "$RUN" 5 -- "$TMP/missing" 2>/dev/null || rc=$?
+# bash 3.2 (macOS) says 126 for a missing path, newer ones 127
+check "a command that does not exist" yes "$(case "$rc" in 126 | 127) echo yes ;; *) echo "no, $rc" ;; esac)"
+for bad in "0 -- true" "5 true" "5 --" "5 --procs x -- true" "-- true" ""; do
+  rc=0
+  # shellcheck disable=SC2086  # split on purpose
+  bash "$RUN" $bad 2>/dev/null || rc=$?
+  check "bad usage is refused: '$bad'" 2 "$rc"
+done
+
+# Claude hears about it at session start, with a path that works.
+ctx=$(cd "$TMP" && HOME="$TMP" CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/hooks/gate-scripts/load-orchestrator.sh" </dev/null 2>/dev/null \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])')
+path=$(printf '%s\n' "$ctx" | sed -nE 's/.*bash "([^"]*bounded-run\.sh)".*/\1/p')
+check "session start names the script by its real path" "$RUN" "$path"
+
+exit "$fail"

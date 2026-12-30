@@ -45,6 +45,7 @@ check "skill posts nothing before approval" has "$SKILL" 'Post nothing before th
 check "skill drafts every issue as if public" has "$SKILL" 'Write every draft as if the repository were public'
 check "a missing NOTES.md skips only the index check" has "$SKILL" 'skip only this index check'
 check "a similar note is not overwritten before approval" has "$SKILL" 'Change no file in this step'
+check "saving again leaves one note and one pointer" has "$SKILL" 'has exactly one current pointer to that note'
 check "refine-notes keeps a row whose rule install.sh would replace" has "$ROOT/commands/refine-notes.md" 'exists only in the local `~/.claude/rules/common/`'
 check "rows live under ~/.claude/rules" test "${row_path#.claude/rules/}" != "$row_path"
 check "rows survive rules/install.sh" survives_install

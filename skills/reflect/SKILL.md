@@ -97,7 +97,7 @@ For each lesson approved for saving, add its row, or update the row it already h
 
 Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop, any row the user picks, before adding any. Without asking, delete a row only when its check covers every place the rule applies; a check in one repository does not.
 
-Then write its incident record. If Step 2 found a similar lesson, overwrite that file in place, and update its NOTES.md entry if the description changed, instead of adding a new file and entry:
+Then write its incident record: one note per lesson, in the file of the similar lesson when that file exists, otherwise in a new file:
 
 ```markdown
 ---
@@ -117,7 +117,7 @@ last_validated: YYYY-MM-DD
 
 > **Naming convention:** The `reflect` prefix distinguishes session reflections from other lesson types (`lesson-review-` for code reviews, `lesson-council-` for council sessions; legacy `lesson-roundtable-*.md` files exist from before the council rename and are still indexed in `NOTES.md`).
 
-Then add a one-line pointer to `~/.claude/notes/NOTES.md` (if the file doesn't exist, create it with a `# Notes` header and a `## Reflections` section) using this format:
+Then make sure `~/.claude/notes/NOTES.md` has exactly one current pointer to that note, adding or correcting it (if the file doesn't exist, create it with a `# Notes` header and a `## Reflections` section), in this format:
 ```
 - [Title](./filename.md) — one-line description
 ```

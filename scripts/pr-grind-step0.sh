@@ -203,19 +203,25 @@ printf '%s\n' "$PR_HEAD_IDENTITY"
 # and no merge is ever allowed by it.
 withdraw_clean_marker() (
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
-  root=$(git rev-parse --show-toplevel) && [ -n "$root" ] && cd "$root" || exit 1
+  # --show-cdup is only `../`s, so no odd character in the checkout's path can misdirect the cd.
+  up=$(git rev-parse --show-cdup) && cd -P "./$up" || exit 1
   f=.claude/pr-grind-clean.local
   # An unsearchable state dir hides the marker from the probe below: fail, never read absence.
   if [ -e .claude ] && [ ! -x .claude ]; then exit 1; fi
   [ -e "$f" ] || [ -L "$f" ] || exit 0
-  if [ -f "$f" ] && [ ! -L "$f" ]; then
-    marker_text=$(head -c 4097 "$f") || exit 1
-    marker_pr=$(awk 'NR == 1 {gsub(/\r/, ""); print $1}' <<<"$marker_text") || exit 1
-    if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
-  fi
+  # Opened as the pre-merge gate opens it: never through a symlink, never waiting on a FIFO.
+  marker_pr=$(python3 -I -c '
+import os, stat, sys
+fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit("not a regular file: " + sys.argv[1])
+words = os.read(fd, 4097).replace(b"\r", b"").split(b"\n")[0].split()
+print(words[0].decode() if words else "")
+' "$f") || exit 1
+  if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
   # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
   . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
-  gate_skip_file_repo_controlled "$root" "$f"
+  gate_skip_file_repo_controlled "$PWD" "$f"
   [ $? -eq 1 ] || exit 1   # only 1 proves untracked; the drain would delete repository contents
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null || exit 1
   if [ -e "$f" ] || [ -L "$f" ]; then exit 1; fi

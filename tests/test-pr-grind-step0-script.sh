@@ -116,6 +116,10 @@ grind "$R/sub"
 verdict "this PR's marker is withdrawn and Step 0 proceeds" 0 gone
 grep -q '"skip-marker-cleared"' "$R/.claude/bypass-log.jsonl" 2>/dev/null \
   && ok "  ...through the audited drain" || no "  ...through the audited drain" "no skip-marker-cleared event"
+ln -s "$R/sub" "$T/link"
+echo "12 $SHA" >"$MK"
+grind "$T/link"
+verdict "  ...also from a symlink into the checkout" 0 gone
 printf '12 %s\r\n' "$SHA" >"$MK"
 grind "$R"
 verdict "this PR's marker with a CR line end is withdrawn too" 0 gone
@@ -135,6 +139,10 @@ rm -f "$MK"
 ln -s "$T/elsewhere" "$MK"
 grind "$R"
 if [ "$RC" = 1 ] && [ -L "$MK" ]; then ok "a symlinked marker stops Step 0 and is left for inspection"; else no "a symlinked marker stops Step 0 and is left for inspection" "rc=$RC out=$OUT"; fi
+rm -f "$MK"
+mkfifo "$MK"
+grind "$R"
+if [ "$RC" = 1 ] && [ -p "$MK" ]; then ok "a FIFO marker stops Step 0 without blocking"; else no "a FIFO marker stops Step 0 without blocking" "rc=$RC out=$OUT"; fi
 rm -f "$MK"
 if [ "$(id -u)" != 0 ]; then
   echo "12 $SHA" >"$MK"

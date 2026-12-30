@@ -50,9 +50,9 @@ else
 fi
 
 # The page must send the dispatcher there on the same signal, before it acts on it.
-trigger=$(grep -F 'came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558)' "$PAGE")
-lead=$(grep -F 'references/unusable-worker-output.md` before you bail on a worker' "$PAGE")
-if [[ -n "$trigger" && -n "$lead" ]]; then
+trigger=$(grep -nF 'came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558)' "$PAGE" | head -1 | cut -d: -f1)
+lead=$(grep -nF 'references/unusable-worker-output.md` before you bail on a worker' "$PAGE" | head -1 | cut -d: -f1)
+if [[ -n "$trigger" && -n "$lead" && "$lead" -lt "$trigger" ]]; then
   echo "PASS: the page routes a killed worker to the rule"
 else
   echo "FAIL: the page does not route a killed worker to the rule"; FAIL=1

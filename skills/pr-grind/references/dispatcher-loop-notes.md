@@ -38,9 +38,9 @@ paying ~25k tokens per round for dispatcher control flow it never executes; that
 was removed. Do not restore it — if the worker needs the dispatcher's side of a contract
 it emits into, it reads the *named section*.
 
-## The four files
+## Why completion.md is separate
 
-It is split out because it is ~48% of the document and is consulted
+`references/completion.md` is split out because it is ~48% of the document and is consulted
 exactly once per grind, at the end; keeping it inline made every fix and wait
 round re-read ~23k tokens of merge machinery it never uses.
 
@@ -199,7 +199,7 @@ dispatcher's PRIOR_CODEX_ACK would be the worker's pre-commit
 value, which predates the push.
 
 Distinct from the commit-block
-input fallback in the "Outputs" section below, which describes what
+input fallback in the "Outputs" section of `commit-block-contract.md`, which describes what
 the script itself emits when the caller omits the RESULT_CODEX_ACK
 env var (a different layer: script output vs. dispatcher state).
 
@@ -389,7 +389,7 @@ rounds consume budget because only they cause another dispatch.
 
 Classification reads RESULT_COMMIT_SHA, not the alias RESULT_HEAD_SHA —
 the dispatcher's tag-resolution step already canonicalized aliases
-before this point (see "Resolution order" in Dispatch a Round below).
+before this point (see "Resolution order" in `unusable-worker-output.md`).
 
 ## Codex re-trigger on a wait-round
 

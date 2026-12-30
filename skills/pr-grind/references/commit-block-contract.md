@@ -10,6 +10,7 @@ Inputs (env vars, required):
 - `WORKTREE_DIR`, `CLAUDE_PLUGIN_ROOT`, `PR_NUMBER`, `RESULT_STATUS`, `RESULT_FIXES`.
 - `PR_HEAD_HOST`, `PR_HEAD_OWNER`, `PR_HEAD_NAME` (#890) — the PR's home repository from Step 0's `pr-head-identity.sh`. Validated on every invocation before routing; missing or malformed → `env` bail. The fix-round push goes only to named `origin` whose single effective push URL is this repository, as `NEW_COMMIT_SHA:refs/heads/<branch>` (no upstream, `pushDefault` or `push.default` dependence). Every post-commit push bail carries a `[full_ref=… NEW_COMMIT_SHA=… pr_number=… push_dest_id=… push_repo_id=… pre_push_tip=… tip_lookup=…]` trailer for "Push bail recovery (manual only)".
 
+Inputs (env vars, optional; the rest are listed on the page):
 - `PRIOR_COMMIT_SHA` - the last FIX-round's reported commit SHA (dispatcher state, default `none`; retained across wait-rounds, which report `none`). The wait-round landed-fix check (#668) uses it to bind the reported SHA to THIS round: a clean-index invocation whose pinned HEAD equals `PRIOR_COMMIT_SHA` is sitting on an already-counted fix and must report `none`, never double-count it.
 
 ## Outputs

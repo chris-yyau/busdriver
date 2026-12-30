@@ -394,7 +394,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        root under --no-worktree) so the wrapper's CWD-derived force-on root and the
   │        delegated CWD-relative marker resolve against the PR's own repo. `$PR_NUMBER`
   │        is the Step 0 literal; HEAD is read inside the correct worktree after the cd.
-  │        So the subshell PINS the host and CLEARS the repo override before any `gh`
+  │        A committed settings.json `env` block can set GH_HOST / GH_REPO and redirect these
+  │        credentialed calls (#470), so the subshell PINS the host and CLEARS the repo override before any `gh`
   │        runs (covering the wrapper's delegated codex-active-repo.sh / codex-retrigger `gh`
   │        calls too), exactly as codex-nudge-premerge.sh:85-102 does. Do NOT derive the repo
   │        from an ambient `gh repo view` — that call is itself routable by GH_REPO/GH_HOST;
@@ -744,7 +745,7 @@ When the user wants to bypass the pre-merge gate (e.g., pr-grind stuck in a loop
 
 - Skip file: `.claude/skip-pr-grind.local`
 - Trigger: `gh pr merge`
-- Valid 30s..3600s after the user's `touch`. NEVER create or verify it yourself.
+- Valid from 30s to under 3600s after the user's `touch`. NEVER create or verify it yourself.
 
 **Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/skip-pr-grind.md` before you ask the user for this file and before you retry a merge with it.** It says what spends the file, what keeps it, and why the merge must name the PR number.
 

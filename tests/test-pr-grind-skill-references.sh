@@ -61,13 +61,14 @@ for rule in 'Never pipe this call; never count its lines yourself.' \
             'For ledger entries' \
             '**Defensive count check FIRST.**' \
             'Caps are INCLUSIVE' \
+            'can set GH_HOST / GH_REPO and redirect these' \
             'Do NOT derive the repo' \
             'Emit the SHA verbatim' \
             'RETAINED across wait-rounds' \
             'fail-CLOSED to BAIL, NOT to' \
             'never create the skip file yourself' \
             'set `NO_WORKTREE=1` in every subsequent bash block' \
-            '- Valid 30s..3600s after the user' \
+            '- Valid from 30s to under 3600s after the user' \
             'NEVER create or verify it yourself' \
             '**Read `references/completion.md` in full before taking ANY merge-path action.**'; do
   check "page keeps: $rule" has "$PAGE" "$rule"

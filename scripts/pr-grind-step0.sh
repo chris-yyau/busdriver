@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # scripts/pr-grind-step0.sh — pr-grind's Step 0 (skills/pr-grind/SKILL.md, "Step 0: Create
-# Ephemeral Worktree"): the base-branch guard, the one contained `gh pr view`, the fork
-# refusal, the PR home-repository identity (#890), the withdrawal of an earlier
-# clean marker (#1670), worktree resolution (#421), the grind-provenance base floor (ADR 0036)
+# Ephemeral Worktree"): the withdrawal of an earlier clean marker (#1670), the base-branch
+# guard, the one contained `gh pr view`, the fork refusal, the PR home-repository identity
+# (#890), worktree resolution (#421), the grind-provenance base floor (ADR 0036)
 # and the solo-admin opt-in snapshot.
 #
 # Usage: pr-grind-step0.sh <PR_NUMBER> [<PR_INVOCATION_URL>]
@@ -55,6 +55,93 @@ fi
 # time past 30s and let an opt-in file created mid-invocation satisfy the
 # anti-self-bypass gate it's supposed to defeat.
 INVOCATION_START_EPOCH=$(date +%s)
+
+# A new grind reopens the verdict (#1670), so this PR's clean marker from an earlier `--no-merge`
+# run is withdrawn here, before the first round. The pre-merge gate would honour it for two hours,
+# whatever this run finds. Here and not in BAIL: an interrupted or killed run never reaches BAIL,
+# and some Completion bails keep the marker on purpose. Before every check below, so a run that
+# one of them refuses has withdrawn it too; when the URL then proves to name another repository,
+# this clone's PR of the same number needs a new grind, which is the safe direction.
+# In this checkout and every other one `git worktree list` names: the marker is in the one its
+# grind was started from, and the gate reads the one the merge runs in. NOT covered, by design: a
+# main checkout made with `git init --separate-git-dir`, when the grind starts in a linked
+# worktree. Git records its location nowhere; the list names the git dir. A grind started in that
+# checkout withdraws its marker, and the marker still expires after two hours or on a new head.
+# Same rules as "Marker withdrawal" in references/completion.md: another PR's marker stays, tracked or
+# not, because the gate never honours it for this PR; a tracked marker for this PR, or one that
+# cannot be read, is a failure.
+# Accepted residual, the same as in that block and in approver-gap-admin.sh: POSIX has no unlink
+# conditional on contents, so a marker that another PR's grind publishes between the PR check and
+# the drain is removed too. The direction is safe: its merge is blocked until it is ground again,
+# and no merge is ever allowed by it.
+common_dir() { local d; d=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir) && ( cd "$d" && pwd -P ); }
+withdraw_clean_marker() ( # <checkout root> <common dir of this clone>
+  here=$(printf %q "$1")   # one line whatever the path holds: stdout carries the records below
+  # Opened as the pre-merge gate opens it: neither .claude nor the marker through a symlink, and
+  # never waiting on a FIFO. Exit 3 means there is no marker, or no checkout (deleted by hand and
+  # not pruned yet); any other error (an unsearchable or symlinked dir, I/O) is a failure, never
+  # read as absence.
+  marker_pr=$(python3 -I -c '
+import os, stat, sys
+try:
+    root = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY)
+    state = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root)
+    fd = os.open("pr-grind-clean.local", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+except FileNotFoundError:
+    sys.exit(3)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit("the clean marker is not a regular file")
+data = b""
+while len(data) <= 4096:            # one read may be short; a cut PR number would look like another PR
+    chunk = os.read(fd, 4097 - len(data))
+    if not chunk:
+        break
+    data += chunk
+words = data.replace(b"\r", b"").split(b"\n")[0].split()
+print(words[0].decode() if words else "")
+' "$1")
+  case $? in 0) ;; 3) exit 0 ;; *) echo "❌ cannot inspect the clean marker in $here"; exit 1 ;; esac
+  if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
+  # A listed path can hold another clone by now: that one's same-numbered PR is not ours.
+  theirs=$(common_dir "$1") && [ -n "$theirs" ] || { echo "❌ cannot tell which clone $here belongs to"; exit 1; }
+  [ "$theirs" = "$2" ] || exit 0
+  cd -P "$1" || exit 1
+  # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
+  . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
+  gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local
+  # Only 1 proves untracked; the drain would delete repository contents.
+  [ $? -eq 1 ] || { echo "❌ the clean marker in $here is tracked by the repository, or git could not tell"; exit 1; }
+  # The drain exits 0 only once its unlink has succeeded.
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null \
+    || { echo "❌ could not remove the clean marker in $here"; exit 1; }
+  echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker in $here; this grind writes a new one if it ends clean."
+)
+withdraw_clean_markers() ( # tries every checkout, even when one fails
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+  rc=0 listed=0
+  # This checkout by itself first: with a separate git dir the list below does not name it.
+  # --show-cdup is only `../`s, so no odd character in the checkout's path can misdirect the cd.
+  up=$(git rev-parse --show-cdup) && cd -P "./$up" && common=$(common_dir .) && [ -n "$common" ] || exit 1
+  withdraw_clean_marker "$PWD" "$common" || rc=1
+  # A process substitution drops git's exit status, so a trailing OK (never a porcelain field)
+  # proves the list is whole.
+  while IFS= read -r -d '' field; do
+    case $field in
+      OK) listed=1 ;;
+      "worktree "*)
+        root=${field#worktree }
+        [ ! -L "$root/.claude" ] || continue  # the gate refuses every marker behind this symlink
+        withdraw_clean_marker "$root" "$common" </dev/null || rc=1 ;;
+    esac
+  done < <(git worktree list --porcelain -z && printf 'OK\0')
+  [ "$listed" = 1 ] || { echo "❌ cannot list the worktrees of this clone"; rc=1; }
+  exit "$rc"
+)
+if ! withdraw_clean_markers; then
+  echo "❌ could not withdraw an earlier clean marker (.claude/pr-grind-clean.local; see above)."
+  echo "   It may still authorize a merge. Inspect it, then re-run /pr-grind $PR_NUMBER. Not proceeding."
+  exit 1
+fi
 
 # Base-branch guard — refuse to grind a PR whose base is not one of the
 # canonical trunks unless the operator explicitly opted in (stacked-PR
@@ -189,53 +276,6 @@ fi
 # Relay the three lines (same stdout contract as WORKTREE_DIR): the fix-round
 # dispatcher invocation template-substitutes them as literals.
 printf '%s\n' "$PR_HEAD_IDENTITY"
-
-# A new grind reopens the verdict (#1670), so this PR's clean marker from an earlier `--no-merge`
-# run is withdrawn here, before the first round. The pre-merge gate would honour it for two hours,
-# whatever this run finds. Here and not in BAIL: an interrupted or killed run never reaches BAIL,
-# and some Completion bails keep the marker on purpose. Runs before the resolver, so a failure
-# leaves no worktree behind, and at the session cwd, where the gate reads the marker. Same rules
-# as "Marker withdrawal" in references/completion.md: another PR's marker stays, tracked or
-# not, because the gate never honours it for this PR; a tracked marker for this PR, or one that
-# cannot be read, is a failure.
-# Accepted residual, the same as in that block and in approver-gap-admin.sh: POSIX has no unlink
-# conditional on contents, so a marker that another PR's grind publishes between the PR check and
-# the drain is removed too. The direction is safe: its merge is blocked until it is ground again,
-# and no merge is ever allowed by it.
-withdraw_clean_marker() (
-  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
-  # --show-cdup is only `../`s, so no odd character in the checkout's path can misdirect the cd.
-  up=$(git rev-parse --show-cdup) && cd -P "./$up" || exit 1
-  # Opened as the pre-merge gate opens it: neither .claude nor the marker through a symlink, and
-  # never waiting on a FIFO. Exit 3 means there is no marker; any other error (an unsearchable or
-  # symlinked state dir, I/O) is a failure, never read as absence.
-  marker_pr=$(python3 -I -c '
-import os, stat, sys
-try:
-    state = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    fd = os.open("pr-grind-clean.local", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
-except FileNotFoundError:
-    sys.exit(3)
-if not stat.S_ISREG(os.fstat(fd).st_mode):
-    sys.exit("the clean marker is not a regular file")
-words = os.read(fd, 4097).replace(b"\r", b"").split(b"\n")[0].split()
-print(words[0].decode() if words else "")
-')
-  case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
-  if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
-  # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
-  . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
-  gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local
-  [ $? -eq 1 ] || exit 1   # only 1 proves untracked; the drain would delete repository contents
-  # The drain exits 0 only once its unlink has succeeded.
-  bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null || exit 1
-  echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker; this grind writes a new one if it ends clean."
-)
-if ! withdraw_clean_marker; then
-  echo "❌ could not withdraw an earlier clean marker (.claude/pr-grind-clean.local in this checkout)."
-  echo "   It may still authorize a merge. Inspect it, then re-run /pr-grind $PR_NUMBER. Not proceeding."
-  exit 1
-fi
 
 # Same-repo from here. Reconcile the local branch with the PR head BEFORE
 # resolving, so the ordinary "someone pushed to the PR" case proceeds instead of

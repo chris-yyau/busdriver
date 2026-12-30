@@ -21,6 +21,7 @@ trap 'rm -rf "$T"' EXIT
 # A plugin root holding the real script beside a stub identity helper, and a stub gh.
 P="$T/plugin"
 mkdir -p "$P/scripts" "$T/bin" "$T/cwd"
+git init -q "$T/cwd"   # Step 0 looks for an earlier clean marker in the checkout before any gh call
 cp "$ROOT/scripts/pr-grind-step0.sh" "$P/scripts/"
 cat >"$P/scripts/pr-head-identity.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -116,6 +117,48 @@ grind "$R/sub"
 verdict "this PR's marker is withdrawn and Step 0 proceeds" 0 gone
 grep -q '"skip-marker-cleared"' "$R/.claude/bypass-log.jsonl" 2>/dev/null \
   && ok "  ...through the audited drain" || no "  ...through the audited drain" "no skip-marker-cleared event"
+echo "12 $SHA" >"$MK"
+OUT=$(cd "$R" && bash "$STEP0" 12 2>&1); RC=$?
+verdict "a Step 0 that is refused later (identity) has already withdrawn the marker" 1 gone
+WMK="$T/wt/.claude/pr-grind-clean.local"
+mkdir -p "$T/wt/.claude"
+echo "12 $SHA" >"$WMK"
+grind "$R"
+if [ "$RC" = 0 ] && [ ! -e "$WMK" ]; then ok "a marker in another worktree of the clone is withdrawn"; else no "a marker in another worktree of the clone is withdrawn" "rc=$RC out=$OUT"; fi
+echo "41 $SHA" >"$WMK"
+grind "$R"
+if [ "$RC" = 0 ] && [ "$(cat "$WMK")" = "41 $SHA" ]; then ok "  ...but another PR's marker there is left alone"; else no "  ...but another PR's marker there is left alone" "rc=$RC out=$OUT"; fi
+rm -f "$WMK"
+mkfifo "$WMK"
+echo "12 $SHA" >"$MK"
+grind "$R"
+verdict "  ...an uninspectable one there stops Step 0, after this checkout's is withdrawn" 1 gone
+case "$OUT" in *"$T/wt"*) ok "  ...and the message names that worktree" ;; *) no "  ...and the message names that worktree" "$OUT" ;; esac
+rm -rf "$T/wt/.claude"
+mkdir "$T/shared"
+echo "12 $SHA" >"$T/shared/pr-grind-clean.local"
+ln -s "$T/shared" "$T/wt/.claude"
+grind "$R"
+if [ "$RC" = 0 ] && [ -e "$T/shared/pr-grind-clean.local" ]; then ok "  ...a symlinked state dir there, which the gate refuses, is skipped"; else no "  ...a symlinked state dir there, which the gate refuses, is skipped" "rc=$RC out=$OUT"; fi
+rm -f "$T/wt/.claude"
+mkdir "$T/holder"
+git -C "$R" worktree add -q -b gone "$T/holder/gone"
+if [ "$(id -u)" != 0 ]; then
+  chmod 000 "$T/holder"
+  grind "$R"
+  chmod 700 "$T/holder"
+  verdict "  ...a worktree that cannot be reached stops Step 0" 1 gone
+fi
+rm -rf "$T/holder/gone"
+grind "$R"
+verdict "  ...a worktree whose directory is gone does not stop Step 0" 0 gone
+git init -q "$T/holder/gone"
+mkdir "$T/holder/gone/.claude"
+echo "12 $SHA" >"$T/holder/gone/.claude/pr-grind-clean.local"
+grind "$R"
+if [ "$RC" = 0 ] && [ -e "$T/holder/gone/.claude/pr-grind-clean.local" ]; then ok "  ...a listed path that now holds another clone keeps its marker"; else no "  ...a listed path that now holds another clone keeps its marker" "rc=$RC out=$OUT"; fi
+rm -rf "$T/holder"
+git -C "$R" worktree prune
 ln -s "$R/sub" "$T/link"
 echo "12 $SHA" >"$MK"
 grind "$T/link"

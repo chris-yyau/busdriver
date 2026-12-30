@@ -191,6 +191,15 @@ else
     ok "too-new does not invent skip-litmus.local"
 fi
 
+# #1297: the retry finds no file; the block says why instead of only "review required".
+out="$(payload "git commit -m 'fix: impl'" "$b" | env HOME="$b/fakehome" \
+        XDG_CONFIG_HOME="$b/fakehome/.config" GIT_CONFIG_SYSTEM=/dev/null \
+        bash "$GATE" 2>/dev/null)"
+case "$out" in
+    *"a recent one here was rejected"*"Design review required"*) ok "after a too-new refusal the commit gate says the file was rejected" ;;
+    *) no "after a too-new refusal the commit gate says the file was rejected" "$out" ;;
+esac
+
 # (c) Expired (>3600s) → still blocks.
 fresh; c="$NEWREPO"
 bash "$R" arm "$c/docs/plans/p.md" >/dev/null 2>&1 || true

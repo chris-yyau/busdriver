@@ -2380,6 +2380,47 @@ else ok "expired lease removes the skip file"; fi
 arm_skip 2
 check "a just-created skip file is refused (self-bypass floor intact)" block "$(write_decision)"
 
+# #1297: every session started in this folder shares the file, so the session that ran into
+# the floor may have ended a lease meant for another one, and that other one finds no file.
+arm_skip 2
+TOO_NEW_OUT="$(write_decision)"
+says "too new: says the file is spent" "That file can no longer be used" "$TOO_NEW_OUT"
+says "too new: says another session may have been waiting for it" "shared by every session started in" "$TOO_NEW_OUT"
+GONE_OUT="$(write_decision)"
+check "the next write, with the file gone, still blocks" block "$GONE_OUT"
+says "...and says a recent skip file was rejected" "[skip file: a recent one here was rejected]" "$GONE_OUT"
+says "...and keeps the normal remedy" "blueprint-review" "$GONE_OUT"
+lacks "...and does not claim a skip file is present" "[skip lease:" "$GONE_OUT"
+_LD="$WORK/.claude/.skip-design-review-lease.d"
+rm -rf "$_LD"; mkdir -p "$_LD/$(( $(date +%s) - 3700 ))000000000.poison"
+lacks "a rejection older than a lease is not mentioned" "[skip file:" "$(write_decision)"
+rm -rf "$_LD"; mkdir -p "$_LD/$(( $(date +%s) - 300 ))000000000.poison" "$_LD/$(( $(date +%s) - 200 ))000000000.1"
+lacks "a rejection followed by a working lease is not mentioned" "[skip file:" "$(write_decision)"
+rm -rf "$_LD"; _K="$(( $(date +%s) - 60 ))000000000"; mkdir -p "$_LD/$_K.poison"
+says "control: a rejection alone is mentioned" "[skip file:" "$(write_decision)"
+mv "$WORK/.claude" "$WORK/state.real"; ln -s state.real "$WORK/.claude"
+cp -R "$WORK/state.real/.skip-design-review-lease.d" "$WORK/"
+lacks "a lease folder behind a link is not read, nor one in the working folder" "[skip file:" "$(write_decision)"
+rm -r "$WORK/.claude" "$WORK/.skip-design-review-lease.d"; mv "$WORK/state.real" "$WORK/.claude"
+mkdir "$_LD/$_K.1"
+lacks "a lease sealed after a use is not called too new" "[skip file:" "$(write_decision)"
+rm -rf "$_LD"; mkdir -p "$_LD/$(( $(date +%s) + 9000 ))000000000.poison"
+lacks "a rejection dated in the future is not mentioned" "[skip file:" "$(write_decision)"
+rm -rf "$_LD"; mkdir -p "$_LD/$(( $(date +%s) - 60 ))000000000.poison"; (cd "$_LD" && seq -f 'f%g' 200 | xargs touch)
+OUT_BIG="$(write_decision)"
+check "a lease folder with too many entries still blocks" block "$OUT_BIG"
+lacks "...and is not searched for a rejection" "[skip file:" "$OUT_BIG"
+rm -rf "$_LD"; mkdir -p "$_LD/junk.poison" "$_LD/1x.poison" "$_LD/$(( $(date +%s) - 30 ))000000000.0001"
+OUT_JUNK="$(write_decision)"
+check "a name the gate did not write still blocks" block "$OUT_JUNK"
+lacks "...and is not read as a rejection" "[skip file:" "$OUT_JUNK"
+: >"$_LD/$(( $(date +%s) - 20 ))000000000.poison"
+lacks "a plain file is not read as a rejection" "[skip file:" "$(write_decision)"
+: >"$_LD/$(( $(date +%s) - 10 ))000000000.1"
+mkdir "$_LD/$(( $(date +%s) + 9000 ))000000000.poison" "$_LD/$(( $(date +%s) - 60 ))000000000.poison"
+says "a real rejection is found beside odd and future names" "[skip file:" "$(write_decision)"
+rm -rf "$_LD"
+
 # ...and the refusal must be reachable ONLY from a genuinely gated operation. The
 # rejection-and-poison lives inside _skip_lease_consume, which is invoked once, after
 # tool classification and every allowlist -- so a read-only command issued during the

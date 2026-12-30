@@ -1,3 +1,24 @@
+## [8.1.2](https://github.com/chris-yyau/busdriver/compare/v8.1.1...v8.1.2) (2026-12-30)
+
+
+### Performance Improvements
+
+* **skills:** keep the pr-grind page whole after a compaction ([#1316](https://github.com/chris-yyau/busdriver/issues/1316)) ([#1697](https://github.com/chris-yyau/busdriver/issues/1697)) ([90c2b86](https://github.com/chris-yyau/busdriver/commit/90c2b86bcf91e766b9b524541acbe25231a42233))
+
+## [8.1.1](https://github.com/chris-yyau/busdriver/compare/v8.1.0...v8.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **scripts:** run agent-written trace and load scripts with a time and process limit ([#1682](https://github.com/chris-yyau/busdriver/issues/1682)) ([#1694](https://github.com/chris-yyau/busdriver/issues/1694)) ([deb93dc](https://github.com/chris-yyau/busdriver/commit/deb93dcfb03e68a99570ca2719f0858e7c096403))
+
+# [8.1.0](https://github.com/chris-yyau/busdriver/compare/v8.0.9...v8.1.0) (2026-12-30)
+
+
+### Features
+
+* **hooks:** tell a resumed session that the machine restarted ([#1681](https://github.com/chris-yyau/busdriver/issues/1681)) ([#1690](https://github.com/chris-yyau/busdriver/issues/1690)) ([f509a16](https://github.com/chris-yyau/busdriver/commit/f509a1612d11886d145a338d1d0a45b1b0c8dced))
+
 ## [8.0.9](https://github.com/chris-yyau/busdriver/compare/v8.0.8...v8.0.9) (2026-12-30)
 
 

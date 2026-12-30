@@ -1844,12 +1844,37 @@
       "status": "local"
     },
     {
+      "path": "skills/pr-grind/references/commit-block-contract.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/pr-grind/references/dispatcher-loop-notes.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
       "path": "skills/pr-grind/references/out-of-scope-dismissals.md",
       "source": "local",
       "status": "local"
     },
     {
       "path": "skills/pr-grind/references/push-bail-recovery.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/pr-grind/references/skip-pr-grind.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/pr-grind/references/solo-admin-opt-in.md",
+      "source": "local",
+      "status": "local"
+    },
+    {
+      "path": "skills/pr-grind/references/unusable-worker-output.md",
       "source": "local",
       "status": "local"
     },

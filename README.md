@@ -81,7 +81,7 @@ claude plugin marketplace add github:chris-yyau/busdriver
 claude plugin install busdriver@busdriver
 ```
 
-**Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code)** as the host harness. OpenCode is *not* supported — the `opencode/` port was removed in [#251](https://github.com/chris-yyau/busdriver/pull/251) and must not be restored.
+**Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code)** as the host harness; the notice that the machine restarted, given to a resumed session, needs 2.1.251 or later. OpenCode is *not* supported — the `opencode/` port was removed in [#251](https://github.com/chris-yyau/busdriver/pull/251) and must not be restored.
 
 ## Review CLI
 

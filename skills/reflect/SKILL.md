@@ -1,17 +1,18 @@
 ---
 name: reflect
 description: >-
-  Reflect on conversation mistakes, corrections, or lessons and save them as
-  feedback notes to ~/.claude/notes/ (high trust, always loaded). Triggers
-  include reflect on that, remember this mistake, learn from that, what went
-  wrong, or after a correction/failure in the session. Tool-use observation
-  logs are handled by the ECC v2 observer.
+  Reflect on conversation mistakes, corrections, or lessons and add each one
+  to the always-loaded ~/.claude/rules/lessons.md, propose a check for those that
+  can be detected, and record the incident in ~/.claude/notes/. Triggers include
+  reflect on that, remember this mistake, learn from that, what went wrong, or
+  after a correction/failure in the session. Tool-use observation logs are handled
+  by the ECC v2 observer.
 
 ---
 
 # /reflect — Session Reflection
 
-Analyze mistakes, corrections, and lessons from the current conversation and save them as feedback memories. These are high-trust, always-loaded memories that prevent repeating the same mistakes.
+Analyze mistakes, corrections, and lessons from the current conversation and make each one hard to repeat. Nothing loads `~/.claude/notes/` into a session: a note is the record of the incident, not the fix. The fix is a row in `~/.claude/rules/lessons.md`, which Claude Code loads in every session, and a check wherever one can detect the mistake.
 
 ## When to Use
 
@@ -46,11 +47,21 @@ For each lesson, draft a feedback memory with:
 ### Step 2: Check for Duplicates
 
 Before presenting to the user, check existing memories for overlap:
-- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip the duplicate check (Step 4 will create it).
+- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip the duplicate check (Step 5 will create it).
 - If a similar lesson exists, overwrite the existing file in-place with updated content and update the NOTES.md index entry if the description changed
 - If the new lesson contradicts an existing memory, flag it to the user
 
-### Step 3: Present for Confirmation
+### Step 3: Route Each Lesson
+
+Every lesson gets a row in `~/.claude/rules/lessons.md`, so it takes effect in the next session.
+
+If the mistake can be detected, also propose a mechanism, because a row only works when it is followed: remove the wrong path, or add a type, lint, hook, script or test whose error names the fix. Propose it as a GitHub issue in the repository that would hold it, naming the past mistake the check must fail on. Search the open issues first; if one covers it, propose a comment there instead.
+
+A lesson that already has a row is a repeat. Do not just reword the row: propose the mechanism, or say why nothing can detect the mistake.
+
+This step only drafts. Post nothing before the user approves it in Step 4, and keep private conversation details out of a public issue.
+
+### Step 4: Present for Confirmation
 
 Show each proposed memory to the user before saving:
 
@@ -60,15 +71,29 @@ Proposed memory: [name]
   Why: [what happened]
   How to apply: [when this matters]
   Duplicate check: [none found | updating existing: <name>]
+  Row: [the lessons.md row]
+  Mechanism: [new issue | comment on #N] in <repo>: <check, and the past mistake it must fail on> | none: <why nothing can detect it>
 
 Save this? [yes/skip/edit]
 ```
 
 This confirmation step prevents bad reflections from becoming permanent behavioral distortions. The user can approve, skip, or request edits.
 
-### Step 4: Save Approved Memories
+### Step 5: Save Approved Memories
 
-For each approved lesson, write a memory file:
+For each approved lesson, add its row and post its approved issue or comment. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
+
+```markdown
+# Lessons
+
+| Rule | When | Enforced by |
+|------|------|-------------|
+| [what to do, one line] | [trigger] | nothing yet \| [issue or check] |
+```
+
+Keep at most 20 rows, because every session pays for them. Delete a row once its check has landed. At the limit, propose which row to drop.
+
+Then write the incident record:
 
 ```markdown
 ---
@@ -93,11 +118,11 @@ Then add a one-line pointer to `~/.claude/notes/NOTES.md` (if the file doesn't e
 - [Title](./filename.md) — one-line description
 ```
 
-### Step 5: Report
+### Step 6: Report
 
 Show the user:
 1. How many lessons identified
-2. Which were saved (with names)
+2. Which were saved (with names), and the issue or comment each one got
 3. Which were skipped and why
 4. Any duplicates found and updated
 

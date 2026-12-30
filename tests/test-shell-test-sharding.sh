@@ -96,6 +96,8 @@ if [ "$rc" -eq 0 ] && grep -q '^PASS: test-bypass ' <<<"$live" && grep -q '^PASS
   && [ "$(grep '^NOTE: ' <<<"$live" | sed 's/ ran:.*//')" = "NOTE: .claude/bypass-log.jsonl changed while test-bypass" ]; then
   ok "growth of a bypass log that was already there is reported, not failed"
 else bad "existing bypass log (rc=$rc)"; printf '%s\n' "$live" | sed 's/^/      /' | tail -n 20; fi
+rm "$S"/tests/test-*.sh; echo 'echo done' >"$S/tests/test-quiet.sh"
+env -u HOME /bin/bash -p "$S/scripts/ci/run-shell-tests.sh" >/dev/null 2>&1 && ok "a caller without HOME can still run the suites" || bad "the runner needs the caller's HOME"
 [ -z "$(ls -A "$TMP/callerhome")" ] && ok "the caller's HOME is never written" || bad "the runner let a suite write the caller's HOME"
 
 echo "── reconcile ──"

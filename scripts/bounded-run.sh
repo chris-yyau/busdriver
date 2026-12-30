@@ -11,7 +11,8 @@
 # does not bind root.
 #
 # Not covered: a process that leaves the group (setsid, set -m) outlives the run, still under
-# the process cap; memory, disk and CPU have no cap. Run heavy load tests on another machine.
+# the process cap; memory, disk and CPU have no cap. In a container whose first process does not
+# reap, killed processes stay as zombies. Run heavy load tests on another machine.
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
 # 125 when processes could not be counted, started or killed, 126 or 127 when COMMAND
@@ -97,8 +98,9 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
     setitimer(ITIMER_REAL, 0.5, 0.5);
     open STDIN, "<", "/dev/null";   # only COMMAND holds its input open
     $SIG{PIPE} = "IGNORE";          # the supervisor may go before it reads the status
-    1 while waitpid($c, 0) != $c && $!{EINTR};   # the timer above interrupts it
-    syswrite $w, pack("i", $?);
+    my $got;
+    do { $got = waitpid($c, 0) } while $got == -1 && $!{EINTR};   # the timer above interrupts it
+    syswrite $w, pack("i", $got == $c ? $? : 125 << 8);
     sleep 60 while 1;
   }
   setpgrp($anchor, $anchor);   # the same again, whichever runs first; it may fail when the child was first
@@ -110,13 +112,13 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
   sigprocmask(SIG_UNBLOCK, $set);
   until (defined $rc) {
     my $left = $end - clock_gettime(CLOCK_MONOTONIC);
-    if ($left <= 0) { $rc = 124; $late = 1; last }
+    if ($left <= 0) { $rc //= 124; $late = $rc == 124; last }
     vec(my $v = "", fileno($r), 1) = 1;
     # At most 1 s, so a signal that lands just before select is not left waiting.
     next unless select($v, undef, undef, $left < 1 ? $left : 1) > 0;
     my $n = sysread($r, my $b, 4);
     my $st = defined $n && $n == 4 ? unpack("i", $b) : 9;   # no status: the group was killed
-    $rc = $st & 127 ? 128 + ($st & 127) : $st >> 8 unless defined $rc;
+    $rc //= $st & 127 ? 128 + ($st & 127) : $st >> 8;
   }
   # Kill first and report after: writing to a closed or full stderr must not stop the cleanup.
   $SIG{PIPE} = "IGNORE";
@@ -129,10 +131,10 @@ exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC
     my @ps = `PATH=/usr/bin:/bin /usr/bin/perl -e "alarm 2; exec \@ARGV" ps -axo pgid=,stat=`;
     $gone = 1 if !$? && @ps && !grep { /^\s*$anchor\s+[^Z\s]/ } @ps;
   }
+  waitpid($anchor, 0) if $gone;
   $rc = 125 unless $gone;
   alarm 2;
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
-  waitpid($anchor, 0) if $gone;
   exit $rc;
 ' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 126; shift; exec -- "$@"' bounded-run "$cap" "$@"

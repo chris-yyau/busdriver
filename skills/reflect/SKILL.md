@@ -95,7 +95,7 @@ For each lesson approved for saving, add its row, or update the row it already h
 | [what to do, one line] | [trigger] | nothing yet \| [issue or check] |
 ```
 
-Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop before adding any. Delete a row only when its check covers every place the rule applies; a check in one repository does not.
+Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop, any row the user picks, before adding any. Without asking, delete a row only when its check covers every place the rule applies; a check in one repository does not.
 
 Then write its incident record:
 

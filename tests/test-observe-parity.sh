@@ -1,15 +1,28 @@
 #!/usr/bin/env bash
 # Parity: fast-path observe.sh must (a) keep the legacy observation schema,
 # (b) keep secret scrubbing on BOTH phases, (c) keep guard early-exits,
-# (d) purge recursively like legacy find, (e) run <200ms on 5-run average
-# (budget = the verbatim guard spawns' floor + one fast-path spawn).
+# (d) purge recursively like legacy find, (e) start Python at most 4 times on a warm
+# call: cwd guard, agent-id guard, observe_fast.py, observer-enabled check. A count, not
+# a time limit: 200ms failed on a loaded runner and could miss three added starts (#1692).
 set -euo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
-CLV2_HOMUNCULUS_DIR="$(mktemp -d)"
-export CLV2_HOMUNCULUS_DIR
-trap 'rm -rf "$CLV2_HOMUNCULUS_DIR"' EXIT
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+export CLV2_HOMUNCULUS_DIR="$T/homunculus"
+mkdir "$CLV2_HOMUNCULUS_DIR"
+# The hook's own interpreter setting, pointed at the real python3 behind a line per start.
+# Set before the first call: the project cache records it.
+export PARITY_STARTS="$T/starts" PARITY_PYTHON
+PARITY_PYTHON="$(command -v python3)"
+cat >"$T/python" <<'EOF'
+#!/bin/sh
+echo x >>"$PARITY_STARTS"
+exec "$PARITY_PYTHON" "$@"
+EOF
+chmod +x "$T/python"
+export CLV2_PYTHON_CMD="$T/python"
 HOOK=skills/continuous-learning-v2/hooks/observe.sh
 
 pre_payload='{"tool_name":"Bash","tool_input":{"command":"export api_key=abcdefgh12345678"},"cwd":"'"$PWD"'","session_id":"parity"}'
@@ -53,15 +66,10 @@ echo "$post_payload" | bash "$HOOK" post
 [[ -f "$fresh" ]]  || { echo "FAIL: fresh archived file wrongly purged"; exit 1; }
 echo "purge OK"
 
-# Latency budget (5-run avg; runs above already warmed the project cache)
-total=0
-for _ in 1 2 3 4 5; do
-  s=$(python3 -c 'import time;print(int(time.time()*1000))')
-  echo "$post_payload" | bash "$HOOK" post >/dev/null 2>&1
-  e=$(python3 -c 'import time;print(int(time.time()*1000))')
-  total=$((total + e - s))
-done
-avg=$((total / 5))
-echo "avg ${avg}ms"
-[[ "$avg" -lt 200 ]] || { echo "FAIL: avg ${avg}ms >= 200ms budget"; exit 1; }
+# Start budget (runs above already warmed the project cache). Zero would mean the count is blind.
+: >"$PARITY_STARTS"
+echo "$post_payload" | bash "$HOOK" post >/dev/null 2>&1
+starts=$(grep -c . "$PARITY_STARTS" || true)
+echo "python starts on a warm call: $starts"
+[[ "$starts" -ge 1 && "$starts" -le 4 ]] || { echo "FAIL: $starts python starts, want 1 to 4"; exit 1; }
 echo "PASS"

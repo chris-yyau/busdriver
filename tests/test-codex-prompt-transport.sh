@@ -140,10 +140,14 @@ reset() {
   RC=0
 }
 # The env -i child: source, pin the arm, pre-stage the review lib, then point TMPDIR
-# at the private dir and run <pre-snippet> before the call under test.
+# at the private dir and run <pre-snippet> before the call under test. macOS mktemp
+# ignores TMPDIR in the two forms _execute_codex stages with, so there the child
+# shims it (see 11/12) to create the file in the private dir, as GNU mktemp does.
 CHILD='cd "$1" && source "$2" >/dev/null 2>&1 && source "$3" || exit 99
       _bd803_ensure_staged_lib || exit 98
       export TMPDIR="$PTMP"
+      if [ "$(uname)" = Darwin ]; then /usr/bin/mktemp() {
+        case "$*" in "-t codex-prompt"|"") command /usr/bin/mktemp "$TMPDIR/tmp.XXXXXX" ;; *) command /usr/bin/mktemp "$@" ;; esac; }; fi
       eval "$PRE"
       p=$(cat "$PF"; printf x); p=${p%x}
       _execute_codex "$p" "${DUR:-60}"'

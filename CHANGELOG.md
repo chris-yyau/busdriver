@@ -1,3 +1,10 @@
+## [8.1.5](https://github.com/chris-yyau/busdriver/compare/v8.1.4...v8.1.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **pr-grind:** run the commit script on wait-rounds and define missing worker tags ([#1698](https://github.com/chris-yyau/busdriver/issues/1698), [#1701](https://github.com/chris-yyau/busdriver/issues/1701)) ([#1702](https://github.com/chris-yyau/busdriver/issues/1702)) ([252798c](https://github.com/chris-yyau/busdriver/commit/252798cddac594e7424a74c48f7b275b4d2a4b93)), closes [#668](https://github.com/chris-yyau/busdriver/issues/668) [#668](https://github.com/chris-yyau/busdriver/issues/668)
+
 ## [8.1.4](https://github.com/chris-yyau/busdriver/compare/v8.1.3...v8.1.4) (2026-12-30)
 
 

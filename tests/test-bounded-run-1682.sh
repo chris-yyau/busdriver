@@ -74,14 +74,16 @@ bash "$RUN" 1 -- /usr/bin/perl -MPOSIX -e 'setsid() == $$ && open(F, ">", shift)
 check "a command that leaves the group is killed" "124 1 yes gone" \
   "$rc $(grep -c 'stopped at' "$TMP/err") $([ "$SECONDS" -le 5 ] && echo yes || echo "no, $SECONDS s") $([ -s "$TMP/own" ] && ! kill -0 "$(cat "$TMP/own")" 2>/dev/null && echo gone)"
 
+# Its group is recorded once the command runs.
+started() { for i in $(seq 100); do [ ! -s "$TMP/groups" ] || return 0; sleep 0.1; done; echo "FAIL: the command did not start"; fail=1; }
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
-sleep 1; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
+started; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
 check "stopping bounded-run stops the command" "143 0" "$rc $(left)"
 
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
-sleep 1; before=$(left); kill -KILL "$pid"; rc=0; wait "$pid" 2>/dev/null || rc=$?; sleep 1
+started; before=$(left); kill -KILL "$pid"; rc=0; wait "$pid" 2>/dev/null || rc=$?; sleep 1
 check "killing bounded-run outright still ends the command" "137 yes 0" "$rc $([ "$before" -gt 0 ] && echo yes || echo no) $(left)"
 
 SECONDS=0
@@ -90,7 +92,7 @@ SECONDS=0
 check "a command that closes its input lets the producer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
 
 SECONDS=0
-bash "$RUN" 20 -- /bin/bash -c 'exec > /dev/null; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/read" \
+bash "$RUN" 20 -- /bin/bash -c 'exec > /dev/null 3>&-; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/read" 3>&1 \
   | { cat; : > "$TMP/read"; }; rc=${PIPESTATUS[0]}
 check "a command that closes its output lets the consumer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
 

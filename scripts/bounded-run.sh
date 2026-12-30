@@ -79,6 +79,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     if ($anchor) { kill "KILL", $anchor; waitpid($anchor, 0) }
     print STDERR $why; exit 125;
   };
+  my $shut = sub { opendir my $d, "/dev/fd"; my @fd = grep { /^\d+$/ && $_ > 2 } readdir $d; closedir $d; POSIX::close($_) for @fd };
   my $now = sub { clock_gettime(CLOCK_MONOTONIC) };
   my $end = $now->() + $secs;
   my $sup = $$;
@@ -89,6 +90,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   $anchor = fork; defined $anchor or $cannot->("fork");
   if (!$anchor) {
     open $_, "+<", "/dev/null" for *STDIN, *STDOUT, *STDERR;
+    $shut->();
     sleep 0.5 while getppid() == $sup && $now->() <= $end + 10;
     kill "KILL", -getpgrp() if getpgrp() == $$;
     POSIX::_exit(125);
@@ -102,8 +104,8 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     POSIX::_exit(127);
   }
   setpgrp($c, $anchor);   # the same again, whichever runs first; it may fail when the child was first
-  # A pipe on stdin or stdout must close when COMMAND closes it. Stderr stays, for the message below.
-  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null";
+  # A pipe must close when COMMAND closes it. Stderr stays, for the message below.
+  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; $shut->();
   my ($rc, $late);
   # The first reason to stop decides the status. The die ends waitpid, which perl would restart.
   my $stop = sub { my $s = shift; sub { return if defined $rc; $rc = $s; die "stop\n" } };

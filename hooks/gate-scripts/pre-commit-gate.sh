@@ -903,7 +903,7 @@ if ! gate_marker_pending_pureshell "$REPO_DIR"; then
         # Gate 1 hatch: operator skip-design-review.local (lease; Gate 1 only, then
         # Litmus). Whole-hook hatch remains skip-litmus.local (above; exits 0).
         # Do not confuse the two — a design-token block must not consume skip-litmus.
-        _LEASE_LEAD=""
+        _LEASE_LEAD="$_LEASE_GONE_NOTE"
         if [[ -n "${_LEASE_REFUSAL:-}" ]]; then
             _LEASE_LEAD=$(printf '%s\n\n' "$_LEASE_REFUSAL")
         fi

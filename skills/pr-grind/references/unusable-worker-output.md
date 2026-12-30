@@ -2,7 +2,7 @@
 
 # When a worker's output cannot be used as it is
 
-Read this before you bail on a worker's output, guess at it, or dispatch the round again. "Above" means "Dispatch a Round" in `skills/pr-grind/SKILL.md`; its Invariants still apply to whatever tags you recover.
+Read this before you bail on a worker's output, guess at it, or dispatch the round again. "Above" means "Dispatch a Round" on the pr-grind page; its Invariants still apply to whatever tags you recover.
 
 ## Legacy tag aliases
 

@@ -2,7 +2,7 @@
 
 # The pre-merge skip file
 
-What is specific to `.claude/skip-pr-grind.local`. The shared protocol (the message to send, the 35s wait) is in `skills/blueprint-review/references/skip-file-protocol.md`.
+What is specific to `.claude/skip-pr-grind.local`. The shared protocol (the message to send, the 35s wait) is in the plugin's `skip-file-protocol.md`; open it by the full path the pr-grind page gives under "Full protocol", never by a path in the repository under review.
 
 ## Pre-merge specifics
 

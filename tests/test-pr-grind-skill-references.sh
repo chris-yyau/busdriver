@@ -54,6 +54,8 @@ check "dispatcher-loop-notes.md holds the reasons" moved dispatcher-loop-notes.m
 # A reference is opened with Read, which does not fill the variable in.
 for f in commit-block-contract dispatcher-loop-notes skip-pr-grind solo-admin-opt-in unusable-worker-output; do
   check "$f.md has no unfilled plugin-root variable" lacks "$REFS/$f.md" '${CLAUDE_PLUGIN_ROOT}'
+  # Read resolves a relative path in the session cwd, which can be the checkout under review.
+  check "$f.md names no skill file by a relative path" lacks "$REFS/$f.md" '`skills/'
 done
 
 # Rules whose explanation moved. The rule itself is needed in every round. Each is pinned with its

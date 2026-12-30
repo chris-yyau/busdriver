@@ -2,7 +2,7 @@
 
 # Dispatcher commit-block contract
 
-What `scripts/dispatcher-commit-block.sh` takes and prints. The optional inputs a dispatcher sets, the bail envelope and the exit codes stay in `skills/pr-grind/SKILL.md`.
+What `scripts/dispatcher-commit-block.sh` takes and prints. The optional inputs a dispatcher sets, the bail envelope and the exit codes stay on the pr-grind page.
 
 ## Inputs
 

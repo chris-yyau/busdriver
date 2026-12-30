@@ -2,7 +2,7 @@
 
 # `--admin-on-approver-gap`: what it runs, and the per-repo opt-in
 
-The eligibility gates are in the `--admin-on-approver-gap` row of `skills/pr-grind/SKILL.md`. All of them still apply here.
+The eligibility gates are in the `--admin-on-approver-gap` row of the pr-grind page. All of them still apply here.
 
 ## What the flag does
 

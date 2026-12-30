@@ -2,7 +2,7 @@
 
 # Why the pr-grind page says what it says
 
-Reasons, history and accepted limits behind the rules in `skills/pr-grind/SKILL.md`. Read the matching section before you change a rule there or a script it calls. "Above" and "below" mean the place in that page the text came from. Where the two disagree, the page wins.
+Reasons, history and accepted limits behind the rules on the pr-grind page. Read the matching section before you change a rule there or a script it calls. "Above" and "below" mean the place in that page the text came from. Where the two disagree, the page wins.
 
 ## Required checks
 

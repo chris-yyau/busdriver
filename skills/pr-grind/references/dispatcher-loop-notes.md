@@ -40,7 +40,7 @@ it emits into, it reads the *named section*.
 
 ## Why completion.md is separate
 
-`references/completion.md` is split out because it is ~48% of the document and is consulted
+`completion.md` is split out because it is ~48% of the document and is consulted
 exactly once per grind, at the end; keeping it inline made every fix and wait
 round re-read ~23k tokens of merge machinery it never uses.
 
@@ -330,7 +330,7 @@ relabel-as-out-of-scope failure mode the rails exist to catch.
 Fire the `none`-case nudge the INSTANT a round converges to clean, decoupled
 from the COMPLETION merge machinery. Be precise about the gap this closes:
 within a faithful top-to-bottom COMPLETION run the nudge ALREADY precedes the
-branch-currency step and the Approver-Gap bail (in references/completion.md,
+branch-currency step and the Approver-Gap bail (in completion.md,
 document order: nudge < branch currency < approver-gap), so ordering-within-COMPLETION is not the
 bug. The bug is that COMPLETION can be SKIPPED WHOLESALE: a dispatcher that
 front-runs a cheap read-only merge-state probe (`gh pr view --json

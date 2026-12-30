@@ -55,7 +55,8 @@ check "dispatcher-loop-notes.md holds the reasons" moved dispatcher-loop-notes.m
 for f in commit-block-contract dispatcher-loop-notes skip-pr-grind solo-admin-opt-in unusable-worker-output; do
   check "$f.md has no unfilled plugin-root variable" lacks "$REFS/$f.md" '${CLAUDE_PLUGIN_ROOT}'
   # Read resolves a relative path in the session cwd, which can be the checkout under review.
-  check "$f.md names no skill file by a relative path" lacks "$REFS/$f.md" '`skills/'
+  check "$f.md names no skill file by a relative path" \
+    bash -c 'grep -nE -- "$1" "$2"; [ $? -eq 1 ]' _ '(^|[^[:alnum:]_./-])(\.\.?/)*(skills|references)/' "$REFS/$f.md"
 done
 
 # Rules whose explanation moved. The rule itself is needed in every round. Each is pinned with its

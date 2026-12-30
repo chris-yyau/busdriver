@@ -2245,10 +2245,17 @@ wait
 EOF
     chmod +x "$plugin_root/skills/litmus/scripts/init-review-loop.sh"
 
+    # A killed grandchild is an orphan. Where nothing reaps orphans (um-run, a container without
+    # an init) it stays a zombie: `kill -0` below still finds it, and the dispatcher keeps the
+    # lock (#582). So on Linux the dispatcher starts as the subreaper of its own orphans
+    # (prctl 36, kept across exec), and bash reaps them on every host (#1703).
     env "PATH=$shimdir:$PATH" "WORKTREE_DIR=$sandbox" "CLAUDE_PLUGIN_ROOT=$plugin_root" \
         "PR_NUMBER=1" "RESULT_STATUS=needs_more" "RESULT_FIXES=signal test" \
         "PR_HEAD_HOST=github.com" "PR_HEAD_OWNER=bd890-fixture" "PR_HEAD_NAME=repo" \
         "BUSDRIVER_ALLOW_NO_COMMITLINT=1" \
+        python3 -c 'import ctypes, os, sys
+if sys.platform == "linux": ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # refused: only matters if nothing reaps
+os.execvp(sys.argv[1], sys.argv[1:])' \
         bash "$SCRIPT" >/dev/null 2>&1 &
     dispatcher_pid=$!
 
@@ -3233,7 +3240,9 @@ EOF
 test_890_pin_refusals_before_commit() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json
-    local pr_head_host pr_head_owner pr_head_name
+    # Set, not just declared: a bare `local x` is empty in bash 3.2, so the fixture's
+    # `${x-default}` would not apply (#1703).
+    local pr_head_host=github.com pr_head_owner=bd890-fixture pr_head_name=repo
     make_dispatcher_fixture
     trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
 

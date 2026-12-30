@@ -76,12 +76,12 @@ _skip_lease_note_rejected() {
     # rejection no older than a lease; a working lease since then is newer. The listing is
     # bounded because a hook that runs out of time lets the call through: past the bound, no note.
     python3 -I -c '
-import itertools, os, sys, time
+import itertools, os, re, sys, time
 now = time.time_ns()
 found = list(itertools.islice(os.scandir(sys.argv[1]), 200))
-names = [e.name for e in found if e.is_dir(follow_symlinks=False)]
-made, rejected = max((int(k), use == "poison") for k, _, use in (n.partition(".") for n in names)
-                     if k.isdecimal() and (use == "poison" or use.isdecimal()) and int(k) <= now)
+names = [re.fullmatch("([1-9][0-9]*)[.](poison|[1-9][0-9]*)", e.name)
+         for e in found if e.is_dir(follow_symlinks=False)]
+made, rejected = max((int(m[1]), m[2] == "poison") for m in names if m and int(m[1]) <= now)
 fresh = now - made <= int(sys.argv[2]) * 10 ** 9
 sys.exit(0 if rejected and fresh and len(found) < 200 else 1)
 ' "$_LEASE_DIR" "$LEASE_MAX_AGE" 2>/dev/null || return 0

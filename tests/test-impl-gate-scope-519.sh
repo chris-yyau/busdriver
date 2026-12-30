@@ -2402,7 +2402,7 @@ rm -rf "$_LD"; mkdir -p "$_LD/$(( $(date +%s) - 60 ))000000000.poison"; (cd "$_L
 OUT_BIG="$(write_decision)"
 check "a lease folder with too many entries still blocks" block "$OUT_BIG"
 lacks "...and is not searched for a rejection" "[skip file:" "$OUT_BIG"
-rm -rf "$_LD"; mkdir -p "$_LD/junk.poison" "$_LD/1x.poison" "$_LD/$(( $(date +%s) - 30 ))000000000.x"
+rm -rf "$_LD"; mkdir -p "$_LD/junk.poison" "$_LD/1x.poison" "$_LD/$(( $(date +%s) - 30 ))000000000.0001"
 OUT_JUNK="$(write_decision)"
 check "a name the gate did not write still blocks" block "$OUT_JUNK"
 lacks "...and is not read as a rejection" "[skip file:" "$OUT_JUNK"

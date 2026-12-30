@@ -14,6 +14,8 @@
 # the process cap; memory, disk and CPU have no cap. In a container whose first process does not
 # reap, what COMMAND left behind stays as zombies. A pipe on stderr stays open until the end, because
 # the message about the time limit goes there. Run heavy load tests on another machine.
+# COMMAND cannot read a terminal: in its own process group it would stop, so it gets /dev/null; a
+# pipe or a file on stdin reaches it.
 # Exported SHELLOPTS and BASHOPTS do not reach COMMAND: bash -p overwrites them before line 1 runs.
 # Set shell options in COMMAND itself (bash -x script).
 #

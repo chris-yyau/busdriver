@@ -12,20 +12,11 @@ T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
 export CLV2_HOMUNCULUS_DIR="$T/homunculus"
 mkdir "$CLV2_HOMUNCULUS_DIR"
-# python and python3 by name, so the hook's own lookup and a direct call are both counted.
-# They run the resolved interpreter by path, never themselves.
-unset CLV2_PYTHON_CMD
-export PARITY_STARTS="$T/starts" PARITY_PYTHON
-PARITY_PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
-mkdir "$T/bin"
-cat >"$T/bin/python3" <<'EOF'
-#!/bin/sh
-echo x >>"$PARITY_STARTS"
-exec "$PARITY_PYTHON" "$@"
-EOF
-chmod +x "$T/bin/python3"
-cp "$T/bin/python3" "$T/bin/python"
-export PATH="$T/bin:$PATH"
+# Every Python start runs this, whether launched by name, by path or from another Python
+# (-I, -E or -S would skip it; the hook uses none of them).
+mkdir "$T/site"
+echo 'import os; open(os.environ["PARITY_STARTS"], "a").write("x\n")' >"$T/site/sitecustomize.py"
+export PARITY_STARTS="$T/starts" PYTHONPATH="$T/site"
 HOOK=skills/continuous-learning-v2/hooks/observe.sh
 
 pre_payload='{"tool_name":"Bash","tool_input":{"command":"export api_key=abcdefgh12345678"},"cwd":"'"$PWD"'","session_id":"parity"}'

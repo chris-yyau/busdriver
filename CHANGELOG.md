@@ -1,3 +1,10 @@
+## [8.0.4](https://github.com/chris-yyau/busdriver/compare/v8.0.3...v8.0.4) (2026-12-30)
+
+
+### Bug Fixes
+
+* **reflect:** put lessons where sessions load them ([#1680](https://github.com/chris-yyau/busdriver/issues/1680)) ([3cf6091](https://github.com/chris-yyau/busdriver/commit/3cf6091c8d380d9c106bb3409ce216c62eae0f10))
+
 ## [8.0.3](https://github.com/chris-yyau/busdriver/compare/v8.0.2...v8.0.3) (2026-12-30)
 
 

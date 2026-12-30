@@ -472,11 +472,17 @@ subskipped_names=()
 # command-substitution pipe's write end would block us past the timeout. A file
 # redirect has no such back-pressure — we read the file after the helper returns.
 out_file="$(mktemp)"
+home_root=""
 # #803: compose the staged-lib cleanup — this script sources resolve-cli.sh BEFORE
 # installing this trap, so the library's own EXIT handler is registered and then
 # overwritten here. Without composing, the ~250KB staged copy is left in TMPDIR on
 # every invocation. See run-review-loop.sh for the same composition.
-trap 'rm -f "$out_file"; declare -F _bd803_cleanup_review_lib_exec >/dev/null && _bd803_cleanup_review_lib_exec || true' EXIT
+trap 'rm -f "$out_file"; rm -rf ${home_root:+"$home_root"}; declare -F _bd803_cleanup_review_lib_exec >/dev/null && _bd803_cleanup_review_lib_exec || true' EXIT
+# #1300: every test gets its own empty HOME, so a suite that reaches dispatch.sh with the
+# inherited HOME is caught below by the log it leaves there, never by reading the operator's
+# live log. No fallback to the real HOME: without the scratch dir nothing runs.
+# Not covered: the agy-prose lane, which logs to the password-DB home by design (#1299).
+home_root="$(mktemp -d)" && home_root="$(cd "$home_root" && pwd -P)" && [[ -d "$home_root" ]] || { echo "ERROR: cannot create a scratch HOME" >&2; exit 1; }
 
 shopt -s nullglob
 tests=(tests/test-*.sh)
@@ -533,14 +539,36 @@ record() {
 # is not counted; the count is informational, so a miss only hides a line from the log.
 SUBSKIP_RE='^[^[:alnum:]]*([[:alnum:]_.-]+:[[:space:]]*)?\[?SKIP\]?([:[:space:]]|$)'
 
+# #1300: the operator's two live logs are in .claude, so only that dir is checked. A run under
+# another BUSDRIVER_STATE_DIR, the caller's or the suite's own, writes a private log; CI sets none.
+# This detects a leak; CI, where the checkout is always fresh, is what enforces it. A bypass log
+# that already exists may be an operator's audit trail that other sessions append to, so its
+# growth proves nothing about a suite: say the check is off rather than guess or delete it.
+bypass_log=.claude/bypass-log.jsonl bypass_seen=0
+if [[ -e "$bypass_log" ]]; then
+  bypass_seen=1
+  echo "NOTE: $bypass_log already exists here, so suites are not checked for writing it (CI checks)."
+fi
+
 # ${tests[@]+…}: a shard can own zero tests, and bash 3.2 treats an empty "${tests[@]}"
 # as unbound under set -u.
 for t in ${tests[@]+"${tests[@]}"}; do
   base="$(basename "$t" .sh)"
   this_timeout="$(test_timeout "$base")"
+  test_home="$home_root/$base"
+  mkdir "$test_home" || { echo "ERROR: cannot create a scratch HOME for $base" >&2; exit 1; }
   started=$SECONDS
-  _portable_timeout "$this_timeout" /bin/bash -p "$t" >"$out_file" 2>&1
+  HOME="$test_home" _portable_timeout "$this_timeout" /bin/bash -p "$t" >"$out_file" 2>&1
   rc=$?
+  if [[ -e "$test_home/.claude/homunculus/dispatch-log.jsonl" ]]; then
+    echo "FAIL: $base wrote to the inherited HOME's dispatch log; give its dispatch.sh runs a scratch HOME" >>"$out_file"
+    [[ "$rc" -ne 0 ]] || rc=1
+  fi
+  rm -rf "$test_home"
+  if [[ "$bypass_seen" -eq 0 && -e "$bypass_log" ]]; then
+    echo "FAIL: $base wrote $bypass_log in this checkout; run its gate calls in a scratch repo" >>"$out_file"
+    bypass_seen=1; [[ "$rc" -ne 0 ]] || rc=1
+  fi
   dur=$((SECONDS - started))
   last="$(grep -vE '^[[:space:]]*$' "$out_file" | tail -n1)"
   subskips="$(grep -cE "$SUBSKIP_RE" "$out_file" || true)"

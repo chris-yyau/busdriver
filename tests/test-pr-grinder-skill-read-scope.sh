@@ -104,14 +104,15 @@ fi
 # does Write/Edit, so the design-review gate and the freeze guard can fire on
 # IT (careful-guard is Bash-only and cannot). Require the
 # ${CLAUDE_PLUGIN_ROOT}-qualified form specifically — a bare
-# 'blueprint-review/SKILL.md' match would pass vacuously even if the worker
+# 'skip-file-protocol.md' match would pass vacuously even if the worker
 # reverted to an unqualified relative path, which only resolves when the
 # targeted repo IS busdriver itself (see agents/pr-grinder.md's own note on
 # why both on-demand reads must resolve against the plugin install root).
 # shellcheck disable=SC2016  # the literal string ${CLAUDE_PLUGIN_ROOT} is the
 # thing being searched for in the worker contract — expanding it here would
 # search for this test process's own plugin root and never match.
-if grep -q '\${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/SKILL\.md' "$WORKER"; then
+if grep -qF '**NEVER create the skip file yourself**' "$SCRIPT_DIR/skills/blueprint-review/references/skip-file-protocol.md" \
+   && grep -q '\${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/skip-file-protocol\.md' "$WORKER"; then
   ok "worker retains an on-demand, plugin-root-qualified pointer to the canonical skip-file protocol"
 else
   fail "worker has no \${CLAUDE_PLUGIN_ROOT}-qualified route to the gate-block/skip-file protocol — dropped read left a real gap, or the path regressed to an unqualified relative form"

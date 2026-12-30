@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LOG_METRICS="$ROOT/skills/litmus/scripts/lib/log-metrics.sh"
-SKILL="$ROOT/skills/litmus/SKILL.md"
+FALLBACK="$ROOT/skills/litmus/references/builtin-fallback.md"
 REPORT="$ROOT/scripts/litmus-metrics-report.sh"
 
 pass=0
@@ -66,30 +66,30 @@ assert "log-metrics severity keys are high|medium|low only" severity_keys_match 
 
 assert "log-metrics counts high/medium/low correctly" severity_counts_match "$metrics_line"
 
-fallback_block=$(sed -n '/## Builtin Fallback (Exit Code 3)/,/^## /p' "$SKILL")
+fallback_block=$(sed -n '/## Builtin Fallback (Exit Code 3)/,/^## /p' "$FALLBACK")
 
-assert "SKILL.md fallback JSON format uses high|medium|low" \
+assert "builtin-fallback.md JSON format uses high|medium|low" \
   grep -q 'high|medium|low' <<<"$fallback_block"
 
-assert_not "SKILL.md fallback JSON format has no CRITICAL|HIGH|MEDIUM|LOW" \
+assert_not "builtin-fallback.md JSON format has no CRITICAL|HIGH|MEDIUM|LOW" \
   grep -q 'CRITICAL|HIGH|MEDIUM|LOW' <<<"$fallback_block"
 
-assert "SKILL.md fallback blocking parse requires exact lowercase enum" \
+assert "builtin-fallback.md blocking parse requires exact lowercase enum" \
   grep -q 'exact lowercase enum' <<<"$fallback_block"
 
-assert "SKILL.md fallback blocking parse fails closed on uppercase LOW" \
+assert "builtin-fallback.md blocking parse fails closed on uppercase LOW" \
   grep -Fq $'including `LOW` and `LoW`' <<<"$fallback_block"
 
-assert_not "SKILL.md fallback blocking parse has no case-insensitive ambiguity" \
+assert_not "builtin-fallback.md blocking parse has no case-insensitive ambiguity" \
   grep -q 'case-insensitive' <<<"$fallback_block"
 
-assert "SKILL.md fallback blocking parse blocks unless severity is exactly low" \
+assert "builtin-fallback.md blocking parse blocks unless severity is exactly low" \
   grep -q 'blocks unless severity is exactly' <<<"$fallback_block"
 
-assert "SKILL.md fallback blocking parse treats unparseable output as FAIL" \
+assert "builtin-fallback.md blocking parse treats unparseable output as FAIL" \
   grep -q 'not a JSON array of issues, treat as FAIL' <<<"$fallback_block"
 
-assert_not "SKILL.md fallback blocking parse has no CRITICAL/HIGH/MEDIUM prose" \
+assert_not "builtin-fallback.md blocking parse has no CRITICAL/HIGH/MEDIUM prose" \
   grep -q 'CRITICAL/HIGH/MEDIUM' <<<"$fallback_block"
 
 report_has_dashboard_labels_in() {

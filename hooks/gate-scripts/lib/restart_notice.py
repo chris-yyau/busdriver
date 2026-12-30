@@ -28,7 +28,7 @@ def boot_time():
 
 
 def notice(since, boot, now):
-    if isinstance(since, bool) or not isinstance(since, (int, float)) or boot is None:
+    if type(since) not in (int, float) or boot is None:   # type(): a bool is an int
         return ''
     last = now - since
     if last >= boot:

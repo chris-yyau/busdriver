@@ -662,7 +662,7 @@ After the subagent returns, **scan the response for lines matching `^RESULT_<NAM
 **Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/unusable-worker-output.md` before you bail on a worker's output, guess at it, or dispatch again**, when any of these holds:
 
 - after that scan there is no `RESULT_STATUS`, or its value is not `clean`, `needs_more` or `bail`;
-- `RESULT_COMMIT_SHA` or `RESULT_REVIEWER_ACKS` is missing, or a legacy tag (`RESULT_VERDICT`, `RESULT_HEAD_SHA`, `RESULT_ROUND_ACKS`) appears;
+- `RESULT_COMMIT_SHA`, `RESULT_FIXES`, `RESULT_REMAINING`, `RESULT_REVIEWER_ACKS` or `RESULT_BOT_LEDGER` is missing, or a legacy tag (`RESULT_VERDICT`, `RESULT_HEAD_SHA`, `RESULT_ROUND_ACKS`) appears;
 - the worker was killed, failed, or came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558).
 
 It holds the alias rules, the `RESULT_FILE` fallback and the one re-dispatch a stalled round gets.

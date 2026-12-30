@@ -36,6 +36,8 @@ check "page gives the references' real path" has "$PAGE" '`${CLAUDE_PLUGIN_ROOT}
 check "trigger: unusable worker output" \
   has "$PAGE" '**Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/unusable-worker-output.md` before you bail on a worker'
 check "trigger: no usable status" has "$PAGE" 'there is no `RESULT_STATUS`, or its value is not `clean`, `needs_more` or `bail`'
+check "trigger: missing required tag" \
+  has "$PAGE" '`RESULT_COMMIT_SHA`, `RESULT_FIXES`, `RESULT_REMAINING`, `RESULT_REVIEWER_ACKS` or `RESULT_BOT_LEDGER` is missing'
 check "trigger: legacy tags" has "$PAGE" 'or a legacy tag (`RESULT_VERDICT`, `RESULT_HEAD_SHA`, `RESULT_ROUND_ACKS`) appears'
 check "trigger: skip file" \
   has "$PAGE" '**Read `${CLAUDE_PLUGIN_ROOT}/skills/pr-grind/references/skip-pr-grind.md` before you ask the user for this file and before you retry'
@@ -54,24 +56,26 @@ for f in commit-block-contract dispatcher-loop-notes skip-pr-grind solo-admin-op
   check "$f.md has no unfilled plugin-root variable" lacks "$REFS/$f.md" '${CLAUDE_PLUGIN_ROOT}'
 done
 
-# Rules whose explanation moved. The rule itself is needed in every round.
+# Rules whose explanation moved. The rule itself is needed in every round. Each is pinned with its
+# operative clause, so match against the page with its line wraps (and their │ and # prefixes) joined.
+FLAT="$(python3 -I -c 'import re, sys; print(re.sub(r"\n[ │#]*", " ", open(sys.argv[1], encoding="utf-8").read()))' "$PAGE")"
+flat_has() { grep -qF -- "$1" <<<"$FLAT"; }
 for rule in 'Never pipe this call; never count its lines yourself.' \
-            'Do NOT re-resolve the' \
-            '**Evaluated on the WORKER' \
-            'For ledger entries' \
-            '**Defensive count check FIRST.**' \
-            'Caps are INCLUSIVE' \
-            'can set GH_HOST / GH_REPO and redirect these' \
-            'Do NOT derive the repo' \
-            'Emit the SHA verbatim' \
-            'RETAINED across wait-rounds' \
-            'fail-CLOSED to BAIL, NOT to' \
+            'Copy ALL THREE verbatim into the context block below. Do NOT re-resolve the head in a later block' \
+            '**Evaluated on the WORKER'"'"'s values (ADR 0058 Decision 3), not the refreshed ones.**' \
+            'For ledger entries whose login is NOT in RESULT_REVIEWER_ACKS, this invariant does not apply' \
+            'the number of entries MUST equal 3; if it doesn'"'"'t, BAIL with reason "malformed bot ledger' \
+            'Caps are INCLUSIVE — 5 dismissals and 3 spawned issues are the maximum ALLOWED (worker can use the full budget); the 6th dismissal / 4th spawn is what BAILs.' \
+            'can set GH_HOST / GH_REPO and redirect these credentialed calls (#470), so the subshell PINS the host and CLEARS the repo override before any `gh` runs' \
+            'Do NOT derive the repo from an ambient `gh repo view` — that call is itself routable by GH_REPO/GH_HOST; pass the dispatcher-resolved `<owner>/<repo>` PR metadata' \
+            'Emit the SHA verbatim; the worker attributes a finding by blaming its LINE' \
+            'RETAINED across wait-rounds (a wait-round'"'"'s `RESULT_COMMIT_SHA=none` must not reset it' \
+            'without ever seeing RESULT_STATUS=clean → fail-CLOSED to BAIL, NOT to COMPLETION.' \
             'never create the skip file yourself' \
-            'set `NO_WORKTREE=1` in every subsequent bash block' \
-            '- Valid from 30s to under 3600s after the user' \
-            'NEVER create or verify it yourself' \
+            'set `NO_WORKTREE=1` in every subsequent bash block, skip the worktree cleanup at COMPLETION and BAIL, and write `pr-grind-clean.local` to the current repo root' \
+            '- Valid from 30s to under 3600s after the user'"'"'s `touch`. NEVER create or verify it yourself.' \
             '**Read `references/completion.md` in full before taking ANY merge-path action.**'; do
-  check "page keeps: $rule" has "$PAGE" "$rule"
+  check "page keeps: $rule" flat_has "$rule"
 done
 
 echo "Results: $pass passed, $fail failed"

@@ -42,7 +42,9 @@ cat >"$T/bin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_LOG"
 case "$*" in
-  "api graphql "*) printf '{"data":{"repository":{"object":{"__typename":"Commit","oid":"%s","statusCheckRollup":{"contexts":{"totalCount":1,"nodes":[{"__typename":"CheckRun","id":"1","name":"build","status":"COMPLETED","conclusion":"%s","detailsUrl":null}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}}}' "$FAKE_OID" "$FAKE_CONCLUSION" ;;
+  "api graphql "*) jq -cn --arg o "$FAKE_OID" --arg c "$FAKE_CONCLUSION" '{data: {repository: {object: {__typename: "Commit", oid: $o, statusCheckRollup: {contexts: {
+    totalCount: 1, nodes: [{__typename: "CheckRun", id: "1", name: "build", status: "COMPLETED", conclusion: $c, detailsUrl: null}],
+    pageInfo: {hasNextPage: false, endCursor: null}}}}}}}' ;;
   "pr merge "*) exit 1 ;;   # its exit code must not decide anything
   "pr view "*) echo "$FAKE_STATE" ;;
   *) exit 9 ;;
@@ -79,7 +81,8 @@ cases() { # <shell> [args...]
   FAKE_CONCLUSION=FAILURE run "$r" "$d/repo"
   [ "$RC" = 1 ] && [[ "$OUT" == *"cannot declare PR clean (failed=1 "* ]] && ok "$s: checks-green refuses a failed check" || no "$s: checks-green refuses a failed check" "rc=$RC out=$OUT"
 
-  r=$(printf '%s\n' "$MERGE" | sed -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g' -e "s|<original-worktree-path>|$d/repo|")
+  r=$(printf '%s\n' "$MERGE" | sed -e 's/^NO_WORKTREE=.*/NO_WORKTREE=0/' -e "s/^REVIEWED_HEAD=.*/REVIEWED_HEAD=$SHA/" -e 's/<PR_NUMBER>/12/g')
+  r=${r//<original-worktree-path>/"$d/repo"}
   mk="$d/repo/.claude/pr-grind-clean.local"; mkdir -p "$d/repo/.claude"
   export WORKTREE_DIR="$d/pr-grind-12"; G -C "$d/repo" worktree add -q --detach "$WORKTREE_DIR"
   echo "12 $SHA" >"$mk"

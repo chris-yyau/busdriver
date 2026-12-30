@@ -134,7 +134,11 @@ git -C "$R" add -f .claude/pr-grind-clean.local
 grind "$R"
 verdict "a tracked marker stops Step 0 and is not deleted" 1 "12 $SHA"
 case "$OUT" in *WORKTREE_DIR=*) no "  ...before a worktree is made" "$OUT" ;; *"could not withdraw"*) ok "  ...before a worktree is made" ;; *) no "  ...before a worktree is made" "$OUT" ;; esac
-git -C "$R" rm -q --cached .claude/pr-grind-clean.local
+echo "41 $SHA" >"$MK"
+grind "$R"
+verdict "another PR's tracked marker is left alone" 0 "41 $SHA"
+git -C "$R" rm -q -f --cached .claude/pr-grind-clean.local
+[ -z "$(git -C "$R" ls-files .claude)" ] || no "test setup: the marker is untracked again" ""
 rm -f "$MK"
 ln -s "$T/elsewhere" "$MK"
 grind "$R"

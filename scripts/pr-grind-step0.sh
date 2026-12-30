@@ -195,8 +195,9 @@ printf '%s\n' "$PR_HEAD_IDENTITY"
 # whatever this run finds. Here and not in BAIL: an interrupted or killed run never reaches BAIL,
 # and some Completion bails keep the marker on purpose. Runs before the resolver, so a failure
 # leaves no worktree behind, and at the session cwd, where the gate reads the marker. Same rules
-# as "Marker withdrawal" in references/completion.md: another PR's marker stays, a tracked or
-# unreadable one is a failure.
+# as "Marker withdrawal" in references/completion.md: another PR's marker stays, tracked or
+# not, because the gate never honours it for this PR; a tracked marker for this PR, or one that
+# cannot be read, is a failure.
 # Accepted residual, the same as in that block and in approver-gap-admin.sh: POSIX has no unlink
 # conditional on contents, so a marker that another PR's grind publishes between the PR check and
 # the drain is removed too. The direction is safe: its merge is blocked until it is ground again,
@@ -206,18 +207,21 @@ withdraw_clean_marker() (
   # --show-cdup is only `../`s, so no odd character in the checkout's path can misdirect the cd.
   up=$(git rev-parse --show-cdup) && cd -P "./$up" || exit 1
   f=.claude/pr-grind-clean.local
-  # An unsearchable state dir hides the marker from the probe below: fail, never read absence.
-  if [ -e .claude ] && [ ! -x .claude ]; then exit 1; fi
-  [ -e "$f" ] || [ -L "$f" ] || exit 0
   # Opened as the pre-merge gate opens it: never through a symlink, never waiting on a FIFO.
+  # Exit 3 means there is no marker; any other error (an unsearchable state dir, I/O) is a failure,
+  # never read as absence.
   marker_pr=$(python3 -I -c '
 import os, stat, sys
-fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+except (FileNotFoundError, NotADirectoryError):
+    sys.exit(3)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
     sys.exit("not a regular file: " + sys.argv[1])
 words = os.read(fd, 4097).replace(b"\r", b"").split(b"\n")[0].split()
 print(words[0].decode() if words else "")
-' "$f") || exit 1
+' "$f")
+  case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
   if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
   # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
   . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1

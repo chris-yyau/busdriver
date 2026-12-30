@@ -23,7 +23,7 @@ If not installed, install it according to your system's package manager.
 - Reading the reasoning output to start fixing issues early (look for "thinking" sections)
 - Reviewing in smaller chunks (per-file or per-feature), or **splitting the change** — the fallback for when no reasonable budget suffices, not the reflex. Lowering `LITMUS_TIMEOUT` does NOT make a slow review finish; it only makes the reviewer give up sooner, so reach for it to fail fast.
 
-Do **not** background the review to get around this. SKILL.md's CRITICAL RULES
+Do **not** background the review to get around this. long-reviews.md's CRITICAL RULES
 forbid it, and #368 is why: nothing here reliably holds the gate until the process
 EXITS — `run_in_background` returns immediately and `TaskOutput` can return with
 the task still running — so backgrounding lets the session commit while the review
@@ -119,7 +119,7 @@ LITMUS_SCRIPTS="${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts"
 # Each call does ONE pass — caller re-runs on FAIL
 Bash(
     command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
-    timeout=600000  # blocking; raise it with LITMUS_TIMEOUT (see SKILL.md CRITICAL RULES)
+    timeout=600000  # blocking; raise it with LITMUS_TIMEOUT (see long-reviews.md CRITICAL RULES)
 )
 ```
 

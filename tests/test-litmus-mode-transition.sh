@@ -2814,6 +2814,24 @@ check "ledger: a backstop FAIL at another head is refused" '[ "$led_rc" = 4 ]'
 led_rc=$(printf '%s\n' "$_L_OPEN" "$_P_ATT" "${_L_VERD%?},\"head_sha\":\"$_PH\"}" "$_P_BS" | LEDGER_RC)
 check "ledger: a backstop FAIL of a commit-mode cycle is refused" '[ "$led_rc" = 4 ]'
 
+echo "── 17. A too-large stop charged nothing, so init for the split keeps that loop (#1683)"
+too_large() { LITMUS_MAX_WEIGHTED_LINES=0 LITMUS_MAX_WEIGHTED_LINES_SINGLE_FILE=0 RUN; }
+new_sandbox; INIT 10 >/dev/null 2>&1; rc=0; too_large || rc=$?
+check "setup: the run stopped as too large and charged nothing" '[ "$rc" = 2 ] && [ "$(fm terminal_status)" = too_large ] && [ "$(count attempt)" = 0 ]'
+sum=$(shasum -a 256 < .claude/litmus-state.md); rc=0; out=$(INIT 10 2>&1) || rc=$?
+check "same mode: init succeeds, says the loop is kept, and changes nothing" '[ "$rc" = 0 ] && printf "%s" "$out" | grep -q "limit of 10 rounds and its completion promise stay" && [ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ] && [ "$(count open)" = 1 ]'
+RUN; check "the split group is then reviewed as attempt 1 of the same cycle" '[ "$(calls)" = 1 ] && [ "$(count attempt)" = 1 ] && [ "$(count open)" = 1 ]'
+too_large; refuses "too large after a charged round" "Active review loop already exists"
+new_sandbox; INIT 10 >/dev/null 2>&1; too_large
+sum=$(shasum -a 256 < .claude/litmus-state.md); rc=0; LITMUS_MODE=pr INIT 10 >/dev/null 2>&1 || rc=$?
+check "other mode: still refused, nothing changed" '[ "$rc" != 0 ] && [ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ]'
+git checkout -q -b elsewhere; refuses "a loop started on another branch" "Active review loop already exists"
+new_sandbox; INIT 10 >/dev/null 2>&1; too_large; setfm iteration=2
+refuses "too large with rounds carried over from another mode" "Active review loop already exists"
+new_sandbox; git checkout -q --detach; INIT 10 >/dev/null 2>&1; too_large
+check "setup: a detached checkout stopped as too large" '[ "$(fm terminal_status)" = too_large ]'
+refuses "too large on a checkout with no branch key" "Active review loop already exists"
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

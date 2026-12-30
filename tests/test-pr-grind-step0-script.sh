@@ -194,6 +194,10 @@ echo 'exit 1' >"$P/scripts/design-clear.sh"
 echo "12 $SHA" >"$MK"
 grind "$R"
 verdict "  ...but one that is still there after a failed removal does" 1 "12 $SHA"
+printf 'rm -f .claude/pr-grind-clean.local\nexit 2\n' >"$P/scripts/design-clear.sh"
+echo "12 $SHA" >"$MK"
+grind "$R"
+verdict "  ...and so does a failure of the removal or its audit entry, even with the marker gone" 1 gone
 mv "$T/design-clear.real" "$P/scripts/design-clear.sh"
 rm -f "$MK"
 # git before 2.36 has no `worktree list -z`. The stub hands everything else to the real git by path.

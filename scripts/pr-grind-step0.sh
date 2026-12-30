@@ -126,12 +126,13 @@ withdraw_clean_marker() ( # <checkout root> <common dir of this clone>
   gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local
   # Only 1 proves untracked; the drain would delete repository contents.
   [ $? -eq 1 ] || { echo "❌ the clean marker in $here is tracked by the repository, or git could not tell"; exit 1; }
-  # The drain exits 0 only once its unlink has succeeded. It also fails when another run of this
-  # grind removed the marker first; only proven absence (3) excuses that.
-  if ! bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null; then
-    read_clean_marker . >/dev/null
-    [ $? -eq 3 ] || { echo "❌ could not remove the clean marker in $here"; exit 1; }
-  fi
+  # The drain exits 0 only once its unlink has succeeded, and 1 when it found nothing to remove:
+  # another run of this grind was first, which proven absence (3) confirms. Its exit 2 is an audit
+  # or unlink failure and stops here even when the marker is gone.
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null
+  drain_rc=$?
+  if [ "$drain_rc" -eq 1 ]; then read_clean_marker . >/dev/null; [ $? -ne 3 ] || drain_rc=0; fi
+  [ "$drain_rc" -eq 0 ] || { echo "❌ could not remove the clean marker in $here"; exit 1; }
   echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker in $here; this grind writes a new one if it ends clean."
 )
 withdraw_clean_markers() ( # tries every checkout, even when one fails

@@ -48,7 +48,7 @@ For each lesson, draft a feedback memory with:
 
 Before presenting to the user, check existing memories for overlap:
 - Read `~/.claude/rules/lessons.md`, if it exists. A lesson with a row there is a repeat (Step 3).
-- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip the duplicate check (Step 5 will create it).
+- Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip only this index check (Step 5 will create it).
 - If a similar lesson exists, overwrite the existing file in-place with updated content and update the NOTES.md index entry if the description changed
 - If the new lesson contradicts an existing memory, flag it to the user
 
@@ -60,7 +60,7 @@ If the mistake can be detected, also propose a mechanism, because a row only wor
 
 For a repeat, keep the one row and do not just reword it: propose the mechanism, or say why nothing can detect the mistake.
 
-This step only drafts. Post nothing before the user approves it in Step 4, and keep private conversation details out of a public issue.
+This step only drafts. Post nothing before the user approves it in Step 4. Write every draft as if the repository were public: describe the mistake in general terms instead of quoting the conversation, and leave out credentials, customer data, and private names and paths. If the check makes no sense without them, propose no issue and say why.
 
 ### Step 4: Present for Confirmation
 

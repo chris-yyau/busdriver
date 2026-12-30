@@ -42,6 +42,9 @@ check "skill does not call notes always loaded" no_false_claim
 check "skill says nothing loads the notes" has "$SKILL" 'Nothing loads `~/.claude/notes/` into a session'
 check "skill proposes a mechanism for a detectable mistake" has "$SKILL" 'If the mistake can be detected, also propose a mechanism'
 check "skill posts nothing before approval" has "$SKILL" 'Post nothing before the user approves it'
+check "skill drafts every issue as if public" has "$SKILL" 'Write every draft as if the repository were public'
+check "a missing NOTES.md skips only the index check" has "$SKILL" 'skip only this index check'
+check "refine-notes keeps a row whose rule install.sh would replace" has "$ROOT/commands/refine-notes.md" 'exists only in the local `~/.claude/rules/common/`'
 check "rows live under ~/.claude/rules" test "${row_path#.claude/rules/}" != "$row_path"
 check "rows survive rules/install.sh" survives_install
 }

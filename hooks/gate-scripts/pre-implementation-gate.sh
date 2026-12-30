@@ -457,7 +457,10 @@ if [ "$MARKER_ACTION" = "BLOCK_MARKER" ]; then
     # pointer to the real command it tends to reach for the skip file instead.
     WRITER_HINT=""
     # #516 — a leftover skip file can be removed, but only through the logged drain.
-    _DRAIN_HINT="To remove a leftover one (logged; the next gate then runs its normal review): bash \"$(cd "$_GATE_LIBDIR/../../.." && pwd)/scripts/design-clear.sh\" --skip $MARKER_TARGET --yes"
+    # Single-quoted like gate_render_pending_records' hint, so any install path is safe to paste.
+    _DRAIN="$(cd "$_GATE_LIBDIR/../../.." && pwd)/scripts/design-clear.sh"
+    _DRAIN="${_DRAIN//\'/\'\\\'\'}"
+    _DRAIN_HINT="To remove a leftover one (logged; the next gate then runs its normal review): bash '$_DRAIN' --skip $MARKER_TARGET --yes"
     case "$MARKER_TARGET" in
         pr-review-passed.local)
             WRITER_HINT="

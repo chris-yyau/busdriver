@@ -231,15 +231,29 @@ TOTAL=$((TOTAL + 1))
 _DRAIN="$(cd "$(dirname "$GATE")/../.." && pwd)/scripts/design-clear.sh"
 for _skip in skip-litmus.local skip-design-review.local skip-pr-grind.local; do
     _REASON=$(reason_of "rm -f .claude/$_skip")
-    if [[ "$_REASON" == *"bash \"$_DRAIN\" --skip $_skip --yes"* ]]; then
+    if [[ "$_REASON" == *"bash '$_DRAIN' --skip $_skip --yes"* ]]; then
         printf "  PASS  %s\n" "#516 refused rm of $_skip names the drain"; PASS=$((PASS + 1))
     else
         printf "  FAIL  %s\n" "#516 refused rm of $_skip names the drain"; FAIL=$((FAIL + 1))
     fi
     TOTAL=$((TOTAL + 1))
     run_test "#516 the named drain of $_skip is allowed" "allow" \
-        "$(bash_input "bash \\\"$_DRAIN\\\" --skip $_skip --yes")"
+        "$(bash_input "bash '$_DRAIN' --skip $_skip --yes")"
 done
+# The printed command has to survive an install path with shell characters in it.
+_ODD_TMP="$(mktemp -d)"; _ODD="$_ODD_TMP/it's \$HOME"
+mkdir -p "$_ODD/hooks" "$_ODD/scripts"
+cp -R "$(dirname "$GATE")" "$_ODD/hooks/gate-scripts"
+printf 'echo "drained $*"\n' > "$_ODD/scripts/design-clear.sh"
+_REASON=$(GATE="$_ODD/hooks/gate-scripts/$(basename "$GATE")" reason_of "rm -f $SKIPF")
+_CMD="${_REASON##*normal review): }"
+if [[ "$(bash -c "${_CMD%%$'\n'*}" 2>&1)" == "drained --skip skip-litmus.local --yes" ]]; then
+    printf "  PASS  %s\n" "#516 the named drain runs from an odd install path"; PASS=$((PASS + 1))
+else
+    printf "  FAIL  %s (got: %s)\n" "#516 the named drain runs from an odd install path" "${_CMD%%$'\n'*}"; FAIL=$((FAIL + 1))
+fi
+TOTAL=$((TOTAL + 1))
+rm -rf "${_ODD_TMP:?}"
 
 # An unparseable mention gets the fail-closed/could-not-parse message instead —
 # and must NOT claim a write was attempted.

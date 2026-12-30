@@ -57,6 +57,7 @@ log_review_metrics() {
     diff_lines=$lines
   elif [[ "$mode" == "pr" ]]; then
     # The caller, run-review-loop.sh, defines resolve_pr_base_branch: the base it reviewed (#1677).
+    # It always prints a ref, and the loop has already stopped if that range was empty.
     diff_lines=$(git diff "$(resolve_pr_base_branch)...HEAD" --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)
   else
     diff_lines=$(git diff --cached --stat 2>/dev/null | tail -1 | grep -oE '[0-9]+ insertion[s]?|[0-9]+ deletion[s]?' | grep -oE '[0-9]+' | paste -sd+ - | bc 2>/dev/null || echo 0)

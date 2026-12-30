@@ -227,7 +227,8 @@ JS
 # Real plugin lib (when installed): same stub companion + broker, real lib/.
 LIB_DIRS=("$STUB")
 REAL_LIB=""
-for d in "$HOME"/.claude/plugins/cache/openai-codex/codex/*/scripts/lib; do
+# run-shell-tests.sh gives suites a scratch HOME and passes the caller's here.
+for d in "${SHELL_TEST_CALLER_HOME:-$HOME}"/.claude/plugins/cache/openai-codex/codex/*/scripts/lib; do
   [[ -f "$d/broker-lifecycle.mjs" && -f "$d/state.mjs" && -f "$d/workspace.mjs" ]] && REAL_LIB="$d"
 done
 if [[ -n "$REAL_LIB" ]]; then

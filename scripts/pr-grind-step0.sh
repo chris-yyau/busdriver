@@ -206,29 +206,29 @@ withdraw_clean_marker() (
   unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
   # --show-cdup is only `../`s, so no odd character in the checkout's path can misdirect the cd.
   up=$(git rev-parse --show-cdup) && cd -P "./$up" || exit 1
-  f=.claude/pr-grind-clean.local
-  # Opened as the pre-merge gate opens it: never through a symlink, never waiting on a FIFO.
-  # Exit 3 means there is no marker; any other error (an unsearchable state dir, I/O) is a failure,
-  # never read as absence.
+  # Opened as the pre-merge gate opens it: neither .claude nor the marker through a symlink, and
+  # never waiting on a FIFO. Exit 3 means there is no marker; any other error (an unsearchable or
+  # symlinked state dir, I/O) is a failure, never read as absence.
   marker_pr=$(python3 -I -c '
 import os, stat, sys
 try:
-    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-except (FileNotFoundError, NotADirectoryError):
+    state = os.open(".claude", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = os.open("pr-grind-clean.local", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=state)
+except FileNotFoundError:
     sys.exit(3)
 if not stat.S_ISREG(os.fstat(fd).st_mode):
-    sys.exit("not a regular file: " + sys.argv[1])
+    sys.exit("the clean marker is not a regular file")
 words = os.read(fd, 4097).replace(b"\r", b"").split(b"\n")[0].split()
 print(words[0].decode() if words else "")
-' "$f")
+')
   case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
   if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
   # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
   . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
-  gate_skip_file_repo_controlled "$PWD" "$f"
+  gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local
   [ $? -eq 1 ] || exit 1   # only 1 proves untracked; the drain would delete repository contents
+  # The drain exits 0 only once its unlink has succeeded.
   bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null || exit 1
-  if [ -e "$f" ] || [ -L "$f" ]; then exit 1; fi
   echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker; this grind writes a new one if it ends clean."
 )
 if ! withdraw_clean_marker; then

@@ -144,6 +144,13 @@ ln -s "$T/elsewhere" "$MK"
 grind "$R"
 if [ "$RC" = 1 ] && [ -L "$MK" ]; then ok "a symlinked marker stops Step 0 and is left for inspection"; else no "a symlinked marker stops Step 0 and is left for inspection" "rc=$RC out=$OUT"; fi
 rm -f "$MK"
+mv "$R/.claude" "$T/state"
+ln -s "$T/state" "$R/.claude"
+echo "12 $SHA" >"$MK"
+grind "$R"
+verdict "a symlinked state dir stops Step 0 and nothing behind it is removed" 1 "12 $SHA"
+rm -f "$MK" "$R/.claude"
+mv "$T/state" "$R/.claude"
 mkfifo "$MK"
 grind "$R"
 if [ "$RC" = 1 ] && [ -p "$MK" ]; then ok "a FIFO marker stops Step 0 without blocking"; else no "a FIFO marker stops Step 0 without blocking" "rc=$RC out=$OUT"; fi

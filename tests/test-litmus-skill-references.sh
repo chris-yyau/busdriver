@@ -56,8 +56,10 @@ for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
 done
 check "skill keeps: an inactive loop's exit 0 is not a PASS" \
   has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
+check "skill names the configured state dir for the state file" \
+  has "$SKILL" '`.claude/litmus-state.md` on this page and in its references; in `BUSDRIVER_STATE_DIR` instead'
 check "skill checks why an inactive loop stopped before a new init" \
-  has "$SKILL" 'has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md`'
+  has "$SKILL" 'if the state file has a `terminal_status`, Read `${CLAUDE_PLUGIN_ROOT}/skills/litmus/references/not-converging.md`'
 
 check "not-converging.md says how to confirm a rescue over an inactive loop" \
   has "$REFS/not-converging.md" 'run a plain init once, then make that one confirming run'

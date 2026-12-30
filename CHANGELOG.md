@@ -1,3 +1,10 @@
+## [8.1.1](https://github.com/chris-yyau/busdriver/compare/v8.1.0...v8.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **scripts:** run agent-written trace and load scripts with a time and process limit ([#1682](https://github.com/chris-yyau/busdriver/issues/1682)) ([#1694](https://github.com/chris-yyau/busdriver/issues/1694)) ([deb93dc](https://github.com/chris-yyau/busdriver/commit/deb93dcfb03e68a99570ca2719f0858e7c096403))
+
 # [8.1.0](https://github.com/chris-yyau/busdriver/compare/v8.0.9...v8.1.0) (2026-12-30)
 
 

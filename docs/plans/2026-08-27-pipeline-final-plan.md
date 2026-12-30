@@ -1,5 +1,7 @@
 # Pipeline final plan — 2026-08-27 (integrity first)
 
+> **RETIRED (Chris, 2026-12-31).** This plan no longer directs any work. Two items stay open as separate pieces of work: **item 4** (upstream provenance: the inventory, then the sync mechanism) and **item 9** (lighter review for docs-only changes). Each starts with its own design document, as the roadmap note below says. Every other item is finished, withdrawn, replaced or dropped, and the holds and open questions in this file and its children end with it. Two replacements: gate-reader coverage (items 11 and 12) follows the rule in #1592, and the litmus measurement (items 2, 2p and 8) is the smaller #1633. The text below is kept as history.
+>
 > **ROADMAP (Chris, 2026-09-26):** whole-plan review stopped after the loop parked; the last verdict, FAIL, stays in the status file. This file and its children are now a roadmap, not a spec: the COMPOSITION STEP, acceptance (i)–(iii), the recorder and the STANDING-FAIL SCOPE gate nothing. Each item starts only with its own design document, reviewed by blueprint-review before implementation; that document is the item's spec and wins over this file.
 >
 > **2026-10-05 — ADR 0051:** the auditor / Mechanism Witness and the opencode CLI are gone.

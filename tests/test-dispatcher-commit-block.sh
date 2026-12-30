@@ -868,6 +868,69 @@ test_m_wait_round_classifier() {
 
     fail_test "test_m wait-round no-staged path should return result_commit_sha=none with refreshed acks (kody-ai stale: no Kody check-run, compulsory) and all-none tiers; got exit=$dispatcher_exit json=$dispatcher_json"
 }
+test_m2_wait_round_acks_only_local_head() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    git -C "$sandbox" commit --no-gpg-sign -qm "consume staged fixture"
+    git -C "$sandbox" push -q
+    # Control: the fixture has no Codex activity, so a snapshot of HEAD reads none.
+    run_dispatcher_capture needs_more "none"
+    printf '%s\n' "$dispatcher_json" | jq -e '.result_codex_ack == "none"' >/dev/null || {
+        fail_test "test_m2 control should read Codex none; got $dispatcher_json"; return 1; }
+    # The same snapshot of another head must not count: everything reads stale.
+    sed -i.bak "s/^HEAD_FULL_SHA=.*/HEAD_FULL_SHA=$initial_sha/" "$plugin_root/scripts/fetch-pr-state.sh"
+    run_dispatcher_capture needs_more "none"
+    printf '%s\n' "$dispatcher_json" | jq -e \
+        '.status == "success" and .result_commit_sha == "none"
+         and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+        fail_test "test_m2 acks of another head must read stale; got $dispatcher_json"; return 1; }
+}
+test_m3_fix_round_acks_only_pushed_commit() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    # Control: a snapshot of the pushed commit reads Codex none.
+    run_dispatcher_capture
+    printf '%s\n' "$dispatcher_json" | jq -e '.status == "success" and .result_codex_ack == "none"' >/dev/null || {
+        fail_test "test_m3 control should read Codex none; got $dispatcher_json"; return 1; }
+    # A snapshot of another head must not count: everything reads stale.
+    printf 'changed again\n' > "$sandbox/file.txt"
+    git -C "$sandbox" add file.txt
+    sed -i.bak "s/^HEAD_FULL_SHA=.*/HEAD_FULL_SHA=$initial_sha/" "$plugin_root/scripts/fetch-pr-state.sh"
+    run_dispatcher_capture
+    printf '%s\n' "$dispatcher_json" | jq -e --arg sha "$(git -C "$sandbox" rev-parse HEAD)" \
+        '.status == "success" and .result_commit_sha == $sha
+         and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+        fail_test "test_m3 acks of another head must read stale; got $dispatcher_json"; return 1; }
+}
+test_m4_wait_round_fetch_failure_reads_stale() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha="" broken
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    git -C "$sandbox" commit --no-gpg-sign -qm "consume staged fixture"
+    git -C "$sandbox" push -q
+    # The helper reports a failed fetch, or fails itself: nothing is fetched either way.
+    for broken in 'FETCH_OK=0; return 0' 'FETCH_OK=1; return 1'; do
+        printf '%s\n' "$broken" > "$plugin_root/scripts/fetch-pr-state.sh"
+        run_dispatcher_capture needs_more "none"
+        printf '%s\n' "$dispatcher_json" | jq -e \
+            '.status == "success" and .result_commit_sha == "none"
+             and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+            fail_test "test_m4 failed fetch ($broken) must read stale; got $dispatcher_json"; return 1; }
+        # With a fix named, "none" could hide a landed fix (#668): still a bail.
+        run_dispatcher_capture needs_more "a named fix"
+        printf '%s\n' "$dispatcher_json" | jq -e '.bail_category == "env"
+             and (.bail_reason | contains("named fix landed"))' >/dev/null || {
+            fail_test "test_m4 failed fetch ($broken) with a named fix must bail; got $dispatcher_json"; return 1; }
+    done
+}
 test_668_reinvoked_fix_round_reports_landed_sha() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json head_sha
@@ -2182,10 +2245,17 @@ wait
 EOF
     chmod +x "$plugin_root/skills/litmus/scripts/init-review-loop.sh"
 
+    # A killed grandchild is an orphan. Where nothing reaps orphans (um-run, a container without
+    # an init) it stays a zombie: `kill -0` below still finds it, and the dispatcher keeps the
+    # lock (#582). So on Linux the dispatcher starts as the subreaper of its own orphans
+    # (prctl 36, kept across exec), and bash reaps them on every host (#1703).
     env "PATH=$shimdir:$PATH" "WORKTREE_DIR=$sandbox" "CLAUDE_PLUGIN_ROOT=$plugin_root" \
         "PR_NUMBER=1" "RESULT_STATUS=needs_more" "RESULT_FIXES=signal test" \
         "PR_HEAD_HOST=github.com" "PR_HEAD_OWNER=bd890-fixture" "PR_HEAD_NAME=repo" \
         "BUSDRIVER_ALLOW_NO_COMMITLINT=1" \
+        python3 -c 'import ctypes, os, sys
+if sys.platform == "linux": ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # refused: only matters if nothing reaps
+os.execvp(sys.argv[1], sys.argv[1:])' \
         bash "$SCRIPT" >/dev/null 2>&1 &
     dispatcher_pid=$!
 
@@ -3170,7 +3240,9 @@ EOF
 test_890_pin_refusals_before_commit() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json
-    local pr_head_host pr_head_owner pr_head_name
+    # Set, not just declared: a bare `local x` is empty in bash 3.2, so the fixture's
+    # `${x-default}` would not apply (#1703).
+    local pr_head_host=github.com pr_head_owner=bd890-fixture pr_head_name=repo
     make_dispatcher_fixture
     trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
 

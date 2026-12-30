@@ -252,7 +252,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │       - RESULT_STATUS=needs_more + staged changes + RESULT_FIXES populated
   │         → Fix-round: invoke `scripts/dispatcher-commit-block.sh`.
   │       - RESULT_STATUS=needs_more + no staged changes
-  │         → Wait-round: skip commit-block, refresh ack ledger only.
+  │         → Wait-round: invoke the same script. It commits nothing and refreshes the acks.
   │       - RESULT_STATUS=clean + no staged changes
   │         → Merge path; worker-emitted acks are authoritative for clean path.
   │       - RESULT_STATUS=bail
@@ -260,7 +260,7 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │       - Any other RESULT_STATUS
   │         → BAIL judgment with reason `unrecognized RESULT_STATUS=<value>`.
   │
-  │       Fix-round delegation: run the "Dispatcher invocation (envelope wrapper)" bash block below
+  │       Delegation, fix-round or wait-round: run the "Dispatcher invocation (envelope wrapper)" bash block below
   │
   │     Parse the last stdout line as exactly one JSON envelope:
   │       - Success: set RESULT_COMMIT_SHA, RESULT_REVIEWER_ACKS,
@@ -313,7 +313,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        and RESULT_BOT_LEDGER whose ack value is a <short-sha>
   │        (acked HEAD) — i.e., the bot definitely reviewed something
   │        on this PR AND has an enumeration entry — that ledger entry
-  │        MUST have `n_total >= 1`.
+  │        MUST have `n_total >= 1`. Skip a bot whose WORKER_REVIEWER_ACKS value is
+  │        `stale`: it acked after enumeration; the next round judges it.
   │
   │        **Asymmetry: ledger and ack registry are not 1:1.** For ledger entries
   │        whose login is NOT in RESULT_REVIEWER_ACKS, this invariant
@@ -336,8 +337,8 @@ LOOP (terminates when fix_round >= MAX_FIX OR wait_round >= MAX_WAIT):
   │        because they would split into phantom entries and could hide
   │        a HEAD-acked bot's `0/0` from this gate)".
   │
-  │        Then for each entry where the corresponding RESULT_REVIEWER_ACKS
-  │        value exists AND looks like a short SHA (regex `^[0-9a-f]{7,40}$`).
+  │        Then for each entry not skipped above whose RESULT_REVIEWER_ACKS
+  │        value looks like a short SHA (regex `^[0-9a-f]{7,40}$`).
   │          - if n_total == 0:
   │              **Bodyless-ack exemption (ADR 0001).** Look up the bot's
   │              tier in RESULT_ACK_TIERS (worker tag; parse as
@@ -531,7 +532,8 @@ BAIL:
 
 ### Dispatcher invocation (envelope wrapper)
 
-The fix-round dispatcher call. Every line runs in ONE Bash tool call.
+The dispatcher call for a fix-round or a wait-round. Every line runs in ONE Bash tool call. First set the other
+variables it reads: `RESULT_*` from this round's worker tags, by quoted heredoc like `PR_BRANCH`.
 
 - `PRIOR_COMMIT_SHA` (#668): the dispatcher's remembered LAST FIX-ROUND SHA —
   conversation state, so template-substitute the literal (shell vars do not survive
@@ -624,7 +626,7 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-step0.sh" <PR_NUMBER>
 bash "${CLAUDE_PLUGIN_ROOT}/scripts/pr-grind-step0.sh" <PR_NUMBER> '<PR_INVOCATION_URL>'
 ```
 
-- **Exit 0** — proceed. Shell state does not survive across Bash tool calls, so Claude MUST remember each record it printed as a literal and template-substitute it into every downstream block (never `$BASE_SHA` and the like in a later block — it resolves to empty in a fresh shell): `PR_BRANCH=` (the envelope wrapper's heredoc), `PR_BASE_BRANCH=` (the branch-currency step), the three `PR_HEAD_HOST=` / `PR_HEAD_OWNER=` / `PR_HEAD_NAME=` lines (the fix-round dispatcher invocation), `pr-grind-mode: no-worktree` when present (see below), the final `WORKTREE_DIR=`, and `BASE_SHA=` (the 40-hex grind-provenance floor).
+- **Exit 0** — proceed. Shell state does not survive across Bash tool calls, so Claude MUST remember each record it printed as a literal and template-substitute it into every downstream block (never `$BASE_SHA` and the like in a later block — it resolves to empty in a fresh shell): `PR_BRANCH=` (the envelope wrapper's heredoc), `PR_BASE_BRANCH=` (the branch-currency step), the three `PR_HEAD_HOST=` / `PR_HEAD_OWNER=` / `PR_HEAD_NAME=` lines (the dispatcher invocation), `pr-grind-mode: no-worktree` when present (see below), the final `WORKTREE_DIR=`, and `BASE_SHA=` (the 40-hex grind-provenance floor).
 - **Exit 1** — a hard BAIL: surface the printed reason and HALT pr-grind. Do not proceed to any later step. A non-trunk base (anything but main/master/develop) bails here unless the operator opted in — `touch .claude/skip-baseref-check.local` in their own terminal, or `export PR_GRIND_ALLOW_NON_MAIN_BASE=1` in the PARENT shell before launching claude (inline `PR_GRIND_ALLOW_NON_MAIN_BASE=1 claude` does not work, same rule as SKIP_LITMUS); never create the skip file yourself.
 - **Exit 2** — bad arguments (nothing on stdout): fix the substitution and re-run.
 
@@ -668,7 +670,7 @@ After the subagent returns, **scan the response for lines matching `^RESULT_<NAM
 - `RESULT_COMMIT_SHA`, `RESULT_FIXES`, `RESULT_REMAINING`, `RESULT_REVIEWER_ACKS` or `RESULT_BOT_LEDGER` is missing, or a legacy tag (`RESULT_VERDICT`, `RESULT_HEAD_SHA`, `RESULT_ROUND_ACKS`) appears;
 - the worker was killed, failed, or came back as `[Request interrupted by user]`: a stalled worker is not an operator stop (#558).
 
-It holds the alias rules, the `RESULT_FILE` fallback and the one re-dispatch a stalled round gets.
+It holds the alias rules, the `RESULT_FILE` fallback, the missing-tag rule and the one re-dispatch a stalled round gets.
 
 The full tag set:
 

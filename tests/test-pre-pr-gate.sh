@@ -107,7 +107,7 @@ PR_CREATE_CMD="cd $TMPREPO && gh pr create --fill"
 run_gate() {
     local input="$1" output exit_code
     output=$(printf '%s' "$input" | env -u SKIP_LITMUS -u LITMUS_PR_BASE bash "$GATE_SCRIPT" 2>/dev/null) && exit_code=0 || exit_code=$?
-    if printf '%s' "$output" | grep -q '"block"'; then
+    if grep -q '"block"' <<<"$output"; then
         echo "block"
     elif [ "$exit_code" -ne 0 ] && [ -z "$output" ]; then
         echo "crash"

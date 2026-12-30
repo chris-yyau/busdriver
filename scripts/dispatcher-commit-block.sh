@@ -257,7 +257,7 @@ fi
 
 # --- Routing: RESULT_STATUS validation + non-fix-round shortcuts ---
 # Known Residual #4 — the script is the single defensive entry point.
-# SKILL.md routes only fix-rounds (needs_more + staged) here, but the
+# SKILL.md routes fix-rounds and wait-rounds (needs_more) here, but the
 # script must self-validate: bail on unknown statuses, pass-through on
 # clean (worker acks authoritative, no recompute), refresh acks only on
 # wait-rounds (needs_more + clean index).
@@ -341,8 +341,19 @@ case "$RESULT_STATUS" in
             # shellcheck disable=SC1090
             if ! . "$FETCH_PR_STATE_SCRIPT" "$PR_NUMBER" 2>/dev/null \
                 || [[ "${FETCH_OK:-0}" != "1" ]]; then
-                emit_bail "env" "wait-round: post-push GitHub-state fetch failed; cannot refresh acks"
+                # A named fix may already have landed (#668 below), and only the fetch can
+                # tell. A plain wait-round just reads stale, as a fix-round does after its push.
+                _fixes_stripped=$(printf '%s' "${RESULT_FIXES:-}" | tr -d '[:space:]')
+                if [[ -n "$_fixes_stripped" && "$_fixes_stripped" != "none" ]]; then
+                    emit_bail "env" "wait-round: post-push GitHub-state fetch failed; cannot tell whether the named fix landed"
+                fi
+                printf 'warning: wait-round GitHub-state fetch failed; degrading to stale acks\n' >&2
+                FETCH_OK=0
             fi
+            # Acks count only for the local HEAD (a push can land meanwhile, or gh can
+            # point at another repository): FETCH_OK=0 makes ack-ledger.sh read stale.
+            _local_head=$(git rev-parse HEAD 2>/dev/null) || _local_head=""
+            if [[ -z "$_local_head" || "${HEAD_FULL_SHA:-}" != "$_local_head" ]]; then FETCH_OK=0; fi
             export FETCH_OK ALL_THREADS ALL_REVIEWS ALL_COMMENTS ALL_CHECK_RUNS ALL_STATUSES \
                 ALL_REACTIONS HEAD_COMMITTED_DATE HEAD_PUSH_DATE HEAD_CHECKS_DATE HEAD_SHA HEAD_FULL_SHA THREADS_FETCHED_AT
             wait_entries=()
@@ -371,9 +382,9 @@ case "$RESULT_STATUS" in
             # Matches the registered-bot `|| echo "stale"` fallback above.
             wait_codex_raw=$(bash "$ACK_SCRIPT" chatgpt-codex-connector 2>/dev/null || echo "stale")
             wait_codex_ack="${wait_codex_raw%%:*}"
-            # #668: the dispatcher routes this script ONLY on fix-rounds
-            # (needs_more + staged changes + RESULT_FIXES populated). A clean
-            # index at this point means the round's fix ALREADY LANDED before
+            # #668: a clean index is a wait-round, for which the worker reports
+            # RESULT_FIXES as "none". With a fix named there and the checks below
+            # met, it means the round's fix ALREADY LANDED before
             # this invocation — the lost-envelope re-invocation shape, where a
             # first invocation committed and pushed the fix (Grind-PR trailer
             # stamped) but its envelope was never parsed, so the dispatcher
@@ -1555,10 +1566,13 @@ unset -f _bd890_dest_id _bd890_transport_cred_ok _bd890_endpoint_identity _bd890
 _fetch_ok=0
 # shellcheck disable=SC1090
 if . "$FETCH_PR_STATE_SCRIPT" "$PR_NUMBER" 2>/dev/null; then
-    if [ "${FETCH_OK:-0}" = "1" ]; then
-        _fetch_ok=1
-    else
+    # As on a wait-round, acks count only for our own commit, here the one just pushed.
+    if [ "${FETCH_OK:-0}" != "1" ]; then
         printf 'warning: post-push GitHub-state fetch completed but FETCH_OK!=1; degrading to stale acks\n' >&2
+    elif [ "${HEAD_FULL_SHA:-}" != "$NEW_COMMIT_SHA" ]; then
+        printf 'warning: fetched PR head is not the pushed commit; degrading to stale acks\n' >&2
+    else
+        _fetch_ok=1
     fi
 else
     printf 'warning: post-push GitHub-state helper failed; degrading to stale acks\n' >&2

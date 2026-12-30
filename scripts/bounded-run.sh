@@ -7,18 +7,19 @@
 # process group is killed, background children included. COMMAND can add at most about N
 # processes (default 200): the kernel refuses more, so a script that keeps starting itself
 # stays small until the limit. The kernel counts all processes of this user, so the cap is
-# their number at the start plus N: other programs that start meanwhile use the same room. It
-# does not bind root.
+# their number at the start plus N: other programs that start or end meanwhile use or add to the
+# same room. It does not bind root.
 #
 # Not covered: a child that leaves the group (setsid, set -m) outlives the run, still under
 # the process cap; memory, disk and CPU have no cap. In a container whose first process does not
-# reap, what COMMAND left behind stays as zombies. Run heavy load tests on another machine.
+# reap, what COMMAND left behind stays as zombies. A pipe on stderr stays open until the end, because
+# the message about the time limit goes there. Run heavy load tests on another machine.
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
-# 125 when processes could not be counted, started or killed, 126 or 127 when COMMAND
+# 125 when processes could not be counted, capped, started or killed, 126 or 127 when COMMAND
 # could not run, 2 for bad usage or when COMMAND is git or gh.
 set -euo pipefail
-# A descriptor the caller closed would be reused for the pipe below. The test for 2 goes first and
+# A descriptor the caller closed would be reused by a pipe below. The test for 2 goes first and
 # has no redirection of its own, which would hide a closed one.
 { : >&2; } || exec 2>/dev/null
 { : <&0; } 2>/dev/null || exec </dev/null
@@ -101,7 +102,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     POSIX::_exit(127);
   }
   setpgrp($c, $anchor);   # the same again, whichever runs first; it may fail when the child was first
-  # Only COMMAND holds its input and output open.
+  # A pipe on stdin or stdout must close when COMMAND closes it. Stderr stays, for the message below.
   open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null";
   my ($rc, $late);
   # The first reason to stop decides the status. The die ends waitpid, which perl would restart.
@@ -112,6 +113,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     sigprocmask(SIG_UNBLOCK, $set);
     my $left = $end - $now->();
     setitimer(ITIMER_REAL, $left > 0.001 ? $left : 0.001);
+    $SIG{ALRM}->() if $now->() >= $end;   # this process may have been stopped since $left
     my $got = waitpid($c, 0);
     if ($now->() >= $end) { $late = 1 unless defined $rc; $rc //= 124 }
     $rc //= $got != $c ? 125 : $? & 127 ? 128 + ($? & 127) : $? >> 8;
@@ -120,11 +122,13 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   # Kill first and report after: writing to a closed or full stderr must not stop the cleanup.
   $SIG{PIPE} = "IGNORE";
   my $gone = 0;
-  $SIG{ALRM} = sub { POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
+  $SIG{ALRM} = sub { waitpid($_, WNOHANG) for $c, $anchor; POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
   my $until = $now->() + 5;
   my $alive = waitpid($c, WNOHANG) == 0;   # COMMAND itself may have left the group
+  my $kill = sub { kill "KILL", -$anchor, $alive ? $c : () };
+  $kill->();
   until ($gone || $now->() > $until) {
-    kill "KILL", -$anchor, $alive ? $c : (); sleep 0.02;
+    $kill->(); sleep 0.02;
     # Zombies are dead already. A ps that fails or hangs (killed after 2 s) proves nothing, so go round again.
     my @ps = `PATH=/usr/bin:/bin /usr/bin/perl -e "alarm 2; exec \@ARGV" ps -axo pgid=,stat=`;
     $gone = 1 if !$? && @ps && !grep { /^\s*$anchor\s+[^Z\s]/ } @ps;
@@ -135,4 +139,4 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
   exit $rc;
-' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 126; shift; exec -- "$@"' bounded-run "$cap" "$@"
+' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 125; shift; exec -- "$@"' bounded-run "$cap" "$@"

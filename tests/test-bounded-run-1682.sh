@@ -67,6 +67,11 @@ new_run
 rc=0; bash "$RUN" 1 -- "$TMP/stubborn" 2>/dev/null || rc=$?
 check "a command that ignores signals is killed" "124 0" "$rc $(left)"
 
+SECONDS=0; rc=0
+bash "$RUN" 1 -- /usr/bin/perl -MPOSIX -e 'setsid(); open F, ">", shift; print F $$; close F; sleep 30' "$TMP/own" 2>"$TMP/err" || rc=$?
+check "a command that leaves the group is killed" "124 1 yes gone" \
+  "$rc $(grep -c 'stopped at' "$TMP/err") $([ "$SECONDS" -le 5 ] && echo yes || echo "no, $SECONDS s") $(kill -0 "$(cat "$TMP/own")" 2>/dev/null || echo gone)"
+
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
 sleep 1; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
@@ -81,6 +86,11 @@ SECONDS=0
 ( trap '' PIPE; i=0; while [ "$i" -lt 20000 ]; do echo xxxxxxxxxxxxxxxxxxxx || break; i=$((i + 1)); done; : > "$TMP/fed" ) 2>/dev/null \
   | bash "$RUN" 20 -- /bin/bash -c 'exec < /dev/null; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/fed"; rc=$?
 check "a command that closes its input lets the producer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
+
+SECONDS=0
+bash "$RUN" 20 -- /bin/bash -c 'exec > /dev/null; while [ ! -e "$0" ]; do sleep 0.2; done' "$TMP/read" \
+  | { cat; : > "$TMP/read"; }; rc=${PIPESTATUS[0]}
+check "a command that closes its output lets the consumer finish" "0 yes" "$rc $([ "$SECONDS" -le 12 ] && echo yes || echo "no, $SECONDS s")"
 
 new_run
 rc=$( { bash "$RUN" 1 -- "$TMP/stubborn"; echo $? > "$TMP/rc"; } 2>&1 | true; sleep 3; cat "$TMP/rc")

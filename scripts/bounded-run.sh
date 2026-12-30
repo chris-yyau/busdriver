@@ -10,9 +10,9 @@
 # their number at the start plus N: other programs that start meanwhile use the same room. It
 # does not bind root.
 #
-# Not covered: a process that leaves the group (setsid, set -m) outlives the run, still under
+# Not covered: a child that leaves the group (setsid, set -m) outlives the run, still under
 # the process cap; memory, disk and CPU have no cap. In a container whose first process does not
-# reap, killed processes stay as zombies. Run heavy load tests on another machine.
+# reap, what COMMAND left behind stays as zombies. Run heavy load tests on another machine.
 #
 # Exit: COMMAND's own status (128 + the signal when one killed it), 124 at the time limit,
 # 125 when processes could not be counted, started or killed, 126 or 127 when COMMAND
@@ -66,72 +66,70 @@ if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
 if [ -t 0 ]; then exec </dev/null; fi
 
 # shellcheck disable=SC2016  # perl and the inner bash expand these
-exec /usr/bin/perl -MPOSIX=:signal_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
+exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
   my ($secs, @cmd) = @ARGV;
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
   sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));   # the caller may have blocked it
+  my $anchor;
   my $cannot = sub {
     my $why = "bounded-run: $_[0]: $!\n";
+    if ($anchor) { kill "KILL", $anchor; waitpid($anchor, 0) }
     $SIG{PIPE} = "IGNORE"; $SIG{ALRM} = sub { POSIX::_exit(125) }; alarm 2;
     print STDERR $why; exit 125;
   };
-  pipe(my $r, my $w) or $cannot->("pipe");
-  # The anchor leads the group. It is reaped last, so the group number stays ours until then.
-  $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap the anchor
+  my $now = sub { clock_gettime(CLOCK_MONOTONIC) };
+  my $end = $now->() + $secs;
   my $sup = $$;
-  my $end = clock_gettime(CLOCK_MONOTONIC) + $secs;
-  my $anchor = fork; defined $anchor or $cannot->("fork");
+  $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap both children
+  # The anchor leads the group. It is reaped last, so the group number stays ours until then. When the
+  # supervisor is killed, or stopped with Ctrl-Z, nothing else enforces the limit, so the anchor ends
+  # the group: within a second, or 10 s after the limit.
+  $anchor = fork; defined $anchor or $cannot->("fork");
   if (!$anchor) {
-    close $r;
-    my $fail = sub { syswrite $w, pack("i", 125 << 8); POSIX::_exit(125) };
-    setpgrp(0, 0) or $fail->();
-    my $c = fork; defined $c or $fail->();
-    if (!$c) {
-      sigprocmask(SIG_UNBLOCK, $set);
-      exec { $cmd[0] } @cmd;
-      POSIX::_exit(127);
-    }
-    # When the supervisor is killed, or stopped with Ctrl-Z, nothing else enforces the limit, so the
-    # group ends itself: within a second, or 10 s after the limit.
-    $SIG{ALRM} = sub { kill "KILL", -$$ if getppid() != $sup || clock_gettime(CLOCK_MONOTONIC) > $end + 10 };
-    setitimer(ITIMER_REAL, 0.5, 0.5);
-    open STDIN, "<", "/dev/null";   # only COMMAND holds its input open
-    $SIG{PIPE} = "IGNORE";          # the supervisor may go before it reads the status
-    my $got;
-    do { $got = waitpid($c, 0) } while $got == -1 && $!{EINTR};   # the timer above interrupts it
-    syswrite $w, pack("i", $got == $c ? $? : 125 << 8);
-    sleep 60 while 1;
+    open $_, "+<", "/dev/null" for *STDIN, *STDOUT, *STDERR;
+    sleep 0.5 while getppid() == $sup && $now->() <= $end + 10;
+    kill "KILL", -getpgrp() if getpgrp() == $$;
+    POSIX::_exit(125);
   }
-  setpgrp($anchor, $anchor);   # the same again, whichever runs first; it may fail when the child was first
-  close $w;
-  open STDIN, "<", "/dev/null";
+  setpgrp($anchor, $anchor) or $cannot->("setpgrp");
+  my $c = fork; defined $c or $cannot->("fork");
+  if (!$c) {
+    setpgrp(0, $anchor) or POSIX::_exit(125);
+    sigprocmask(SIG_UNBLOCK, $set);
+    exec { $cmd[0] } @cmd;
+    POSIX::_exit(127);
+  }
+  setpgrp($c, $anchor);   # the same again, whichever runs first; it may fail when the child was first
+  # Only COMMAND holds its input and output open.
+  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null";
   my ($rc, $late);
-  # The first reason to stop decides the status.
-  $SIG{INT} = sub { $rc //= 130 }; $SIG{TERM} = sub { $rc //= 143 }; $SIG{HUP} = sub { $rc //= 129 };
-  sigprocmask(SIG_UNBLOCK, $set);
-  until (defined $rc) {
-    my $left = $end - clock_gettime(CLOCK_MONOTONIC);
-    if ($left <= 0) { $rc //= 124; $late = $rc == 124; last }
-    vec(my $v = "", fileno($r), 1) = 1;
-    # At most 1 s, so a signal that lands just before select is not left waiting.
-    next unless select($v, undef, undef, $left < 1 ? $left : 1) > 0;
-    my $n = sysread($r, my $b, 4);
-    my $st = defined $n && $n == 4 ? unpack("i", $b) : 9;   # no status: the group was killed
-    $rc //= $st & 127 ? 128 + ($st & 127) : $st >> 8;
-  }
+  # The first reason to stop decides the status. The die ends waitpid, which perl would restart.
+  my $stop = sub { my $s = shift; sub { return if defined $rc; $rc = $s; die "stop\n" } };
+  eval {
+    $SIG{INT} = $stop->(130); $SIG{TERM} = $stop->(143); $SIG{HUP} = $stop->(129);
+    $SIG{ALRM} = sub { return if defined $rc; $late = 1; $rc = 124; die "stop\n" };
+    sigprocmask(SIG_UNBLOCK, $set);
+    my $left = $end - $now->();
+    setitimer(ITIMER_REAL, $left > 0.001 ? $left : 0.001);
+    my $got = waitpid($c, 0);
+    if ($now->() >= $end) { $late = 1 unless defined $rc; $rc //= 124 }
+    $rc //= $got != $c ? 125 : $? & 127 ? 128 + ($? & 127) : $? >> 8;
+  };
+  setitimer(ITIMER_REAL, 0);   # before the handler below, which must not run for the time limit
   # Kill first and report after: writing to a closed or full stderr must not stop the cleanup.
   $SIG{PIPE} = "IGNORE";
   my $gone = 0;
   $SIG{ALRM} = sub { POSIX::_exit($gone ? $rc : 125) }; alarm 8;   # whatever blocks below
-  my $stop = clock_gettime(CLOCK_MONOTONIC) + 5;
-  until ($gone || clock_gettime(CLOCK_MONOTONIC) > $stop) {
-    kill "KILL", -$anchor; sleep 0.02;
+  my $until = $now->() + 5;
+  my $alive = waitpid($c, WNOHANG) == 0;   # COMMAND itself may have left the group
+  until ($gone || $now->() > $until) {
+    kill "KILL", -$anchor, $alive ? $c : (); sleep 0.02;
     # Zombies are dead already. A ps that fails or hangs (killed after 2 s) proves nothing, so go round again.
     my @ps = `PATH=/usr/bin:/bin /usr/bin/perl -e "alarm 2; exec \@ARGV" ps -axo pgid=,stat=`;
     $gone = 1 if !$? && @ps && !grep { /^\s*$anchor\s+[^Z\s]/ } @ps;
   }
-  waitpid($anchor, 0) if $gone;
+  waitpid($_, 0) for $c, $anchor;
   $rc = 125 unless $gone;
   alarm 2;
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;

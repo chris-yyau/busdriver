@@ -44,6 +44,9 @@ OVERSIZE = "oversize:"  # a revision blob past MAX_BODY_BYTES, never fetched
 NO_TARGET = 10  # the exit status of a `diff` whose command names no document to write
 HEAD_UNKNOWN = "unknown"  # the pre-call HEAD lookup failed (not an unborn HEAD)
 _START = time.monotonic()
+# Naming the ignored directories (ignored_docs) has its own time, this much for all roots
+# together; it takes 4 to 9 ms, 32 in the slowest checkout. The hook is killed after 5 s.
+_naming_left = 0.25
 
 _REV_DROPS = ("HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD")
 # A marker line is dropped from the hash only when it holds nothing but the marker: the
@@ -92,7 +95,7 @@ def check_deadline():
         raise Deadline()
 
 
-def git(root, args, stdin=None, literal=False, deadline=True):
+def git(root, args, stdin=None, literal=False, deadline=True, timeout=GIT_TIMEOUT_S):
     if deadline:
         check_deadline()
     # The PreToolUse half runs before the call is approved, so a repository's own config
@@ -102,7 +105,7 @@ def git(root, args, stdin=None, literal=False, deadline=True):
            + (["--literal-pathspecs"] if literal else []) + ["-C", root] + args)
     try:
         r = subprocess.run(cmd, input=stdin, capture_output=True, env=_GIT_ENV,
-                           timeout=min(GIT_TIMEOUT_S, remaining()) if deadline else GIT_TIMEOUT_S)
+                           timeout=min(timeout, remaining()) if deadline else timeout)
     except subprocess.TimeoutExpired:
         raise GitError("timed out: git " + " ".join(args[:2]))
     except OSError as e:
@@ -243,23 +246,81 @@ def lexical_design(rel, state_dir):
     return bool(_DESIGN_RE.search(rel) or _in_design_dir(rel, state_dir))
 
 
-def _ls_ignored(root, specs):
-    """Ignored files matching `specs`; None (warned) when they could not be listed."""
+def _in_node_modules(rel):
+    return "node_modules" in rel.split("/")
+
+
+def _ls_ignored(root, specs, *opts, timeout=GIT_TIMEOUT_S):
+    """Ignored files matching `specs`; None when they could not be listed (warned, unless
+    `opts` says this is the naming call, which ignored_docs can do without)."""
     try:
         out = git(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard",
-                         "--"] + specs)
+                         *opts, "--"] + specs, timeout=timeout)
     except (GitError, Deadline) as e:
-        warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
+        if not opts:
+            warn("ignored design docs in {} not listed ({})".format(root, e or "deadline"))
+        return None
+    if opts and len(out) > 1 << 20:  # splitting it would take time from the listing
         return None
     return [_decode(x) for x in out.split(b"\0") if x]
 
 
+def _doc_tails(d, state_dir):
+    """Glob tails of the design docs below the directory `d` (which ends in a slash)."""
+    if _in_design_dir(d + "x.md", state_dir):
+        return ["**/*.md"]
+    tails = ["**/plans/**/*.md", "**/specs/**/*.md"]
+    if "/" in state_dir or _in_design_dir(d + "plans/x.md", state_dir):
+        return tails
+    return ["**/{}/{}".format(a, t) for a in ("docs", state_dir) for t in tails]
+
+
+def _narrow_specs(dirs, state_dir):
+    """Pathspecs for the design docs below `dirs`; None when `dirs` cannot be narrowed cheaply."""
+    if len(dirs) > 30 or re.search(r"[\\*?\[]", "".join(dirs)):
+        return None
+    return [":(top,icase,glob)" + d + t for d in dirs for t in _doc_tails(d, state_dir)]
+
+
+def _past_node_modules(root, wide, state_dir):
+    """(ignored files found, pathspecs for the rest, if any) in place of `wide`, which walks every
+    ignored tree, up to 0.3 s for a node_modules. Git first names the ignored directories
+    without opening them; with a node_modules among them, only the others are listed (ADR 0059).
+    shortcut: a node_modules below another ignored directory is still walked, and `wide` stays
+    for more than 30 other directories (git tries every pathspec on every path) or a name with
+    `\\ * ? [` (git stops matching the prefix there); narrow those too if they cost time."""
+    named = None
+    if _naming_left > 0:
+        named = _ls_ignored(root, wide, "--directory", timeout=_naming_left)
+    if named is None:
+        return [], wide
+    dirs = [r for r in named if r.endswith("/")]
+    kept = [d for d in dirs if not _in_node_modules(d)]
+    if len(kept) == len(dirs) > 0:
+        return [], wide
+    specs = _narrow_specs(kept, state_dir)
+    if specs is None:
+        return [], wide
+    return [r for r in named if not r.endswith("/")], specs
+
+
+def _is_compared_ignored(rel, state_dir):
+    return _in_design_dir(rel, state_dir) and not _in_node_modules(rel)
+
+
 def ignored_docs(root, state_dir):
     """The `**/` pass lists nested `pkg/docs/plans/` docs and every top-anchored one, but
-    walks every ignored tree (node_modules). In the anchored pass a literal first component
+    walks every ignored tree it gets. In the anchored pass a literal first component
     lets git prune, so it is fast: it runs only when the `**/` pass fails, or first when a
     timeout there would leave it no time."""
-    wide = _dir_pathspecs(state_dir)
+    global _START, _naming_left
+    began = time.monotonic()
+    files, wide = _past_node_modules(root, _dir_pathspecs(state_dir), state_dir)
+    spent = time.monotonic() - began
+    _naming_left -= spent
+    _START += spent  # so both passes have the time they had without it
+    if not wide:
+        return files
     anchored = [":(top,icase,glob){}/**/{}/**/*.md".format(d, k)
                 for d in ("docs", state_dir) for k in ("plans", "specs")]
     ignored = []
@@ -267,6 +328,8 @@ def ignored_docs(root, state_dir):
         found = _ls_ignored(root, specs)
         ignored += found or []
         if specs is wide and found is not None:
+            # Not when it fails: a doc only one half of the call lists looks changed.
+            ignored += files
             break
     return ignored
 
@@ -275,8 +338,9 @@ def dirty_set(root, state_dir):
     """relpath -> body hash (or sentinel) for every dirty, non-unmerged, regular design doc.
 
     Gitignored docs are listed separately, and only inside a plans/ or specs/ directory
-    (an ignored `docs/plans/` or `<STATE_DIR>/specs/`). An ignored file matched only by its
-    basename is left out: blueprint-review's own run rewrites the ignored
+    (an ignored `docs/plans/` or `<STATE_DIR>/specs/`) and outside node_modules, which holds
+    installed packages. An ignored file matched only by its basename is left out:
+    blueprint-review's own run rewrites the ignored
     `.claude/ultra-oracle/plan-consult-verdict.md`, so covering `plan*.md` would arm a
     token every review round that its PASS never prunes. That listing failing only warns.
     shortcut: assume-unchanged / skip-worktree docs stay invisible (spec Residuals); the
@@ -296,7 +360,7 @@ def dirty_set(root, state_dir):
         if lexical_design(rel, state_dir):
             rels.append(rel)
     rels += [r for r in dict.fromkeys(ignored_docs(root, state_dir))
-             if _in_design_dir(r, state_dir)]
+             if _is_compared_ignored(r, state_dir)]
     result, late = {}, False
     for rel in rels:
         abspath = os.path.join(root, rel)

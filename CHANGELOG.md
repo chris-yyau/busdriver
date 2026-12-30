@@ -1,3 +1,10 @@
+## [8.0.1](https://github.com/chris-yyau/busdriver/compare/v8.0.0...v8.0.1) (2026-12-29)
+
+
+### Performance Improvements
+
+* **gates:** list ignored design docs without walking node_modules ([#1314](https://github.com/chris-yyau/busdriver/issues/1314)) ([#1665](https://github.com/chris-yyau/busdriver/issues/1665)) ([4783c6e](https://github.com/chris-yyau/busdriver/commit/4783c6e74125178071a97a89ed364f8c1767376b))
+
 # [8.0.0](https://github.com/chris-yyau/busdriver/compare/v7.3.8...v8.0.0) (2026-12-29)
 
 

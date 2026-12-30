@@ -280,6 +280,11 @@ if [ "$SKIP_MODE" -eq 1 ]; then
 fi
 
 if [ "$SKIP_MODE" -eq 0 ]; then
+# Outside a work tree the classifier has nothing to read and reports "none pending" (#644).
+if [ -z "$SELF_ROOT" ]; then
+    echo "design-clear: not inside a git work tree - run this from the repository whose design docs are pending." >&2
+    exit 2
+fi
 # ── Enumerate through the gate's own classifier ───────────────────────────────
 RECS="$(mktemp)" || { echo "design-clear: mktemp failed" >&2; exit 2; }
 trap 'rm -f "$RECS"' EXIT
@@ -298,7 +303,7 @@ fi
 gate_marker_pending "$PWD" ${NORM:+"$NORM"} >"$RECS" 2>/dev/null || CODE=$?
 
 case "$CODE" in
-    0) echo "No pending design-review tokens. Nothing to clear."; exit 1 ;;
+    0) echo "No pending design-review tokens for the repository at $SELF_ROOT. Nothing to clear."; exit 1 ;;
     1) : ;;
     *) echo "design-clear: cannot resolve marker state (classifier exit $CODE)." >&2
        echo "The gate is failing CLOSED for the same reason; fix that before clearing." >&2

@@ -1,3 +1,10 @@
+## [8.0.3](https://github.com/chris-yyau/busdriver/compare/v8.0.2...v8.0.3) (2026-12-30)
+
+
+### Bug Fixes
+
+* **gates:** say where design-clear looked, and how to remove a skip file ([#644](https://github.com/chris-yyau/busdriver/issues/644), [#516](https://github.com/chris-yyau/busdriver/issues/516)) ([#1684](https://github.com/chris-yyau/busdriver/issues/1684)) ([5cb2112](https://github.com/chris-yyau/busdriver/commit/5cb21124547bc9f9df3c52abba9eb9fa8bb8ab24))
+
 ## [8.0.2](https://github.com/chris-yyau/busdriver/compare/v8.0.1...v8.0.2) (2026-12-30)
 
 

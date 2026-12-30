@@ -800,11 +800,14 @@ run_block() { # <session-repo> <orig-path> <no_worktree> [<worktree-dir>]
   local blk
   blk=$(printf '%s\n' "$BLOCK_BASH" | sed -e "s|<0\|1 — see \"Resolve flag-to-state translations\" in START>|$3|" \
     -e "s|<original-worktree-path>|$2|g" -e 's|<PR_NUMBER>|42|g' -e "s|<WORKTREE_DIR>|${4:-$1}|g")
-  (cd "$1" && CLAUDE_PLUGIN_ROOT="$BLOCK_PLUGIN_ROOT" bash -c "$blk") >/dev/null 2>&1
+  (cd "$1" && CLAUDE_PLUGIN_ROOT="$BLOCK_PLUGIN_ROOT" "${BLOCK_SH[@]}" -c "$blk") >/dev/null 2>&1
 }
 seed() { for r in "$@"; do mkdir -p "$r/.claude"; echo "42 $HEAD" > "$r/.claude/pr-grind-clean.local"; : > "$r/.claude/pr-pending-grind.local"; done; }
 gone() { for f in "$@"; do [ ! -e "$f" ] || return 1; done; }
-SP="$TMP/with space"; mkdir -p "$SP"
+# The Bash tool runs the block in zsh on macOS, so every case runs under both shells (#1302).
+block_cases() { # <shell> [args...]
+BLOCK_SH=("$@")
+SP="$TMP/with space $1"; mkdir -p "$SP"
 git init -q "$SP/session repo"
 git -C "$SP/session repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 git -C "$SP/session repo" worktree add -q --detach "$SP/orig repo"
@@ -885,9 +888,14 @@ else
   fail "Shipping block leaves a tracked clean marker in place and exits non-zero (rc=$rc)"
 fi
 git -C "$SP/orig repo" rm -q -f --cached .claude/pr-grind-clean.local; rm -f "$SP/orig repo/.claude/pr-grind-clean.local"
+}
+block_cases bash
+if command -v zsh >/dev/null 2>&1; then echo "  -- Shipping block under zsh"; block_cases zsh -f
+elif [ "${GITHUB_ACTIONS:-}" = true ]; then fail "Shipping block under zsh: zsh not installed in CI (#821)"
+else echo "  skip  Shipping block under zsh (zsh not installed)"; fi
 
 L_EI=$(awk -v r="$L_ROUTE" 'NR>r && /^<EXTREMELY-IMPORTANT>/{print NR; exit}' "$COMP")
-qualified() { sed -n "${1}p" "$COMP" | grep -qiF -- "$QUAL"; }
+qualified() { grep -qiF -- "$QUAL" <<<"$(sed -n "${1}p" "$COMP")"; }
 t "CRITICAL two-call block carries the exit-0 qualifier" qualified "$((L_EI + 1))"
 t "marker-write heading carries the exit-0 qualifier" qualified "$L_MARKER"
 # shellcheck disable=SC2016  # literal backticks being searched for

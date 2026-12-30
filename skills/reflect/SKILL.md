@@ -47,6 +47,7 @@ For each lesson, draft a feedback memory with:
 ### Step 2: Check for Duplicates
 
 Before presenting to the user, check existing memories for overlap:
+- Read `~/.claude/rules/lessons.md`, if it exists. A lesson with a row there is a repeat (Step 3).
 - Read `~/.claude/notes/NOTES.md` index. If `NOTES.md` does not exist, skip the duplicate check (Step 5 will create it).
 - If a similar lesson exists, overwrite the existing file in-place with updated content and update the NOTES.md index entry if the description changed
 - If the new lesson contradicts an existing memory, flag it to the user
@@ -57,7 +58,7 @@ Every lesson gets a row in `~/.claude/rules/lessons.md`, so it takes effect in t
 
 If the mistake can be detected, also propose a mechanism, because a row only works when it is followed: remove the wrong path, or add a type, lint, hook, script or test whose error names the fix. Propose it as a GitHub issue in the repository that would hold it, naming the past mistake the check must fail on. Search the open issues first; if one covers it, propose a comment there instead.
 
-A lesson that already has a row is a repeat. Do not just reword the row: propose the mechanism, or say why nothing can detect the mistake.
+For a repeat, keep the one row and do not just reword it: propose the mechanism, or say why nothing can detect the mistake.
 
 This step only drafts. Post nothing before the user approves it in Step 4, and keep private conversation details out of a public issue.
 
@@ -71,17 +72,19 @@ Proposed memory: [name]
   Why: [what happened]
   How to apply: [when this matters]
   Duplicate check: [none found | updating existing: <name>]
-  Row: [the lessons.md row]
+  Row: [new | replaces: <row>] [the lessons.md row]
+  Drops: [the row to remove, if this lesson and the others proposed now would pass 20 rows | none]
   Mechanism: [new issue | comment on #N] in <repo>: <check, and the past mistake it must fail on> | none: <why nothing can detect it>
+  Outgoing text: [the exact issue or comment, if any]
 
-Save this? [yes/skip/edit]
+Save locally? [yes/skip/edit]   Post the issue or comment? [yes/no/edit]
 ```
 
-This confirmation step prevents bad reflections from becoming permanent behavioral distortions. The user can approve, skip, or request edits.
+The two answers are separate: saving a lesson does not approve posting it. This confirmation step prevents bad reflections from becoming permanent behavioral distortions. The user can approve, skip, or request edits.
 
 ### Step 5: Save Approved Memories
 
-For each approved lesson, add its row and post its approved issue or comment. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
+For each lesson approved for saving, add its row, or update the row it already has. Post an issue or comment only if that text was approved. Rows go in `~/.claude/rules/lessons.md` (create it if missing), never in `~/.claude/rules/common/`, which `rules/install.sh` replaces:
 
 ```markdown
 # Lessons
@@ -91,7 +94,7 @@ For each approved lesson, add its row and post its approved issue or comment. Ro
 | [what to do, one line] | [trigger] | nothing yet \| [issue or check] |
 ```
 
-Keep at most 20 rows, because every session pays for them. Delete a row once its check has landed. At the limit, propose which row to drop.
+Keep at most 20 rows, because every session pays for them: remove the approved row to drop before adding. Delete a row once its check has landed.
 
 Then write the incident record:
 

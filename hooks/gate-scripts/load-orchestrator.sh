@@ -52,10 +52,11 @@ DESIGN_CLEANUP_MSG=""
 HOOK_LIB_DIR="$(cd "$(dirname "$0")" && pwd)/lib"
 
 # #1681: tell a resumed session that the machine restarted since its last response. Only a
-# resumed session's payload has the field, so any other start pays for one cat.
+# resumed session's payload has the field, and only from Claude Code 2.1.251 on.
 RESTART_MSG=""
 HOOK_PAYLOAD=""
-[ -t 0 ] || HOOK_PAYLOAD=$(cat)
+# read, not $(cat): with stdin closed, cat gets its own output pipe as stdin and hangs.
+[ -t 0 ] || IFS= read -r -d '' HOOK_PAYLOAD || true   # read returns 1 at end of input
 case "$HOOK_PAYLOAD" in
     *'"seconds_since_last_response"'*)
         RESTART_MSG=$(printf '%s' "$HOOK_PAYLOAD" | python3 "$HOOK_LIB_DIR/restart_notice.py") \

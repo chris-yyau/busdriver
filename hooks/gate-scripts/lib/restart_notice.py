@@ -31,7 +31,7 @@ def notice(since, boot, now):
     if type(since) not in (int, float) or boot is None:   # type(): a bool is an int
         return ''
     last = now - since
-    if last >= boot:
+    if not 0 <= last < boot:   # also false for NaN and infinity, which json.load accepts
         return ''
 
     def at(t):

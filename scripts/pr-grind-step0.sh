@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # scripts/pr-grind-step0.sh — pr-grind's Step 0 (skills/pr-grind/SKILL.md, "Step 0: Create
 # Ephemeral Worktree"): the base-branch guard, the one contained `gh pr view`, the fork
-# refusal, the PR home-repository identity (#890), worktree resolution (#421), the
-# grind-provenance base floor (ADR 0036) and the solo-admin opt-in snapshot.
+# refusal, the PR home-repository identity (#890), the withdrawal of an earlier
+# clean marker (#1670), worktree resolution (#421), the grind-provenance base floor (ADR 0036)
+# and the solo-admin opt-in snapshot.
 #
 # Usage: pr-grind-step0.sh <PR_NUMBER> [<PR_INVOCATION_URL>]
 #   PR_NUMBER          digits, no leading zero.
@@ -188,6 +189,43 @@ fi
 # Relay the three lines (same stdout contract as WORKTREE_DIR): the fix-round
 # dispatcher invocation template-substitutes them as literals.
 printf '%s\n' "$PR_HEAD_IDENTITY"
+
+# A new grind reopens the verdict (#1670), so this PR's clean marker from an earlier `--no-merge`
+# run is withdrawn here, before the first round. The pre-merge gate would honour it for two hours,
+# whatever this run finds. Here and not in BAIL: an interrupted or killed run never reaches BAIL,
+# and some Completion bails keep the marker on purpose. Runs before the resolver, so a failure
+# leaves no worktree behind, and at the session cwd, where the gate reads the marker. Same rules
+# as "Marker withdrawal" in references/completion.md: another PR's marker stays, a tracked or
+# unreadable one is a failure.
+# Accepted residual, the same as in that block and in approver-gap-admin.sh: POSIX has no unlink
+# conditional on contents, so a marker that another PR's grind publishes between the PR check and
+# the drain is removed too. The direction is safe: its merge is blocked until it is ground again,
+# and no merge is ever allowed by it.
+withdraw_clean_marker() (
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
+  root=$(git rev-parse --show-toplevel) && [ -n "$root" ] && cd "$root" || exit 1
+  f=.claude/pr-grind-clean.local
+  # An unsearchable state dir hides the marker from the probe below: fail, never read absence.
+  if [ -e .claude ] && [ ! -x .claude ]; then exit 1; fi
+  [ -e "$f" ] || [ -L "$f" ] || exit 0
+  if [ -f "$f" ] && [ ! -L "$f" ]; then
+    marker_text=$(head -c 4097 "$f") || exit 1
+    marker_pr=$(awk 'NR == 1 {gsub(/\r/, ""); print $1}' <<<"$marker_text") || exit 1
+    if [ -n "$marker_pr" ] && [ "$marker_pr" != "$PR_NUMBER" ]; then exit 0; fi
+  fi
+  # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
+  . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
+  gate_skip_file_repo_controlled "$root" "$f"
+  [ $? -eq 1 ] || exit 1   # only 1 proves untracked; the drain would delete repository contents
+  bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null || exit 1
+  if [ -e "$f" ] || [ -L "$f" ]; then exit 1; fi
+  echo "ℹ️  withdrew PR $PR_NUMBER's earlier clean marker; this grind writes a new one if it ends clean."
+)
+if ! withdraw_clean_marker; then
+  echo "❌ could not withdraw an earlier clean marker (.claude/pr-grind-clean.local in this checkout)."
+  echo "   It may still authorize a merge. Inspect it, then re-run /pr-grind $PR_NUMBER. Not proceeding."
+  exit 1
+fi
 
 # Same-repo from here. Reconcile the local branch with the PR head BEFORE
 # resolving, so the ordinary "someone pushed to the PR" case proceeds instead of

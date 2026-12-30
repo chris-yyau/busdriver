@@ -3,8 +3,9 @@
 # Covers argument validation (bad input exits 2 with nothing on stdout, before any `gh` call)
 # and the one new branch, the identity-call form: the URL reaches pr-head-identity.sh only
 # when a second argument was passed — even an empty one, which the helper must refuse.
-# `gh` and pr-head-identity.sh are stubs and the run stops at the identity refusal, before
-# any fetch or worktree; nothing here talks to GitHub.
+# `gh` and pr-head-identity.sh are stubs and those runs stop at the identity refusal, before
+# any fetch or worktree. The last section (#1670) runs on, in a scratch repository that is its
+# own origin with a stub worktree resolver; nothing here talks to GitHub.
 set -u
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
@@ -24,6 +25,7 @@ cp "$ROOT/scripts/pr-grind-step0.sh" "$P/scripts/"
 cat >"$P/scripts/pr-head-identity.sh" <<'EOF'
 #!/usr/bin/env bash
 cat >/dev/null
+[ -z "${IDENT_OK:-}" ] || { echo "PR_HEAD_HOST=github.com"; exit 0; }
 for a in "$@"; do printf '[%s]' "$a"; done >"$IDENT_LOG"
 echo "pr-head-identity: stub refuses" >&2
 exit 1
@@ -78,6 +80,73 @@ case "$OUT" in *"PR_BASE_BRANCH=main"*) ok "  ...and PR_BASE_BRANCH= for the bra
 case "$OUT" in *WORKTREE_DIR=*|*BASE_SHA=*) no "  ...and stops before resolving a worktree" "$OUT" ;; *) ok "  ...and stops before resolving a worktree" ;; esac
 [ "$(grep -c . "$GH_LOG")" = 1 ] && grep -q '^GH_HOST=github.com pr view 12 --json ' "$GH_LOG" \
   && ok "one gh pr view, pinned to github.com" || no "one gh pr view, pinned to github.com" "$(cat "$GH_LOG" 2>/dev/null)"
+
+echo "== an earlier clean marker for this PR is withdrawn before the first round (#1670)"
+cp "$ROOT/scripts/design-clear.sh" "$P/scripts/"
+mkdir -p "$P/hooks/gate-scripts"
+cp -R "$ROOT/hooks/gate-scripts/lib" "$P/hooks/gate-scripts/"
+cat >"$P/scripts/resolve-pr-worktree.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "WORKTREE_DIR=$GRIND_WT"
+EOF
+R="$T/repo"
+MK="$R/.claude/pr-grind-clean.local"
+SHA=0123456789abcdef0123456789abcdef01234567
+git init -q -b main "$R"
+echo '.claude/' >"$R/.gitignore"
+git -C "$R" add .gitignore
+git -C "$R" -c user.name=t -c user.email=t@example.com commit -q -m base
+git -C "$R" remote add origin "$R"
+git -C "$R" worktree add -q -b feat/x "$T/wt"
+mkdir -p "$R/.claude" "$R/sub"
+grind() { # <cwd>: a full Step 0 from that directory; sets OUT and RC
+  OUT=$(cd "$1" && IDENT_OK=1 GRIND_WT="$T/wt" bash "$STEP0" 12 2>&1)
+  RC=$?
+}
+verdict() { # <label> <want rc> <want marker, or "gone">
+  local have=gone
+  if [ -e "$MK" ] || [ -L "$MK" ]; then have=$(cat "$MK" 2>/dev/null); fi
+  if [ "$RC" = "$2" ] && [ "$have" = "$3" ]; then ok "$1"; else no "$1" "rc=$RC marker=$have out=$OUT"; fi
+}
+grind "$R"
+verdict "no marker: Step 0 proceeds" 0 gone
+case "$OUT" in *BASE_SHA=*) ok "  ...through to its last record" ;; *) no "  ...through to its last record" "$OUT" ;; esac
+echo "12 $SHA" >"$MK"
+grind "$R/sub"
+verdict "this PR's marker is withdrawn and Step 0 proceeds" 0 gone
+grep -q '"skip-marker-cleared"' "$R/.claude/bypass-log.jsonl" 2>/dev/null \
+  && ok "  ...through the audited drain" || no "  ...through the audited drain" "no skip-marker-cleared event"
+printf '12 %s\r\n' "$SHA" >"$MK"
+grind "$R"
+verdict "this PR's marker with a CR line end is withdrawn too" 0 gone
+printf '41\r\n' >"$MK"
+grind "$R"
+verdict "another PR's marker with a CR right after the number is left alone" 0 "$(printf '41\r')"
+echo "41 $SHA" >"$MK"
+grind "$R"
+verdict "another PR's marker is left alone" 0 "41 $SHA"
+echo "12 $SHA" >"$MK"
+git -C "$R" add -f .claude/pr-grind-clean.local
+grind "$R"
+verdict "a tracked marker stops Step 0 and is not deleted" 1 "12 $SHA"
+case "$OUT" in *WORKTREE_DIR=*) no "  ...before a worktree is made" "$OUT" ;; *"could not withdraw"*) ok "  ...before a worktree is made" ;; *) no "  ...before a worktree is made" "$OUT" ;; esac
+git -C "$R" rm -q --cached .claude/pr-grind-clean.local
+rm -f "$MK"
+ln -s "$T/elsewhere" "$MK"
+grind "$R"
+if [ "$RC" = 1 ] && [ -L "$MK" ]; then ok "a symlinked marker stops Step 0 and is left for inspection"; else no "a symlinked marker stops Step 0 and is left for inspection" "rc=$RC out=$OUT"; fi
+rm -f "$MK"
+if [ "$(id -u)" != 0 ]; then
+  echo "12 $SHA" >"$MK"
+  chmod 000 "$MK"
+  grind "$R"
+  chmod 600 "$MK"
+  verdict "an unreadable marker stops Step 0" 1 "12 $SHA"
+  chmod 000 "$R/.claude"
+  grind "$R"
+  chmod 700 "$R/.claude"
+  verdict "an unsearchable state dir stops Step 0" 1 "12 $SHA"
+fi
 
 echo "════ pr-grind-step0-script: $PASS passed, $FAIL failed ════"
 [ "$FAIL" -eq 0 ]

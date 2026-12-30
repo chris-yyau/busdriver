@@ -231,6 +231,7 @@ fi
 
 sweep=("$ROOT/skills/council/SKILL.md"
        "$ROOT/skills/blueprint-review/SKILL.md"
+       "$ROOT"/skills/blueprint-review/references/*.md
        "$ROOT/skills/blueprint-review/scripts/run-design-review-loop.sh"
        "$ROOT/skills/dispatch-cli/scripts/dispatch.sh"
        "$ROOT/skills/dispatch-cli/SKILL.md"

@@ -120,6 +120,7 @@ LIVE=(
   README.md
   .claude/CLAUDE.md
 )
+for f in "$DIR"/skills/blueprint-review/references/*.md; do LIVE+=("${f#"$DIR"/}"); done
 
 # ── Live files.
 for rel in "${LIVE[@]}"; do

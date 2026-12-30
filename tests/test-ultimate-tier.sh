@@ -33,9 +33,10 @@ for f in "${LIVE_FILES[@]}"; do
     pass "no dropped keys in $(basename "$f")"
   fi
 done
-# blueprint-review SKILL.md BODY (everything before the Version History heading) must be clean.
+# blueprint-review BODY (SKILL.md and its references) must be clean.
 SKILL_BP="$DIR/skills/blueprint-review/SKILL.md"
-BODY="$(awk '/^#+[[:space:]]+Version History/{exit} {print}' "$SKILL_BP")"
+ARBITER_BP="$DIR/skills/blueprint-review/references/arbiter-dispatch.md"
+BODY="$(cat "$SKILL_BP" "$DIR"/skills/blueprint-review/references/*.md)" || fail "blueprint-review text could not be read"
 if grep -qE 'BLUEPRINT_ARBITER_ULTRA|ultraArbiter|ultra_arbiter_(fable|unavailable)|ultra-arbiter' <<<"$BODY"; then
   fail "dropped ultra-arbiter key present in blueprint-review SKILL.md BODY (must be renamed)"
 else
@@ -99,7 +100,7 @@ else
 fi
 
 # The arbiter chain is exactly: fable subagent → opus (degraded). No third rung.
-bp_anchor() { grep -qF -- "$2" "$SKILL_BP" && pass "$1" || fail "$1 (missing: $2)"; }
+bp_anchor() { grep -qF -- "$2" "$ARBITER_BP" && pass "$1" || fail "$1 (missing: $2)"; }
 bp_anchor "arbiter chain is fable subagent → opus degraded" 'fable subagent, opus degraded'
 bp_anchor "chain explicitly has no third rung"              'There is no third rung'
 bp_anchor "fable pin identity kept for the subagent"        '`fable` ≡ `claude-fable-5`'

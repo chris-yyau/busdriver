@@ -12,7 +12,7 @@ RUN="$ROOT/scripts/bounded-run.sh"
 TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$TMP"' EXIT
 fail=0
-unset SEEN DEPTH
+unset SEEN DEPTH BASH_ENV PERL5OPT PERL5LIB
 check() { if [ "$2" = "$3" ]; then echo "PASS: $1"; else echo "FAIL: $1 (expected '$2', got '$3')"; fail=1; fi; }
 # left() must not pass on the group of an earlier run.
 new_run() { : > "$TMP/groups"; }
@@ -75,7 +75,7 @@ check "a command that leaves the group is killed" "124 1 yes gone" \
   "$rc $(grep -c 'stopped at' "$TMP/err") $([ "$SECONDS" -le 5 ] && echo yes || echo "no, $SECONDS s") $([ -s "$TMP/own" ] && ! kill -0 "$(cat "$TMP/own")" 2>/dev/null && echo gone)"
 
 # Its group is recorded once the command runs.
-started() { for i in $(seq 100); do [ ! -s "$TMP/groups" ] || return 0; sleep 0.1; done; echo "FAIL: the command did not start"; fail=1; }
+started() { for i in $(seq 100); do [ ! -s "$TMP/groups" ] || return 0; sleep 0.1; done; echo "FAIL: the command did not start"; exit 1; }
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
 started; kill -TERM "$pid"; rc=0; wait "$pid" || rc=$?
@@ -105,6 +105,9 @@ check "closed input and stderr" "0 out" "$rc $out"
 
 rc=0; out=$(bash "$RUN" 2>&1) || rc=$?
 check "bad usage says how to call it" "2 1" "$rc $(printf '%s\n' "$out" | grep -c '^bounded-run: usage: ')"
+
+rc=0; out=$(PERL5OPT=-Mnosuchmodule cap=mine bash "$RUN" 20 -- /bin/bash -c 'echo "$PERL5OPT $cap"' 2>&1) || rc=$?
+check "the caller's settings reach the command and not bounded-run" "0 -Mnosuchmodule mine" "$rc $out"
 
 rc=0; bash "$RUN" 20 -- /bin/bash -c 'exit 124' 2>"$TMP/err" || rc=$?
 check "a command's own 124 is not called a time limit" "124 0" "$rc $(grep -c 'stopped at' "$TMP/err")"

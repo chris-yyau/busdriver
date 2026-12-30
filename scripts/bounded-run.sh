@@ -27,9 +27,10 @@ set -euo pipefail
 
 # COMMAND's PATH may start with wrappers named like the tools used here, so this script's own
 # calls use the system PATH. Linux counts threads against the limit, so they are counted there.
-# The caller may have blocked or ignored the alarm that bounds them.
+# The caller may have blocked or ignored the alarm that bounds them. perl -t ignores PERL5OPT and
+# PERL5LIB, which are for COMMAND: here a debugger or a module could hang.
 sys() {
-  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -MPOSIX=:signal_h -e '
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/perl -t -MPOSIX=:signal_h -e 'no warnings "taint";
     $SIG{ALRM} = "DEFAULT"; sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(SIGALRM));
     alarm 10; exec @ARGV or exit 127' "$@"
 }
@@ -38,36 +39,33 @@ sys() {
 quit() { exec 3>&2 2>/dev/null; sys printf 'bounded-run: %s\n' "$2" >&3 || true; exit "$1"; }
 usage() { quit 2 "usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]"; }
 
-[[ "${1:-}" =~ ^[1-9][0-9]{0,5}$ ]] || usage
-secs=$1; shift
-procs=200
-if [ "${1:-}" = --procs ]; then
-  [[ "${2:-}" =~ ^[1-9][0-9]{0,4}$ ]] || usage
-  procs=$2; shift 2
-fi
-[ "${1:-}" = -- ] || usage
-shift
-[ $# -gt 0 ] || usage
-# The commit, PR and merge gates read the typed command and would not see these behind this one.
-case "${1##*/}" in
-  [Gg][Ii][Tt] | [Gg][Hh]) quit 2 "run ${1##*/} directly, so that the gates see it" ;;
-esac
+# cap <procs>: the highest process number for this user, nothing when they cannot be counted.
+cap() (
+  uid=$(sys id -ru) || exit 1
+  n=$(if [ -r /proc/stat ]; then sys ps -L -U "$uid" -o lwp=; else sys ps -U "$uid" -o pid=; fi | sys wc -l) || exit 1
+  [ "$n" -gt 0 ] || exit 1
+  cap=$((n + $1)); now=$(ulimit -u)
+  if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
+  echo "$cap"
+)
 
-count() {
-  local uid
-  uid=$(sys id -ru) || return 1
-  if [ -r /proc/stat ]; then sys ps -L -U "$uid" -o lwp=; else sys ps -U "$uid" -o pid=; fi | sys wc -l
-}
-running=$(count 2>/dev/null) && [ "$running" -gt 0 ] || quit 125 "cannot count this user's processes"
-cap=$((running + procs))
-now=$(ulimit -u)
-if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi
+# No variables outside a subshell: one that the caller exports would reach COMMAND changed.
+[[ "${1:-}" =~ ^[1-9][0-9]{0,5}$ ]] || usage
+[ "${2:-}" = --procs ] || set -- "$1" --procs 200 "${@:2}"
+[[ "${3:-}" =~ ^[1-9][0-9]{0,4}$ ]] && [ "${4:-}" = -- ] && [ $# -gt 4 ] || usage
+# The commit, PR and merge gates read the typed command and would not see these behind this one.
+case "${5##*/}" in
+  [Gg][Ii][Tt] | [Gg][Hh]) quit 2 "run ${5##*/} directly, so that the gates see it" ;;
+esac
+set -- "$1" "$(cap "$3" 2>/dev/null)" "${@:5}"
+[ -n "$2" ] || quit 125 "cannot count this user's processes"
 
 # In its own process group COMMAND cannot read the terminal: it would stop until the limit.
 if [ -t 0 ]; then exec </dev/null; fi
 
 # shellcheck disable=SC2016  # perl and the inner bash expand these
-exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
+exec /usr/bin/perl -t -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC,setitimer,ITIMER_REAL,sleep -e '
+  no warnings "taint";
   my ($secs, @cmd) = @ARGV;
   my $set = POSIX::SigSet->new(SIGINT, SIGTERM, SIGHUP);
   sigprocmask(SIG_BLOCK, $set);
@@ -79,18 +77,22 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
     if ($anchor) { kill "KILL", $anchor; waitpid($anchor, 0) }
     print STDERR $why; exit 125;
   };
-  my $shut = sub { opendir my $d, "/dev/fd"; my @fd = grep { /^\d+$/ && $_ > 2 } readdir $d; closedir $d; POSIX::close($_) for @fd };
+  my $d;
+  opendir($d, "/dev/fd") || opendir($d, "/proc/self/fd") or $cannot->("list open descriptors");
+  my @fds = grep { /^\d+$/ && $_ > 2 } readdir $d;
+  closedir $d;
   my $now = sub { clock_gettime(CLOCK_MONOTONIC) };
   my $end = $now->() + $secs;
   my $sup = $$;
   $SIG{CHLD} = "DEFAULT";   # an inherited "ignore" would reap both children
+  $SIG{TTOU} = "IGNORE";    # with "stty tostop", output from the new group would stop it
   # The anchor leads the group. It is reaped last, so the group number stays ours until then. When the
   # supervisor is killed, or stopped with Ctrl-Z, nothing else enforces the limit, so the anchor ends
   # the group: within a second, or 10 s after the limit.
   $anchor = fork; defined $anchor or $cannot->("fork");
   if (!$anchor) {
     open $_, "+<", "/dev/null" for *STDIN, *STDOUT, *STDERR;
-    $shut->();
+    POSIX::close($_) for @fds;
     sleep 0.5 while getppid() == $sup && $now->() <= $end + 10;
     kill "KILL", -getpgrp() if getpgrp() == $$;
     POSIX::_exit(125);
@@ -105,7 +107,7 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   }
   setpgrp($c, $anchor);   # the same again, whichever runs first; it may fail when the child was first
   # A pipe must close when COMMAND closes it. Stderr stays, for the message below.
-  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; $shut->();
+  open STDIN, "<", "/dev/null"; open STDOUT, ">", "/dev/null"; POSIX::close($_) for @fds;
   my ($rc, $late);
   # The first reason to stop decides the status. The die ends waitpid, which perl would restart.
   my $stop = sub { my $s = shift; sub { return if defined $rc; $rc = $s; die "stop\n" } };
@@ -132,8 +134,9 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   until ($gone || $now->() > $until) {
     $kill->(); sleep 0.02;
     # Zombies are dead already. A ps that fails or hangs (killed after 2 s) proves nothing, so go round again.
-    my @ps = `PATH=/usr/bin:/bin /usr/bin/perl -e "alarm 2; exec \@ARGV" ps -axo pgid=,stat=`;
-    $gone = 1 if !$? && @ps && !grep { /^\s*$anchor\s+[^Z\s]/ } @ps;
+    my @ps = `PATH=/usr/bin:/bin /usr/bin/perl -t -e "no warnings; alarm 2; exec \@ARGV" ps -axo pid=,pgid=,stat=`;
+    # Nor does one without the dead anchor, still ours to reap: it shows another PID namespace.
+    $gone = 1 if !$? && grep({ /^\s*$anchor\s+$anchor\s+Z/ } @ps) && !grep { /^\s*\d+\s+$anchor\s+[^Z\s]/ } @ps;
   }
   waitpid($_, 0) for $c, $anchor;
   $status = $rc if $gone;
@@ -141,4 +144,4 @@ exec /usr/bin/perl -MPOSIX=:signal_h,:sys_wait_h -MTime::HiRes=clock_gettime,CLO
   print STDERR "bounded-run: stopped at the $secs s limit\n" if $late;
   print STDERR "bounded-run: processes of group $anchor are still there\n" unless $gone;
   exit $status;
-' "$secs" /bin/bash -p -c 'ulimit -u "$1" || exit 125; shift; exec -- "$@"' bounded-run "$cap" "$@"
+' "$1" /bin/bash -p -c 'ulimit -u "$1" || exit 125; shift; exec -- "$@"' bounded-run "${@:2}"

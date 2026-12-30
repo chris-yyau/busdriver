@@ -106,6 +106,10 @@ print(words[0].decode() if words else "")
   theirs=$(common_dir "$1") && [ -n "$theirs" ] || { echo "❌ cannot tell which clone $here belongs to"; exit 1; }
   [ "$theirs" = "$2" ] || exit 0
   cd -P "$1" || exit 1
+  # Nor is it a checkout when it is now a plain directory inside one: the gate never reads a marker
+  # there, and the drain would act on the enclosing checkout.
+  up=$(git rev-parse --show-cdup) || exit 1
+  [ -z "$up" ] || exit 0
   # shellcheck disable=SC1091  # the gate lib sits in this script's own plugin tree
   . "${CLAUDE_PLUGIN_ROOT}/hooks/gate-scripts/lib/resolve-repo-dir.sh" || exit 1
   gate_skip_file_repo_controlled "$PWD" .claude/pr-grind-clean.local

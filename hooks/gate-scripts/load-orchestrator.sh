@@ -104,7 +104,7 @@ if [ -n "${CLAUDE_PLUGIN_ROOT:-}" ]; then
     content="${content}
 
 ## Scripts You Write To Trace, Time Or Load Something
-Run them through \`bash \"${CLAUDE_PLUGIN_ROOT}/scripts/bounded-run.sh\" 60 -- <command>\`. It kills the script and its child processes at the time limit (here 60 s) and limits how many processes it can add; its header lists what it does not cover. Run heavy load tests on another machine."
+Run them through \`/bin/bash -p \"${CLAUDE_PLUGIN_ROOT}/scripts/bounded-run.sh\" 60 -- <command>\`. It kills the script and its child processes at the time limit (here 60 s) and limits how many processes it can add; its header lists what it does not cover. Run heavy load tests on another machine."
 fi
 
 # Append design review cleanup message if any

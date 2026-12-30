@@ -125,7 +125,7 @@ done
 # Claude hears about it at session start, with a path that works.
 ctx=$(cd "$TMP" && HOME="$TMP" CLAUDE_PLUGIN_ROOT="$ROOT" bash "$ROOT/hooks/gate-scripts/load-orchestrator.sh" </dev/null 2>/dev/null \
   | python3 -c 'import json, sys; print(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])')
-path=$(printf '%s\n' "$ctx" | sed -nE 's/.*bash "([^"]*bounded-run\.sh)".*/\1/p')
+path=$(printf '%s\n' "$ctx" | sed -nE 's/.*`\/bin\/bash -p "([^"]*bounded-run\.sh)".*/\1/p')
 check "session start names the script by its real path" "$RUN" "$path"
 
 exit "$fail"

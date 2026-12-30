@@ -1,7 +1,7 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # Run a script you wrote to trace, time or load something, so that it cannot hang this machine.
 #
-# Usage: bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]
+# Usage: /bin/bash -p bounded-run.sh SECONDS [--procs N] -- COMMAND [ARG...]
 #
 # At the time limit, on an interrupt, and when COMMAND ends, everything still running in its
 # process group is killed, background children included. COMMAND can add at most about N

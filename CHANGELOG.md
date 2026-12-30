@@ -1,3 +1,10 @@
+## [8.0.5](https://github.com/chris-yyau/busdriver/compare/v8.0.4...v8.0.5) (2026-12-30)
+
+
+### Bug Fixes
+
+* **hooks:** accept names that start with two dots inside the root ([#1651](https://github.com/chris-yyau/busdriver/issues/1651)) ([#1686](https://github.com/chris-yyau/busdriver/issues/1686)) ([b52a26f](https://github.com/chris-yyau/busdriver/commit/b52a26fe2a8c87df523919612aef31cc2ac890cf))
+
 ## [8.0.4](https://github.com/chris-yyau/busdriver/compare/v8.0.3...v8.0.4) (2026-12-30)
 
 

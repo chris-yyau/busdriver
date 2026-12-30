@@ -341,7 +341,14 @@ case "$RESULT_STATUS" in
             # shellcheck disable=SC1090
             if ! . "$FETCH_PR_STATE_SCRIPT" "$PR_NUMBER" 2>/dev/null \
                 || [[ "${FETCH_OK:-0}" != "1" ]]; then
-                emit_bail "env" "wait-round: post-push GitHub-state fetch failed; cannot refresh acks"
+                # A named fix may already have landed (#668 below), and only the fetch can
+                # tell. A plain wait-round just reads stale, as a fix-round does after its push.
+                _fixes_stripped=$(printf '%s' "${RESULT_FIXES:-}" | tr -d '[:space:]')
+                if [[ -n "$_fixes_stripped" && "$_fixes_stripped" != "none" ]]; then
+                    emit_bail "env" "wait-round: post-push GitHub-state fetch failed; cannot tell whether the named fix landed"
+                fi
+                printf 'warning: wait-round GitHub-state fetch failed; degrading to stale acks\n' >&2
+                FETCH_OK=0
             fi
             # Acks count only for the local HEAD (a push can land meanwhile, or gh can
             # point at another repository): FETCH_OK=0 makes ack-ledger.sh read stale.

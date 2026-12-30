@@ -908,6 +908,29 @@ test_m3_fix_round_acks_only_pushed_commit() {
          and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
         fail_test "test_m3 acks of another head must read stale; got $dispatcher_json"; return 1; }
 }
+test_m4_wait_round_fetch_failure_reads_stale() {
+    local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha="" broken
+    local dispatcher_output dispatcher_exit dispatcher_json
+    make_dispatcher_fixture
+    trap 'cd "$original_dir"; rm -rf "$sandbox" "$plugin_root" "$shimdir" "$remote"' RETURN
+
+    git -C "$sandbox" commit --no-gpg-sign -qm "consume staged fixture"
+    git -C "$sandbox" push -q
+    # The helper reports a failed fetch, or fails itself: nothing is fetched either way.
+    for broken in 'FETCH_OK=0; return 0' 'FETCH_OK=1; return 1'; do
+        printf '%s\n' "$broken" > "$plugin_root/scripts/fetch-pr-state.sh"
+        run_dispatcher_capture needs_more "none"
+        printf '%s\n' "$dispatcher_json" | jq -e \
+            '.status == "success" and .result_commit_sha == "none"
+             and .result_reviewer_acks == "kody-ai=stale" and .result_codex_ack == "stale"' >/dev/null || {
+            fail_test "test_m4 failed fetch ($broken) must read stale; got $dispatcher_json"; return 1; }
+        # With a fix named, "none" could hide a landed fix (#668): still a bail.
+        run_dispatcher_capture needs_more "a named fix"
+        printf '%s\n' "$dispatcher_json" | jq -e '.bail_category == "env"
+             and (.bail_reason | contains("named fix landed"))' >/dev/null || {
+            fail_test "test_m4 failed fetch ($broken) with a named fix must bail; got $dispatcher_json"; return 1; }
+    done
+}
 test_668_reinvoked_fix_round_reports_landed_sha() {
     local sandbox="" plugin_root="" shimdir="" remote="" original_dir="" initial_sha=""
     local dispatcher_output dispatcher_exit dispatcher_json head_sha

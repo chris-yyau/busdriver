@@ -1,3 +1,10 @@
+## [8.0.9](https://github.com/chris-yyau/busdriver/compare/v8.0.8...v8.0.9) (2026-12-30)
+
+
+### Bug Fixes
+
+* **refine-notes:** keep distilled rules out of common/ ([#1685](https://github.com/chris-yyau/busdriver/issues/1685)) ([#1689](https://github.com/chris-yyau/busdriver/issues/1689)) ([5c784e8](https://github.com/chris-yyau/busdriver/commit/5c784e8795f1096c992a28032b603319a6da8eb2))
+
 ## [8.0.8](https://github.com/chris-yyau/busdriver/compare/v8.0.7...v8.0.8) (2026-12-30)
 
 

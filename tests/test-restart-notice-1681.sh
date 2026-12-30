@@ -52,6 +52,17 @@ check "a broken payload: the brief still loads" "0 none brief" "$(start '{"secon
 # start runs in a subshell, but its stderr file is the last run's
 check "and the failure is reported" 1 "$(grep -c 'restart_notice.py failed' "$TMP/err")"
 
+# A machine without /proc whose sysctl fails: no boot time, and the reason on stderr.
+out=$(cd "$ROOT/hooks/gate-scripts/lib" && python3 -B -c '
+import subprocess
+from unittest import mock
+import restart_notice
+for err in (subprocess.TimeoutExpired("sysctl", 2), subprocess.CalledProcessError(1, "sysctl"), FileNotFoundError("sysctl")):
+    with mock.patch("builtins.open", side_effect=FileNotFoundError), mock.patch("subprocess.run", side_effect=err):
+        print(restart_notice.boot_time())' 2>"$TMP/err" | tr '\n' ' ')
+check "sysctl times out, exits non-zero or is missing: no boot time" "None None None " "$out"
+check "and each failure is reported" 3 "$(grep -c '^restart_notice: no boot time' "$TMP/err")"
+
 # Stdin that cannot be read. With it closed, the hook once waited on itself, so end the group on a hang.
 for redirect in '<&-' '</'; do
   out=$(cd "$TMP" && HOME="$TMP" CLAUDE_PLUGIN_ROOT="$ROOT" python3 -c '

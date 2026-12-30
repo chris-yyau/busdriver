@@ -21,8 +21,12 @@ def boot_time():
                     return int(line.split()[1])
         return None
     except FileNotFoundError:   # macOS
-        out = subprocess.run(['/usr/sbin/sysctl', '-n', 'kern.boottime'],
-                             capture_output=True, text=True, timeout=2, check=True).stdout
+        try:
+            out = subprocess.run(['/usr/sbin/sysctl', '-n', 'kern.boottime'],
+                                 capture_output=True, text=True, timeout=2, check=True).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f'restart_notice: no boot time: {e}', file=sys.stderr)
+            return None
         m = re.search(r'\bsec = (\d+)', out)
         return int(m.group(1)) if m else None
 

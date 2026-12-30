@@ -56,6 +56,8 @@ for doc in "$SKILL" "$ROOT/skills/blueprint-review/SKILL.md"; do
 done
 check "skill keeps: an inactive loop's exit 0 is not a PASS" \
   has "$SKILL" '`Review loop is not active` also exits 0, but nothing was reviewed'
+check "skill stages the whole change before a manual review" \
+  has "$SKILL" 'Stage the whole change first: a commit review sees only the index.'
 check "skill names the configured state dir for the state file" \
   has "$SKILL" 'That file is `<state-dir>/litmus-state.md` under the repository root'
 check "skill reads terminal_status before a fix round" \

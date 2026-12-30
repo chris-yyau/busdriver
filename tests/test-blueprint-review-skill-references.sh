@@ -31,6 +31,7 @@ check "the skill gives the real plugin root for the references" \
 for phrase in 'YOU MUST WAIT FOR ALL THREE REVIEWERS BEFORE MARKING PASS.' \
               'the session that authored the plan must NOT write claude.json itself' \
               'When the loop pauses, Read `${CLAUDE_PLUGIN_ROOT}/skills/blueprint-review/references/arbiter-dispatch.md`' \
+              '`awaiting_claude_validation`: exit 2, or exit 1 with `--auto`' \
               'never add conversation context to the dispatch prompt' \
               'Never background it by choice.' \
               "| The arbiter's verdict has a HIGH or MEDIUM finding" \

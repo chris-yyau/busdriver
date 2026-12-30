@@ -67,7 +67,7 @@ The reference files write the plugin root as a variable, and a Bash call does no
 
 ### Manual Workflow (4 Steps)
 
-Use this only if pre-commit hooks aren't available:
+Use this only if pre-commit hooks aren't available. Stage the whole change first: a commit review sees only the index.
 
 **1. Initialize:** `/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/init-review-loop.sh"`
    (Defaults to 10 max iterations)
@@ -79,7 +79,6 @@ Use this only if pre-commit hooks aren't available:
 
 **2. Run Review (BLOCKING - wait for result):**
 ```bash
-# Run as BLOCKING call - just wait for the result
 Bash(
     command='/bin/bash -p "${CLAUDE_PLUGIN_ROOT}/skills/litmus/scripts/run-review-loop.sh"',
     timeout=600000  # covers the 540s default plus setup; for a longer pass raise it

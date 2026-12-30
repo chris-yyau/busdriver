@@ -207,8 +207,9 @@ jobs:
           # fail-noisy (duplicate comment) rather than fail-open (silent
           # scanner skip), but the canonical pattern keeps the failure mode
           # explicit instead of implicit.
+          # This API returns the login without the "[bot]" suffix (#1672).
           existing_comments=$(gh pr view "$PR_URL" --json comments \
-              --jq '.comments[] | select(.author.login == "github-actions[bot]") | .body' 2>&1) || {
+              --jq '.comments[] | select(.author.login == "github-actions") | .body' 2>&1) || {
             echo "::warning::gh pr view failed — posting comment without dedup check (fail-closed)"
             echo "$existing_comments" >&2
             existing_comments=""

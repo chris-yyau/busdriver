@@ -52,7 +52,7 @@ Present proposals and wait for user approval.
 ## Phase 4: Execute Approved Changes
 
 For approved proposals:
-1. Create or update rule files directly in `~/.claude/rules/`, never in its `common/` subdirectory: the next `rules/install.sh` run would delete them. An addition to a rule in `common/` goes in a file of its own. Update the user's own rule file in any other subdirectory where it is.
+1. Create or update rule files directly in `~/.claude/rules/`, never in a subdirectory: installers own some of them, and the next `rules/install.sh` run would delete a file in `common/`. An addition to a rule in a subdirectory, or to one whose `paths` frontmatter is narrower than the lesson, goes in a file of its own.
 2. If a skill is approved, propose it as a follow-up task for the user to run separately via `busdriver:writing-skills` (that skill mandates a full TDD workflow that cannot run inline here)
 3. Archive consumed notes: `mkdir -p ~/.claude/notes/archive/ && mv ~/.claude/notes/<file> ~/.claude/notes/archive/`
 4. Update NOTES.md: remove archived note entries. If a thematic group was distilled into a rule file, update the group's summary line (e.g., "distributed across rule files above") — do NOT add rule-file links to the index (prune-notes only tracks `./note.md` references)

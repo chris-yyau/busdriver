@@ -49,20 +49,22 @@ script spawn.child ': > "$0.$1"; exec -a "$0" sleep 30'
 if [ "$(id -u)" -eq 0 ]; then
   echo "SKIP: the process cap does not bind root"
 else
-  # Wide margins: a busy machine starts and ends dozens of other processes meanwhile.
-  rc=0; LC_ALL=C bash "$RUN" 3 --procs 100 -- "$TMP/spawn" 2>"$TMP/err" || rc=$?
+  # Wide margins: a busy machine starts and ends dozens of other processes meanwhile. The default cap
+  # of 200 is over the upper one.
+  rc=0; LC_ALL=C bash "$RUN" 3 --procs 60 -- "$TMP/spawn" 2>"$TMP/err" || rc=$?
   n=$(find "$TMP" -name 'spawn.child.*' | wc -l | tr -d ' ')
   check "the process cap lets some of 300 children start and refuses the rest" "124 yes refused" \
-    "$rc $([ "$n" -gt 0 ] && [ "$n" -lt 250 ] && echo yes || echo "no, $n started") $(grep -q 'fork:.*Resource temporarily unavailable' "$TMP/err" && echo refused)"
+    "$rc $([ "$n" -gt 0 ] && [ "$n" -lt 180 ] && echo yes || echo "no, $n started") $(grep -q 'fork:.*Resource temporarily unavailable' "$TMP/err" && echo refused)"
   check "and none is left behind" 0 "$(left)"
 fi
 
-script leaves '"$0.child" & exit 0'
-script leaves.child 'exec -a "$0" sleep 30'
+script leaves '"$0.child" & for i in $(seq 50); do [ ! -e "$0.up" ] || exit 0; sleep 0.1; done; exit 1'
+script leaves.child ': > "${0%.child}.up"; exec -a "$0" sleep 30'
 rc=0; bash "$RUN" 20 -- "$TMP/leaves" || rc=$?
 check "a background child does not outlive the command" "0 0" "$rc $(left)"
 
-script stubborn 'trap "" TERM INT HUP; while :; do sleep 0.2; done'
+# It ends by itself after a minute, so a broken bounded-run leaves nothing for good.
+script stubborn 'trap "" TERM INT HUP; for i in $(seq 300); do sleep 0.2; done'
 new_run
 rc=0; bash "$RUN" 1 -- "$TMP/stubborn" 2>/dev/null || rc=$?
 check "a command that ignores signals is killed" "124 0" "$rc $(left)"
@@ -79,8 +81,8 @@ check "stopping bounded-run stops the command" "143 0" "$rc $(left)"
 
 new_run
 bash "$RUN" 20 -- "$TMP/stubborn" & pid=$!
-sleep 1; before=$(left); kill -KILL "$pid"; wait "$pid" 2>/dev/null; sleep 1
-check "killing bounded-run outright still ends the command" "yes 0" "$([ "$before" -gt 0 ] && echo yes || echo no) $(left)"
+sleep 1; before=$(left); kill -KILL "$pid"; rc=0; wait "$pid" 2>/dev/null || rc=$?; sleep 1
+check "killing bounded-run outright still ends the command" "137 yes 0" "$rc $([ "$before" -gt 0 ] && echo yes || echo no) $(left)"
 
 SECONDS=0
 ( trap '' PIPE; i=0; while [ "$i" -lt 20000 ]; do echo xxxxxxxxxxxxxxxxxxxx || break; i=$((i + 1)); done; : > "$TMP/fed" ) 2>/dev/null \

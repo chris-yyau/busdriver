@@ -58,7 +58,7 @@ count() {
   uid=$(sys id -ru) || return 1
   if [ -r /proc/stat ]; then sys ps -L -U "$uid" -o lwp=; else sys ps -U "$uid" -o pid=; fi | sys wc -l
 }
-running=$(count) && [ "$running" -gt 0 ] || quit 125 "cannot count this user's processes"
+running=$(count 2>/dev/null) && [ "$running" -gt 0 ] || quit 125 "cannot count this user's processes"
 cap=$((running + procs))
 now=$(ulimit -u)
 if [ "$now" != unlimited ] && [ "$now" -lt "$cap" ]; then cap=$now; fi

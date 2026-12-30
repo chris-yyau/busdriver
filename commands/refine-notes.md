@@ -7,6 +7,8 @@ description: Analyze notes health and upgrade thematic groups — distill to rul
 
 Analyze `~/.claude/notes/` health, then upgrade lessons: actionable principles become rules, reusable patterns become skills, and stale/consumed notes get archived.
 
+While a lesson has a row in `~/.claude/rules/lessons.md`, the `busdriver:reflect` skill owns that row and the lesson's note, whether or not the row names it in a Note column. In every phase, do not archive that note, distill it into a rule, or change its row. The note can still be re-validated or proposed as a skill.
+
 ## Phase 1: Health Analysis
 
 Run the health analysis script:
@@ -24,8 +26,6 @@ Present the report summarizing:
 If issues found, propose fixes and wait for user approval before proceeding. If the health report is clean, summarize the result to the user and proceed to Phase 2.
 
 ## Phase 2: Thematic Analysis
-
-Leave out every note whose lesson still has a row in `~/.claude/rules/lessons.md`, here and in the phases below: the row already loads in every session, and the `busdriver:reflect` skill owns both until the row goes.
 
 Read `~/.claude/notes/NOTES.md` and identify thematic groups across all sections (e.g., `## Council Lessons`, `## Behavioral Rules`, etc.). If no thematic sections are found, report that no groupable notes exist and skip to Phase 3.
 

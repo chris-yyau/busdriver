@@ -90,9 +90,9 @@ For each lesson approved for saving, add its row, or update the row it already h
 ```markdown
 # Lessons
 
-| Rule | When | Enforced by |
-|------|------|-------------|
-| [what to do, one line] | [trigger] | nothing yet \| [issue or check] |
+| Rule | When | Enforced by | Note |
+|------|------|-------------|------|
+| [what to do, one line] | [trigger] | nothing yet \| [issue or check] | [filename of its incident record, below] |
 ```
 
 Keep at most 20 rows, because every session pays for them. If the approved rows would pass 20, ask which rows to drop, any row the user picks, before adding any. Without asking, delete a row only when its check covers every place the rule applies; a check in one repository does not.

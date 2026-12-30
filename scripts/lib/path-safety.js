@@ -74,7 +74,8 @@ function isWithinRoot(target, root) {
     return true;
   }
   const rel = path.relative(realRoot, realTarget);
-  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  // path.relative puts every '..' component first, so the first one decides (a name like '..x' is inside).
+  return rel !== '' && rel.split(path.sep)[0] !== '..' && !path.isAbsolute(rel);
 }
 
 /**

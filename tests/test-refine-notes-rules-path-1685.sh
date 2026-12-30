@@ -23,8 +23,8 @@ case "$dir" in
 esac
 
 mkdir -p "$TMP/$dir" "$TMP/.claude/rules/common" || exit 1
-echo rule > "$TMP/$dir/distilled.md"
-echo old > "$TMP/.claude/rules/common/stale.md"
+echo rule > "$TMP/$dir/distilled.md" || exit 1
+echo old > "$TMP/.claude/rules/common/stale.md" || exit 1
 rc=0; HOME="$TMP" bash "$ROOT/rules/install.sh" >/dev/null 2>&1 || rc=$?
 check "the installer ran and replaced common/" "0 gone" "$rc $([ -e "$TMP/.claude/rules/common/stale.md" ] && echo kept || echo gone)"
 check "a distilled rule survives rules/install.sh" rule "$(cat "$TMP/$dir/distilled.md" 2>/dev/null)"

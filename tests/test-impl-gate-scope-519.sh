@@ -2388,7 +2388,7 @@ says "too new: says the file is spent" "That file can no longer be used" "$TOO_N
 says "too new: says another session may have been waiting for it" "shared by every session started in" "$TOO_NEW_OUT"
 GONE_OUT="$(write_decision)"
 check "the next write, with the file gone, still blocks" block "$GONE_OUT"
-says "...and says the last skip file was rejected" "[skip file: the last one here was rejected]" "$GONE_OUT"
+says "...and says a recent skip file was rejected" "[skip file: a recent one here was rejected]" "$GONE_OUT"
 says "...and keeps the normal remedy" "blueprint-review" "$GONE_OUT"
 lacks "...and does not claim a skip file is present" "[skip lease:" "$GONE_OUT"
 _LD="$WORK/.claude/.skip-design-review-lease.d"

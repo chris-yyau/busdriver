@@ -196,7 +196,7 @@ out="$(payload "git commit -m 'fix: impl'" "$b" | env HOME="$b/fakehome" \
         XDG_CONFIG_HOME="$b/fakehome/.config" GIT_CONFIG_SYSTEM=/dev/null \
         bash "$GATE" 2>/dev/null)"
 case "$out" in
-    *"the last one here was rejected"*"Design review required"*) ok "after a too-new refusal the commit gate says the file was rejected" ;;
+    *"a recent one here was rejected"*"Design review required"*) ok "after a too-new refusal the commit gate says the file was rejected" ;;
     *) no "after a too-new refusal the commit gate says the file was rejected" "$out" ;;
 esac
 

@@ -93,7 +93,7 @@ made, used = max((int(m[1]), m[2] != "poison") for m in names if m and int(m[1])
 fresh = now - made <= int(sys.argv[4]) * 10 ** 9
 sys.exit(0 if fresh and not used and len(found) < 200 else 1)
 ' "$_GATE_LIBDIR" "$STATE_DIR" "${_LEASE_DIR##*/}" "$LEASE_MAX_AGE" 2>/dev/null || return 0
-    _LEASE_GONE_NOTE="[skip file: the last one here was rejected]
+    _LEASE_GONE_NOTE="[skip file: a recent one here was rejected]
 
 A $STATE_DIR/skip-design-review.local was created here, but the gate rejected it, usually
 because a blocked call came less than 30s later. It can no longer be used. The file is

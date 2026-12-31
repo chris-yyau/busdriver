@@ -623,7 +623,7 @@ sock="${2:-}"
 [[ -z "$sock" ]] && [[ "$realrun" == 1 ]] && sock=/var/run/docker.sock
 [[ -n "$sock" ]] && [[ -L "$sock" ]] && why runtime-socket
 
-# #1227, #1228: grok's TMPDIR is the sessions directory of its private home
+# #1227, #1228: grok's TMPDIR is in the sessions directory of its private home
 # (~/.grok/busdriver-homes/run.*), because the temp roots are denied and grok
 # with no reachable temp directory runs BLIND — exit 0, every file read failing.
 # ~/.grok/sessions sits on the same tree and receives the transcripts when the

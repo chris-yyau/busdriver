@@ -62,9 +62,11 @@ finish() {
   # First, so that an interrupted clean-up never leaves the login behind.
   /bin/chmod 700 "$d" 2>/dev/null
   /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
+  # grok's TMPDIR: scratch, not transcripts.
+  [[ -L "$d/sessions" ]] || /bin/rm -rf -- "$d/sessions/tmp" 2>/dev/null
   for cwd in "$d"/sessions/*/; do
     cwd="${cwd%/}"
-    [[ -d "$cwd" && ! -L "$cwd" && ! -L "$d/sessions" && ! -L "$grok/sessions" ]] || continue
+    [[ "${cwd##*/}" != tmp && -d "$cwd" && ! -L "$cwd" && ! -L "$d/sessions" && ! -L "$grok/sessions" ]] || continue
     dest="$grok/sessions/${cwd##*/}"
     for s in "$cwd"/*/; do
       s="${s%/}"
@@ -73,7 +75,7 @@ finish() {
       [[ -L "$dest" || ! -d "$dest" ]] || /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done
   done
-  left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands -print -quit 2>/dev/null)" || left="unreadable"
+  left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands ! -path "$d/sessions/tmp/*" -print -quit 2>/dev/null)" || left="unreadable"
   if [[ -n "$left" && -e "$d/sessions" ]]; then
     for f in "$d"/*; do
       # -ef: the name may have changed case, on a file system that ignores it.
@@ -90,30 +92,34 @@ finish() {
 # Homes left by dispatches that were killed. The name of a home carries a
 # deadline: the time budget and a day of slack, since the review's own clock
 # starts after open. One past it is finished like any other, so no transcript is
-# lost. There are usually none. A review looks at 100 names and finishes 5 homes
-# at most, from a random place, so that some that cannot be finished do not keep
-# the others waiting; only the listing grows with their number (10,000 names:
-# 0.1 s). No release made homes with any other name.
+# lost. There are usually none. The caller gives this 5 seconds; being stopped
+# half-way loses nothing, and the random start keeps some that cannot be finished
+# from holding the others up. No release made homes with any other name.
 sweep() {
-  local all h now until i n=0 at=$(( (RANDOM << 15) | RANDOM ))
+  local all h now until i at=$(( (RANDOM << 15) | RANDOM ))
   now="$(/bin/date +%s)"
   [[ "$now" =~ ^[0-9]{10}$ ]] || return 0
   all=("$base"/run.*)
-  for (( i = 0; i < ${#all[@]} && i < 100 && n < 5; i++ )); do
+  for (( i = 0; i < ${#all[@]}; i++ )); do
     h="${all[(at + i) % ${#all[@]}]}"
     is_home "$h" || continue
     until="${h#"$base"/run.}"
-    (( ${until%.*} <= now )) || continue
-    finish "$h"
-    n=$((n + 1))
+    (( ${until%.*} <= now )) && finish "$h"
   done
 }
 
 # Before any other check: close's stdout is the review's, so it prints nothing there.
 if [[ "$mode" == close ]]; then
-  if is_home "${3:-}"; then finish "$3"; sweep; else echo "busdriver: not a private grok home, left alone: ${3:-}" >&2; fi
+  if is_home "${3:-}"; then
+    finish "$3"
+    # The slash: bounded-run refuses an argument whose last part is git or gh.
+    /bin/bash -p "${BASH_SOURCE[0]%/*}/../bounded-run.sh" 5 -- /bin/bash -p "${BASH_SOURCE[0]}" sweep "$home/"
+  else
+    echo "busdriver: not a private grok home, left alone: ${3:-}" >&2
+  fi
   exit 0
 fi
+[[ "$mode" != sweep ]] || { sweep; exit 0; }
 [[ "$mode" == open && "$home" == /?* && -d "$grok" && -r "$grok" && ! -L "$grok" ]] || why
 
 /bin/mkdir -m 700 -- "$base" 2>/dev/null || :
@@ -125,7 +131,7 @@ now="$(/bin/date +%s)"
 until=$((now + 10#${BASH_REMATCH[1]} + 86400))
 dir="$(/usr/bin/mktemp -d "$base/run.$until.XXXXXX" 2>/dev/null)" || { dir=""; why; }
 is_home "$dir" || { dir=""; why; }
-/bin/mkdir -- "$dir/sessions" 2>/dev/null || why
+/bin/mkdir -- "$dir/sessions" "$dir/sessions/tmp" 2>/dev/null || why
 
 # grok takes the profile from $GROK_HOME/sandbox.toml, and from the reviewed
 # tree when that file does not define it. So the copy is what gets validated

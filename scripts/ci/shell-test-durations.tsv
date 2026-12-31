@@ -148,7 +148,7 @@ test-gate-deep-nesting-1508	3
 test-gate-prefilter-linear-1403	3
 test-gate-ref-op-fold-1326	3
 test-grok-auth-ready	3
-test-grok-review-home-1228	6
+test-grok-review-home-1228	15
 test-launcher-option-values-1272	3
 test-marker-loop-binding-638	3
 test-pr-grind-completion-careful	3

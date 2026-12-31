@@ -133,8 +133,14 @@ ln "$G/auth.json" "$B/run.1600000000.abcdef/auth.json"
 open; child close "$H" "$D"
 [[ "$(cd "$B" && printf '%s ' *)" == "keep kept.1500000000.abcdef run.9000000000.abcdef run.abcdef " && -d "$G/sessions/%2Fq/$SID" && -d "$G/sessions/%2Fq/$SID2" && -s "$G/auth.json" ]] \
   && pass "closing a review finishes homes past their deadline, transcripts kept, and nothing else" || fail "left-over homes: $(ls -A "$B")"
-reset; open; mkdir "$B"/run.160000000{1..7}.abcdef; child close "$H" "$D"
-[[ "$(homes)" == 2 ]] && pass "a review finishes 5 left-over homes at most" || fail "left-over homes after one review: $(ls -A "$B")"
+# That is given 5 seconds, however many there are, and nothing of it runs on after.
+reset; open; (cd "$B" && awk 'BEGIN { for (i = 0; i < 6000; i++) printf "run.%d.abcdef\n", 1600000000 + i }' | xargs mkdir)
+SECONDS=0; child close "$H" "$D" 2>/dev/null; took=$SECONDS; left="$(homes)"; sleep 1
+[[ "$took" -le 20 && "$left" -gt 0 && "$left" -lt 6000 && "$(homes)" == "$left" ]] && ! pgrep -f "sweep $H/" >/dev/null \
+  && pass "finishing left-over homes stops at its time limit, whole" || fail "time limit: took ${took}s, left $left, then $(homes)"
+# grok's TMPDIR is scratch: a directory in it is no transcript.
+reset; open; mkdir -p "$D/sessions/tmp/scratch/x" "$D/sessions/%2Fp/$SID"; child close "$H" "$D"
+[[ "$(ls "$G/sessions")" == %2Fp && "$(homes)" == 0 ]] && pass "temporary files are deleted, not kept as a transcript" || fail "temporary files: $(ls "$G/sessions" "$B")"
 
 reset; rm "$G/auth.json"
 open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"
@@ -183,7 +189,7 @@ cat > "$FX/bin/grok" <<EOF
 #!/bin/bash
 cat >/dev/null
 printf '%s|%s|%s' "\$GROK_HOME" "\$TMPDIR" "\$(ls "\$GROK_HOME")" > "$FX/ran"
-mkdir -p "\$GROK_HOME/sessions/%2Fr/$SID"; echo t > "\$GROK_HOME/sessions/%2Fr/$SID/chat.jsonl"
+ls -d "\$TMPDIR" > "$FX/tmpdir"; mkdir -p "\$GROK_HOME/sessions/%2Fr/$SID"; echo t > "\$GROK_HOME/sessions/%2Fr/$SID/chat.jsonl"
 echo STUB-REVIEW
 exit "\$(cat "$FX/exit")"
 EOF
@@ -199,7 +205,7 @@ review() { # sets OUT, RC
 for code in 0 7 124; do
   reset; echo "$code" > "$FX/exit"; review
   IFS='|' read -r -d '' gh td _ < <(cat "$FX/ran" 2>/dev/null; printf '\0')
-  if [[ "$RC" == "$code" && "$OUT" == *STUB-REVIEW* && "$gh" == "$B"/run.*.?????? && "$td" == "$gh/sessions" && "$(homes)" == 0 && -f "$G/sessions/%2Fr/$SID/chat.jsonl" ]]; then
+  if [[ "$RC" == "$code" && "$OUT" == *STUB-REVIEW* && "$gh" == "$B"/run.*.?????? && "$td" == "$gh/sessions/tmp" && -s "$FX/tmpdir" && "$(homes)" == 0 && -f "$G/sessions/%2Fr/$SID/chat.jsonl" ]]; then
     pass "execute_review: grok exiting $code ran in a private home, which is gone, its transcript kept, its status passed on"
   else fail "execute_review with grok exit $code — rc=$RC home=$gh tmp=$td homes=$(homes) out=${OUT: -300}"; fi
 done

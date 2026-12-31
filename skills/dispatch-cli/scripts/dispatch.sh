@@ -2109,7 +2109,7 @@ dispatch_one() {
                 GROK_CURSOR_HOOKS_ENABLED=0 \
                 HINDSIGHT_DISABLED=1 \
                 BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
-                TMPDIR="$_GROK_REVIEW_HOME/sessions" \
+                TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp" \
                 grok \
                 --prompt-file /dev/stdin \
                 --max-turns 150 \

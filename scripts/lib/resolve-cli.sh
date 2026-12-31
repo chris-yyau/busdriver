@@ -4749,7 +4749,7 @@ execute_review() {
                HOME="$_GROK_TRUSTED_HOME" GROK_HOME="$_GROK_REVIEW_HOME" \
                GROK_CLAUDE_HOOKS_ENABLED=0 GROK_CURSOR_HOOKS_ENABLED=0 HINDSIGHT_DISABLED=1 \
                BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
-               TMPDIR="$_GROK_REVIEW_HOME/sessions" \
+               TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp" \
                grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-grok-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)' || _GRH_RC=$?
              # Deleting the home must not replace the review's status (124 included).
              grok_review_home_close

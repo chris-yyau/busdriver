@@ -176,10 +176,10 @@ for site in dispatch resolve; do
   fi
   # The temp roots are denied under the new profile, so grok needs a temp
   # directory it can write; without one it runs blind (probe 1, #1227).
-  if [[ "$arm" == *'TMPDIR="$_GROK_REVIEW_HOME/sessions"'* ]]; then
+  if [[ "$arm" == *'TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp"'* ]]; then
     pass "$where: grok's TMPDIR is in the review's private home"
   else
-    fail "$where: grok arm does not set TMPDIR=\"\$_GROK_REVIEW_HOME/sessions\" — with the temp roots denied, grok would read nothing"
+    fail "$where: grok arm does not set TMPDIR=\"\$_GROK_REVIEW_HOME/sessions/tmp\" — with the temp roots denied, grok would read nothing"
   fi
 
   # Assert the BUILT-IN profiles are gone, not merely that the custom one is
@@ -2230,7 +2230,7 @@ else
 fi
 _rp_root confirming 1 1
 _rp_out="$(_rp_run confirming)"
-if [[ "$(/bin/cat "$_rp/grok-home" 2>/dev/null)" == "$_rp/private|$_rp/private/sessions" && "$(/bin/cat "$_rp/closed" 2>/dev/null)" == "$_rp/private" ]]; then
+if [[ "$(/bin/cat "$_rp/grok-home" 2>/dev/null)" == "$_rp/private|$_rp/private/sessions/tmp" && "$(/bin/cat "$_rp/closed" 2>/dev/null)" == "$_rp/private" ]]; then
   pass "dispatch.sh runs grok in the private home, and closes it"
 else
   fail "dispatch.sh: grok ran in [$(/bin/cat "$_rp/grok-home" 2>/dev/null)], closed [$(/bin/cat "$_rp/closed" 2>/dev/null)]"

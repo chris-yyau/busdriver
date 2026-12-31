@@ -1,3 +1,10 @@
+## [8.1.8](https://github.com/chris-yyau/busdriver/compare/v8.1.7...v8.1.8) (2026-12-31)
+
+
+### Bug Fixes
+
+* **litmus:** show the findings a passed review leaves ([#1710](https://github.com/chris-yyau/busdriver/issues/1710)) ([#1712](https://github.com/chris-yyau/busdriver/issues/1712)) ([49ec81d](https://github.com/chris-yyau/busdriver/commit/49ec81d62a3ed09a19cf5f11923a405d18ce8ab0))
+
 ## [8.1.7](https://github.com/chris-yyau/busdriver/compare/v8.1.6...v8.1.7) (2026-12-31)
 
 

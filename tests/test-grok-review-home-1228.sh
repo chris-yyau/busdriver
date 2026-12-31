@@ -129,6 +129,8 @@ if [[ "$(id -u)" != 0 ]]; then
   reset; open; mkdir -p "$D/sessions/%2Fu/$SID"; chmod 300 "$D/sessions/%2Fu"; err="$(child close "$H" "$D" 2>&1)"
   [[ "$err" == *"the rest is in $D/sessions"* && ! -e "$D/auth.json" && -d "$D/sessions/%2Fu/$SID" ]] && pass "a session tree that cannot be read is kept, without the login" || fail "unreadable session tree: $err"
   chmod 700 "$D/sessions/%2Fu"
+  reset; mkdir -m 700 "$B"; chmod 300 "$G"; out="$(child open "$H" 1200 2>/dev/null)"; chmod 700 "$G"
+  [[ "$out" == WHY=review-home && "$(homes)" == 0 ]] && pass "refuses, and leaves nothing: a ~/.grok whose policy files cannot be listed" || fail "unlistable ~/.grok — got '$out'"
   reset; chmod 000 "$G/requirements.toml"; refuses "a policy file that cannot be copied"
 fi
 reset

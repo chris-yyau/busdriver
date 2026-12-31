@@ -28,7 +28,9 @@ base="$grok/busdriver-homes"
 dir=""
 
 why() {
-  [[ -n "$dir" ]] && /bin/rm -rf -- "$dir" 2>/dev/null
+  if [[ -n "$dir" ]] && ! /bin/rm -rf -- "$dir" 2>/dev/null; then
+    echo "busdriver: could not delete the unfinished private grok home $dir (it may hold a link to your grok login); delete it by hand" >&2
+  fi
   printf 'WHY=review-home\n'
   exit 1
 }
@@ -61,7 +63,7 @@ finish() {
       s="${s%/}"
       [[ "${s##*/}" != commands && -d "$s" && ! -L "$s" ]] || continue
       [[ -d "$dest" ]] || /bin/mkdir -- "$dest" 2>/dev/null
-      [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || /bin/mv -- "$s" "$dest/" 2>/dev/null
+      [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || /bin/mv -n -- "$s" "$dest/" 2>/dev/null
     done
   done
   left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands -print -quit 2>/dev/null)" || left="unreadable"
@@ -71,7 +73,7 @@ finish() {
     [[ "$(/bin/ls -A -- "$d" 2>/dev/null)" == sessions ]]
   else
     /bin/rm -rf -- "$d" 2>/dev/null
-  fi || echo "busdriver: could not delete the private grok home $d (it holds a copy of your grok login); delete it by hand" >&2
+  fi || echo "busdriver: could not delete the private grok home $d (it holds a link to your grok login); delete it by hand" >&2
 }
 
 # Before any other check: close's stdout is the review's, so it prints nothing there.
@@ -79,7 +81,7 @@ if [[ "$mode" == close ]]; then
   if is_home "${3:-}"; then finish "$3"; else echo "busdriver: not a private grok home, left alone: ${3:-}" >&2; fi
   exit 0
 fi
-[[ "$mode" == open && "$home" == /?* && -d "$grok" && ! -L "$grok" ]] || why
+[[ "$mode" == open && "$home" == /?* && -d "$grok" && -r "$grok" && ! -L "$grok" ]] || why
 
 /bin/mkdir -m 700 -- "$base" 2>/dev/null || :
 [[ -d "$base" && ! -L "$base" && -O "$base" ]] || why

@@ -2199,7 +2199,9 @@ _rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile, $3 
     printf 'grok_sandbox_preflight() { /usr/bin/printf x >> %q; _GROK_TRUSTED_HOME=%q; _GROK_PINNED_PATH=%q;%s [[ -n x ]]; }\n' \
       "$_rp/$1/calls" "$_rp/home" "$_rp/bin:/usr/bin:/bin" "$confirm"
     /usr/bin/printf '%s\n' '_portable_timeout() { shift; "$@"; }'
-    [[ "${3:-}" == 1 ]] && printf 'grok_review_home_open() { _GROK_REVIEW_HOME=%q/private; }\ngrok_review_home_close() { /usr/bin/printf %%s "$_GROK_REVIEW_HOME" > %q/closed; }\n' "$_rp" "$_rp"
+    if [[ "${3:-}" == 1 ]]; then
+      printf 'grok_review_home_open() { _GROK_REVIEW_HOME=%q/private; }\ngrok_review_home_close() { /usr/bin/printf %%s "$_GROK_REVIEW_HOME" > %q/closed; }\n' "$_rp" "$_rp"
+    fi
   } > "$_rp/$1/scripts/lib/resolve-cli.sh"
 }
 _rp_run() {

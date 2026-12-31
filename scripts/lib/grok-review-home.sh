@@ -43,8 +43,9 @@ is_home() {
 # A finished home: keep its transcripts where grok's own sessions live, then
 # delete it. A session is a directory below its project's one; grok's own
 # commands/ and prompt history sit there too, and go. grok could write under
-# sessions/, so no link in place of a directory is followed, and nothing already
-# there is replaced. A session moves as it is, by a rename. Whatever the reason,
+# sessions/, so no link in place of a directory is followed. A session moves by
+# rename(2), which refuses to replace a file, a link or a directory with anything
+# in it, and never copies as mv does between file systems. Whatever the reason,
 # a session still here after that, or a tree that cannot be searched for one,
 # keeps sessions/, in a home renamed to kept.*; the rest goes. A home that still
 # has its run.* name was not finished, and sweep finishes it: doing this again
@@ -69,7 +70,7 @@ finish() {
       s="${s%/}"
       [[ "${s##*/}" != commands && -d "$s" && ! -L "$s" ]] || continue
       [[ -d "$dest" ]] || /bin/mkdir -- "$dest" 2>/dev/null
-      [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || /bin/mv -n -- "$s" "$dest/" 2>/dev/null
+      [[ -L "$dest" || ! -d "$dest" ]] || /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done
   done
   left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands -print -quit 2>/dev/null)" || left="unreadable"
@@ -89,22 +90,22 @@ finish() {
 # Homes left by dispatches that were killed. The name of a home carries a
 # deadline: the time budget and a day of slack, since the review's own clock
 # starts after open. One past it is finished like any other, so no transcript is
-# lost. There are usually none; a review does 5 at most, from a random place, so
-# that some that cannot be finished do not keep the others waiting. (Listing
-# 10,000 takes 0.1 s.) No release made homes with any other name.
+# lost. There are usually none. A review looks at 100 names and finishes 5 homes
+# at most, from a random place, so that some that cannot be finished do not keep
+# the others waiting; only the listing grows with their number (10,000 names:
+# 0.1 s). No release made homes with any other name.
 sweep() {
-  local h now i at past=()
+  local all h now until i n=0 at=$(( (RANDOM << 15) | RANDOM ))
   now="$(/bin/date +%s)"
   [[ "$now" =~ ^[0-9]{10}$ ]] || return 0
-  for h in "$base"/run.*; do
+  all=("$base"/run.*)
+  for (( i = 0; i < ${#all[@]} && i < 100 && n < 5; i++ )); do
+    h="${all[(at + i) % ${#all[@]}]}"
     is_home "$h" || continue
-    at="${h#"$base"/run.}"
-    (( ${at%.*} <= now )) || break
-    past[${#past[@]}]="$h"
-  done
-  at=$RANDOM
-  for (( i = 0; i < ${#past[@]} && i < 5; i++ )); do
-    finish "${past[(at + i) % ${#past[@]}]}"
+    until="${h#"$base"/run.}"
+    (( ${until%.*} <= now )) || continue
+    finish "$h"
+    n=$((n + 1))
   done
 }
 

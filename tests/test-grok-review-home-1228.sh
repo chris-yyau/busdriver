@@ -162,6 +162,12 @@ fi
 reset
 [[ "$(child open "" 1200 2>/dev/null)" == WHY=review-home && "$(child open "$H" 2>/dev/null)" == WHY=review-home && "$(child open "$H" 1h 2>/dev/null)" == WHY=review-home ]] \
   && pass "refuses: no home, or no usable time budget" || fail "a missing argument was accepted"
+# Only an empty directory gives way to a transcript: a file or a link there stays.
+reset; open; mkdir -p "$D/sessions/%2Fp"/{file,link,empty} "$G/sessions/%2Fp/empty" "$FX/target"; echo keep > "$G/sessions/%2Fp/file"; ln -s "$FX/target" "$G/sessions/%2Fp/link"; : > "$D/sessions/%2Fp/empty/chat"; shut
+[[ "$(cat "$G/sessions/%2Fp/file")" == keep && -L "$G/sessions/%2Fp/link" && -f "$G/sessions/%2Fp/empty/chat" && "$(ls "$K/sessions/%2Fp" | tr '\n' ' ')" == "file link " && "$(ls -A "$FX/target")" == "" ]] \
+  && pass "a transcript replaces no file and no link" || fail "transcript over a file or a link: $err ($(ls -l "$G/sessions/%2Fp"))"
+# A second file system cannot be staged without a mount, so its check is pinned.
+grep -qF "/usr/bin/perl -e 'rename \$ARGV[0], \$ARGV[1] or exit 1' -- \"\$s\" " "$CHILD" && ! grep -q '/bin/mv.*\$s' "$CHILD" && pass "a transcript moves by rename only, never by a copy" || fail "the move may copy"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.
 grep -qF '/bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why' "$CHILD" && pass "a login that cannot be linked refuses" || fail "the ln no longer refuses on failure"
 

@@ -1,3 +1,10 @@
+## [8.1.6](https://github.com/chris-yyau/busdriver/compare/v8.1.5...v8.1.6) (2026-12-31)
+
+
+### Bug Fixes
+
+* **pr-grind:** let the default merge block pass the pre-merge gate ([#1707](https://github.com/chris-yyau/busdriver/issues/1707)) ([#1708](https://github.com/chris-yyau/busdriver/issues/1708)) ([7063743](https://github.com/chris-yyau/busdriver/commit/7063743934fad88d3b6419dddcb1133dac528198))
+
 ## [8.1.5](https://github.com/chris-yyau/busdriver/compare/v8.1.4...v8.1.5) (2026-12-30)
 
 

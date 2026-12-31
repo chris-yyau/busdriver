@@ -434,16 +434,19 @@ jobs:
     # 4 -> 6 legs on 2026-12-30: the suite had grown to ~4870s, so each leg ran 20-24 min.
     # test-litmus-mode-transition alone was ~850s, so a 7th leg would not have helped.
     #
-    # 6 -> 10 legs on 2026-12-31 (#1726), with that suite run as three. 10 is the useful
-    # maximum: test-impl-gate-scope-519 alone is ~480s, a tenth of the total. The number 10
-    # appears three times (matrix, --shard, --reconcile). A mismatch fails the aggregate
-    # closed (N header mismatch or missing shard), never open. Each leg also has an entry in
-    # .github/required-checks.lock.
+    # 6 -> 10 legs on 2026-12-31 (#1726), with that suite run as three.
+    #
+    # 10 -> 16 legs on 2026-12-31 (#768), with test-impl-gate-scope-519 down from ~480s to
+    # ~250s. 16 is the useful maximum: test-litmus-mode-transition-1 (~280s) is close to a
+    # sixteenth of the total. GitHub ran 40 of this account's jobs at once that day, so two
+    # runs still fit side by side. The number 16 appears three times (matrix, --shard,
+    # --reconcile). A mismatch fails the aggregate closed (N header mismatch or missing
+    # shard), never open. Each leg also has an entry in .github/required-checks.lock.
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     permissions:
       contents: read
     steps:
@@ -488,7 +491,7 @@ jobs:
         # scripts/lib/resolve-cli.sh's _portable_timeout.
         env:
           SHARD: ${{ matrix.shard }}
-        run: /bin/bash -p scripts/ci/run-shell-tests.sh --shard "${SHARD}/10" --record "${RUNNER_TEMP}/shell-shard-${SHARD}.tsv"
+        run: /bin/bash -p scripts/ci/run-shell-tests.sh --shard "${SHARD}/16" --record "${RUNNER_TEMP}/shell-shard-${SHARD}.tsv"
       - name: Upload shard record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -535,7 +538,7 @@ jobs:
           merge-multiple: true
       - name: Reconcile shards against the live test glob
         if: always()
-        run: /bin/bash -p scripts/ci/run-shell-tests.sh --reconcile 10 "${RUNNER_TEMP}/shell-shards"
+        run: /bin/bash -p scripts/ci/run-shell-tests.sh --reconcile 16 "${RUNNER_TEMP}/shell-shards"
       - name: Every shard job succeeded
         if: always()
         env:

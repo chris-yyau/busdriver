@@ -262,6 +262,7 @@ PER_TEST_TIMEOUT="${SHELL_TEST_TIMEOUT:-180}"
 # headroom above the observed runtime rather than tuned to it -- same reasoning as
 # the job-level ceiling in tests.yml, and for the same reason: a cap set at the
 # measurement reproduces this false failure on the next PR that adds a case.
+# Since #768 its generated matrices run several gate calls at a time: 201s on 4 cores.
 #
 # test-impl-gate-scope-553: the same shape as its #519 sibling, one ticket later. The
 # suite drives the REAL gate against two throwaway repos -- one holding a pending review

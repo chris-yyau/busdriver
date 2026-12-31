@@ -1,10 +1,10 @@
 # Partition weights for scripts/ci/run-shell-tests.sh --shard (seconds, CI-measured). Balance only — correctness
 # comes from --reconcile. Source, 2026-12-31: median of main's Tests runs 52914465509, 52917520649, 52924658150; by hand:
-# test-verification-loop-secret-scan (52924658150), test-litmus-mode-transition-1..3 (#1726: the old suite's median, split by a local run's times). Refresh: see docs/ci/shell-test-inventory.md.
-test-impl-gate-scope-519	484
+# test-verification-loop-secret-scan (52924658150), test-litmus-mode-transition-1..3 (#1726: the old suite's median, split by a local run's times), test-impl-gate-scope-519 (#768: its median, halved as in a 4-core run). Refresh: see docs/ci/shell-test-inventory.md.
 test-litmus-mode-transition-1	276
 test-litmus-mode-transition-3	264
 test-litmus-mode-transition-2	253
+test-impl-gate-scope-519	250
 test-ultra-oracle-ego-flow	144
 test-cmdword-subst-comment-1085	138
 test-pr-dual-voice	109

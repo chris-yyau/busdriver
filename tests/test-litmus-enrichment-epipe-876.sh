@@ -10,7 +10,7 @@
 # producer, no EPIPE — which must also keep REAL cap failures fail-closed
 # (a failing head still aborts; `|| true` would have hidden it).
 #
-# Sandbox pattern follows tests/test-litmus-mode-transition.sh: a throwaway git
+# Sandbox pattern follows tests/lib/litmus-mode-transition.sh: a throwaway git
 # repo with the litmus scripts copied in, a mock `agy` reviewer living OUTSIDE
 # the repo, and the context collectors replaced by stubs that emit a controllable
 # number of large numbered lines with no pipe of their own.

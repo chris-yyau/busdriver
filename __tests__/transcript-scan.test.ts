@@ -197,6 +197,15 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     runHook(SESSION_END, home, quiet);
     expect(summaryBlock(home)).toContain('Total user messages: 0');
 
+    // An older session resumed by a version that names sources keeps what was asked before.
+    const resumed = join(home, 'resumed', SID + '.jsonl');
+    mkdirSync(join(home, 'resumed'));
+    writeFileSync(resumed, text([user('fix the login'), user('<bash-stdout>done</bash-stdout>')]));
+    runHook(SESSION_END, home, resumed);
+    appendFileSync(resumed, text([...noise, user('then the logout', { promptSource: 'typed' }), user('unmarked after a source')]));
+    runHook(SESSION_END, home, resumed);
+    expect(summaryBlock(home)).toContain('### Tasks\n- fix the login\n- then the logout\n\n### Stats\n- Total user messages: 2\n');
+
     // An older transcript names no sources: what it does not mark is kept as it is.
     const old = join(home, 'old', SID + '.jsonl');
     mkdirSync(join(home, 'old'));

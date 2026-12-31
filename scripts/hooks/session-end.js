@@ -48,18 +48,31 @@ function addFirstSeen(list, value, cap) {
 // and its own notices with 'system'. In a transcript that has sources, the only unmarked entries the user
 // typed are slash commands and ! commands; the rest are output, interruption notes and the like. An older
 // transcript has no sources, and its unmarked entries are all kept, as before. The first source can come
-// late, so both lists are kept: typed, and everything that is not marked as a notice. What precedes it is
-// only output and typed commands: no transcript of 48,409 measured had an ordinary unmarked prompt there.
+// late, so both lists are kept: typed, and everything that is not marked as a notice. An unmarked entry
+// before the first source counts as typed unless it reads as harness text: an older session may be resumed.
 const TYPED_COMMAND = /^<(?:command-name|command-message|bash-input)>/;
+const HARNESS_TEXT = /^(?:<[a-z]+(?:-[a-z]+)+>|\[Request interrupted)/;
+
+function isFromUser(entry) {
+  if (entry.promptSource) return entry.promptSource !== 'system';
+  return ['human', 'channel'].includes(entry.origin?.kind);
+}
+
+function isMarked(entry) {
+  return [entry.promptSource, entry.origin, entry.isMeta, entry.isCompactSummary].some(Boolean);
+}
+
+function looksTyped(s, text) {
+  if (TYPED_COMMAND.test(text)) return true;
+  return !s.hasSources && !HARNESS_TEXT.test(text);
+}
 
 function addUserText(s, entry, text) {
-  const fromUser = entry.promptSource
-    ? entry.promptSource !== 'system'
-    : entry.origin?.kind === 'human' || entry.origin?.kind === 'channel';
-  if (!fromUser && (entry.promptSource || entry.origin || entry.isMeta || entry.isCompactSummary)) return;
+  const fromUser = isFromUser(entry);
+  if (!fromUser && isMarked(entry)) return;
   addLast(s.unmarkedToo, text);
   s.unmarkedTooTotal++;
-  if (fromUser || TYPED_COMMAND.test(text)) {
+  if (fromUser || looksTyped(s, text)) {
     addLast(s.typed, text);
     s.typedTotal++;
   }
@@ -146,7 +159,8 @@ function extractSessionSummary(transcriptPath) {
 
   const totalMessages = s.hasSources ? s.typedTotal : s.unmarkedTooTotal;
   // With a source seen, an empty list still replaces one written before the source came.
-  if (!s.hasSources && totalMessages === 0 && s.toolsUsed.length === 0) return null;
+  const isEmpty = totalMessages + s.toolsUsed.length === 0;
+  if (!s.hasSources && isEmpty) return null;
 
   return {
     userMessages: s.hasSources ? s.typed : s.unmarkedToo, // Last 10 user messages

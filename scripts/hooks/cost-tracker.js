@@ -160,6 +160,29 @@ function amounts([model, inp, out, cw, cr, cacheWrite1h]) {
     (inp * rates.in + out * rates.out + (cw - cw1h) * rates.cacheWrite + cw1h * rates.in * 2 + cr * rates.cacheRead) / 1e6];
 }
 
+// The model a line names, '' when it names none. Kept as a string, since the total is cached as JSON; any other
+// truthy id is converted, as getRates did before #1336. Converted before the check, so a wrapped 'unknown' or an
+// empty array keeps the previous model too; an id String() cannot convert (an object whose toString is not
+// callable) reads as absent.
+function modelOf(msg) {
+  let id = '';
+  if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
+  return id === 'unknown' ? '' : id;
+}
+
+function replyKey(msg) {
+  return typeof msg.id === 'string' && msg.id ? 'id:' + msg.id : '';   // the prefix keeps '__proto__' an ordinary key
+}
+
+// A reply's [model, ...counts] after one more line. Counts only grow while a reply streams: a field a line
+// leaves out, or an earlier line replayed, changes nothing.
+function grown(before, id, usage) {
+  const u = usage || {};
+  const seen = [u.input_tokens, u.output_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens,
+    u.cache_creation?.ephemeral_1h_input_tokens];
+  return [id || before[0], ...seen.map((v, i) => Math.max(before[i + 1], toNumber(v)))];
+}
+
 // Folds one transcript line into the running usage totals. A reply is written as one line per content
 // block, each repeating the reply's usage, so a line adds only what its reply had not added before. All lines
 // of a reply name the same model (249,272 replies measured), so a changed one is a correction. Every
@@ -167,24 +190,16 @@ function amounts([model, inp, out, cw, cr, cacheWrite1h]) {
 // 9,000 (3 of 439 real sessions) the state outgrows the scan cache and a run rereads the file, about 30 ms.
 function addUsage(t, line) {
   const msg = assistantMessage(line);
-  if (!msg || !(msg.usage || msg.id)) return;   // with neither, a line says nothing about any reply
+  if (!msg) return;
+  if (!msg.usage && !msg.id) return;   // with neither, a line says nothing about any reply
 
-  // Kept as a string, since the total is cached as JSON; any other truthy id is converted, as getRates did before #1336.
-  // Converted before the check, so a wrapped 'unknown' or an empty array keeps the previous model too;
-  // an id String() cannot convert (an object whose toString is not callable) reads as absent.
-  let id = '';
-  if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
-
-  const key = typeof msg.id === 'string' && msg.id ? 'id:' + msg.id : '';   // the prefix keeps '__proto__' an ordinary key
-  const before = (key && t.replies[key]) || [t.model, 0, 0, 0, 0, 0];
-  const u = msg.usage || {};
-  const seen = [u.input_tokens, u.output_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens,
-    u.cache_creation?.ephemeral_1h_input_tokens];
-  // Counts only grow while a reply streams: a field a line leaves out, or an earlier line replayed, changes nothing.
-  const after = [id && id !== 'unknown' ? id : before[0], ...seen.map((v, i) => Math.max(before[i + 1], toNumber(v)))];
+  const id = modelOf(msg);
+  const key = replyKey(msg);
+  const before = t.replies[key] || [t.model, 0, 0, 0, 0, 0];   // '' is never stored
+  const after = grown(before, id, msg.usage);
   if (key) t.replies[key] = after;
   if (after.every((v, i) => v === before[i])) return;
-  if (id && id !== 'unknown') t.model = id;   // what a later line without a model is priced at
+  if (id) t.model = id;   // what a later line without a model is priced at
   const old = amounts(before);
   const add = amounts(after).map((n, i) => n - old[i]);
   t.inputTokens += add[0]; t.outputTokens += add[1]; t.cacheWriteTokens += add[2]; t.cacheReadTokens += add[3]; t.costUsd += add[4];

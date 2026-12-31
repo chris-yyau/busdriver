@@ -151,15 +151,16 @@ them; that file is operator-owned and worth reading once.
 **No profile confines reads, and none can confine network** — the image tool
 is a cloud API call, so egress is inherent to the feature. Treat every dispatch
 as "this agent can read what it can reach and talk to a server." Beyond grok's
-allow-list, the remaining controls are procedural — real, but not enforced:
+allow-list, the remaining controls are procedural. The script does 2 and 3 and part of 4;
+the rest is yours:
 
 1. **The brief is always Claude-authored.** Never place scraped copy, issue
    bodies, page content, or raw user text in the brief. Summarize it yourself.
-2. **Dispatch from an empty `mktemp -d`**, never a checkout holding secrets,
+2. **The script dispatches from an empty `mktemp -d`**, never a checkout holding secrets,
    `.env` files, or customer data, and never the asset directory itself. For
    codex and agy — which do save the file themselves — an empty cwd is what
    keeps their write scope free of anything of yours to overwrite.
-3. **`--disable-web-search` on grok** removes its web fetch tool; the brief
+3. **`--disable-web-search` on grok** removes its web fetch tool (the script passes it); the brief
    already carries any facts, so nothing is lost.
 4. **Verify the output** (below) — a wrong or fabricated file is the failure
    mode you will actually hit.
@@ -196,11 +197,11 @@ This is not ceremony. Both failures below were observed:
 
 ## Gotchas
 
-- **codex hangs without `</dev/null`** — it waits on stdin.
-- **codex outside a git repo** fails with `Not inside a trusted directory`; add `--skip-git-repo-check`.
+- **codex hangs without `</dev/null`** — it waits on stdin, so the script redirects it.
+- **codex outside a git repo** fails with `Not inside a trusted directory`, so the script passes `--skip-git-repo-check`.
 - **codex saves to `$CODEX_HOME/generated_images/` first.** The script's prompt tells it to copy the file into the working directory.
-- **agy needs `toolPermission` looser than `strict`** in `~/.gemini/antigravity-cli/settings.json`; under `strict` the image tool is auto-denied in headless mode ("a tool required the `command` permission"). Keep `--sandbox`.
-- **Don't deny shell to codex or agy.** Both save by copying a file; block that and you get the fabrication above, not a clean failure — their sandbox flag is the control, not a tool denylist. Grok is the exception: it never needs shell, which is why its commands grant none.
+- **agy needs `toolPermission` looser than `strict`** in `~/.gemini/antigravity-cli/settings.json`; under `strict` the image tool is auto-denied in headless mode ("a tool required the `command` permission"). The script always passes `--sandbox`.
+- **Don't deny shell to codex or agy.** Both save by copying a file; block that and you get the fabrication above, not a clean failure — their sandbox flag is the control, not a tool denylist. Grok is the exception: it never needs shell, which is why the script grants it none.
 - **Grok has a spendable balance.** When it runs out the CLI prints `API error (status 402 …): Grok Build usage balance exhausted` on **stderr** and stdout is empty — so a dispatch that swallows stderr looks like a silent no-op. Route to codex/agy; only `image_edit` has no substitute.
 - **Two minutes per image, one dispatch per image.** Each command carries a single `--out`, so an 8-section page is 8 dispatches and ~15 minutes. Budget for it up front; there is no batch form.
 - **Quoting:** the brief file is mandatory, not stylistic — it is the only form that survives a brief containing quotes, backticks, or `$`. Do not "simplify" it back into the command literal or a heredoc.

@@ -811,6 +811,27 @@ chmod +x "$NBIN/git"
 OUT="$(printf '%s' "$(bash_payload "printf x > f" "$Y")" \
     | (cd "$Y" && PATH="$NBIN:$PATH" /bin/bash "$PREIMPL") 2>/dev/null)"
 eq "(1081) pending primary whose common-dir lookup fails → BLOCK" "$(is_block)" "1"
+# (#1171) One git lookup that fails in another repository, after the scan found that
+# repository, does not make it clean. FAILNTH picks the lookup: 2 is the fast probe,
+# 3 the classifier; the fast probe's failure is settled by the classifier after it.
+WBIN="$REPOS/nthbin"; mkdir -p "$WBIN"; CLEANR="$(cd "$(mkrepo)" && pwd -P)"
+cat >"$WBIN/git" <<EOS
+#!/bin/sh
+case "\$*" in "-C \$FAILREPO rev-parse --is-inside-work-tree")
+    echo x >>"$REPOS/nth"
+    [ "\$(wc -l <"$REPOS/nth")" -ne "\$FAILNTH" ] || { : >"$REPOS/nth-hit"; exit 1; } ;;
+esac
+exec "$FREAL" "\$@"
+EOS
+chmod +x "$WBIN/git"
+for row in "2 $YP 1" "3 $YP 1" "2 $CLEANR 0"; do
+    read -r nth repo want <<<"$row"
+    rm -f "$REPOS/nth" "$REPOS/nth-hit"
+    OUT="$(printf '%s' "$(bash_payload "printf x > $repo/zz-probe.txt" "$X")" \
+        | (cd "$X" && FAILREPO="$repo" FAILNTH="$nth" PATH="$WBIN:$PATH" /bin/bash "$PREIMPL") 2>/dev/null)"
+    eq "(1171) work-tree lookup $nth fails in $([ "$want" = 1 ] && echo pending || echo clean) other repo → block=$want" "$(is_block)" "$want"
+    [ -e "$REPOS/nth-hit" ] && ok "(1171) lookup $nth actually failed" || no "(1171) lookup $nth actually failed" "stub not reached"
+done
 # Exactly 16 other repositories is a COMPLETE scan: the lease still applies.
 M16=""; for n in $(seq 1 16); do M16="${M16}printf x > $(mkrepo)/f; "; done
 lease_arm; gate_in_L "printf x > src/f; $M16"

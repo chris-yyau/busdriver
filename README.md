@@ -103,7 +103,7 @@ Set `BUSDRIVER_REVIEW_CLI` to choose your review backend:
 |-----|---------|---------|
 | **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council, brainstorming in-repo reuse (default) | `npm install -g @openai/codex` |
 | **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose`, brainstorming divergent options (default) | See the linked docs |
-| **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs. It also needs a sandbox profile: with no `~/.grok/sandbox.toml` yet, copy `docs/examples/grok-sandbox.toml` there; never copy it over an existing file, follow the notes at its top instead |
+| **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs. It also needs a sandbox profile in `~/.grok/sandbox.toml`: follow the setup notes at the top of `docs/examples/grok-sandbox.toml`, which cover new and existing files |
 
 ### Per-role routing (optional)
 

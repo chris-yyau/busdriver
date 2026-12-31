@@ -57,7 +57,7 @@ finish() {
   fi
   for cwd in "$d"/sessions/*/; do
     cwd="${cwd%/}"
-    [[ -d "$cwd" && ! -L "$cwd" && ! -L "$d/sessions" ]] || continue
+    [[ -d "$cwd" && ! -L "$cwd" && ! -L "$d/sessions" && ! -L "$grok/sessions" ]] || continue
     dest="$grok/sessions/${cwd##*/}"
     for s in "$cwd"/*/; do
       s="${s%/}"
@@ -87,26 +87,20 @@ fi
 [[ -d "$base" && ! -L "$base" && -O "$base" ]] || why
 /bin/chmod 700 "$base" 2>/dev/null || why
 
-# Homes a killed dispatch left behind: a day old, and past the time budget the
-# dispatch wrote down, since a caller may ask for a very long review.
+# Homes a killed dispatch left behind. Each carries the deadline written below,
+# its time budget and a day of slack (the review's own clock starts later). A
+# directory without one is not such a home, or holds only transcripts that
+# could not be moved: it is left alone, as is one that cannot be read as past.
 now="$(/bin/date +%s)"
 [[ "$now" =~ ^[0-9]+$ && "${3:-}" =~ ^0*([0-9]{1,9})$ ]] || why
-# A day of slack: the review's own clock starts later, after this set-up.
 until=$((now + 10#${BASH_REMATCH[1]} + 86400))
-stale="$(/usr/bin/find "$base" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 2>/dev/null)" \
-  || echo "busdriver: could not look for old private grok homes in $base; some may be left there" >&2
-while IFS= read -r old; do
-  is_home "$old" || continue
-  # No such file: the dispatch died before it was written, or finish kept only
-  # transcripts. One that is there but cannot be read as past is left alone.
-  if [[ -e "$old/expires" ]]; then
-    [[ -f "$old/expires" ]] || continue
-    exp="$(/usr/bin/head -c 20 "$old/expires" 2>/dev/null)"
-    [[ "$exp" =~ ^[0-9]{1,12}$ ]] || continue
-    (( 10#$exp <= now )) || continue
-  fi
+for old in "$base"/run.*; do
+  is_home "$old" && [[ -f "$old/expires" && ! -L "$old/expires" ]] || continue
+  exp="$(/usr/bin/head -c 20 "$old/expires" 2>/dev/null)"
+  [[ "$exp" =~ ^[0-9]{1,12}$ ]] || continue
+  (( 10#$exp <= now )) || continue
   finish "$old"
-done <<< "$stale"
+done
 
 dir="$(/usr/bin/mktemp -d "$base/run.XXXXXX" 2>/dev/null)" || { dir=""; why; }
 is_home "$dir" || { dir=""; why; }

@@ -41,7 +41,7 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.XXXXXX` (mode 700),
   as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
   memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back.
 - **The transcript is moved to `~/.grok/sessions`** afterwards, so `grok --resume` still finds it. One
-  that cannot be moved stays where it is, without the login, and the message names the place.
+  that cannot be moved stays where it is, without the login, until someone looks: the message names the place.
 
 ## Consequences
 

@@ -79,6 +79,13 @@ rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
   && pass "close moves a session of any name, but no link and not grok's commands directory" || fail "close moved a link or commands/, or lost a session"
 [[ "$err" != *"renewed its login"* ]] && pass "no login warning when the login did not change" || fail "false login warning: $err"
 
+# ~/.grok/sessions replaced by a link while the review ran.
+open; mkdir -p "$D/sessions/%2Fv/$SID" "$FX/tree2"; mv "$G/sessions" "$FX/real-sessions"; ln -s "$FX/tree2" "$G/sessions"
+err="$(child close "$H" "$D" 2>&1)"; rm "$G/sessions"; mv "$FX/real-sessions" "$G/sessions"
+[[ "$(ls -A "$FX/tree2")" == "" && -d "$D/sessions/%2Fv/$SID" && "$(ls -A "$D")" == sessions && "$err" == *"the rest is in $D/sessions"* ]] \
+  && pass "a transcript is never moved through a linked ~/.grok/sessions" || fail "linked ~/.grok/sessions: $err"
+rm -rf "$D"
+
 # A login renewed inside the home (measured on Linux: a new file, not the link).
 open
 rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
@@ -107,13 +114,12 @@ mkdir -p "$FX/linked" "$B/run.abcdef"; ln -s "$G" "$FX/linked/.grok"; child clos
 [[ -d "$B/run.abcdef" ]] && pass "close deletes nothing through a linked ~/.grok or a relative home" || fail "close followed a linked ~/.grok or a relative home"
 rm -rf "$B/run.abcdef"
 
-# A home a killed dispatch left: a day later it goes, its transcript kept.
-# One still inside its time budget stays, however old its directory is.
-mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.fresh1" "$B/run.longer" "$B/run.broken"
+# A home a killed dispatch left: past its deadline it goes, its transcript kept.
+# One still inside it stays, as does one whose deadline is missing or no number.
+mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.nodate" "$B/run.longer" "$B/run.broken"
 echo x > "$B/run.broken/expires"; echo 1600000000 > "$B/run.abcdef/expires"; echo $(($(date +%s) + 9999)) > "$B/run.longer/expires"
-touch -t 202001010000 "$B/run.abcdef" "$B/run.longer" "$B/run.broken"
 open
-[[ ! -e "$B/run.abcdef" && -d "$B/run.fresh1" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a stale home is cleared; a fresh one, a long review's and one with an unreadable deadline are left" || fail "prune: $(ls -A "$B")"
+[[ ! -e "$B/run.abcdef" && -d "$B/run.nodate" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a home past its deadline is cleared; one inside it, or without a readable one, is left" || fail "prune: $(ls -A "$B")"
 
 reset; rm "$G/auth.json"
 open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"

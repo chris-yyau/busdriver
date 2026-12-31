@@ -299,6 +299,34 @@
       "workflow": ".github/workflows/tests.yml",
       "job": "shell-tests-shard",
       "matrix_value": "6"
+    },
+    {
+      "name": "shell-tests-shard (7)",
+      "source_app": "github-actions",
+      "workflow": ".github/workflows/tests.yml",
+      "job": "shell-tests-shard",
+      "matrix_value": "7"
+    },
+    {
+      "name": "shell-tests-shard (8)",
+      "source_app": "github-actions",
+      "workflow": ".github/workflows/tests.yml",
+      "job": "shell-tests-shard",
+      "matrix_value": "8"
+    },
+    {
+      "name": "shell-tests-shard (9)",
+      "source_app": "github-actions",
+      "workflow": ".github/workflows/tests.yml",
+      "job": "shell-tests-shard",
+      "matrix_value": "9"
+    },
+    {
+      "name": "shell-tests-shard (10)",
+      "source_app": "github-actions",
+      "workflow": ".github/workflows/tests.yml",
+      "job": "shell-tests-shard",
+      "matrix_value": "10"
     }
   ]
 }

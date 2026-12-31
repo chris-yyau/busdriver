@@ -66,8 +66,8 @@ to completion.
 
 ## Sharding (2026-09-27)
 
-CI runs the suite as `shell-tests-shard (1..6)`: advisory legs, each executing the
-slice `run-shell-tests.sh --shard I/6` computes from the live glob and
+CI runs the suite as `shell-tests-shard (1..10)`: advisory legs, each executing the
+slice `run-shell-tests.sh --shard I/10` computes from the live glob and
 `scripts/ci/shell-test-durations.tsv` (longest-first greedy; unknown tests weigh
 10s). The REQUIRED `shell-tests` check is an aggregate that runs `if: always()` and
 `--reconcile`s the legs' completion records against the glob at the same commit. It

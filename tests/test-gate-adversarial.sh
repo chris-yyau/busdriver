@@ -18,7 +18,9 @@ run_test() {
     local name="$1" expected="$2" script="$3" input="$4"
     TOTAL=$((TOTAL + 1))
     local output exit_code
-    output=$(printf '%s' "$input" | bash "$script" 2>/dev/null) && exit_code=0 || exit_code=$?
+    # Not a pipe: a gate may exit before it reads its input, and pipefail would report the writer's
+    # broken pipe as a crash of the gate.
+    output=$(bash "$script" 2>/dev/null < <(printf '%s' "$input")) && exit_code=0 || exit_code=$?
 
     # Detect script crashes: non-zero exit with no structured output = broken guard
     local got="allow"

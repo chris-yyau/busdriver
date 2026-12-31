@@ -39,17 +39,19 @@ reaches_git() {
   return 1
 }
 
-# unguarded <dir>: each <dir>/test-*.sh that invokes git and whose first two code lines are not a
+# unguarded <dir>: each <dir>/test-*.sh, and the body the mode-transition suites share (#1726),
+# that invokes git and whose first two code lines are not a
 # bare `set -<flags> [pipefail]` line followed directly by SRC_LINE. The set line must hold nothing
 # else: `set -u; git status` would run git before the guard.
 unguarded() {
-  local f code l1 l2
-  for f in "$1"/test-*.sh; do
+  local f code l1 l2 src
+  for f in "$1"/test-*.sh "$1"/lib/litmus-mode-transition.sh; do
     [ -f "$f" ] && invokes_git "$f" || continue
+    src=$SRC_LINE; case $f in */lib/litmus-mode-transition.sh) src=${src/lib\//} ;; esac
     code=$(grep -nvE '^[[:space:]]*#|^[[:space:]]*$' "$f" | head -2)
     l1=$(printf '%s\n' "$code" | sed -n 1p); l2=$(printf '%s\n' "$code" | sed -n 2p)
     [[ ${l1#*:} =~ ^set\ -[a-z]+(\ pipefail)?$ ]] || { echo "$f"; continue; }
-    { [ "${l2#*:}" = "$SRC_LINE" ] && [ "${l2%%:*}" -eq $(( ${l1%%:*} + 1 )) ]; } || echo "$f"
+    { [ "${l2#*:}" = "$src" ] && [ "${l2%%:*}" -eq $(( ${l1%%:*} + 1 )) ]; } || echo "$f"
   done
 }
 
@@ -74,8 +76,9 @@ printf '#!/usr/bin/env bash\n# header\nset -u\n%s\n\ngit init -q "$1"\n' "$SRC_L
 printf '#!/usr/bin/env bash\nset -u\n# git init in a comment\nls .github\n' > "$T/test-g.sh"
 # Larger than a pipe buffer: an early-exiting reader would SIGPIPE the scan and hide this suite.
 { printf '#!/usr/bin/env bash\nset -u\n'; for _i in $(seq 3000); do echo 'git status --short  # padding to pass the pipe buffer'; done; } > "$T/test-h.sh"
+mkdir "$T/lib"; grep -v 'git-env-isolation\.sh"' tests/lib/litmus-mode-transition.sh > "$T/lib/litmus-mode-transition.sh"
 got=$(unguarded "$T" | sed "s|$T/||" | tr '\n' ' ')
-if [ "$got" = "test-a.sh test-b.sh test-c.sh test-d.sh test-e.sh test-h.sh test-i.sh " ]; then
+if [ "$got" = "test-a.sh test-b.sh test-c.sh test-d.sh test-e.sh test-h.sh test-i.sh lib/litmus-mode-transition.sh " ]; then
   pass "missing, late, after-\$(cd), after-code, after-set-line-command, large-suite and via-script source lines are reported; guarded and git-free suites are not"
 else fail "negative control reported: '$got'"; fi
 

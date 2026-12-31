@@ -1,3 +1,10 @@
+## [8.1.15](https://github.com/chris-yyau/busdriver/compare/v8.1.14...v8.1.15) (2026-12-31)
+
+
+### Bug Fixes
+
+* **orchestrator:** list the fast-forward gate in the session brief ([#1241](https://github.com/chris-yyau/busdriver/issues/1241)) ([#1729](https://github.com/chris-yyau/busdriver/issues/1729)) ([25225fb](https://github.com/chris-yyau/busdriver/commit/25225fbadbed8216439e7ee3d53a6d827deb559c))
+
 ## [8.1.14](https://github.com/chris-yyau/busdriver/compare/v8.1.13...v8.1.14) (2026-12-31)
 
 

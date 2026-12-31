@@ -276,11 +276,10 @@ PER_TEST_TIMEOUT="${SHELL_TEST_TIMEOUT:-180}"
 # above the observation, not at it, so the next PR that adds a case does not reproduce
 # this failure.
 #
-# test-litmus-mode-transition: #847's suite, 411 assertions driving the real runner
-# through FAIL->other-mode recovery, retirement journals and the orphan watchdog. Measured
-# 1074s locally on a PASSING run (2026-09-23); the 180s default killed it on CI. 1500 is
-# headroom above that observation, same reasoning as above. Splitting the file is the
-# upgrade path if the job ceiling in tests.yml becomes the constraint.
+# test-litmus-mode-transition-N: #847's suite, 467 assertions driving the real runner
+# through FAIL->other-mode recovery, retirement journals and the orphan watchdog, run as
+# three parts (#1726). The whole took 735-1089s on CI, so a part takes up to ~380s; 900 is
+# headroom above that, same reasoning as above.
 test_timeout() {   # <basename> -> prints the effective per-test timeout
   local override=0
   case "$1" in
@@ -292,7 +291,7 @@ test_timeout() {   # <basename> -> prints the effective per-test timeout
     test-ultra-oracle-ego-flow) override=420 ;;
     # #1423: 129-178s on CI, then 181s on a slow runner, so it hit the 180s ceiling.
     test-blueprint-continuation) override=420 ;;
-    test-litmus-mode-transition) override=1500 ;;
+    test-litmus-mode-transition-[0-9]) override=900 ;;
   esac
   if [ "$override" -gt "$PER_TEST_TIMEOUT" ]; then
     printf '%s\n' "$override"

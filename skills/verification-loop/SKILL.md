@@ -66,16 +66,16 @@ Report:
 
 ### Phase 5: Security Scan
 Print file names only, never the matching text: a match may be a real secret, and printing it copies
-it into the session transcript and logs.
+it into the session transcript and logs. No output means no match.
 ```bash
 # Check for secrets
 grep -rlE '(^|[^[:alnum:]])sk-|BEGIN [A-Z ]*PRIVATE KEY' \
-  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
+  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . || [ $? -eq 1 ]
 grep -rliE 'api[_-]?key' \
-  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
+  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . || [ $? -eq 1 ]
 
 # Check for console.log
-grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ 2>/dev/null
+[ ! -d src ] || grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ || [ $? -eq 1 ]
 ```
 
 ### Phase 6: Diff Review

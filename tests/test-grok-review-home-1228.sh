@@ -190,6 +190,8 @@ reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp"; echo /long/pat
 [[ -d "$K/sessions/%2Fp/$SID" && "$(cat "$G/sessions/%2Fp/.cwd")" == /other ]] || fail "wrong .cwd: $err"
 reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp"; echo /long/path > "$D/sessions/%2Fp/.cwd"; mkfifo "$G/sessions/%2Fp/.cwd"; shut
 [[ -d "$K/sessions/%2Fp/$SID" && "$err" != *"not cleaned up yet"* ]] && pass "a transcript is not filed under another project's path" || fail "wrong .cwd: $err"
+reset; open; mkdir -p "$D/sessions/%2Fp/$SID"; ln -s /nowhere "$D/sessions/%2Fp/.cwd"; shut
+[[ -d "$K/sessions/%2Fp/$SID" && -L "$K/sessions/%2Fp/.cwd" ]] && pass "a transcript whose path file is a link is kept, not moved" || fail "linked .cwd: $err"
 # A second file system cannot be staged without a mount, so its check is pinned.
 grep -qF "/usr/bin/perl -e 'rename \$ARGV[0], \$ARGV[1] or exit 1' -- \"\$s\" " "$CHILD" && ! grep -q '/bin/mv.*\$s' "$CHILD" && pass "a transcript moves by rename only, never by a copy" || fail "the move may copy"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.

@@ -47,7 +47,7 @@ drop_login() {
   # grok renews an expired login at start-up, before its sandbox applies, and on
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
-  if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
+  if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -di -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
     echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
   fi
   /bin/chmod 700 "$d" 2>/dev/null
@@ -82,7 +82,8 @@ finish() {
       [[ -d "$dest" && ! -L "$dest" ]] || continue
       # For a long path grok names $cwd by a hash and keeps the path in .cwd. A link
       # first, so that a transcript has it wherever it ends up.
-      if [[ -f "$cwd/.cwd" && ! -L "$cwd/.cwd" ]]; then
+      if [[ -e "$cwd/.cwd" || -L "$cwd/.cwd" ]]; then
+        [[ -f "$cwd/.cwd" && ! -L "$cwd/.cwd" ]] || continue
         [[ -e "$dest/.cwd" || -L "$dest/.cwd" ]] || /bin/ln -- "$cwd/.cwd" "$dest/.cwd" 2>/dev/null
         [[ -f "$dest/.cwd" && ! -L "$dest/.cwd" ]] && /usr/bin/cmp -s -- "$cwd/.cwd" "$dest/.cwd" || continue
       fi
@@ -187,7 +188,7 @@ if [[ -e "$grok/auth.json" || -L "$grok/auth.json" ]]; then
   [[ -f "$grok/auth.json" && ! -L "$grok/auth.json" ]] || why
   /bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why
   # finish compares this, to tell a login grok replaced here from the link.
-  /bin/ls -i -- "$dir/auth.json" 2>/dev/null > "$dir/login.inode" || why
+  /bin/ls -di -- "$dir/auth.json" 2>/dev/null > "$dir/login.inode" || why
 fi
 
 printf 'DIR=%s\n' "$dir"

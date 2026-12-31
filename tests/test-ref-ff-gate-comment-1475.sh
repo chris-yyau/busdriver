@@ -62,6 +62,19 @@ for cmd in ("git branch", 'git -C "$D" branch', "git status 2>&1", "git log 2>$F
         check("allow", pre + cmd)
 check("allow", "git branch # it's not PATH=/tmp git branch")
 
+print("=== a quote inside a later word does not refuse a read in a loop (#1709) ===")
+# The raw spelling cannot be lined up with the words then, so the prefix is judged decoded.
+READ = "git log --format='%h %s'"
+for cmd in ("for c in a b; do %s $c; done", "if %s; then :; fi", "if :; then %s; fi", "{ %s; }",
+            "! %s", "time %s", "timeout 5 %s", "FOO=1 %s", "FOO=$D %s"):
+    check("allow", cmd % READ)
+check("allow", "for f in a b; do git show \"HEAD\":$f > '/tmp/x'/$f; done")
+# A word before git that can expand, or a PATH set there, still decides which git runs.
+for cmd in ("timeout --signal=$D 5 %s", "timeout `echo 5` %s", "timeout {5,6} %s", "timeout ? %s",
+            "timeout \\'{5,6}\\' %s", 'timeout "$D" %s', "for c in a; do PATH=/tmp %s; done"):
+    check("block", cmd % READ)
+check("block", "for c in a; do git -C $D log --format='%h %s'; done")
+
 print("\n%d passed, %d failed" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
 EOF

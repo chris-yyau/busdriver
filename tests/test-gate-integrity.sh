@@ -1901,7 +1901,6 @@ assert "$(( $? == 0 ? 1 : 0 ))" "a missing locked DIRECTORY fails closed"
 _expected_files="scripts/lib/agent-data-home.js
 scripts/lib/gateguard-consent.js
 scripts/lib/hook-flags.js
-scripts/lib/llm-summary.js
 scripts/lib/observer-sessions.js
 scripts/lib/package-manager.js
 scripts/lib/path-safety.js

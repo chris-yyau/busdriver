@@ -32,7 +32,7 @@ Careful guard is advisory and raises a confirmation prompt instead of refusing. 
 
 | Gate | Trigger | What it blocks |
 |------|---------|---------------|
-| **Litmus (commit)** | `git commit` | Blocks the commit until code review passes |
+| **Litmus (commit)** | `git commit` | Blocks the commit until code review passes. `git merge`, `git pull`, `git cherry-pick` and `git revert` can make a commit without it: litmus does not block those, but tells Claude when the newest commit is one it has not reviewed ([ADR 0070](docs/adr/0070-report-commits-made-without-git-commit.md)) |
 | **Litmus (PR)** | `gh pr create` | Blocks the PR until a Codex deep multi-lens pass **and** an independent read-only Opus Security/Bugs backstop both pass. The PR marker is refused without a fresh PASS backstop artifact matching `base...HEAD` |
 | **Blueprint review** | Plan/design doc written | Blocks implementation code while plans are unreviewed |
 | **Pre-implementation** | `Write`/`Edit` of code files | Blocks writes while design docs lack `<!-- design-reviewed: PASS -->` |
@@ -81,7 +81,7 @@ claude plugin marketplace add github:chris-yyau/busdriver
 claude plugin install busdriver@busdriver
 ```
 
-**Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code)** as the host harness; the notice that the machine restarted, given to a resumed session, needs 2.1.251 or later. OpenCode is *not* supported — the `opencode/` port was removed in [#251](https://github.com/chris-yyau/busdriver/pull/251) and must not be restored.
+**Requires [Claude Code](https://docs.anthropic.com/en/docs/claude-code)** as the host harness; the notice that the machine restarted, given to a resumed session, needs 2.1.251 or later. The gates need `python3`, and the merge gate also needs `jq`; without them they block. OpenCode is *not* supported — the `opencode/` port was removed in [#251](https://github.com/chris-yyau/busdriver/pull/251) and must not be restored.
 
 ## Review CLI
 
@@ -103,7 +103,7 @@ Set `BUSDRIVER_REVIEW_CLI` to choose your review backend:
 |-----|---------|---------|
 | **[Codex](https://github.com/openai/codex)** | Review gate (default), blueprint review, council, brainstorming in-repo reuse (default) | `npm install -g @openai/codex` |
 | **[Antigravity (agy)](https://antigravity.google/docs/cli/)** | Blueprint review, council, code review, `agy-prose`, brainstorming divergent options (default) | See the linked docs |
-| **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs |
+| **Grok (xAI Grok Build)** | Council Researcher, blueprint review reviewer 3, brainstorming prior art (defaults) | See xAI Grok Build docs. It also needs a sandbox profile in `~/.grok/sandbox.toml`: follow the setup notes at the top of `docs/examples/grok-sandbox.toml`, which cover new and existing files |
 
 ### Per-role routing (optional)
 
@@ -147,6 +147,10 @@ Council architect, skeptic, and the design-review arbiter are not configurable �
 A missing route CLI does not by itself drop the voice: resolution moves on to the route's next entry, then `defaults`, then the role's default CLI from the table above. A council voice drops — recorded as (unavailable) — only when resolution ends at `none`, which is what a council role resolves to when its default CLI is missing too. Brainstorming's Step 2.6 roles work the same way: a role that ends at `none` is reported as `not dispatched` and brainstorming continues without it. Append `"none"` as the terminal entry — `["agy", "none"]` — to stop there, keep the lens pure, and let the voice drop. Architect always runs in-context and Skeptic usually runs, so the council normally convenes with two or more voices even with no external CLIs installed — the second voice is guaranteed only when the Skeptic dispatch succeeds. The core commit pipeline always works.
 
 > **Migration note:** `roundtable.pragmatist` / `roundtable.critic` were renamed to `council.*`. Old keys are silently ignored.
+
+### UltraOracle (optional)
+
+UltraOracle asks ChatGPT Pro for a second opinion through your own ego lite browser, on macOS only ([ADR 0069](docs/adr/0069-ultraoracle-ego-lite-transport.md)). It is advisory and gates nothing. It runs when you ask for it by name, which sends that material to ChatGPT even with the settings below off. It runs by default only where your user config, `~/.claude/busdriver.json`, sets `ultraOracle.<surface>.enabled` to `true`, for `brainstorming`, `blueprintReview`, `council` or `writingPlans`. A project config cannot turn it on. Troubleshooting is in [docs/degraded-modes.md](docs/degraded-modes.md).
 
 ## Utility scripts
 

@@ -183,6 +183,12 @@ refuses() {  # refuses <case> <expected reason> [generate.sh args...]
   elif [[ "$rc" == 1 && "$why" == *"$want"* ]]; then ok "$name refuses"
   else bad "$name: unexpected failure ($rc): $why"; fi
 }
+for opt in --brief --out; do
+  other=$([ "$opt" = --brief ] && echo --out || echo --brief)
+  # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
+  why=$(PATH="$TMP/stub2:$PATH" bash "$BLOCK" "$other" "$TMP/brief.txt" 2>&1 >/dev/null)
+  check "a missing $opt is named" "$why" "$opt is required"
+done
 refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED --provider codex
 refuses "--codex-unconfined-ok=0" "unknown argument" --provider codex --codex-unconfined-ok=0
 refuses "--codex-unconfined-ok without codex" "needs --provider codex" --codex-unconfined-ok

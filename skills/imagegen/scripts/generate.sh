@@ -69,13 +69,15 @@ done
 
 # Every bad option is refused here, before anything is created.
 case "$PROVIDER" in agy|codex|grok|grok-edit) ;; *) die "unknown provider: $PROVIDER" ;; esac
+[ -n "$BRIEF" ] || die "--brief is required"
+[ -n "$OUT" ] || die "--out is required"
 # Any other provider would ignore these and spend a dispatch the caller did not mean.
 [ -z "$SRC" ] || [ "$PROVIDER" = grok-edit ] || die "--src needs --provider grok-edit"
 [ -z "$CODEX_UNCONFINED_OK" ] || [ "$PROVIDER" = codex ] || die "--codex-unconfined-ok needs --provider codex"
 
 if [ "$PROVIDER" = grok-edit ]; then
   # absolute, or image_edit resolves it against --cwd "$WORK" and finds nothing
-  case "$SRC" in /*) ;; *) die "grok-edit needs an absolute \$SRC";; esac
+  case "$SRC" in /*) ;; *) die "grok-edit needs an absolute --src";; esac
   [ -f "$SRC" ] && [ ! -L "$SRC" ] || die "no such source (or not a regular file): $SRC"
   SRCID=$(cksum < "$SRC" && file -b "$SRC") || die "unreadable source: $SRC"
   case "${SRCID#*$'\n'}" in
@@ -104,7 +106,7 @@ if [ "$PROVIDER" = codex ]; then
   # you prove it is confined?" but "do you accept that it is not?" — one word, decided
   # BEFORE dispatch, which a warning printed inside an already-approved Bash call could
   # never be. --provider agy remains the answer if you would rather not decide.
-  [ "$CODEX_UNCONFINED_OK" = 1 ] || die "refuse: PROVIDER=codex dispatches an UNCONFINED agent. On codex-cli 0.147.0, 'codex exec -s workspace-write' wrote files OUTSIDE the workdir it was given, so -s is not a boundary — this route can read and write anything your user account can, including files unrelated to this project. Deleting the \"/\" trust entry did not restore confinement, and codex adds a trust entry for a directory it is run in, so there is no config you can read to make this safe. To proceed anyway, pass --codex-unconfined-ok — that is you ACCEPTING an unconfined agent, not verifying anything. To avoid the question entirely, use --provider agy (the default)."
+  [ "$CODEX_UNCONFINED_OK" = 1 ] || die "refuse: --provider codex dispatches an UNCONFINED agent. On codex-cli 0.147.0, 'codex exec -s workspace-write' wrote files OUTSIDE the workdir it was given, so -s is not a boundary — this route can read and write anything your user account can, including files unrelated to this project. Deleting the \"/\" trust entry did not restore confinement, and codex adds a trust entry for a directory it is run in, so there is no config you can read to make this safe. To proceed anyway, pass --codex-unconfined-ok — that is you ACCEPTING an unconfined agent, not verifying anything. To avoid the question entirely, use --provider agy (the default)."
 fi
 
 # Without this, Ctrl-C or a kill leaves the working directory and a partial image
@@ -114,12 +116,12 @@ fi
 trap 'die "interrupted"' INT TERM
 
 case "$OUT" in
-  *[[:cntrl:]]*) die "refuse: \$OUT holds a control character, so its path could not be reported on one line" ;;
-  */|*/.|*/..) die "refuse: \$OUT must name a file, not a folder: $OUT" ;;
+  *[[:cntrl:]]*) die "refuse: --out holds a control character, so its path could not be reported on one line" ;;
+  */|*/.|*/..) die "refuse: --out must name a file, not a folder: $OUT" ;;
   /*) ;;
-  *) die "refuse: \$OUT must be absolute" ;;
+  *) die "refuse: --out must be absolute" ;;
 esac
-[ ! -d "$OUT" ] || die "refuse: \$OUT must name a file, not a folder: $OUT"
+[ ! -d "$OUT" ] || die "refuse: --out must name a file, not a folder: $OUT"
 
 # Read the brief BEFORE creating anything, so a typo'd path fails without leaving
 # directories behind. This has to precede the mkdir below, not merely the dispatch.
@@ -145,7 +147,7 @@ PERM=$(find -H "$DIR" -maxdepth 0 \( -perm -g+w -o -perm -o+w \) -print 2>&1) \
   || die "cannot inspect $DIR (find: ${PERM:-no output}) — refusing to publish"
 [ -z "$PERM" ] || die "refuse: $DIR is not provably private (find: $PERM)"
 # -e alone returns false for a dangling symlink, which a provider would then write through
-[ -e "$OUT" ] || [ -L "$OUT" ] && die "refuse: $OUT exists — use a versioned sibling (hero-v2.png)"
+[ -e "$OUT" ] || [ -L "$OUT" ] && die "refuse: --out exists: $OUT — use a versioned sibling (hero-v2.png)"
 
 # $WORK goes in the system temp dir, NOT beside $OUT. Verified: with $WORK inside a
 # git checkout, `codex exec -s workspace-write -C "$WORK"` still wrote to the
@@ -274,7 +276,7 @@ grok|grok-edit)
   # the reply is prose + path on one line; take the last path-looking token, never the whole reply
   grok_take "$RAW" || die "grok output rejected" ;;
 
-*) die "unknown \$PROVIDER: $PROVIDER" ;;
+*) die "unknown provider: $PROVIDER" ;;
 esac
 
 # Take the result out of the provider's reach, onto $OUT's filesystem (link() cannot

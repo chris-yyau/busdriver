@@ -1,3 +1,10 @@
+## [8.1.12](https://github.com/chris-yyau/busdriver/compare/v8.1.11...v8.1.12) (2026-12-31)
+
+
+### Bug Fixes
+
+* **imagegen:** move the dispatch block into a script ([#819](https://github.com/chris-yyau/busdriver/issues/819)) ([#1714](https://github.com/chris-yyau/busdriver/issues/1714)) ([c5148aa](https://github.com/chris-yyau/busdriver/commit/c5148aaa4f3df185b6337550571d1cde51da92c1))
+
 ## [8.1.11](https://github.com/chris-yyau/busdriver/compare/v8.1.10...v8.1.11) (2026-12-31)
 
 

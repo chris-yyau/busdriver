@@ -74,6 +74,29 @@ st="$(ultra_oracle_consult --prompt hi --out)"
 st="$(ultra_oracle_consult --out "$tmp/np.md")"
 [ "$st" = "error" ] || { echo "FAIL missing-prompt got '$st'"; FAIL=1; }
 
+# an input that is also an output (#1203): refused before the old output is deleted, whatever name it goes by
+mkdir -p "$tmp/io"
+for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
+  for how in same hard link; do
+    rm -f "$tmp/io"/*; printf 'keep me' > "$tmp/io/v.md$o"; in="$tmp/io/v.md$o"
+    case "$how" in hard) ln "$in" "$tmp/io/other"; in="$tmp/io/other" ;; link) ln -s "$in" "$tmp/io/other"; in="$tmp/io/other" ;; esac
+    for flag in --context --prompt-file; do
+      uora_scenario
+      st="$(ultra_oracle_consult --prompt hi "$flag" "$in" --out "$tmp/io/v.md" --mode blocking 2>"$tmp/io.err")"
+      [ "$st $(cat "$tmp/io/v.md$o")$(uora_calls)" = "error keep me" ] && grep -qF "'$in' is also an output" "$tmp/io.err" \
+        || { echo "FAIL input is output ($flag, $how, '$o') got '$st', kept '$(cat "$tmp/io/v.md$o" 2>/dev/null)', said $(cat "$tmp/io.err")"; FAIL=1; }
+    done
+  done
+done
+# ...and one relative path against one absolute path
+rm -f "$tmp/io"/*; printf 'keep me' > "$tmp/io/v.md"
+st="$(cd "$tmp/io" && ultra_oracle_consult --prompt hi --context v.md --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st $(cat "$tmp/io/v.md")" = "error keep me" ] || { echo "FAIL relative input is output got '$st'"; FAIL=1; }
+# ...while a file next to the output still goes in, and an old output is still replaced
+printf 'design' > "$tmp/io/design.md"; uora_scenario
+st="$(ultra_oracle_consult --prompt hi --context "$tmp/io/design.md" --out "$tmp/io/v.md" --mode blocking)"
+[ "$st" = ok ] && grep -q "QUALIFY-ONE" "$tmp/io/v.md" || { echo "FAIL input beside the output got '$st'"; FAIL=1; }
+
 # --- scripts/ultra-oracle-run.sh wrapper (shell-agnostic entry) ---
 mkdir -p "$tmp/repo" && git -C "$tmp/repo" init -q && { cd "$tmp/repo" || exit 1; }   # the trusted resolver needs a git cwd without the shim
 # The wrapper exists so the council/etc. SKILL blocks can invoke the bash-only

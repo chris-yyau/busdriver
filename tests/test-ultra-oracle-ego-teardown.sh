@@ -204,8 +204,10 @@ chk "TERM during the lock's ln" 'rc=1' cancelled
 LF="$(_ultra_oracle_lock_file ego-lite)"
 echo "beef 1 4242 00112233445566aa" >"$LF"
 UORA_CAP=120 uora_run background
-chk "a lock held past the cutoff" 'rc=124' timeout '' 1
+chk "a lock held past the cutoff" 'rc=124' timeout "never got the browser lock, so nothing was sent. If another consult still holds it, $OUT.dispatch.err says" 1
 [[ "$SAID" == *"pid 4242, run 00112233445566aa"* ]] && [ -z "$(uora_calls)" ] && [ "$(cat "$LF")" = "beef 1 4242 00112233445566aa" ] && pass "...is left alone and named" || fail "said $SAID, calls $(uora_calls)"
+UORA_CAP=120 uora_run blocking
+chk "...in blocking mode, where stderr has the line" timeout timeout 'still holds it, the line above says' 1
 start background; command sleep 1; rm -f "$LF"; finish rced; ST="rc=$(cat "$OUT.rc")"
 chk "a lock released in time -> ok" 'rc=0' ''
 

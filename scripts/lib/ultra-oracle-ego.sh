@@ -492,7 +492,7 @@ _uora_flow() {
   case "$rc" in
     0) ;;
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
-    *) _uora_cut; return ;;
+    *) _uora_cut; _UORA_DET="the line above"; [ "$_UORA_MODE" = blocking ] || _UORA_DET="$_UORA_OUT.dispatch.err"; return ;;
   esac
   _uora_sweep files
   _uora_browser || return
@@ -621,7 +621,7 @@ _uora_core() (
 # returns its token directly.
 _uora_consult() {
   local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st why
-  local state_dir git_root skip
+  local state_dir git_root skip g o
   local -a ctx_arr=()
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
@@ -657,6 +657,16 @@ _uora_consult() {
     cap="$ceil"
   fi
   mkdir -p "$(dirname "$out")" 2>/dev/null || { printf 'error'; return 1; }
+  # The old output is deleted before any input is read, so an input that is also an output would be lost. The
+  # refusal goes to stderr alone: .err and .hint are outputs too.
+  for g in "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"}; do
+    for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
+      if [[ "$g" -ef "$out$o" ]]; then
+        echo "ultra-oracle: input '$g' is also an output of this consult ('$out$o'); nothing was changed" >&2
+        printf 'error'; return 1
+      fi
+    done
+  done
   rm -f -- "$out" "$out.tmp" "$out.rc" "$out.rc.partial" "$out.err" "$out.hint" || {
     echo "ultra-oracle: cannot clear stale output '$out' — failing closed" >&2
     printf 'error'; return 1

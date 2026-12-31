@@ -33,7 +33,8 @@ _uora_hint() { # <reason> [<detail>]
     auth|rate|server) printf 'ChatGPT returned HTTP %s.' "${2:-?}" ;;
     hash-mismatch) printf 'The captured answer did not match its own size and hash.' ;;
     verdict-floor) printf 'The answer was empty or below the verdict floor.' ;;
-    timeout) printf "No answer within the cap; generation on ChatGPT's server is not cancelled." ;;
+    timeout) [ -z "${2:-}" ] || { printf 'This consult never got the browser lock, so nothing was sent. If another consult still holds it, %s says how to clear a stuck one.' "$2"; return; }   # $2: where the recovery line is
+      printf "No answer within the cap; generation on ChatGPT's server is not cancelled." ;;
     archive) printf 'The consult chat could not be archived.' ;;
     *) printf 'The consult failed (%s).' "$1" ;;
   esac

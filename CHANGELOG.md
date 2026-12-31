@@ -1,3 +1,10 @@
+## [8.1.9](https://github.com/chris-yyau/busdriver/compare/v8.1.8...v8.1.9) (2026-12-31)
+
+
+### Bug Fixes
+
+* **zenmux:** list video and rerank as catalog capabilities ([#1713](https://github.com/chris-yyau/busdriver/issues/1713)) ([#1716](https://github.com/chris-yyau/busdriver/issues/1716)) ([f009929](https://github.com/chris-yyau/busdriver/commit/f00992985a321588e7a4e93095cb14336da4738c))
+
 ## [8.1.8](https://github.com/chris-yyau/busdriver/compare/v8.1.7...v8.1.8) (2026-12-31)
 
 

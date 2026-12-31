@@ -18,10 +18,10 @@ PROVIDER='agy'
 
 # Must exit, not return: a `return` inside a helper only leaves the helper, so a
 # failed check would fall through into the dispatch. On the way out, sweep the working
-# directories — quota failures and rejected output would otherwise leave .imagegen.*
-# litter, sometimes holding large partial images, inside the asset tree. The one thing
-# never swept is a verified asset that simply could not be published: that is the only
-# copy, so it is reported instead.
+# directories — quota failures and output of an unknown type would otherwise leave
+# .imagegen.* litter, sometimes holding large partial images, inside the asset tree. The
+# one thing never swept is a real image that was not published: that is the only copy, so
+# it is reported instead.
 # Clear everything die() reads: these are ordinary names an exported variable from the
 # calling environment could already hold, and an early failure would then sweep an
 # inherited $WORK/$TAKE path or take the preservation branch on an inherited $VERIFIED.
@@ -47,7 +47,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --brief|--out|--provider|--src)
       # A value that looks like an option is a forgotten value (a file so named: ./--name).
-      case "${2-}" in ""|--*) die "$1 needs a value" ;; esac
+      case "${2-}" in ""|-h|--*) die "$1 needs a value" ;; esac
       case "$SEEN" in *" $1 "*) die "$1 given twice" ;; esac
       SEEN="$SEEN$1 "
       case "$1" in
@@ -75,6 +75,12 @@ if [ "$PROVIDER" = grok-edit ]; then
   # absolute, or image_edit resolves it against --cwd "$WORK" and finds nothing
   case "$SRC" in /*) ;; *) die "grok-edit needs an absolute \$SRC";; esac
   [ -f "$SRC" ] && [ ! -L "$SRC" ] || die "no such source (or not a regular file): $SRC"
+  SRCKIND=$(file -b "$SRC")
+  case "$SRCKIND" in
+    PNG\ image*)  SRCEXT=png ;;
+    JPEG\ image*) SRCEXT=jpg ;;
+    *) die "grok-edit needs a PNG or JPEG source, got: $SRCKIND" ;;
+  esac
 fi
 
 if [ "$PROVIDER" = codex ]; then
@@ -249,12 +255,9 @@ grok|grok-edit)
     # that. $WORK is mktemp's and was charset-checked above, so the whole path is ours.
     # (This is not a general prompt-injection defence — $PROMPT is instructions by
     # definition, and it is yours to vouch for.)
-    case "$(file -b "$SRC")" in
-      PNG\ image*)  SRCSTAGE="$WORK/source.png" ;;
-      JPEG\ image*) SRCSTAGE="$WORK/source.jpg" ;;
-      *) die "grok-edit needs a PNG or JPEG source, got: $(file -b "$SRC")" ;;
-    esac
+    SRCSTAGE="$WORK/source.$SRCEXT"
     cp "$SRC" "$SRCSTAGE" || die "could not stage the source image"
+    [ "$(file -b "$SRCSTAGE")" = "$SRCKIND" ] || die "the source image changed during this run: $SRC"
     RAW=$(grok -p "Use image_edit on the image at $SRCSTAGE: $PROMPT, keep everything else identical. Do not copy or move any files. Reply with only the absolute path of the file image_edit produced." \
       --sandbox workspace --permission-mode default --allow image_edit --disable-web-search --cwd "$WORK") || die "grok dispatch failed"
   else

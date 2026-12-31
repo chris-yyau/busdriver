@@ -157,7 +157,7 @@
     {
       "path": "commands/santa-loop.md",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "commands/santa-loop.md"
     },
     {
@@ -259,12 +259,6 @@
       "source": "superpowers",
       "status": "custom",
       "upstream_path": "scripts/bump-version.sh"
-    },
-    {
-      "path": "scripts/ci/catalog.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/ci/catalog.js"
     },
     {
       "path": "scripts/ci/check-unicode-safety.js",
@@ -447,12 +441,6 @@
       "source": "ecc"
     },
     {
-      "path": "scripts/lib/package-manager.d.ts",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/package-manager.d.ts"
-    },
-    {
       "path": "scripts/lib/package-manager.js",
       "source": "ecc",
       "status": "sync",
@@ -472,12 +460,6 @@
       "upstream_path": "scripts/lib/resolve-formatter.js"
     },
     {
-      "path": "scripts/lib/session-aliases.d.ts",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/session-aliases.d.ts"
-    },
-    {
       "path": "scripts/lib/session-aliases.js",
       "source": "ecc",
       "status": "sync",
@@ -488,12 +470,6 @@
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/lib/session-bridge.js"
-    },
-    {
-      "path": "scripts/lib/session-manager.d.ts",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/session-manager.d.ts"
     },
     {
       "path": "scripts/lib/session-manager.js",
@@ -514,12 +490,6 @@
       "upstream_path": "scripts/lib/shell-substitution.js"
     },
     {
-      "path": "scripts/lib/utils.d.ts",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/utils.d.ts"
-    },
-    {
       "path": "scripts/lib/utils.js",
       "source": "ecc",
       "status": "sync",
@@ -536,12 +506,6 @@
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/lib/transcript-context.js"
-    },
-    {
-      "path": "scripts/orchestrate-codex-worker.sh",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/orchestrate-codex-worker.sh"
     },
     {
       "path": "scripts/prune-notes.py",
@@ -716,12 +680,6 @@
       "source": "superpowers",
       "status": "sync",
       "upstream_path": "skills/brainstorming/scripts/stop-server.sh"
-    },
-    {
-      "path": "skills/brainstorming/spec-document-reviewer-prompt.md",
-      "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/brainstorming/spec-document-reviewer-prompt.md"
     },
     {
       "path": "skills/brainstorming/visual-companion.md",
@@ -1009,12 +967,6 @@
       "source": "ecc",
       "status": "sync",
       "upstream_path": "skills/security-review/SKILL.md"
-    },
-    {
-      "path": "skills/security-review/cloud-infrastructure-security.md",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "skills/security-review/cloud-infrastructure-security.md"
     },
     {
       "path": "skills/skill-comply/.gitignore",
@@ -1349,12 +1301,6 @@
       "source": "superpowers",
       "status": "custom",
       "upstream_path": "skills/writing-plans/SKILL.md"
-    },
-    {
-      "path": "skills/writing-plans/plan-document-reviewer-prompt.md",
-      "source": "superpowers",
-      "status": "custom",
-      "upstream_path": "skills/writing-plans/plan-document-reviewer-prompt.md"
     },
     {
       "path": "skills/writing-skills/SKILL.md",
@@ -2643,6 +2589,60 @@
       "source": "ecc",
       "upstream_path": "scripts/uninstall.js",
       "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/ci/catalog.js",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/package-manager.d.ts",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-aliases.d.ts",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-manager.d.ts",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/utils.d.ts",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/orchestrate-codex-worker.sh",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/brainstorming/spec-document-reviewer-prompt.md",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "skills/security-review/cloud-infrastructure-security.md",
+      "reason": "unused upstream file withdrawn by ADR 0079",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "superpowers",
+      "upstream_path": "skills/writing-plans/plan-document-reviewer-prompt.md",
+      "reason": "unused upstream file withdrawn by ADR 0079",
       "date": "2026-12-31"
     }
   ]

@@ -4512,11 +4512,12 @@ fi
 if [ "$REVIEW_STATUS" = "PASS" ]; then
   echo "$JSON_OUTPUT" | jq -r '
     (.issues | map(select(.severity != "low" or
-       (((.source // "") | test("^(sast|lint):")) or ((.description // "") | test("^\\[(semgrep|shellcheck|markdownlint):")) | not)))) as $shown
+       ((.source | tostring | test("^(sast|lint):")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not)))) as $shown
     | ((.issues | length) - ($shown | length)) as $scan
     | if (.issues | length) == 0 then empty else
         "Non-blocking findings (the review passed; an edit now needs a new review):",
-        ($shown[] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
+        (($shown | sort_by(.severity == "low"))[:20][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
+        (if ($shown | length) > 20 then "  ... and \(($shown | length) - 20) more" else empty end),
         (if $scan > 0 then "  \($scan) low scanner finding(s) not listed" else empty end),
         "" end' || echo "⚠️  Could not list the non-blocking findings" >&2
 fi

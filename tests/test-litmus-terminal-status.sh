@@ -731,6 +731,13 @@ done
 teardown_fixture2_sandbox
 
 setup_fixture2_sandbox
+many=$(for n in {1..22}; do issue_2m $((n * 10)) low "remark $n" ""; printf ','; done)
+run_2m 3 "{\"status\":\"FAIL\",\"issues\":[${many}{\"file\":\"a.sh\",\"line\":900,\"severity\":\"medium\",\"confidence\":95,\"description\":7}]}"
+[[ "$rc_2m" = 0 && "$out_2m" == *"  [medium] a.sh:900 - 7"* && "$out_2m" == *"  ... and 3 more"* && "$out_2m" != *"- remark 20"* ]] \
+    || fail_2m "a long list is not capped with the medium finding first (rc=$rc_2m)"
+teardown_fixture2_sandbox
+
+setup_fixture2_sandbox
 run_2m 1 "{\"status\":\"PASS\",\"issues\":[$(issue_2m 40 low "unclear name" "")]} <promise>DONE</promise>" DONE
 [[ "$rc_2m" = 0 && "$out_2m" == *"Completion promise detected"* && "$out_2m" == *"  [low] a.sh:40 - unclear name"* ]] \
     || fail_2m "a PASS that ends on the completion promise does not list its finding (rc=$rc_2m)"

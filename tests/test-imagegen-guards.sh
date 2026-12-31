@@ -38,6 +38,9 @@ why_run() {  # why_run <script> <OUT> -> prints stderr
   bash "$script" --brief "$TMP/brief.txt" --out "$out" --provider agy 2>&1 >/dev/null
 }
 
+# A stub that is missing or not executable would let PATH fall through to the real provider.
+need_stub() { [[ -x "$1/$2" ]] || { echo "FAIL could not create the $2 stub"; exit 1; }; }
+
 echo "a minimal flat vector logo of a circle" > "$TMP/brief.txt"
 
 # 1. The script is valid shell.
@@ -50,6 +53,8 @@ CMD=$(awk '/^\*\*Step 2 — one Bash call/,0' "$SKILL" \
   | awk '/^```bash/{f=1;next} /^```$/{if(f)exit} f')
 if [[ "$CMD" != *'/skills/imagegen/scripts/generate.sh"'* ]]; then
   bad "the skill's Step 2 does not call generate.sh"
+elif ! bash -n -c "$CMD"; then
+  bad "the documented command is not valid shell"
 elif [[ "$CMD" != *"--brief '/"* || "$CMD" != *"--out '/"* ]]; then
   bad "the documented command lacks a single-quoted --brief or --out"
 else
@@ -82,6 +87,18 @@ mkdir -p "$TMP/open"; chmod 777 "$TMP/open"
 case "$(why_run "$GUARDS" "$TMP/open/hero.png")" in
   *"not provably private"*) ok "world-writable dir refused" ;;
   *) bad "world-writable: wrong or missing guard: $(why_run "$GUARDS" "$TMP/open/hero.png")" ;;
+esac
+
+# 3b. The same directory behind a symlink: the target's mode counts, not the link's.
+ln -s "$TMP/open" "$TMP/link"
+case "$(why_run "$GUARDS" "$TMP/link/hero.png")" in
+  *"not provably private (find: $TMP/link)"*) ok "world-writable dir behind a symlink refused" ;;
+  *) bad "symlinked world-writable dir: $(why_run "$GUARDS" "$TMP/link/hero.png")" ;;
+esac
+mkdir -p "$TMP/shut"; chmod 700 "$TMP/shut"; ln -s "$TMP/shut" "$TMP/shutlink"
+case "$(why_run "$GUARDS" "$TMP/shutlink/hero.png")" in
+  *"no regular asset produced"*) ok "private dir behind a symlink accepted" ;;
+  *) bad "symlinked private dir: $(why_run "$GUARDS" "$TMP/shutlink/hero.png")" ;;
 esac
 
 # 4. A private directory is NOT refused — the guard must be able to pass, not just fail.
@@ -139,6 +156,12 @@ esac
 mkdir -p "$TMP/stub2"
 printf '#!/bin/sh\ntouch "%s/DISPATCHED"\nexit 0\n' "$TMP" > "$TMP/stub2/codex"
 chmod +x "$TMP/stub2/codex"
+need_stub "$TMP/stub2" codex
+# The agy stub used in 8b. It exists before any case runs the full script, so a regression
+# in the option checks cannot reach the real, default provider.
+printf '#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\0\\002\\0\\0\\0\\002\\010\\002\\0\\0\\0" > asset.png\nprintf "no newline here"\n' > "$TMP/stub2/agy"
+chmod +x "$TMP/stub2/agy"
+need_stub "$TMP/stub2" agy
 refuses() {  # refuses <case> <expected reason> [generate.sh args...]
   local name=$1 want=$2 why; shift 2
   rm -f "$TMP/DISPATCHED"
@@ -151,6 +174,7 @@ refuses() {  # refuses <case> <expected reason> [generate.sh args...]
 refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED
 refuses "--codex-unconfined-ok=0" "unknown argument" --codex-unconfined-ok=0
 refuses "an option without its value" "needs a value" --src
+refuses "a second --provider" "given twice" --provider agy
 refuses "an option with an empty value" "needs a value" --src ''
 refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt" --codex-unconfined-ok
 
@@ -167,9 +191,8 @@ fi
 
 # 8b. A run that works publishes the file and names it on the last line. The provider's own
 #     reply names a temp path that is gone by then, so that must not be the path a caller
-#     is left with. The stub writes a PNG although .jpg was asked for.
-printf '#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\0\\002\\0\\0\\0\\002\\010\\002\\0\\0\\0" > asset.png\nprintf "no newline here"\n' > "$TMP/stub2/agy"
-chmod +x "$TMP/stub2/agy"
+#     is left with. The stub writes a PNG although .jpg was asked for, and replies without a
+#     newline.
 said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/published.jpg" 2>&1 )
 check "the last line names the published file" "$(tail -1 <<<"$said")" "published: $TMP/mine/published.png"
 said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 )
@@ -184,6 +207,7 @@ if [[ -f "$TMP/mine/published.png" && ! -e "$TMP/mine/published.jpg" ]]; then ok
 mkdir -p "$TMP/stub3"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/GROK_ARGS"\nexit 7\n' "$TMP" > "$TMP/stub3/grok"
 chmod +x "$TMP/stub3/grok"
+need_stub "$TMP/stub3" grok
 printf 'not an image at all\n' > "$TMP/mine/notes.txt"
 # a real 1x1 PNG, so the magic-number check has something valid to accept
 printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\0\001\0\0\0\001\010\002\0\0\0\220wS\336\0\0\0\012IDATx\234c\370\017\0\001\001\001\0\030\335\212\333\0\0\0\0IEND\256B`\202' \

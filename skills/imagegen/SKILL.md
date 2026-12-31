@@ -165,9 +165,9 @@ write confinement you have.
 
 ## Why the script's verification is not optional
 
-The reply is not evidence. Verification happens on `$ASSET` — inside the fresh
-working directory for codex and agy, inside the post-dispatch take directory for
-grok — *before* anything is published to `--out`. Those directories were empty
+The reply is not evidence. Verification happens on a copy that the script takes once the
+provider has exited, out of the fresh working directory (codex, agy) or grok's own
+session output, *before* anything is published to `--out`. Those directories were empty
 moments earlier, so a file existing there at all is evidence this dispatch
 produced it. Verifying the `--out` path instead would prove nothing when something already
 lived at that path: a provider that fails without writing leaves the old file

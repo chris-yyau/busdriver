@@ -42,10 +42,13 @@ die() {
 usage() {
   echo "usage: generate.sh --brief FILE --out ABS_PATH [--provider agy|codex|grok|grok-edit] [--src ABS_PATH] [--codex-unconfined-ok]"
 }
+SEEN=' '
 while [ $# -gt 0 ]; do
   case "$1" in
     --brief|--out|--provider|--src)
       [ -n "${2-}" ] || die "$1 needs a value"
+      case "$SEEN" in *" $1 "*) die "$1 given twice" ;; esac
+      SEEN="$SEEN$1 "
       case "$1" in
         --brief) BRIEF=$2 ;;
         --out) OUT=$2 ;;
@@ -93,7 +96,8 @@ mkdir -p "$DIR" || die "cannot create $DIR"
 # directory unreadable — produces the same empty output as a private directory, so
 # silence alone must not be read as proof. Only a find that EXITED 0 and printed
 # nothing counts; stderr is folded into the capture so a warning cannot pass as clean.
-PERM=$(find "$DIR" -maxdepth 0 \( -perm -g+w -o -perm -o+w \) -print 2>&1) \
+# -H: judge the directory a symlinked $DIR leads to, not the link.
+PERM=$(find -H "$DIR" -maxdepth 0 \( -perm -g+w -o -perm -o+w \) -print 2>&1) \
   || die "cannot inspect $DIR (find: ${PERM:-no output}) — refusing to publish"
 [ -z "$PERM" ] || die "refuse: $DIR is not provably private (find: $PERM)"
 # -e alone returns false for a dangling symlink, which a provider would then write through

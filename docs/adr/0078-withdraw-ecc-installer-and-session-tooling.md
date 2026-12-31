@@ -10,8 +10,9 @@ targets, repair, uninstall) and its session tooling (session inspection, state s
 skill evaluation). Busdriver is installed as a Claude Code plugin, so nothing here ever needed them. Measured on
 2026-12-31:
 
-- No hook, skill, command, agent, workflow or test loads any of these files. Outside `docs/`, only two places named one:
-  README.md (`scripts/doctor.js`) and `scripts/ci/validate-all.js` (`validate-install-manifests.js`).
+- No hook, skill, command, agent, workflow or test loads any of these files. Apart from `docs/`, the files themselves
+  and their `.upstream-sources.json` rows, only two places named one: README.md (`scripts/doctor.js`) and
+  `scripts/ci/validate-all.js` (`validate-install-manifests.js`).
 - Much of it cannot run. The `manifests/` and `schemas/` files the installer reads are not in the repository, so
   that validator checked nothing, and `sessions-cli.js` needs `sql.js`, which is not a dependency.
 - README said `doctor.js` shows the effective reviewer for each role. It reports install drift and knows nothing
@@ -23,7 +24,8 @@ skill evaluation). Busdriver is installed as a Claude Code plugin, so nothing he
 1. Delete the 57 files: the 16 command scripts, their `scripts/lib/` modules and
    `scripts/ci/validate-install-manifests.js`.
 2. Their 56 `.upstream-sources.json` rows become exact-path `rejected[]` records, so the upstream sync's
-   new-candidate report carries the answer. `scripts/lib/session-adapters/codex-worktree.js` never had a row.
+   new-candidate report carries the answer. `scripts/lib/session-adapters/codex-worktree.js` never had a row, but
+   upstream still ships it, so it gets a record too.
 3. Remove the two README mentions and the validator's entry. `scripts/lib/resolve-cli.sh` still decides the
    effective reviewer; there is no replacement diagnostic, because the old one never was one.
 

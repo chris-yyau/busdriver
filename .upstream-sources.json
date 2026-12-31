@@ -2527,6 +2527,12 @@
     },
     {
       "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/codex-worktree.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
       "upstream_path": "scripts/lib/session-adapters/dmux-tmux.js",
       "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
       "date": "2026-12-31"

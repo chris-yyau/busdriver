@@ -94,7 +94,7 @@ for f in "$T"/f/*; do
     merges=$((merges + 1))
     out=$(jq -Rs --arg cwd "$T/repo" '{tool_name: "Bash", tool_input: {command: .}, cwd: $cwd}' "$f" \
       | bash hooks/gate-scripts/pre-merge-gate.sh) || out="the gate exited non-zero"
-    if [[ "$out" != *"pr-grind has not declared"* ]]; then
+    if [[ "$out" != *"pr-grind has not declared this PR clean"* ]]; then
       echo "FAIL: the pre-merge gate refuses the fence at line $((10#${f##*/})) for another reason: ${out:0:300}"
       fail=$((fail + 1))
     fi

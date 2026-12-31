@@ -256,10 +256,11 @@ for site in dispatch resolve; do
 
   # Reads come back through the prefetch instead: fetched outside the sandbox in
   # the preflight's positive branch, handed to grok on the env line.
-  if [[ "$whole" == *"grok_hindsight_prefetch "* && "$arm" == *'BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX"'* ]]; then
-    pass "$where: prefetched Hindsight pages reach grok on the env line"
+  # Off until #1732: no hook in the private home (#1228) would show the pages.
+  if [[ "$whole" == *"_GROK_HINDSIGHT_CTX=''"* && "$whole" != *'grok_hindsight_prefetch "$'* && "$arm" == *'BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX"'* ]]; then
+    pass "$where: no review waits for Hindsight pages that nothing shows"
   else
-    fail "$where: grok arm lost the Hindsight prefetch or BUSDRIVER_GROK_HINDSIGHT — the memory hook would have nothing to show"
+    fail "$where: grok arm fetches Hindsight pages again (#1732 must also make grok see them), or lost BUSDRIVER_GROK_HINDSIGHT"
   fi
 
   # A repo can set CLAUDE_MEM_WORKER_PORT, so env -i must not carry it: the memory
@@ -2039,13 +2040,6 @@ if [[ -n "$_node" ]]; then
     pass "prefetch: a blueprint review queries the document, not a rubric longer than 2 KB"
   else
     fail "prefetch: blueprint review query was not the document ($_pf_out)"
-  fi
-  # dispatch.sh must not cut the prompt to the query cap before the delimiter
-  # search, or a >2 KB rubric hides the document.
-  if /usr/bin/grep -q 'grok_hindsight_prefetch "$(/usr/bin/head -c 65536 "$PROMPT_FILE")"' "$DISPATCH"; then
-    pass "prefetch: dispatch.sh hands over enough prompt to find the document"
-  else
-    fail "prefetch: dispatch.sh truncates the prompt before the document can be found"
   fi
   # Every value Hindsight reads as true skips it; a false value does not.
   for _pf_off in 1 true YES ' on ' false; do

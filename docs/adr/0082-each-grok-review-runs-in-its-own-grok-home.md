@@ -39,8 +39,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   switches would change.
 - **Hooks, skills, plugins, MCP credentials and folder trust are not copied.** Other global hooks of the operator, such
   as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
-  memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back, and will use
-  the pages that both arms still fetch before the review.
+  memory hook had delivered nothing since grok 1.0.116; until #1732 decides how it comes back, neither
+  arm fetches its pages.
 - **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards,
   so `grok --resume` still finds it. One that cannot be moved is kept beside the
   homes as `kept.*`, without the login, and the message says where.

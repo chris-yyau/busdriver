@@ -1938,7 +1938,7 @@ dispatch_one() {
             #   * HINDSIGHT_DISABLED=1: grok never shows SessionStart or
             #     UserPromptSubmit hook context to the model
             #     (vectorize-io/hindsight#5467), so a voice read nothing and
-            #     only retained its transcript. Reads come back another way:
+            #     only retained its transcript. Reads come back another way (off until #1732):
             #     grok_hindsight_prefetch (resolve-cli.sh) fetches the
             #     prompt-matched pages out here, outside the sandbox, and
             #     BUSDRIVER_GROK_HINDSIGHT carries them to the operator's
@@ -2086,9 +2086,11 @@ dispatch_one() {
                 # with a profile hint that is not why this voice was skipped.
                 :
             elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then   # "" = no fixture override
-            # 64 KB, not 2 KB: a blueprint prompt's rubric alone can fill 2 KB and
-            # hide the "Document to review:" line; the prefetch caps the query itself.
-            grok_hindsight_prefetch "$(/usr/bin/head -c 65536 "$PROMPT_FILE")"
+            # No prefetch until #1732: the private grok home leaves out the hook that
+            # would show its pages, so the review would wait for nothing.
+            _GROK_HINDSIGHT_CTX=''
+            # When it returns: hand it 64 KB, not 2 KB, because a blueprint prompt's
+            # rubric alone can hide the "Document to review:" line; it caps the query itself.
             # No CLAUDE_MEM_WORKER_PORT here: a repo can set it, so the memory hook
             # reads the port from the trusted home's ~/.claude-mem/settings.json.
             # #956: a PIPE, not `< "$PROMPT_FILE"`. On Linux grok reopens

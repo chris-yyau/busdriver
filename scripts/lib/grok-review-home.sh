@@ -16,7 +16,9 @@
 # open  prints `DIR=<path>` and exits 0, or prints `WHY=review-home` and exits 1.
 #       It never leaves a half-made home behind, and never falls back.
 # close moves the transcripts to ~/.grok/sessions and deletes the home. It
-#       always exits 0: the review is over, so a failure is only reported.
+#       always exits 0: the review is over, so a failure is only reported. Then
+#       it calls this file with `sweep <home>`, under bounded-run.sh, to finish
+#       homes that killed dispatches left.
 
 set -u
 umask 077

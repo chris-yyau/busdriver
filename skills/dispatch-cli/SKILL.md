@@ -73,9 +73,10 @@ agy, except on agy's stream rung: there it also pins the checkout's bank
 grok launches under `env -i` and does not receive the pair. It runs with
 `HINDSIGHT_DISABLED=1`, so it neither reads Hindsight's hook context nor retains a
 transcript: grok never shows SessionStart or UserPromptSubmit hook context to the
-model (vectorize-io/hindsight#5467), so those hooks could only write. Instead,
-busdriver fetches the prompt-matched pages outside grok's sandbox (read-only: no
-seeding, retain or self-update) and passes them as `BUSDRIVER_GROK_HINDSIGHT`.
+model (vectorize-io/hindsight#5467), so those hooks could only write. Busdriver can
+fetch the prompt-matched pages outside grok's sandbox (read-only: no seeding,
+retain or self-update) and pass them as `BUSDRIVER_GROK_HINDSIGHT`; that is off
+until #1732, because nothing in a review shows them (see below).
 
 **grok memory hook (optional, operator-installed).** grok shows the model context
 only from tool hooks, so `grok-hooks/busdriver-memory.py` runs on `PostToolUse` and,

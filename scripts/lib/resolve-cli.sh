@@ -4688,7 +4688,7 @@ execute_review() {
     #     UserPromptSubmit hook context to the model (vectorize-io/hindsight#5467),
     #     so a review read nothing and only retained its transcript. The pages
     #     come back through grok_hindsight_prefetch + BUSDRIVER_GROK_HINDSIGHT
-    #     instead (see that function). Revisit when that issue is fixed.
+    #     instead (see that function; off until #1732). Revisit when that issue is fixed.
     #   * GROK_CLAUDE_HOOKS_ENABLED=0 / GROK_CURSOR_HOOKS_ENABLED=0: hooks run
     #     outside the permission system, so no deny rule reaches them, and
     #     under strict anything grok spawns can write the CWD. Measured
@@ -4738,7 +4738,9 @@ execute_review() {
              # be taken as the command name. They must be in the environment
              # before /usr/bin/env is exec'd, because the dynamic loader acts on
              # them while loading env itself — too early for env's own `-i`.
-             grok_hindsight_prefetch "$2"
+             # No prefetch until #1732: the private grok home leaves out the hook that
+             # would show its pages, so the review would wait for nothing.
+             _GROK_HINDSIGHT_CTX=''
              _GRH_RC=0
              # No CLAUDE_MEM_WORKER_PORT here: a repo can set it, so the memory hook
              # reads the port from the trusted home's ~/.claude-mem/settings.json.

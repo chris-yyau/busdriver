@@ -66,11 +66,12 @@ Report:
 
 ### Phase 5: Security Scan
 Print file names only, never the matching text: a match may be a real secret, and printing it copies
-it into the session transcript and logs. No output means no match.
+it into the session transcript and logs. The search is broad on purpose, so ordinary text such as
+`task-list` matches too: check each file it names. No output means no match.
 ```bash
 ( set -e
 # Check for secrets
-grep -rlE '(^|[^[:alnum:]])sk-|BEGIN [A-Z ]*PRIVATE KEY' \
+grep -rlE 'sk-|BEGIN [A-Z ]*PRIVATE KEY' \
   --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . || [ $? -eq 1 ]
 grep -rliE 'api[_-]?key' \
   --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . || [ $? -eq 1 ]

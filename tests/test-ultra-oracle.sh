@@ -116,7 +116,7 @@ for in in -p -; do
 done
 # ...but not a link on another disk that has the same inode number: the old output goes
 rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; ln -s "$tmp/io/gone2" "$tmp/io/v.md"
-st="$(stat() { [[ "$3" == */other ]] && echo 1:7 || echo 2:7; }; ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+st="$(stat() { [ "$2" = %d:%i ] || { echo 7; return; }; [[ "$3" == */other ]] && echo 1:7 || echo 2:7; }; ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
 [ "$st" = error ] && [ ! -L "$tmp/io/v.md" ] && [ -L "$tmp/io/other" ] || { echo "FAIL a link with the same inode on another disk got '$st'"; FAIL=1; }
 # ...while one that is no output is an ordinary bad input: the old output goes, and .err says why
 rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; printf old > "$tmp/io/v.md"; printf 0 > "$tmp/io/v.md.rc"

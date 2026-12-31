@@ -165,8 +165,10 @@ runs an older plugin.
   runtime, and that grok is not blind.** The preflight checks the profile's text;
   grok enforces it. A deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a
   glob) makes grok run blind — exit 0 with every file read failing — and the
-  preflight does not detect it, nor a grok upgrade that changes enforcement. #1232
-  tracks a live probe for both, #1229 a runtime blindness check.
+  preflight does not detect it, nor a grok upgrade that changes enforcement. After a
+  grok upgrade, check both by hand: ask one dispatch to read a test file under `/tmp`
+  (must be refused) and a file in the checkout (must be read). An automatic check was
+  not worth building (#1229, #1232).
 
 Until the block is added, the lane refuses with `profile-migrate` and names this
 section (`grok_preflight_hint`, `scripts/lib/resolve-cli.sh`); a missing file refuses

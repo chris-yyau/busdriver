@@ -100,7 +100,7 @@ The **invariant** is what binds, not a recipe:
 
 **Reading the verdict — two traps, opposite directions:**
 
-- **A `PASS - No issues` line is NOT success.** The script prints it and THEN writes the diff-bound artifacts; if `write_codex_lead_verdict` or the marker write fails it prints `❌ Could not record…` and exits **1**. Require exit 0 *and* the log.
+- **A `PASS - No blocking issues` line is NOT success.** The script prints it and THEN writes the diff-bound artifacts; if `write_codex_lead_verdict` or the marker write fails it prints `❌ Could not record…` and exits **1**. Require exit 0 *and* the log.
 - **The exit code is only trustworthy when the command is redirect-only**, as above (`… > log 2>&1`). Add anything after it — `; echo done` — and the reported status is the *echo's* `0`, even on a FAIL. That wrapper form is what makes "the deep pass exits 0 on FAIL" look like a script bug when it is the caller's.
 
 **Do not build a poll/sentinel/`Monitor` around this.** Each was tried here and is wrong:

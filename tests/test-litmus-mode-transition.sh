@@ -1163,7 +1163,7 @@ new_sandbox; echo pass > .mock/mode; INIT 5 >/dev/null 2>&1
 rc=0; RUN >/dev/null 2>&1 || rc=$?
 sleep 3
 check "watchdog negative: a completed, reaped review is never signalled and leaves no orphan" '[ "$rc" = 0 ] && [ ! -e .mock/orphan-alive ]'
-check "watchdog negative: a healthy run still releases its lock and completes normally" '[ ! -e .claude/litmus-review.lock ] && grep -q "PASS - No issues found" "$S/.mock/run.log"'
+check "watchdog negative: a healthy run still releases its lock and completes normally" '[ ! -e .claude/litmus-review.lock ] && grep -q "PASS - No blocking issues found" "$S/.mock/run.log"'
 echo fail > .mock/mode
 
 # A GROUP THAT DID NOT EXIST WHEN THE WATCHDOG LOOKED. This is the case the SIGKILL check

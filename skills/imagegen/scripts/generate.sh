@@ -46,7 +46,8 @@ SEEN=' '
 while [ $# -gt 0 ]; do
   case "$1" in
     --brief|--out|--provider|--src)
-      [ -n "${2-}" ] || die "$1 needs a value"
+      # A value that looks like an option is a forgotten value (a file so named: ./--name).
+      case "${2-}" in ""|--*) die "$1 needs a value" ;; esac
       case "$SEEN" in *" $1 "*) die "$1 given twice" ;; esac
       SEEN="$SEEN$1 "
       case "$1" in
@@ -64,6 +65,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Every bad option is refused here, before anything is created.
+case "$PROVIDER" in agy|codex|grok|grok-edit) ;; *) die "unknown provider: $PROVIDER" ;; esac
 # Any other provider would ignore these and spend a dispatch the caller did not mean.
 [ -z "$SRC" ] || [ "$PROVIDER" = grok-edit ] || die "--src needs --provider grok-edit"
 [ -z "$CODEX_UNCONFINED_OK" ] || [ "$PROVIDER" = codex ] || die "--codex-unconfined-ok needs --provider codex"

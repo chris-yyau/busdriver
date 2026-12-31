@@ -65,8 +65,8 @@ fi
 #     every run. The command the skill documents now must get through its classifier.
 verdict=$(CMD="$CMD" python3 -c 'import json, os
 print(json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD"]}}))' \
-  | python3 -I "$ROOT/hooks/gate-scripts/lib/marker_check.py")
-check "the gate classifier lets the documented command through" "$verdict" "OK|"
+  | python3 -I "$ROOT/hooks/gate-scripts/lib/marker_check.py"); rc=$?
+check "the gate classifier lets the documented command through" "$rc $verdict" "0 OK|"
 
 # 2. A relative $OUT is refused (the providers all need an absolute path).
 case "$(why_run "$GUARDS" 'relative/hero.png')" in
@@ -118,6 +118,10 @@ esac
 #    exactly that, so the directory here must not exist beforehand.
 ( bash "$GUARDS" --brief "/nonexistent/brief.txt" --out "$TMP/nodir/hero.png" --provider agy >/dev/null 2>&1 )
 if [ -e "$TMP/nodir" ]; then bad "bad brief created $TMP/nodir"; else ok "bad brief creates nothing"; fi
+
+# 5a. So must a mistyped provider.
+why=$( bash "$GUARDS" --brief "$TMP/brief.txt" --out "$TMP/nodir/hero.png" --provider agr 2>&1 >/dev/null )
+if [[ "$why" == *"unknown provider: agr"* && ! -e "$TMP/nodir" ]]; then ok "unknown provider refused before anything is created"; else bad "unknown provider: $why"; fi
 
 # 5b. A brief whose name starts with a dash is a file, never an option of cat.
 cp "$TMP/brief.txt" "$TMP/-n"
@@ -179,6 +183,7 @@ refuses "--codex-unconfined-ok=0" "unknown argument" --codex-unconfined-ok=0
 refuses "an option without its value" "needs a value" --src
 refuses "a second --provider" "given twice" --provider agy
 refuses "a second --codex-unconfined-ok" "given twice" --codex-unconfined-ok --codex-unconfined-ok
+refuses "an option followed by another option" "--src needs a value" --src --codex-unconfined-ok
 refuses "an option with an empty value" "needs a value" --src ''
 refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt" --codex-unconfined-ok
 

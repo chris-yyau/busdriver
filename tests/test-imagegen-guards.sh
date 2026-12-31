@@ -119,10 +119,6 @@ esac
 ( bash "$GUARDS" --brief "/nonexistent/brief.txt" --out "$TMP/nodir/hero.png" --provider agy >/dev/null 2>&1 )
 if [ -e "$TMP/nodir" ]; then bad "bad brief created $TMP/nodir"; else ok "bad brief creates nothing"; fi
 
-# 5a. So must a mistyped provider.
-why=$( bash "$GUARDS" --brief "$TMP/brief.txt" --out "$TMP/nodir/hero.png" --provider agr 2>&1 >/dev/null )
-if [[ "$why" == *"unknown provider: agr"* && ! -e "$TMP/nodir" ]]; then ok "unknown provider refused before anything is created"; else bad "unknown provider: $why"; fi
-
 # 5b. A brief whose name starts with a dash is a file, never an option of cat.
 cp "$TMP/brief.txt" "$TMP/-n"
 why=$( cd "$TMP" && bash "$GUARDS" --brief -n --out "$TMP/mine/dash.png" --provider agy 2>&1 >/dev/null </dev/null )
@@ -154,8 +150,8 @@ esac
 #    unacknowledged run must NOT reach codex, and an acknowledged one MUST — a gate that
 #    refuses everything is not a control, it is a deletion. Only the flag itself accepts:
 #    not a variable exported by the caller, and not `--codex-unconfined-ok=0`.
-#    Cases 8, 8b and 9 run the FULL script (the acknowledgement lives in the stripped
-#    codex branch), so the providers are stubbed: nothing real is dispatched even if the
+#    Every refusal must also come before anything is created. Cases 8, 8b and 9 run the
+#    FULL script, so the providers are stubbed: nothing real is dispatched even if the
 #    guard regresses, and the stub's marker is the proof of which way it went.
 mkdir -p "$TMP/stub2"
 printf '#!/bin/sh\ntouch "%s/DISPATCHED"\nexit 0\n' "$TMP" > "$TMP/stub2/codex"
@@ -170,22 +166,25 @@ printf '#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\0\\00
 chmod +x "$TMP/stub2/agy"
 need_stub "$TMP/stub2" agy
 refuses() {  # refuses <case> <expected reason> [generate.sh args...]
-  local name=$1 want=$2 why; shift 2
+  local name=$1 want=$2 why rc; shift 2
   rm -f "$TMP/DISPATCHED"
   # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
-  why=$( env CODEX_UNCONFINED_OK=1 PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/codex-$RANDOM.png" --provider codex "$@" 2>&1 >/dev/null )
-  if [[ -e "$TMP/DISPATCHED" ]]; then bad "$name dispatched codex"
-  elif [[ "$why" == *"$want"* ]]; then ok "$name refuses"
-  else bad "$name: unexpected failure: $why"; fi
+  why=$( env CODEX_UNCONFINED_OK=1 PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/nodir/x.png" "$@" 2>&1 >/dev/null ); rc=$?
+  if [[ -e "$TMP/DISPATCHED" || -e "$TMP/nodir" ]]; then bad "$name got past the option checks"; rm -rf "$TMP/nodir"
+  elif [[ "$rc" == 1 && "$why" == *"$want"* ]]; then ok "$name refuses"
+  else bad "$name: unexpected failure ($rc): $why"; fi
 }
-refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED
-refuses "--codex-unconfined-ok=0" "unknown argument" --codex-unconfined-ok=0
-refuses "an option without its value" "needs a value" --src
-refuses "a second --provider" "given twice" --provider agy
+refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED --provider codex
+refuses "--codex-unconfined-ok=0" "unknown argument" --provider codex --codex-unconfined-ok=0
+refuses "--codex-unconfined-ok without codex" "needs --provider codex" --codex-unconfined-ok
 refuses "a second --codex-unconfined-ok" "given twice" --codex-unconfined-ok --codex-unconfined-ok
-refuses "an option followed by another option" "--src needs a value" --src --codex-unconfined-ok
-refuses "an option with an empty value" "needs a value" --src ''
-refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt" --codex-unconfined-ok
+refuses "a second --provider" "given twice" --provider codex --provider agy
+refuses "an unknown provider" "unknown provider: agr" --provider agr
+refuses "an option without its value" "--src needs a value" --src
+refuses "an option with an empty value" "--src needs a value" --src ''
+refuses "an option followed by another option" "--src needs a value" --src --provider agy
+refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt"
+refuses "grok-edit without --src" "needs an absolute" --provider grok-edit
 
 #    ...and the flag opens it. Without this the gate could refuse
 #    unconditionally — killing the route outright — and every assertion above would
@@ -205,10 +204,6 @@ fi
 said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/published.jpg" 2>&1 ); rc=$?
 check "a run that publishes exits 0" "$rc" 0
 check "the last line names the published file" "$(tail -1 <<<"$said")" "published: $TMP/mine/published.png"
-case "$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/ack.png" --codex-unconfined-ok 2>&1 )" in
-  *"needs --provider codex"*) ok "the codex flag without --provider codex is refused" ;;
-  *) bad "the codex flag was accepted for the default provider" ;;
-esac
 said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 ); rc=$?
 check "a run that keeps its extension publishes and exits 0" "$rc$(file -b "$TMP/mine/same.png" | cut -c1-4)" "0PNG "
 check "the last line stands alone after a reply without a newline" "$(tail -1 <<<"$said")" "published: $TMP/mine/same.png"

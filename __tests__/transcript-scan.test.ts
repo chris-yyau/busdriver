@@ -193,7 +193,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     writeFileSync(quiet, text([user('[Request interrupted by user]')]));
     runHook(SESSION_END, home, quiet);
     expect(summaryBlock(home)).toContain('- [Request interrupted by user]');
-    appendFileSync(quiet, text([user('<task-notification>x</task-notification>', { promptSource: 'system' })]));
+    appendFileSync(quiet, text([user([{ type: 'image', source: {} }], { promptSource: 'typed' })]));   // no text of its own
     runHook(SESSION_END, home, quiet);
     expect(summaryBlock(home)).toContain('Total user messages: 0');
 

@@ -52,7 +52,6 @@ function addFirstSeen(list, value, cap) {
 const TYPED_COMMAND = /^<(?:command-name|command-message|bash-input)>/;
 
 function addUserText(s, entry, text) {
-  if (entry.promptSource) s.hasSources = true;
   const fromUser = entry.promptSource
     ? entry.promptSource !== 'system'
     : entry.origin?.kind === 'human' || entry.origin?.kind === 'channel';
@@ -87,6 +86,7 @@ function addSummaryLine(s, line) {
           ? rawContent.map(c => (c && c.text) || '').join(' ')
           : '';
       const cleaned = stripAnsi(text).trim();
+      if (entry.promptSource) s.hasSources = true;
       if (cleaned) addUserText(s, entry, cleaned);
     }
 

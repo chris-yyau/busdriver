@@ -67,6 +67,10 @@ describe('cost-tracker rate table', () => {
     for (const first of [line('a', {}), { id: 'a', model }]) {
       expect(costOf([first, haiku, ...others, { ...line('a'), model: '' }])).toBeCloseTo(71 * one + costOf([haiku]), 6);
     }
+    // A line with neither usage nor id says nothing about the next one.
+    expect(costOf([line('a'), { model: 'claude-haiku-4-5' }, { model: '', usage }])).toBeCloseTo(2 * one, 6);
+    expect(costOf([line('a'), { id: 'b', model: 'claude-haiku-4-5' }, { ...haiku, model: '' }, { model: '', usage }])).toBeCloseTo(one + 2 * costOf([haiku]), 6);
+    expect(costOf([line('a'), { id: 'b', model: '', usage }, { id: 'b', model: 'claude-haiku-4-5' }, { model: '', usage }])).toBeCloseTo(one + 2 * costOf([haiku]), 6);
     // However many others come in between.
     expect(costOf(others.flatMap(o => [line('a'), o]))).toBeCloseTo(71 * one, 6);
     expect(costOf([line('a'), ...others, line('a')])).toBeCloseTo(71 * one, 6);

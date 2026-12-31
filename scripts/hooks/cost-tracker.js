@@ -166,7 +166,7 @@ function amounts([model, inp, out, cw, cr, cacheWrite1h]) {
 // 9,000 (3 of 439 real sessions) the state outgrows the scan cache and a run rereads the file, about 30 ms.
 function addUsage(t, line) {
   const msg = assistantMessage(line);
-  if (!msg) return;
+  if (!msg || !(msg.usage || msg.id)) return;   // with neither, a line says nothing about any reply
 
   // Kept as a string, since the total is cached as JSON; any other truthy id is converted, as getRates did before #1336.
   // Converted before the check, so a wrapped 'unknown' or an empty array keeps the previous model too;

@@ -19,6 +19,7 @@ pass=0 fail=0
 T=$(mktemp -d -t completion-careful.XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/f" || exit 1
+git init -q "$T/repo" || exit 1
 # One file per bash fence, named by the line it starts on, its body unindented
 # as Markdown unindents it. The document's placeholders are filled with values
 # of the shape the dispatcher supplies; an upper-case one this list does not
@@ -79,7 +80,7 @@ if ! awk -v dir="$T" '
   fail=$((fail + 1))
 fi
 
-fences=0
+fences=0 merges=0
 : >"$T/calls"
 for f in "$T"/f/*; do
   [[ -f "$f" ]] || continue
@@ -87,6 +88,17 @@ for f in "$T"/f/*; do
   cmd=$(cat "$f" && printf x) || { echo "FAIL: cannot read $f"; fail=$((fail + 1)); continue; }
   cmd=${cmd%x}  # keeps the trailing newline a line continuation needs
   check "fence at line $((10#${f##*/}))" allow "$cmd"
+  # The pre-merge gate must read a merge fence through to the missing clean marker: quotes in its
+  # comments made the gate see five merges, then an unresolvable cd (#1707).
+  if grep -F 'gh pr merge' "$f" >/dev/null; then
+    merges=$((merges + 1))
+    out=$(jq -Rs --arg cwd "$T/repo" '{tool_name: "Bash", tool_input: {command: .}, cwd: $cwd}' "$f" \
+      | bash hooks/gate-scripts/pre-merge-gate.sh) || out="the gate exited non-zero"
+    if [[ "$out" != *"pr-grind has not declared this PR clean"* ]]; then
+      echo "FAIL: the pre-merge gate refuses the fence at line $((10#${f##*/})) for another reason: ${out:0:300}"
+      fail=$((fail + 1))
+    fi
+  fi
   # Claude Code refuses a Bash call that runs rm on a path it cannot resolve, which stalls the
   # merge just as an "ask" does (CHR-48): a fence removes files only through a script.
   # rm by name or by path (/bin/rm); a quoted mention fails too, which is the safe side.
@@ -130,6 +142,10 @@ fi
 texts=$(cat "$T/texts" 2>/dev/null) || texts=missing
 if [[ "$want" != 15 || "$texts" != 5 ]]; then
   echo "FAIL: $DOC has $want bash/sh and $texts text fences, expected 15 and 5"
+  fail=$((fail + 1))
+fi
+if [[ "$merges" != 2 ]]; then
+  echo "FAIL: $merges fences run the merge, expected 2 (default and auto-admin)"
   fail=$((fail + 1))
 fi
 # Bytes the line split above does not see or reads differently: any control

@@ -75,11 +75,11 @@ if [ "$PROVIDER" = grok-edit ]; then
   # absolute, or image_edit resolves it against --cwd "$WORK" and finds nothing
   case "$SRC" in /*) ;; *) die "grok-edit needs an absolute \$SRC";; esac
   [ -f "$SRC" ] && [ ! -L "$SRC" ] || die "no such source (or not a regular file): $SRC"
-  SRCKIND=$(file -b "$SRC")
-  case "$SRCKIND" in
+  SRCID=$(cksum < "$SRC" && file -b "$SRC") || die "unreadable source: $SRC"
+  case "${SRCID#*$'\n'}" in
     PNG\ image*)  SRCEXT=png ;;
     JPEG\ image*) SRCEXT=jpg ;;
-    *) die "grok-edit needs a PNG or JPEG source, got: $SRCKIND" ;;
+    *) die "grok-edit needs a PNG or JPEG source, got: ${SRCID#*$'\n'}" ;;
   esac
 fi
 
@@ -113,9 +113,11 @@ trap 'die "interrupted"' INT TERM
 
 case "$OUT" in
   *[[:cntrl:]]*) die "refuse: \$OUT holds a control character, so its path could not be reported on one line" ;;
+  */|*/.|*/..) die "refuse: \$OUT must name a file, not a folder: $OUT" ;;
   /*) ;;
   *) die "refuse: \$OUT must be absolute" ;;
 esac
+[ ! -d "$OUT" ] || die "refuse: \$OUT must name a file, not a folder: $OUT"
 
 # Read the brief BEFORE creating anything, so a typo'd path fails without leaving
 # directories behind. This has to precede the mkdir below, not merely the dispatch.
@@ -257,7 +259,7 @@ grok|grok-edit)
     # definition, and it is yours to vouch for.)
     SRCSTAGE="$WORK/source.$SRCEXT"
     cp "$SRC" "$SRCSTAGE" || die "could not stage the source image"
-    [ "$(file -b "$SRCSTAGE")" = "$SRCKIND" ] || die "the source image changed during this run: $SRC"
+    [ "$(cksum < "$SRCSTAGE" && file -b "$SRCSTAGE")" = "$SRCID" ] || die "the source image changed during this run: $SRC"
     RAW=$(grok -p "Use image_edit on the image at $SRCSTAGE: $PROMPT, keep everything else identical. Do not copy or move any files. Reply with only the absolute path of the file image_edit produced." \
       --sandbox workspace --permission-mode default --allow image_edit --disable-web-search --cwd "$WORK") || die "grok dispatch failed"
   else

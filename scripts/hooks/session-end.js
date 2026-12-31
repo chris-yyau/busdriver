@@ -53,11 +53,13 @@ const TYPED_COMMAND = /^<(?:command-name|command-message|bash-input)>/;
 
 function addUserText(s, entry, text) {
   if (entry.promptSource) s.hasSources = true;
-  if (entry.promptSource === 'system') return;
-  if (!entry.promptSource && (entry.isCompactSummary || (entry.isMeta && !entry.origin))) return;
+  const fromUser = entry.promptSource
+    ? entry.promptSource !== 'system'
+    : entry.origin?.kind === 'human' || entry.origin?.kind === 'channel';
+  if (!fromUser && (entry.promptSource || entry.origin || entry.isMeta || entry.isCompactSummary)) return;
   addLast(s.unmarkedToo, text);
   s.unmarkedTooTotal++;
-  if (entry.promptSource || entry.origin || TYPED_COMMAND.test(text)) {
+  if (fromUser || TYPED_COMMAND.test(text)) {
     addLast(s.typed, text);
     s.typedTotal++;
   }

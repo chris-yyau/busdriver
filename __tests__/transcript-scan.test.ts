@@ -167,6 +167,7 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       user('skill body', { isMeta: true }),
       user('Another Claude session sent a message', { isMeta: true, promptSource: 'system', origin: { kind: 'peer' } }),
       user('<task-notification>x</task-notification>', { promptSource: 'system', origin: { kind: 'task-notification' } }),
+      user('message from the coordinator', { isMeta: true, origin: { kind: 'coordinator' } }),
       ...['<local-command-stdout>x</local-command-stdout>', '<bash-stdout>x</bash-stdout><bash-stderr></bash-stderr>', '[Request interrupted by user]', '[Request interrupted by user for tool use]'].map(t => user(t)),
     ];
     writeFileSync(transcript, text([...noise, tool]));
@@ -179,11 +180,12 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       user('<bash-stdout> is shown twice', { promptSource: 'typed' }),   // typed, whatever it starts with
       user([{ type: 'text', text: 'then the logout' }], { promptSource: 'queued' }),
       user('from a channel', { isMeta: true, origin: { kind: 'channel' } }),
+      user('no source but human', { origin: { kind: 'human' } }),
       user('<command-name>/pr-grind</command-name>'),
       user('<bash-input>ls</bash-input>'),
     ]));
     runHook(SESSION_END, home, transcript);
-    expect(summaryBlock(home)).toContain('### Tasks\n- <bash-input>date</bash-input>\n- fix the login\n- <bash-stdout> is shown twice\n- then the logout\n- from a channel\n- <command-name>/pr-grind</command-name>\n- <bash-input>ls</bash-input>\n\n### Stats\n- Total user messages: 7\n');
+    expect(summaryBlock(home)).toContain('### Tasks\n- <bash-input>date</bash-input>\n- fix the login\n- <bash-stdout> is shown twice\n- then the logout\n- from a channel\n- no source but human\n- <command-name>/pr-grind</command-name>\n- <bash-input>ls</bash-input>\n\n### Stats\n- Total user messages: 8\n');
 
     // Nothing is left once the first source arrives: the earlier list is replaced, not kept.
     const quiet = join(home, 'quiet', SID + '.jsonl');

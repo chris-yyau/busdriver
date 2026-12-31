@@ -116,10 +116,11 @@ rm -rf "$B/run.abcdef"
 
 # A home a killed dispatch left: past its deadline it goes, its transcript kept.
 # One still inside it stays, as does one whose deadline is missing or no number.
+mkdir -p "$B/run.zzzzz9"; echo 1600000000 > "$B/run.zzzzz9/expires"
 mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.nodate" "$B/run.longer" "$B/run.broken"
 echo x > "$B/run.broken/expires"; echo 1600000000 > "$B/run.abcdef/expires"; echo $(($(date +%s) + 9999)) > "$B/run.longer/expires"
 open
-[[ ! -e "$B/run.abcdef" && -d "$B/run.nodate" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a home past its deadline is cleared; one inside it, or without a readable one, is left" || fail "prune: $(ls -A "$B")"
+[[ ! -e "$B/run.abcdef" && -d "$B/run.zzzzz9" && -d "$B/run.nodate" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a home past its deadline is cleared, one per review; one inside it, or without a readable one, is left" || fail "prune: $(ls -A "$B")"
 
 reset; rm "$G/auth.json"
 open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"

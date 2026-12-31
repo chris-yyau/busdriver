@@ -40,7 +40,7 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.XXXXXX` (mode 700),
 - **Hooks, skills, plugins, MCP credentials and folder trust are not copied.** Other global hooks of the operator, such
   as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
   memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back.
-- **The transcript is moved to `~/.grok/sessions`** afterwards, so `grok --resume` still finds it. One
+- **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards, so `grok --resume` still finds it. One
   that cannot be moved stays where it is, without the login, until someone looks: the message names the place.
 
 ## Consequences

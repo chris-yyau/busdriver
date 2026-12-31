@@ -42,8 +42,9 @@ is_home() {
 
 # A finished home: keep its transcripts where grok's own sessions live, then
 # delete it. A session is a directory below its project's one; grok's own
-# commands/ sits there too. grok could write under sessions/, so no link is
-# moved or followed, and nothing already there is replaced. Whatever the reason,
+# commands/ and prompt history sit there too, and go. grok could write under
+# sessions/, so no link in place of a directory is followed, and nothing already
+# there is replaced. A session moves as it is, by a rename. Whatever the reason,
 # a session still here after that, or a tree that cannot be searched for one,
 # keeps sessions/; only the rest, the login included, goes.
 finish() {
@@ -91,15 +92,17 @@ fi
 # its time budget and a day of slack (the review's own clock starts later). A
 # directory without one is not such a home, or holds only transcripts that
 # could not be moved: it is left alone, as is one that cannot be read as past.
+# Stops at the first one it clears, so a backlog never holds a review up.
 now="$(/bin/date +%s)"
 [[ "$now" =~ ^[0-9]+$ && "${3:-}" =~ ^0*([0-9]{1,9})$ ]] || why
 until=$((now + 10#${BASH_REMATCH[1]} + 86400))
 for old in "$base"/run.*; do
   is_home "$old" && [[ -f "$old/expires" && ! -L "$old/expires" ]] || continue
-  exp="$(/usr/bin/head -c 20 "$old/expires" 2>/dev/null)"
+  exp="$(/usr/bin/head -c 20 "$old/expires" 2>/dev/null)" || continue
   [[ "$exp" =~ ^[0-9]{1,12}$ ]] || continue
   (( 10#$exp <= now )) || continue
   finish "$old"
+  [[ -e "$old/expires" ]] || break
 done
 
 dir="$(/usr/bin/mktemp -d "$base/run.XXXXXX" 2>/dev/null)" || { dir=""; why; }

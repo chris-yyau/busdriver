@@ -172,6 +172,48 @@ print(json.dumps({"tool_name":"Bash","cwd":sys.argv[1],
     | (cd "$WORK" && bash "$GATE") 2>/dev/null
 }
 
+# The generated matrices below hold hundreds of independent cases, and one gate run at a time
+# made them half of this suite's time (#768). Queue them, then run the queue through the same
+# gate several at a time. Every worker has ended when _batch_run returns, so no timing check
+# later in the suite shares the machine with one.
+_BATCH="$WORK/.git/batch-cases" _BATCH_N=0
+_batch_add() {   # <expected: allow|block> <command>
+    printf '%s\0%s\0' "$1" "$2" >>"$_BATCH"; _BATCH_N=$((_BATCH_N + 1))
+}
+_batch_run() {   # <label> -> _BATCH_PASS, _BATCH_FAIL; prints each wrong verdict
+    local out last
+    out="$(python3 - "$WORK" "$GATE" "$1" "$_BATCH" <<'PY'
+import json, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+WORK, GATE, LABEL, QUEUE = sys.argv[1:]
+with open(QUEUE, encoding="utf-8", errors="surrogateescape") as f:
+    words = f.read().split("\0")[:-1]
+cases = list(zip(words[::2], words[1::2]))
+
+def decision(case):
+    p = subprocess.run(["bash", GATE], cwd=WORK, capture_output=True, text=True,
+                       input=json.dumps({"tool_name": "Bash", "cwd": WORK,
+                                         "tool_input": {"command": case[1]}}))
+    return "block" if '"block"' in p.stdout else "allow"
+
+with ThreadPoolExecutor(min(os.cpu_count() or 1, 8)) as pool:
+    wrong = [c for c, got in zip(cases, pool.map(decision, cases)) if got != c[0]]
+for want, cmd in wrong:
+    print("  FAIL  %s: %s (want %s)" % (LABEL, cmd, want))
+print(len(cases) - len(wrong), len(wrong))
+PY
+)"
+    last="${out##*$'\n'}"
+    _BATCH_PASS="${last% *}" _BATCH_FAIL="${last#* }"
+    # A runner that died, or lost a case, must not read as "nothing wrong".
+    if [[ ! "$last" =~ ^[0-9]+\ [0-9]+$ ]] || (( _BATCH_PASS + _BATCH_FAIL != _BATCH_N )); then
+        printf '  FAIL  %s: the batch runner did not judge all %d cases (last line: %s)\n' "$1" "$_BATCH_N" "$last"
+        _BATCH_PASS=0 _BATCH_FAIL="$_BATCH_N"
+    fi
+    [[ "$out" != *$'\n'* ]] || printf '%s\n' "${out%$'\n'*}"
+    rm -f "$_BATCH"; _BATCH_N=0
+}
+
 echo "── item 4: read-only commands that MENTION a verb must be ALLOWED ──"
 
 check "grep whose PATTERN contains 'rm |mv '" allow \
@@ -235,13 +277,7 @@ check "timeout wrapper hiding rm" block "$(bash_decision "timeout 5 rm x")"
 # place, so the whole set is driven instead: every launcher, against a write payload, a
 # read payload, and (where the launcher has one) the -c STRING form, which is a second
 # spelling a wrapper entry alone does not cover.
-_WR_FAIL=0 _WR_PASS=0
-_wr() {  # <expected> <command>
-    local got="allow"
-    case "$(bash_decision "$2")" in *'"block"'*) got="block" ;; esac
-    if [[ "$got" == "$1" ]]; then _WR_PASS=$((_WR_PASS + 1))
-    else _WR_FAIL=$((_WR_FAIL + 1)); printf "  FAIL  wrapper: %s (want %s)\n" "$2" "$1"; fi
-}
+_wr() { _batch_add "$1" "$2"; }   # <expected> <command>
 # Each entry is `<basename>:<launcher as invoked>` so the PARITY check below can prove
 # the matrix covers every launcher the classifier knows, instead of trusting that
 # whoever last edited _WRAPPERS remembered to add a case here.
@@ -449,10 +485,11 @@ fi
 for _w in "sudo" "timeout 5" "nohup" "flock /tmp/x.lock" "script -q /dev/null"; do
     _wr block "$_w grep rm notes.txt"
 done
-if [[ "$_WR_FAIL" -eq 0 ]]; then
-    ok "every launcher resolves its payload ($_WR_PASS spellings)"
+_batch_run wrapper
+if [[ "$_BATCH_FAIL" -eq 0 ]]; then
+    ok "every launcher resolves its payload ($_BATCH_PASS spellings)"
 else
-    no "launcher payload spellings" "$_WR_FAIL of $((_WR_PASS + _WR_FAIL)) wrong"
+    no "launcher payload spellings" "$_BATCH_FAIL of $((_BATCH_PASS + _BATCH_FAIL)) wrong"
 fi
 # ── watch: the payload must be found WITHOUT locating the command start ─────
 # `watch CMD` joins its non-option arguments and runs them through `sh -c`, so the
@@ -464,13 +501,7 @@ fi
 # is here to pin the actual invariant, which is that an option NOBODY has heard of
 # must behave identically. A regression that reintroduces an arity table fails on that
 # line specifically, which is the point of it.
-_WATCH_FAIL=0 _WATCH_PASS=0
-_wa() {   # <expected> <command>
-    local got="allow"
-    case "$(bash_decision "$2")" in *'"block"'*) got="block" ;; esac
-    if [[ "$got" == "$1" ]]; then _WATCH_PASS=$((_WATCH_PASS + 1))
-    else _WATCH_FAIL=$((_WATCH_FAIL + 1)); printf "  FAIL  watch: %s (want %s)\n" "$2" "$1"; fi
-}
+_wa() { _batch_add "$1" "$2"; }   # <expected> <command>
 for _opt in "" "-d" "-n 1" "-n1" "-dn 1" "--interval=1" "--shotsdir logs" \
             "-s logs" "--equexit 5" "--some-future-option val"; do
     _wa block  "watch $_opt 'rm -f src/file'"
@@ -491,10 +522,11 @@ _wa block "watch 'a|rm x'"
 _wa block "watch -x rm -f src/file"       # --exec skips the shell; over-read on purpose
 _wa allow "watch -d ls -la"
 _wa allow "echo watch rm -rf src"         # `watch` as plain DATA stays inert
-if [[ "$_WATCH_FAIL" -eq 0 ]]; then
-    ok "watch resolves its payload under every option spelling ($_WATCH_PASS cases)"
+_batch_run watch
+if [[ "$_BATCH_FAIL" -eq 0 ]]; then
+    ok "watch resolves its payload under every option spelling ($_BATCH_PASS cases)"
 else
-    no "watch payload spellings" "$_WATCH_FAIL of $((_WATCH_PASS + _WATCH_FAIL)) wrong"
+    no "watch payload spellings" "$_BATCH_FAIL of $((_BATCH_PASS + _BATCH_FAIL)) wrong"
 fi
 # THE INVARIANT ITSELF, rather than another list of spellings. `watch X` runs X, so its
 # verdict must EQUAL the verdict on X alone -- no more, no less. Three separate drafts of
@@ -508,7 +540,8 @@ fi
 # the gate still blocks it. Comparing the rung instead of the decision reports a mismatch
 # that is not one -- measured, which is why this reads the real verdict.
 _PROP="$(python3 - "$WORK" "$GATE" <<'PY'
-import json, subprocess, sys
+import json, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
 WORK, GATE = sys.argv[1], sys.argv[2]
 
 def decision(cmd):
@@ -531,20 +564,19 @@ WRAPS = [
     lambda p: "'  " + p + "'",          # leading padding the shell ignores
     lambda p: "'" + p + "  '",          # trailing padding
 ]
-bad = []
-for p in PAYLOADS:
-    bare = decision(p)
-    for o in OPTS:
-        for w in WRAPS:
-            if decision("watch " + o + w(p)) != bare:
-                bad.append("watch %s%s disagrees with bare (bare=%s)" % (o, w(p), bare))
-print(len(PAYLOADS) * len(OPTS) * len(WRAPS))
+wrapped = [(p, "watch " + o + w(p)) for p in PAYLOADS for o in OPTS for w in WRAPS]
+with ThreadPoolExecutor(min(os.cpu_count() or 1, 8)) as pool:
+    bare = dict(zip(PAYLOADS, pool.map(decision, PAYLOADS)))
+    got = list(pool.map(decision, [c for _, c in wrapped]))
+bad = ["%s disagrees with bare (bare=%s)" % (c, bare[p])
+       for (p, c), g in zip(wrapped, got) if g != bare[p]]
+print(len(got))
 for b in bad[:6]:
     print("MISMATCH " + b)
 PY
 )"
 _PROP_N="$(printf '%s\n' "$_PROP" | head -1)"
-if ! printf '%s\n' "$_PROP" | grep -q MISMATCH; then
+if [[ "$_PROP_N" =~ ^[0-9]+$ ]] && ! grep -q MISMATCH <<<"$_PROP"; then
     ok "watch is verdict-transparent: wrapped == bare for all $_PROP_N payload x option pairs"
 else
     no "watch verdict transparency" "$(printf '%s\n' "$_PROP" | grep MISMATCH | head -3 | tr '\n' ' ')"

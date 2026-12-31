@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/test-litmus-mode-transition.sh — settled FAIL → other-mode transition (#847).
+# tests/lib/litmus-mode-transition.sh — settled FAIL → other-mode transition (#847).
 #
 # Drives the real init-review-loop.sh and run-review-loop.sh in throwaway repos with a
 # mock `agy` reviewer (no provider is contacted). PR-mode reviews need a Codex lead, so a
@@ -9,13 +9,25 @@
 # LITMUS_TRANSITION_SRC=<tree> runs the suite against another copy of the scripts — used
 # to show it fails before the fix.
 #
-# Usage: bash tests/test-litmus-mode-transition.sh
+# Usage: bash tests/lib/litmus-mode-transition.sh [part]   (no part: all of them)
+# CI runs each `if part N; then` block as a suite of its own, tests/test-litmus-mode-transition-N.sh
+# (#1726). A part starts in a fresh sandbox and uses nothing an earlier part set up; a helper that
+# two parts need goes above part 1.
 #
 # shellcheck disable=SC2034,SC2209  # locals are read inside eval'd check expressions; INIT/RUN are functions
 set -uo pipefail
-. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+. "$(dirname "$0")/git-env-isolation.sh" || exit 1
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+PART="${1:-all}"
+# shellcheck disable=SC2016  # the suite files' own text, not expanded here
+RUNS_ITS_PART='part="${0##*-}"
+exec "$BASH" -p "$(dirname "$0")/lib/litmus-mode-transition.sh" "${part%.sh}"'
+part() {   # $1 = part number. Every run reaches every part's line, so a part no suite runs fails them all.
+    [ "$(grep -v '^#' "$REPO_ROOT/tests/test-litmus-mode-transition-$1.sh" 2>/dev/null)" = "$RUNS_ITS_PART" ] \
+        || { echo "FAIL: part $1 is not run by tests/test-litmus-mode-transition-$1.sh" >&2; exit 1; }
+    [ "$PART" = all ] || [ "$PART" = "$1" ]
+}
 SRC="${LITMUS_TRANSITION_SRC:-$REPO_ROOT}"
 PASS=0; FAIL=0
 ok()  { printf "  PASS  %s\n" "$1"; PASS=$((PASS + 1)); }
@@ -167,6 +179,126 @@ make_pr_fail() {  # $1 reviewed hash, $2 max_iterations
     printf '{"cycle_id": "%s", "iteration": 1, "status": "FAIL", "issues": [%s]}\n' "$(fm cycle_id)" "$ISSUE" > "$HIST"
 }
 
+# ── Helpers used by more than one part ──
+refuses() {  # $1 label, $2 stderr fragment (may be empty)
+    local sum rc=0 out why="$2"
+    sum=$(shasum -a 256 < .claude/litmus-state.md)
+    out=$(INIT 10 2>&1) || rc=$?
+    check "$1: refused" '[ "$rc" != 0 ]'
+    check "$1: state unchanged, no retire" '[ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ] && [ "$(count retire)" = 0 ]'
+    [ -z "$why" ] || check "$1: says why" 'printf "%s" "$out" | grep -q "$why"'
+}
+legacy_state() {  # $1 = review_mode — a settled FAIL written before cycle identity
+    printf -- '---\nactive: true\niteration: 2\nmax_iterations: 10\ncompletion_promise: null\nreview_mode: "%s"\nreview_status: "FAIL"\nstarted_at: "x"\nlast_result: null\nterminal_status: "review_findings"\n---\nbody\n' "$1" > .claude/litmus-state.md
+}
+BUILTIN_RUN() {
+    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=builtin CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
+    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
+    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1
+}
+WRITER() { BUSDRIVER_REVIEW_LOCK_WAIT=0 bash "$S/skills/litmus/scripts/write-review-marker.sh" "$@" >> "$S/.mock/run.log" 2>&1; }
+fallback_sandbox() {
+    new_sandbox
+    git commit -q -m target
+    git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    echo "second change" >> test_target.txt; git add test_target.txt
+    printf '#!/bin/sh\necho "call $1" >> "%s/.mock/calls"\nexit 1\n' "$S" > "$S.bin/codex"
+    chmod +x "$S.bin/codex"
+    INIT 10 >/dev/null 2>&1
+    rc=0
+    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
+    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
+    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1 || rc=$?
+    # Findings from an earlier iteration of this cycle, so the history checks below discriminate.
+    printf '{"cycle_id": "%s", "iteration": 0, "status": "FAIL", "issues": [%s]}\n' "$(fm cycle_id)" "$ISSUE" > "$HIST"
+    C1=$(fm cycle_id)
+}
+events() { python3 -c 'import json; print(" ".join(json.loads(l)["event"] for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()))'; }
+lrec() { python3 -c 'import json,sys; r=[json.loads(l) for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()][-1]; print(r["event"], r["cycle_id"], r.get("review_basis", ""))'; }
+armed() {  # the whole arming of prompt $P is still in place: handoff, baseline, reviewed hash + binding
+    [ "$(cat .claude/builtin-review-prompt-path.local 2>/dev/null)" = "$P" ] && [ -f .claude/builtin-review-marker-baseline.local ] && [ "$(cat "$HF" 2>/dev/null)" = "$RB" ]
+}
+spent() { [ ! -e .claude/builtin-review-prompt-path.local ] && [ ! -e .claude/builtin-review-marker-baseline.local ] && [ ! -e "$HF" ]; }
+# $RH is the reviewed hash ALONE (sidecar line 1, what the marker carries); $RB is the whole
+# sidecar, line 2 included -- the cycle and attempt sequence the arming was made at.
+arming() { P=$(cat .claude/builtin-review-prompt-path.local); HF=".claude/builtin-review-${P##*/}.hash"; RH=$(sed -n 1p "$HF"); RB=$(cat "$HF"); }
+# The real PR path: the codex arm runs this codex's version probe AFTER the attempt is
+# debited, and it fails — a charged dispatch that finds no lead reviewer. No provider is
+# contacted. `readonly-ledger` makes that probe plant the append failure.
+pr_refuse_sandbox() {
+    new_sandbox
+    git commit -q -m target
+    git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+    local pre=":"; [ "${1:-}" = readonly-ledger ] && pre="chmod 400 '$S/$LEDGER'"
+    printf '#!/bin/sh\n%s\necho "call $1" >> "%s/.mock/calls"\nexit 1\n' "$pre" "$S" > "$S.bin/codex"
+    chmod +x "$S.bin/codex"
+    LITMUS_MODE=pr INIT 10 >/dev/null 2>&1
+    printf '{"cycle_id": "%s", "iteration": 0, "status": "FAIL", "issues": [%s]}\n' "$(fm cycle_id)" "$ISSUE" > "$HIST"
+    C1=$(fm cycle_id); L1=$(fm lineage_id)
+}
+PR_RUN() {
+    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
+    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
+    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1
+}
+rec() { python3 -c 'import json,sys; print([json.loads(l) for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()][int(sys.argv[1])].get(sys.argv[2], ""))' "$1" "$2"; }
+LIB() { bash -c 'source "$0"; "$@"' "$S/skills/litmus/scripts/lib/iteration-history.sh" "$@"; }
+HASH_NOW() { git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv --full-index --ignore-submodules=none "$(git merge-base origin/main HEAD)...$(git rev-parse HEAD)" | shasum -a 256 | cut -d' ' -f1; }
+voice() { printf '{"status":"PASS","model":"%s","diff_hash":"%s","ts":%s}\n' "$2" "$(HASH_NOW)" "$(date +%s)" > ".claude/$1"; }
+# The lead artifact as the PRODUCTION writer emits it whenever the run has identity: naming the
+# cycle it reviewed. `voice` above is the cycle-less pre-A8 shape, which write_codex_lead_verdict
+# only ever produces where there is no cycle to name -- so a fixture that used it for a minted
+# cycle was describing a checkout that cannot exist.
+lead_voice() { printf '{"status":"PASS","model":"codex","diff_hash":"%s","ts":%s,"cycle_id":"%s","lineage_id":"%s"}\n' "$(HASH_NOW)" "$(date +%s)" "$1" "$2" > .claude/pr-codex-lead.local.json; }
+MARKER() { PATH="$S.bin:$PATH" bash "$S/skills/litmus/scripts/run-review-loop.sh" --write-pr-marker >> "$S/.mock/run.log" 2>&1; }
+# What A7b's lead-only PASS run leaves: its attempt, its verdict through the production writer,
+# the lead artifact, no state file. The lead review itself needs the Codex companion (see 14);
+# --write-pr-marker below is the real completion writer, run as the gate flow runs it.
+pr_lead_pass() {
+    pr_refuse_sandbox
+    H=$(git rev-parse HEAD)
+    ledger_add event=attempt "lineage_id=$L1" "cycle_id=$C1" iteration=1 "reviewed_diff_hash=$(HASH_NOW)" "head_sha=$H"
+    LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"
+    lead_voice "$C1" "$L1"
+    rm -f .claude/litmus-state.md "$HIST"
+}
+LEDGER_RC() {   # jsonl on stdin -> reader exit code on stdout
+    local d; d=$(mktemp -d "$ROOT/led.XXXXXX")
+    cat > "$d/litmus-lineage.local.jsonl"
+    (
+      # BUSDRIVER_STATE_DIR, not STATE_DIR: the library opens with
+      # STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}", so it OVERWRITES an exported STATE_DIR
+      # and the ledger path stays the relative .claude/... of whatever the cwd happens to
+      # be. Exporting the wrong one does not fail loudly — it silently points the fixture,
+      # and the reader, at the caller's REAL ledger.
+      BUSDRIVER_STATE_DIR="$d"; export BUSDRIVER_STATE_DIR
+      # shellcheck disable=SC1090,SC1091
+      source "$SRC/skills/litmus/scripts/lib/iteration-history.sh" >/dev/null 2>&1
+      [ "$LINEAGE_LEDGER_FILE" = "$d/litmus-lineage.local.jsonl" ] || { echo 99; exit 0; }
+      ledger_query usable >/dev/null 2>&1; echo $?
+    )
+}
+_LL=0e45d40592d1432288f2b97b2aaad63e
+_CA=11111111111111111111111111111111
+_CB=22222222222222222222222222222222
+_CC=33333333333333333333333333333333
+_L_OPEN="{\"event\":\"open\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"max_iterations\":1,\"review_mode\":\"commit\"}"
+_L_PASS="{\"event\":\"pass\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"review_basis\":\"none\"}"
+_L_ATT="{\"event\":\"attempt\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"iteration\":1}"
+_L_VERD="{\"event\":\"verdict\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"status\":\"pass\",\"settles_seq\":1,\"fingerprint\":\"empty\",\"review_mode\":\"commit\"}"
+_L_DISP="{\"event\":\"pass\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"review_basis\":\"dispatched\"}"
+_L_RET_B="{\"event\":\"retire\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"successor_cycle_id\":\"$_CB\",\"target_mode\":\"pr\",\"max_iterations\":1,\"iteration\":1}"
+_L_RET_C="{\"event\":\"retire\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"successor_cycle_id\":\"$_CC\",\"target_mode\":\"pr\",\"max_iterations\":1,\"iteration\":1}"
+# The operand of a real retirement is a FAIL verdict with a findings fingerprint (the
+# `operand` op in lib/iteration-history.sh, and _t_operand in init-review-loop.sh, which
+# refuses `owed` — a PASS whose completion is still outstanding).
+_L_FP=abcdef0123456789abcdef0123456789
+_L_VERD_FAIL="{\"event\":\"verdict\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"status\":\"fail\",\"settles_seq\":1,\"fingerprint\":\"$_L_FP\",\"review_mode\":\"commit\"}"
+too_large() { LITMUS_MAX_WEIGHTED_LINES=0 LITMUS_MAX_WEIGHTED_LINES_SINGLE_FILE=0 RUN; }
+
+if part 1; then
 echo "── 1. Filed reproduction: settled PR FAIL → commit init, no --force"
 new_sandbox
 make_pr_fail deadbeef
@@ -223,14 +355,6 @@ RUN >/dev/null 2>&1
 check "re-run refused before dispatch (nothing staged) is not charged" '[ "$(count attempt)" = 2 ]'
 
 echo "── 5. Refusals leave state and ledger untouched"
-refuses() {  # $1 label, $2 stderr fragment (may be empty)
-    local sum rc=0 out why="$2"
-    sum=$(shasum -a 256 < .claude/litmus-state.md)
-    out=$(INIT 10 2>&1) || rc=$?
-    check "$1: refused" '[ "$rc" != 0 ]'
-    check "$1: state unchanged, no retire" '[ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ] && [ "$(count retire)" = 0 ]'
-    [ -z "$why" ] || check "$1: says why" 'printf "%s" "$out" | grep -q "$why"'
-}
 for t in stall max_iterations setup_error too_large infra_failure; do
     new_sandbox; make_pr_fail deadbeef; setfm "terminal_status=\"$t\""; refuses "$t" ""
 done
@@ -353,9 +477,6 @@ sum=$(shasum -a 256 < .claude/litmus-state.md); rc=0
 RUN --auto-pr-review >/dev/null 2>&1 || rc=$?
 check "auto path refuses PENDING without touching state" '[ "$rc" != 0 ] && [ "$(shasum -a 256 < .claude/litmus-state.md)" = "$sum" ]'
 
-legacy_state() {  # $1 = review_mode — a settled FAIL written before cycle identity
-    printf -- '---\nactive: true\niteration: 2\nmax_iterations: 10\ncompletion_promise: null\nreview_mode: "%s"\nreview_status: "FAIL"\nstarted_at: "x"\nlast_result: null\nterminal_status: "review_findings"\n---\nbody\n' "$1" > .claude/litmus-state.md
-}
 
 echo "── 9. The lock holder's own child cannot retire a cycle whose review is in flight"
 new_sandbox
@@ -482,12 +603,6 @@ check "identity absent from the ledger: auto path refuses instead of resuming" '
 new_sandbox; make_pr_fail deadbeef
 RUN --auto-pr-review >/dev/null 2>&1
 check "control: an open identity PR FAIL is still resumed in place" 'grep -q "Resuming the settled" .mock/run.log'
-BUILTIN_RUN() {
-    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=builtin CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
-    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
-    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1
-}
-WRITER() { BUSDRIVER_REVIEW_LOCK_WAIT=0 bash "$S/skills/litmus/scripts/write-review-marker.sh" "$@" >> "$S/.mock/run.log" 2>&1; }
 new_sandbox; INIT 10 >/dev/null 2>&1
 rc=0; BUILTIN_RUN || rc=$?
 check "builtin: hands off (exit 3)" '[ "$rc" = 3 ] && [ -s .claude/builtin-review-prompt-path.local ]'
@@ -529,25 +644,6 @@ check "later charged dispatch: its cycle is NOT settled by the older arming" '[ 
 # back to the builtin reviewer. Its PASS must close THAT cycle in the ledger before the
 # marker is published, or the attempt stays the lineage tail and the finished cycle is
 # resumed (same mode) or refused at 14 (other mode). No provider is contacted.
-fallback_sandbox() {
-    new_sandbox
-    git commit -q -m target
-    git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
-    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-    echo "second change" >> test_target.txt; git add test_target.txt
-    printf '#!/bin/sh\necho "call $1" >> "%s/.mock/calls"\nexit 1\n' "$S" > "$S.bin/codex"
-    chmod +x "$S.bin/codex"
-    INIT 10 >/dev/null 2>&1
-    rc=0
-    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
-    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
-    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1 || rc=$?
-    # Findings from an earlier iteration of this cycle, so the history checks below discriminate.
-    printf '{"cycle_id": "%s", "iteration": 0, "status": "FAIL", "issues": [%s]}\n' "$(fm cycle_id)" "$ISSUE" > "$HIST"
-    C1=$(fm cycle_id)
-}
-events() { python3 -c 'import json; print(" ".join(json.loads(l)["event"] for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()))'; }
-lrec() { python3 -c 'import json,sys; r=[json.loads(l) for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()][-1]; print(r["event"], r["cycle_id"], r.get("review_basis", ""))'; }
 fallback_sandbox
 check "charged fallback: Codex was debited, settled no_lead_reviewer at its head, then handed off (exit 3)" '[ "$rc" = 3 ] && [ "$(events)" = "open attempt abandon" ] && [ "$(lrec)" = "abandon $C1 " ] && grep "\"event\": \"abandon\"" "$LEDGER" | grep "\"abandon_reason\": \"no_lead_reviewer\"" | grep -q "\"head_sha\": \"$(git rev-parse HEAD)\"" && [ "$(fm builtin_handoff)" = "$(basename "$(cat .claude/builtin-review-prompt-path.local)")" ]'
 rc=0; WRITER "$(cat .claude/builtin-review-prompt-path.local)" || rc=$?
@@ -558,13 +654,6 @@ fallback_sandbox
 WRITER "$(cat .claude/builtin-review-prompt-path.local)"
 rc=0; out=$(LITMUS_MODE=pr INIT 10 2>&1) || rc=$?
 check "charged fallback PASS: a cross-mode init opens a new cycle, no 14, no retirement" '[ "$rc" = 0 ] && [ "$(count open)" = 2 ] && [ "$(count retire)" = 0 ] && ! printf "%s" "$out" | grep -q "never retired"'
-armed() {  # the whole arming of prompt $P is still in place: handoff, baseline, reviewed hash + binding
-    [ "$(cat .claude/builtin-review-prompt-path.local 2>/dev/null)" = "$P" ] && [ -f .claude/builtin-review-marker-baseline.local ] && [ "$(cat "$HF" 2>/dev/null)" = "$RB" ]
-}
-spent() { [ ! -e .claude/builtin-review-prompt-path.local ] && [ ! -e .claude/builtin-review-marker-baseline.local ] && [ ! -e "$HF" ]; }
-# $RH is the reviewed hash ALONE (sidecar line 1, what the marker carries); $RB is the whole
-# sidecar, line 2 included -- the cycle and attempt sequence the arming was made at.
-arming() { P=$(cat .claude/builtin-review-prompt-path.local); HF=".claude/builtin-review-${P##*/}.hash"; RH=$(sed -n 1p "$HF"); RB=$(cat "$HF"); }
 fallback_sandbox; arming
 sum=$(shasum -a 256 < .claude/litmus-state.md); hsum=$(shasum -a 256 < "$HIST" 2>/dev/null)
 chmod 400 "$LEDGER"
@@ -644,27 +733,6 @@ rc=0; WRITER "$P" || rc=$?
 check "ledger restored: the same arming completes and publishes once" '[ "$rc" = 0 ] && [ "$(cat .claude/litmus-passed.local)" = "BUILTIN-$RH" ] && [ "$(events)" = "open attempt abandon pass" ] && spent'
 
 echo "── 13. A4: a PR attempt refused for want of a lead reviewer is recorded and resumed from the ledger"
-# The real PR path: the codex arm runs this codex's version probe AFTER the attempt is
-# debited, and it fails — a charged dispatch that finds no lead reviewer. No provider is
-# contacted. `readonly-ledger` makes that probe plant the append failure.
-pr_refuse_sandbox() {
-    new_sandbox
-    git commit -q -m target
-    git update-ref refs/remotes/origin/main "$(git rev-parse HEAD~1)"
-    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
-    local pre=":"; [ "${1:-}" = readonly-ledger ] && pre="chmod 400 '$S/$LEDGER'"
-    printf '#!/bin/sh\n%s\necho "call $1" >> "%s/.mock/calls"\nexit 1\n' "$pre" "$S" > "$S.bin/codex"
-    chmod +x "$S.bin/codex"
-    LITMUS_MODE=pr INIT 10 >/dev/null 2>&1
-    printf '{"cycle_id": "%s", "iteration": 0, "status": "FAIL", "issues": [%s]}\n' "$(fm cycle_id)" "$ISSUE" > "$HIST"
-    C1=$(fm cycle_id); L1=$(fm lineage_id)
-}
-PR_RUN() {
-    PATH="$S.bin:$PATH" BUSDRIVER_REVIEW_CLI=codex LITMUS_CODEX_RETRIES=1 CLAUDE_PLUGIN_ROOT="$S" LITMUS_SKIP_SAST=1 \
-    LITMUS_SKIP_CONTEXT=1 LITMUS_SKIP_MARKDOWN=1 LITMUS_DOCS_CONTEXT=0 LITMUS_SHORTCIRCUIT_DISABLED=1 \
-    bash "$S/skills/litmus/scripts/run-review-loop.sh" >> "$S/.mock/run.log" 2>&1
-}
-events() { python3 -c 'import json; print(" ".join(json.loads(l)["event"] for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()))'; }
 
 pr_refuse_sandbox
 rc=0; PR_RUN || rc=$?
@@ -769,8 +837,6 @@ rc=0; LITMUS_MODE=commit INIT 10 >> .mock/run.log 2>&1 || rc=$?
 check "excluded-only PR, crash cut after its pass: a cross-mode init refuses to retire the closed cycle" '[ "$rc" != 0 ] && [ "$(count retire)" = 0 ] && [ "$(events)" = "open pass" ] && grep -q "already completed" .mock/run.log'
 
 echo "── 14. §7 verdict: the real writer, and a no-state cross-mode retirement of an A4 cycle"
-rec() { python3 -c 'import json,sys; print([json.loads(l) for l in open(".claude/litmus-lineage.local.jsonl") if l.strip()][int(sys.argv[1])].get(sys.argv[2], ""))' "$1" "$2"; }
-LIB() { bash -c 'source "$0"; "$@"' "$S/skills/litmus/scripts/lib/iteration-history.sh" "$@"; }
 
 # The writer at the runner's single outcome site, in real commit-mode runs.
 new_sandbox; INIT 10 >/dev/null 2>&1; C=$(fm cycle_id); H=$(git rev-parse HEAD)
@@ -862,26 +928,10 @@ PY
     check "a verdict that is not its attempt's one valid settlement is refused: $t" '[ "$rc" = 1 ] && [ "$(count retire)" = 0 ] && [ "$(count open)" = 1 ] && [ ! -e .claude/litmus-state.md ]'
 done
 
+fi
+
+if part 2; then
 echo "── 15. Completion barriers, and plain-verdict admission with no state file"
-HASH_NOW() { git --no-replace-objects -c color.ui=never -c core.quotePath=false diff --no-ext-diff --no-textconv --full-index --ignore-submodules=none "$(git merge-base origin/main HEAD)...$(git rev-parse HEAD)" | shasum -a 256 | cut -d' ' -f1; }
-voice() { printf '{"status":"PASS","model":"%s","diff_hash":"%s","ts":%s}\n' "$2" "$(HASH_NOW)" "$(date +%s)" > ".claude/$1"; }
-# The lead artifact as the PRODUCTION writer emits it whenever the run has identity: naming the
-# cycle it reviewed. `voice` above is the cycle-less pre-A8 shape, which write_codex_lead_verdict
-# only ever produces where there is no cycle to name -- so a fixture that used it for a minted
-# cycle was describing a checkout that cannot exist.
-lead_voice() { printf '{"status":"PASS","model":"codex","diff_hash":"%s","ts":%s,"cycle_id":"%s","lineage_id":"%s"}\n' "$(HASH_NOW)" "$(date +%s)" "$1" "$2" > .claude/pr-codex-lead.local.json; }
-MARKER() { PATH="$S.bin:$PATH" bash "$S/skills/litmus/scripts/run-review-loop.sh" --write-pr-marker >> "$S/.mock/run.log" 2>&1; }
-# What A7b's lead-only PASS run leaves: its attempt, its verdict through the production writer,
-# the lead artifact, no state file. The lead review itself needs the Codex companion (see 14);
-# --write-pr-marker below is the real completion writer, run as the gate flow runs it.
-pr_lead_pass() {
-    pr_refuse_sandbox
-    H=$(git rev-parse HEAD)
-    ledger_add event=attempt "lineage_id=$L1" "cycle_id=$C1" iteration=1 "reviewed_diff_hash=$(HASH_NOW)" "head_sha=$H"
-    LIB ledger_verdict "$L1" "$C1" PASS empty pr "$H"
-    lead_voice "$C1" "$L1"
-    rm -f .claude/litmus-state.md "$HIST"
-}
 pr_lead_pass; before=$(events)
 rc=0; out=$(LITMUS_MODE=commit INIT 10 2>&1) || rc=$?
 check "lead-only PASS, no state: a cross-mode init refuses at 14 — owed, nothing retired or opened" '[ "$rc" = 14 ] && [ "$(events)" = "$before" ] && [ ! -e .claude/litmus-state.md ] && printf "%s" "$out" | grep -q "never retired"'
@@ -1254,38 +1304,6 @@ check "watchdog: a failed arming exits before the dispatch line" '
 
 # (b) The lineage-ledger reader must FAIL CLOSED on records that cannot be true of one
 # cycle. Reader exit 4 is its malformed-ledger refusal; 0 is acceptance.
-LEDGER_RC() {   # jsonl on stdin -> reader exit code on stdout
-    local d; d=$(mktemp -d "$ROOT/led.XXXXXX")
-    cat > "$d/litmus-lineage.local.jsonl"
-    (
-      # BUSDRIVER_STATE_DIR, not STATE_DIR: the library opens with
-      # STATE_DIR="${BUSDRIVER_STATE_DIR:-.claude}", so it OVERWRITES an exported STATE_DIR
-      # and the ledger path stays the relative .claude/... of whatever the cwd happens to
-      # be. Exporting the wrong one does not fail loudly — it silently points the fixture,
-      # and the reader, at the caller's REAL ledger.
-      BUSDRIVER_STATE_DIR="$d"; export BUSDRIVER_STATE_DIR
-      # shellcheck disable=SC1090,SC1091
-      source "$SRC/skills/litmus/scripts/lib/iteration-history.sh" >/dev/null 2>&1
-      [ "$LINEAGE_LEDGER_FILE" = "$d/litmus-lineage.local.jsonl" ] || { echo 99; exit 0; }
-      ledger_query usable >/dev/null 2>&1; echo $?
-    )
-}
-_LL=0e45d40592d1432288f2b97b2aaad63e
-_CA=11111111111111111111111111111111
-_CB=22222222222222222222222222222222
-_CC=33333333333333333333333333333333
-_L_OPEN="{\"event\":\"open\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"max_iterations\":1,\"review_mode\":\"commit\"}"
-_L_PASS="{\"event\":\"pass\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"review_basis\":\"none\"}"
-_L_ATT="{\"event\":\"attempt\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"iteration\":1}"
-_L_VERD="{\"event\":\"verdict\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"status\":\"pass\",\"settles_seq\":1,\"fingerprint\":\"empty\",\"review_mode\":\"commit\"}"
-_L_DISP="{\"event\":\"pass\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"review_basis\":\"dispatched\"}"
-_L_RET_B="{\"event\":\"retire\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"successor_cycle_id\":\"$_CB\",\"target_mode\":\"pr\",\"max_iterations\":1,\"iteration\":1}"
-_L_RET_C="{\"event\":\"retire\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"successor_cycle_id\":\"$_CC\",\"target_mode\":\"pr\",\"max_iterations\":1,\"iteration\":1}"
-# The operand of a real retirement is a FAIL verdict with a findings fingerprint (the
-# `operand` op in lib/iteration-history.sh, and _t_operand in init-review-loop.sh, which
-# refuses `owed` — a PASS whose completion is still outstanding).
-_L_FP=abcdef0123456789abcdef0123456789
-_L_VERD_FAIL="{\"event\":\"verdict\",\"lineage_id\":\"$_LL\",\"cycle_id\":\"$_CA\",\"status\":\"fail\",\"settles_seq\":1,\"fingerprint\":\"$_L_FP\",\"review_mode\":\"commit\"}"
 
 led_rc=$(printf '%s\n' "$_L_OPEN" "$_L_PASS" "$_L_ATT" | LEDGER_RC)
 check "ledger: an attempt charged AFTER the cycle completed is refused" '[ "$led_rc" = 4 ]'
@@ -1703,6 +1721,9 @@ check "fresh builtin after an external FAIL: the review completes instead of ref
 # review charges a later attempt, the count moves, and the same arming is refused. Dropping the
 # tail check costs nothing there, because the count was the guard doing the work.
 
+fi
+
+if part 3; then
 # === 26. the blocking finding of the native review of candidate 818b9223 ===
 # THE DELETED STATE, one turn on from 25(a). That veto read the LIVE state file, so removing the
 # state file skipped it entirely: force-init cycle B over cycle A retained arming, let B FAIL on
@@ -2815,7 +2836,6 @@ led_rc=$(printf '%s\n' "$_L_OPEN" "$_P_ATT" "${_L_VERD%?},\"head_sha\":\"$_PH\"}
 check "ledger: a backstop FAIL of a commit-mode cycle is refused" '[ "$led_rc" = 4 ]'
 
 echo "── 17. A too-large stop charged nothing, so init for the split keeps that loop (#1683)"
-too_large() { LITMUS_MAX_WEIGHTED_LINES=0 LITMUS_MAX_WEIGHTED_LINES_SINGLE_FILE=0 RUN; }
 new_sandbox; INIT 10 >/dev/null 2>&1; rc=0; too_large || rc=$?
 check "setup: the run stopped as too large and charged nothing" '[ "$rc" = 2 ] && [ "$(fm terminal_status)" = too_large ] && [ "$(count attempt)" = 0 ]'
 sum=$(shasum -a 256 < .claude/litmus-state.md); rc=0; out=$(INIT 10 2>&1) || rc=$?
@@ -2831,6 +2851,10 @@ refuses "too large with rounds carried over from another mode" "Active review lo
 new_sandbox; git checkout -q --detach; INIT 10 >/dev/null 2>&1; too_large
 check "setup: a detached checkout stopped as too large" '[ "$(fm terminal_status)" = too_large ]'
 refuses "too large on a checkout with no branch key" "Active review loop already exists"
+
+fi
+
+[ "$((PASS + FAIL))" -gt 0 ] || { echo "no part '$PART' in $0" >&2; exit 2; }
 
 echo ""
 echo "Results: $PASS passed, $FAIL failed"

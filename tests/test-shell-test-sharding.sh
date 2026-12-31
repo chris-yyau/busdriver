@@ -26,6 +26,10 @@ for n in 1 3 4 7; do
   else bad "N=$n: partition != live glob"; fi
 done
 [ "$(run --list-shard 2/4)" = "$(run --list-shard 2/4)" ] && ok "partition is deterministic" || bad "partition not deterministic"
+# Its body is in tests/lib, out of the glob, and checks every part's suite once one suite runs it (#1726).
+mkdir -p "$TMP/mt/lib" && echo 'echo "ran $1"' >"$TMP/mt/lib/litmus-mode-transition.sh"
+cp "$ROOT/tests/test-litmus-mode-transition-1.sh" "$TMP/mt/"
+[ "$(/bin/bash -p "$TMP/mt/test-litmus-mode-transition-1.sh")" = "ran 1" ] && ok "the mode-transition suite is still run" || bad "no suite runs tests/lib/litmus-mode-transition.sh"
 
 printf '# no weights\n' >"$TMP/empty.tsv"
 : >"$TMP/union"

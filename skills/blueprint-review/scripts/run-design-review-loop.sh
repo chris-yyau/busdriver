@@ -472,11 +472,10 @@ print(json.dumps(d))
 # first site that runs the extractor over a transcript whose reviewer is KNOWN
 # to have failed, which inverts the extractor's own safety property: on an
 # exit-0 transcript the genuine verdict prints last and wins, while on a failed
-# one the genuine verdict is exactly what may be absent. The extractor has a
-# documented, deliberately-unfixed hole where a verdict-shaped object quoted
-# inside an unpinned command echo is promoted (see
-# `test_an_unpinned_echo_still_promotes_its_quoted_pass_preexisting` in
-# lib/test_extract_review_json.py), and `_execute_codex` re-emits the WHOLE
+# one the genuine verdict is exactly what may be absent. With no verdict to
+# contradict it, the extractor still takes a verdict-shaped object quoted inside
+# a line (the RESIDUAL in `_handle_decoded`, lib/extract_review_json.py, #572),
+# and `_execute_codex` re-emits the WHOLE
 # captured transcript — command output included — so a reviewed design document
 # that embeds an example verdict can put one there. If a salvaged object could
 # fulfil a coverage slot, that document would be authorizing its own gate: three

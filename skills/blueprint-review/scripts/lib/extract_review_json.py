@@ -662,9 +662,21 @@ def _handle_decoded(st: "_Sweep", start: int, obj, end: int) -> int:
     embedded = _embedded_in_a_line(st.raw, start)
     if not (isinstance(obj, dict) and _is_review(obj)):
         return max(end, start + 1)
-    if not (st.own_line_only and embedded):
+    if embedded:
+        # A quoted verdict (`$ echo '{"status":"PASS",…}'`, a file the reviewer
+        # printed) and a corrected one behind prose look the same, so one that
+        # contradicts the verdict above it is refused, never chosen (#572).
+        # Alone it still counts: Grok glues its verdict to its last sentence.
+        # Measured on 611 saved transcripts: 48 such, and none with both.
+        # RESIDUAL: if the reviewer printed no verdict at all, a quote is taken.
+        if st.best is None:
+            if not st.own_line_only:
+                st.best, st.best_pos = obj, start
+        elif obj != st.best:
+            st.malformed_pos = start
+            _PARSE_ERRORS.append("a different verdict follows inside a line")
+    else:
         st.best, st.best_pos = obj, start
-    if not embedded:
         # An own-line REVIEW resynced the sweep to top level, so the skipped echo
         # can no longer be parenting what follows.
         #

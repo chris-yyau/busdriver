@@ -26,14 +26,14 @@ TEST_PATTERN="${TEST_PATTERN#./}"
 TEST_REGEX=$(printf '%s' "$TEST_PATTERN" | sed -E -e 's/[].[()+{}^$|\]/\\&/g' -e 's#[?]#[^/]#g' -e 's#[*]#[^/]*#g' \
   -e ':a' -e 's#(^|/|[?])\[\^/\][*]\[\^/\][*]/#\1(.*/)?#' -e 'ta')
 TEST_REGEX="^\./$TEST_REGEX\$"
-# find narrows by file name. A directory it cannot read adds the entry "incomplete", which no path equals: they start with ./
+# find narrows by file name. The last entry, "complete", is missing when find or sort failed.
 NAME_GLOB=$(printf '%s' "${TEST_PATTERN##*/}" | sed 's/[][\]/\\&/g')
-INCOMPLETE=""
+COMPLETE=""
 TEST_FILES=()
 while IFS= read -r -d '' FILE; do
-  if [ "$FILE" = incomplete ]; then INCOMPLETE=1; fi
+  if [ "$FILE" = complete ]; then COMPLETE=1; fi
   if [[ "$FILE" =~ $TEST_REGEX ]]; then TEST_FILES+=("$FILE"); fi
-done < <({ find . \( -type f -o -type l \) -name "$NAME_GLOB" -print0 || printf 'incomplete\0'; } | sort -z)
+done < <(set -o pipefail; find . \( -type f -o -type l \) -name "$NAME_GLOB" -print0 | sort -z && printf 'complete\0')
 TOTAL=${#TEST_FILES[@]}
 if [ "$TOTAL" -eq 0 ]; then
   echo "No test files match: $TEST_PATTERN" >&2
@@ -77,8 +77,8 @@ for TEST_FILE in "${TEST_FILES[@]}"; do
 done
 
 echo ""
-if [ -n "$INCOMPLETE" ]; then
-  echo "No polluter found, but some directories could not be read" >&2
+if [ -z "$COMPLETE" ]; then
+  echo "No polluter found, but some files could not be listed" >&2
   exit 2
 fi
 echo "✅ No polluter found - all tests clean!"

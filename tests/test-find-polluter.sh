@@ -50,7 +50,7 @@ if [ "$(id -u)" -ne 0 ]; then
   rc2=0; bash "$script" polluted 'src/**/*.test.ts' > /dev/null 2>&1 || rc2=$?
   chmod 700 locked
   [ "$rc" -eq 2 ] || fail "unreadable directory: exit $rc, not 2: $out"
-  case "$out" in *"Testing: ./src/a.test.ts"*"could not be read"*) ;; *) fail "unreadable directory: $out" ;; esac
+  case "$out" in *"Testing: ./src/a.test.ts"*"could not be listed"*) ;; *) fail "unreadable directory: $out" ;; esac
   [ "$rc2" -eq 1 ] || fail "unreadable directory: a polluter gave exit $rc2, not 1"
 fi
 

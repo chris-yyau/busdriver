@@ -43,6 +43,17 @@ for pattern in 'src/**/deep/**/*.spec.ts' 'src/**/c.spec.ts' 'src/*.spec.ts' 'sr
   [ "$rc" -eq 2 ] || fail "$pattern: exit $rc, not 2: $out"
 done
 
+# A directory find cannot read: the tests it did list still run, but the result is not "clean".
+if [ "$(id -u)" -ne 0 ]; then
+  mkdir locked; chmod 000 locked; rm -f polluted
+  rc=0; out="$(bash "$script" none 'src/a.test.ts' 2>&1)" || rc=$?
+  rc2=0; bash "$script" polluted 'src/**/*.test.ts' > /dev/null 2>&1 || rc2=$?
+  chmod 700 locked
+  [ "$rc" -eq 2 ] || fail "unreadable directory: exit $rc, not 2: $out"
+  case "$out" in *"Testing: ./src/a.test.ts"*"could not be read"*) ;; *) fail "unreadable directory: $out" ;; esac
+  [ "$rc2" -eq 1 ] || fail "unreadable directory: a polluter gave exit $rc2, not 1"
+fi
+
 rm -f polluted
 rc=0; out="$(bash "$script" polluted 'lib/**/*.test.ts' 2>&1)" || rc=$?
 [ "$rc" -eq 2 ] || fail "no match: exit $rc, not 2: $out"

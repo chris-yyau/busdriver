@@ -1,3 +1,10 @@
+## [8.1.18](https://github.com/chris-yyau/busdriver/compare/v8.1.17...v8.1.18) (2026-12-31)
+
+
+### Bug Fixes
+
+* correct skill arguments, session cost and task lists ([#1735](https://github.com/chris-yyau/busdriver/issues/1735)) ([3ef62cb](https://github.com/chris-yyau/busdriver/commit/3ef62cb60d77964f04c3f762c4506b31695a513d))
+
 ## [8.1.17](https://github.com/chris-yyau/busdriver/compare/v8.1.16...v8.1.17) (2026-12-31)
 
 

@@ -4514,20 +4514,28 @@ if [ -n "$CYCLE_ID" ]; then
   fi
 fi
 
-# Findings can remain on a PASS: low ones, and medium ones from round 3 on. A scanner's low ones
-# are only counted, since dozens of style notes would bury the rest; the reviewer often repeats
-# them, which only the "[tool:rule]" at the start of the description shows (#1710).
-if [ "$REVIEW_STATUS" = "PASS" ]; then
+# One line per finding, high before medium before low; at most 20 low ones. Low ShellCheck and
+# markdownlint notes are only counted, since dozens of them would bury the rest; the reviewer often
+# repeats them, which only the "[tool:rule]" at the start of the description shows (#1710, #1715).
+# dispatcher-commit-block.sh puts the first ten lines of this list into pr-grind's bail reason.
+list_findings() {
   echo "$JSON_OUTPUT" | jq -r '
+    def rank: {"high": 0, "medium": 1}[.severity | tostring] // 2;
     (.issues | map(select(.severity != "low" or
-       ((.source | tostring | test("^(sast|lint):")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not)))) as $shown
+       ((.source | tostring | test("^(sast:shellcheck|lint:markdownlint)$")) or (.description | tostring | test("^\\[(shellcheck|markdownlint):")) | not))) | sort_by(rank)) as $shown
+    | (($shown | map(select(rank < 2)) | length) + 20) as $max
     | ((.issues | length) - ($shown | length)) as $scan
-    | if (.issues | length) == 0 then empty else
-        "Non-blocking findings (the review passed; an edit now needs a new review):",
-        (($shown | sort_by(.severity == "low"))[:20][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
-        (if ($shown | length) > 20 then "  ... and \(($shown | length) - 20) more" else empty end),
-        (if $scan > 0 then "  \($scan) low scanner finding(s) not listed" else empty end),
-        "" end' || echo "⚠️  Could not list the non-blocking findings" >&2
+    | ($shown[:$max][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
+      (if ($shown | length) > $max then "  ... and \(($shown | length) - $max) more" else empty end),
+      (if $scan > 0 then "  \($scan) low style note(s) not listed" else empty end)' \
+    || echo "⚠️  Could not list the findings" >&2
+}
+
+# Findings can remain on a PASS: low ones, and medium ones from round 3 on (#1710).
+if [ "$REVIEW_STATUS" = "PASS" ] && [ "$ISSUE_COUNT" != 0 ]; then
+  echo "Non-blocking findings (the review passed; an edit now needs a new review):"
+  list_findings
+  echo ""
 fi
 
 # Log metrics for persistent trend analysis
@@ -4656,7 +4664,7 @@ else
     echo "   or require manual judgment."
     echo ""
     echo "Stalled issues:"
-    echo "$JSON_OUTPUT" | jq -r '.issues[] | "  [\(.severity)] \(.file):\(.line) - \(.description)"'
+    list_findings
     echo ""
     echo "Options:"
     echo "   1. Fix the issues above and re-run"
@@ -4673,7 +4681,7 @@ else
   append_iteration_history "$ITERATION" "$JSON_OUTPUT" "${CYCLE_ID:-}"
 
   echo "Issues:"
-  echo "$JSON_OUTPUT" | jq -r '.issues[] | "  [\(.severity)] \(.file):\(.line) - \(.description)"'
+  list_findings
   echo ""
   echo "Next steps:"
   echo "   1. Fix the issues listed above"

@@ -43,7 +43,7 @@ pre-PR review.
 - **Block every such program.** Rejected: 8% of all Bash calls name one of these languages, and most only read or
   compute.
 - **Block them only while a design review is pending.** Rejected for now: reading and measuring is what a session
-  does while a review is pending, and the figures show no harm it would have stopped.
+  does while a review is pending, and the sample above holds no project write it would have stopped.
 - **Look for write calls in each language.** Rejected: a second list to keep complete, in several languages, that a
   script file hides from anyway.
 

@@ -26,6 +26,8 @@ PROVIDER='agy'
 # calling environment could already hold, and an early failure would then sweep an
 # inherited $WORK/$TAKE path or take the preservation branch on an inherited $VERIFIED.
 WORK='' TAKE='' ASSET='' STAMP='' VERIFIED='' FINAL='' FMT=''
+# Same for an inherited BASHOPTS: `case` and `=` must agree on what "codex" matches.
+shopt -u nocasematch
 
 # $VERIFIED is set only once the magic-number check has passed, so a partial file left
 # by a failed provider — or an output that is no known image format — is swept, not preserved.

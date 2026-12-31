@@ -13,7 +13,7 @@ the session file, for the next session to load. Measured on the maintainer's mai
 - 334 (41%) left only the fallback line, because the call failed, ran out of its 25 seconds, or had no transcript.
 - The rest left nothing in the file. `session-end.js` writes the same block after the next reply, so it replaces a
   summary that was just paid for.
-- Every compaction waits for the call, up to 25 seconds, and uses the subscription's Opus quota.
+- When there is a transcript to read, compaction waits for the call, up to 25 seconds, and uses Opus quota.
 
 Claude Code makes its own summary when it compacts, and the session continues from that one.
 

@@ -173,7 +173,6 @@ function addUsage(t, line) {
   // an id String() cannot convert (an object whose toString is not callable) reads as absent.
   let id = '';
   if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
-  if (id && id !== 'unknown') t.model = id;
 
   const key = typeof msg.id === 'string' && msg.id ? 'id:' + msg.id : '';   // the prefix keeps '__proto__' an ordinary key
   const before = (key && t.replies[key]) || [t.model, 0, 0, 0, 0, 0];
@@ -183,6 +182,8 @@ function addUsage(t, line) {
   // Counts only grow while a reply streams: a field a line leaves out, or an earlier line replayed, changes nothing.
   const after = [id && id !== 'unknown' ? id : before[0], ...seen.map((v, i) => Math.max(before[i + 1], toNumber(v)))];
   if (key) t.replies[key] = after;
+  if (after.every((v, i) => v === before[i])) return;
+  if (id && id !== 'unknown') t.model = id;   // what a later line without a model is priced at
   const old = amounts(before);
   const add = amounts(after).map((n, i) => n - old[i]);
   t.inputTokens += add[0]; t.outputTokens += add[1]; t.cacheWriteTokens += add[2]; t.cacheReadTokens += add[3]; t.costUsd += add[4];

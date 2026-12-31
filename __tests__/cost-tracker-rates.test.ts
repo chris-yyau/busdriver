@@ -71,6 +71,8 @@ describe('cost-tracker rate table', () => {
     expect(costOf([line('a'), { model: 'claude-haiku-4-5' }, { model: '', usage }])).toBeCloseTo(2 * one, 6);
     expect(costOf([line('a'), { id: 'b', model: 'claude-haiku-4-5' }, { ...haiku, model: '' }, { model: '', usage }])).toBeCloseTo(one + 2 * costOf([haiku]), 6);
     expect(costOf([line('a'), { id: 'b', model: '', usage }, { id: 'b', model: 'claude-haiku-4-5' }, { model: '', usage }])).toBeCloseTo(one + 2 * costOf([haiku]), 6);
+    expect(costOf([line('a'), haiku, line('a'), { model: '', usage }])).toBeCloseTo(one + 2 * costOf([haiku]), 6);   // a replay is not the latest model
+    expect(costOf([{ id: 'a', model: '' }, haiku, { ...line('a'), model: '' }, { model: '', usage }]) - costOf([{ id: 'a', model: '' }, { ...line('a'), model: '' }])).toBeCloseTo(2 * costOf([haiku]), 6);
     // However many others come in between.
     expect(costOf(others.flatMap(o => [line('a'), o]))).toBeCloseTo(71 * one, 6);
     expect(costOf([line('a'), ...others, line('a')])).toBeCloseTo(71 * one, 6);

@@ -381,12 +381,6 @@
       "upstream_path": "scripts/hooks/pre-bash-dev-server-block.js"
     },
     {
-      "path": "scripts/hooks/pre-compact.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/hooks/pre-compact.js"
-    },
-    {
       "path": "scripts/hooks/pretooluse-visible-output.js",
       "source": "ecc",
       "status": "sync",
@@ -495,12 +489,6 @@
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/lib/utils.js"
-    },
-    {
-      "path": "scripts/lib/llm-summary.js",
-      "source": "ecc",
-      "status": "custom",
-      "upstream_path": "scripts/lib/llm-summary.js"
     },
     {
       "path": "scripts/lib/transcript-context.js",
@@ -2648,6 +2636,18 @@
       "upstream_path": "skills/writing-plans/plan-document-reviewer-prompt.md",
       "reason": "unused upstream file withdrawn by ADR 0079",
       "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/hooks/pre-compact.js",
+      "reason": "summary before compaction withdrawn by ADR 0081",
+      "date": "2027-01-01"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/llm-summary.js",
+      "reason": "summary before compaction withdrawn by ADR 0081",
+      "date": "2027-01-01"
     }
   ]
 }

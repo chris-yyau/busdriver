@@ -215,11 +215,17 @@ es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/h
   || fail "evaluate-session is registered or present again (withdrawn by ADR 0066)"
 ok "evaluate-session stays withdrawn (ADR 0066)"
 
+# ADR 0081 withdrew the pre-compaction summary: a model call per compaction that few sessions kept.
+[ "$(jq '.hooks | has("PreCompact")' hooks/hooks.json)" = false ] \
+  && [ ! -e scripts/hooks/pre-compact.js ] && [ ! -e scripts/lib/llm-summary.js ] \
+  || fail "a PreCompact hook or the summary code is present again (withdrawn by ADR 0081)"
+ok "pre-compact stays withdrawn (ADR 0081)"
+
 # Every run-with-flags registration, on any event, names a script that exports run(). The
-# exceptions are listed here so a new one is caught: pre-compact and session-start run at most
+# exceptions are listed here so a new one is caught: session-start runs at most
 # once per session; mcp-health-check runs only on MCP tool calls, and its own crash path exits 0,
 # which an in-process run() would turn into a block on its fail-closed registration.
-no_run='scripts/hooks/pre-compact.js scripts/hooks/session-start.js scripts/hooks/mcp-health-check.js'
+no_run='scripts/hooks/session-start.js scripts/hooks/mcp-health-check.js'
 # Every mention of run-with-flags.js in a command (shell or perl list form, but not a [ -f ... ]
 # existence test) must parse; one that does not prints "!unparsed", which no script path can
 # equal, and fails the check. Gate registrations reach the runner through sanitized-node.sh, as

@@ -1431,7 +1431,7 @@ assert "$_ok" "--update refuses to record an EMPTY listing (two present-but-empt
 "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1
 assert "$(( $? == 0 ? 1 : 0 ))" "↳ and --check on that tree fails closed rather than certifying zero scripts"
 # LOCKED_FILES (#1343) keep the listing non-empty, so emptying ONE directory must be
-# refused on its own rather than recorded as a 15-file lock.
+# refused on its own rather than recorded as a 14-file lock.
 fresh_fixture
 rm -rf "${_fix:?}/hooks/gate-scripts"
 mkdir -p "$_fix/hooks/gate-scripts"
@@ -1901,7 +1901,6 @@ assert "$(( $? == 0 ? 1 : 0 ))" "a missing locked DIRECTORY fails closed"
 _expected_files="scripts/lib/agent-data-home.js
 scripts/lib/gateguard-consent.js
 scripts/lib/hook-flags.js
-scripts/lib/llm-summary.js
 scripts/lib/observer-sessions.js
 scripts/lib/package-manager.js
 scripts/lib/path-safety.js
@@ -1934,7 +1933,7 @@ while IFS= read -r _lf; do
     "$GATE_INTEGRITY" --root "$_fix" --check >/dev/null 2>&1 || _missed="$_missed $_lf(restore)"
 done <<<"$_expected_files"
 _ok=1
-[[ "$_n" -eq 15 && -z "$_missed" ]] && _ok=0
+[[ "$_n" -eq 14 && -z "$_missed" ]] && _ok=0
 assert "$_ok" "an edit to EACH of the $_n hook-required scripts/lib helpers is DETECTED${_missed:+ (missed:$_missed)}"
 
 # Only the listed helpers are locked, not the whole of scripts/lib: the fixed list
@@ -1948,9 +1947,9 @@ _rc=$?
 _urc=$?
 _nlib=$(grep -c '  scripts/lib/' "$_fix/.gate-integrity.lock") || _nlib=0
 _ok=1
-[[ "$_rc" -eq 0 && "$_urc" -eq 0 && "$_nlib" -eq 15 ]] \
+[[ "$_rc" -eq 0 && "$_urc" -eq 0 && "$_nlib" -eq 14 ]] \
     && cmp -s "$_fix/lock.before" "$_fix/.gate-integrity.lock" && _ok=0
-assert "$_ok" "↳ an unlocked scripts/lib sibling stays out of the lock (exactly 15 scripts/lib lines)"
+assert "$_ok" "↳ an unlocked scripts/lib sibling stays out of the lock (exactly 14 scripts/lib lines)"
 rm -f "$_fix/lock.before"
 
 # A LOCKED_FILES entry with no directory part must scan the root, not crash on

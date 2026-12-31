@@ -169,25 +169,11 @@ describe('fable allowlist and capability check', () => {
   })
 })
 
-describe('CI wiring and watchdog ordering', () => {
+describe('CI wiring', () => {
   // readFileSync, NOT require: validate-all.js runs all validators at module scope and
   // ends in a bare process.exit, which would kill the vitest process mid-suite.
   it('is registered in validate-all.js VALIDATORS', () => {
     const src = fs.readFileSync(path.join(REPO, 'scripts/ci/validate-all.js'), 'utf-8')
     expect(src).toContain("'validate-model-routes.js'")
-  })
-
-  // ADR 0046 KD4: the inner LLM budget only means anything if it fires BEFORE the outer
-  // spawn kills the hook. Both literals are read from source so a change to either side
-  // breaks this rather than silently restoring the old inverted ordering.
-  it('keeps LLM_TIMEOUT_MS below run-with-flags legacy spawn timeout', () => {
-    const inner = fs.readFileSync(path.join(REPO, 'scripts/lib/llm-summary.js'), 'utf-8')
-    const outer = fs.readFileSync(path.join(REPO, 'scripts/hooks/run-with-flags.js'), 'utf-8')
-    const innerMs = Number(inner.match(/const LLM_TIMEOUT_MS = (\d+)/)?.[1])
-    const outerMs = Number(outer.match(/timeout:\s*(\d+)/)?.[1])
-    expect(innerMs).toBeGreaterThan(0)
-    expect(outerMs).toBeGreaterThan(0)
-    expect(innerMs).toBeLessThan(outerMs)
-    expect(outerMs - innerMs).toBeGreaterThanOrEqual(5000)
   })
 })

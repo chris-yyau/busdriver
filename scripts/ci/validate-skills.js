@@ -9,13 +9,15 @@
  *   4. SKILL.md frontmatter `description:` uses an inline scalar — not a
  *      literal block scalar (`|` / `|-` / `|+`), which preserves internal
  *      newlines and breaks flat-table renderers keyed off `description`.
+ *   5. SKILL.md has no bare `$0`, `$1`, …: Claude Code replaces them with the
+ *      skill's arguments, which breaks the command they are part of.
  *
  * Frontmatter findings default to WARN so CI does not break while
  * pre-existing data defects are being cleaned up out of band (see #1663).
  * Pass `--strict` or set `CI_STRICT_SKILLS=1` to promote frontmatter
  * findings to errors (exit 1).
  *
- * Structural findings (missing/empty SKILL.md) are always errors.
+ * Structural findings (missing/empty SKILL.md) and bare `$N` are always errors.
  *
  * Scope: curated only. Learned/imported/evolved roots are out of scope.
  * If skills/ does not exist, exit 0 (no curated skills to validate).
@@ -116,7 +118,7 @@ function inspectFrontmatter(lines) {
  *
  * Returns `{ fatal }` where `fatal` indicates a structural error that
  * should be surfaced via `console.error` and abort CI (missing/empty
- * SKILL.md). Frontmatter findings are routed through
+ * SKILL.md, or a bare `$N`). Frontmatter findings are routed through
  * `reportFrontmatterFinding`, which owns the WARN/ERROR decision based
  * on strict mode.
  *
@@ -141,6 +143,13 @@ function validateSkillDir(dir, skillsDir, reportFrontmatterFinding) {
   }
   if (content.trim().length === 0) {
     console.error(`ERROR: ${dir}/SKILL.md - Empty file`);
+    return { fatal: true };
+  }
+
+  // `\$1`, `${1}`, `$(1)` and `$1x` are left alone by Claude Code.
+  const bare = content.split('\n').flatMap((line, i) => (/(?<!\\)\$\d+(?!\w)/.test(line) ? [i + 1] : []));
+  if (bare.length > 0) {
+    console.error(`ERROR: ${dir}/SKILL.md:${bare.join(',')} - bare $N is replaced by the skill's arguments; write $(N) in awk, \${N} in shell`);
     return { fatal: true };
   }
 

@@ -225,7 +225,7 @@ trap 'trap - EXIT; echo "brainstorming: interrupted — dispatches may still be 
 : "${CLAUDE_PLUGIN_ROOT=}"
 R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
 C="$HOME/.claude/plugins/cache/busdriver/busdriver"
-[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $(1)>a || ($(1)==a && ($(2)>b || ($(2)==b && $(3)>c)))) { a=$(1); b=$(2); c=$(3); n=1; v=$(0) } } END { if (n) print v }')" || :
 [ "${R#/}" != "$R" ] || { echo "brainstorming: plugin root must be an absolute path: $R" >&2; exit 1; }
 DISPATCH="${R%/}/skills/dispatch-cli/scripts/dispatch.sh"
 [ -f "$DISPATCH" ] || { echo "brainstorming: dispatcher not found: $DISPATCH — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
@@ -407,7 +407,7 @@ OUT="$S/ultra-oracle/critique-$T.md"
 : "${CLAUDE_PLUGIN_ROOT=}"
 R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
 C="$HOME/.claude/plugins/cache/busdriver/busdriver"
-[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $(1)>a || ($(1)==a && ($(2)>b || ($(2)==b && $(3)>c)))) { a=$(1); b=$(2); c=$(3); n=1; v=$(0) } } END { if (n) print v }')" || :
 WRAP="${R%/}/scripts/ultra-oracle-consult-run.sh"
 [ -f "$WRAP" ] || { echo "brainstorming: ultra-oracle wrapper not found: $WRAP — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
 mkdir -p "${PF%/*}" || { echo "brainstorming: cannot create ${PF%/*}" >&2; exit 1; }
@@ -433,7 +433,7 @@ trap 'rm -f "$PF"' EXIT INT TERM
 : "${CLAUDE_PLUGIN_ROOT=}"
 R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
 C="$HOME/.claude/plugins/cache/busdriver/busdriver"
-[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $(1)>a || ($(1)==a && ($(2)>b || ($(2)==b && $(3)>c)))) { a=$(1); b=$(2); c=$(3); n=1; v=$(0) } } END { if (n) print v }')" || :
 WRAP="${R%/}/scripts/ultra-oracle-consult-run.sh"
 [ -f "$WRAP" ] || { echo "brainstorming: ultra-oracle wrapper not found: $WRAP — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
 [ -s "$PF" ] || { echo "brainstorming: prompt file missing or empty: $PF — run prepare and Write it first" >&2; exit 1; }
@@ -455,7 +455,7 @@ trap 'rm -f "$PF"' EXIT INT TERM
 : "${CLAUDE_PLUGIN_ROOT=}"
 R="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT}}"
 C="$HOME/.claude/plugins/cache/busdriver/busdriver"
-[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')" || :
+[ -n "$R" ] || R="$C/$(ls "$C/" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $(1)>a || ($(1)==a && ($(2)>b || ($(2)==b && $(3)>c)))) { a=$(1); b=$(2); c=$(3); n=1; v=$(0) } } END { if (n) print v }')" || :
 WRAP="${R%/}/scripts/ultra-oracle-consult-run.sh"
 [ -f "$WRAP" ] || { echo "brainstorming: ultra-oracle wrapper not found: $WRAP — set BUSDRIVER_PLUGIN_ROOT" >&2; exit 1; }
 [ -s "$PF" ] || { echo "brainstorming: prompt file missing or empty: $PF — run prepare and Write it first" >&2; exit 1; }
@@ -475,7 +475,7 @@ S="${BUSDRIVER_STATE_DIR:-.claude}"
 [[ "$T" =~ ^[0-9a-f]{16}$ ]] || { echo "brainstorming: run tag missing or malformed" >&2; exit 1; }
 PF="$S/ultra-oracle/critique-prompt-$T.txt"
 OUT="$S/ultra-oracle/critique-$T.md"
-bash -c 'shopt -s nullglob; rm -f -- "$1" "$2" "$2.err" "$2.hint" "$2".sv.*' _ "$PF" "$OUT" || { echo "brainstorming: cannot remove run files: $PF $OUT $OUT.err $OUT.hint $OUT.sv.*" >&2; exit 1; }
+bash -c 'shopt -s nullglob; rm -f -- "${1}" "${2}" "${2}.err" "${2}.hint" "${2}".sv.*' _ "$PF" "$OUT" || { echo "brainstorming: cannot remove run files: $PF $OUT $OUT.err $OUT.hint $OUT.sv.*" >&2; exit 1; }
 ```
 
 It removes this run's prompt, verdict, `.err`, `.hint` and any `.sv.*` temp, and nothing else; the removal runs in bash so the `.sv.*` pattern expands with `nullglob` under a zsh-run fence too.

@@ -101,7 +101,7 @@ base=HEAD
 remotes=$(git remote) || exit 1
 if [ -n "$remotes" ]; then
   git remote get-url origin >/dev/null &&
-    default=$(git ls-remote --symref origin HEAD | awk '$1 == "ref:" {sub("refs/heads/", "", $2); print $2; exit}') &&
+    default=$(git ls-remote --symref origin HEAD | awk '$(1) == "ref:" {sub("refs/heads/", "", $(2)); print $(2); exit}') &&
     [ -n "$default" ] && git fetch origin "+refs/heads/${default}:refs/remotes/origin/${default}" || exit 1
   base=refs/remotes/origin/$default
 fi

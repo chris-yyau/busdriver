@@ -28,16 +28,17 @@ printf 'const API_KEY = "%s";\n' "$value" > "$repo/upper.jsx"
 printf 'console.log("%s");\n' "$value" > "$repo/src/log.ts"
 printf 'const c = "task-list-item-with-a-long-class-name";\n' > "$repo/clean.ts"
 
-out="$(cd "$repo" && bash -eo pipefail -c "$scan" 2>&1)"; rc=$?
+# Every scan command has a match here, so a failing one prints an extra line.
+out="$(cd "$repo" && bash -c "trap 'echo a scan command failed' ERR
+$scan" 2>&1)"
 reports() { grep -qxF -- "$1" <<< "$out"; }
 omits() { ! grep -qF -- "$1" <<< "$out"; }
 
-check "every command in the scan succeeds" [ "$rc" -eq 0 ]
 check "a key is reported by file name" reports "./key.ts"
 check "an api_key argument is reported" reports "./argument.js"
 check "an upper-case API_KEY is reported" reports "./upper.jsx"
 check "a console.log is reported" reports "src/log.ts"
-check "a clean file is not reported" omits "clean.ts"
+check "nothing else is printed, an error included" [ "$(wc -l <<< "$out")" -eq 4 ]
 check "no matching text is printed" omits "$value"
 
 echo "test-verification-loop-secret-scan: $pass passed, $fail failed"

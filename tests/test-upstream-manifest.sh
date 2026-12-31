@@ -117,7 +117,7 @@ done < <(jq -r '.files[] | [.path, (.status // ""), (.source // ""), (.upstream_
 # -- 9. Copyright notices -------------------------------------------------
 NOTICE_REPOS="$(jq -r '([.files[].source] | unique) as $used | .upstreams | to_entries[] | select(.key | IN($used[])) | "\(.key)=\(.value.repo // "")"' "$MANIFEST")" \
   || fail "cannot read the upstreams that supply files"
-NOTICE_RE='^Copyright \(c\) [0-9]{4} [^[:space:]]'
+NOTICE_RE='^Copyright \(c\) [0-9]{4} [[:alnum:]]'
 while IFS='=' read -r key repo; do
   [[ -n "$key" ]] || continue   # no upstream supplies a file
   notice="$(grep -F -- "(<https://github.com/$repo>): " THIRD_PARTY_NOTICES.md)" || notice=""

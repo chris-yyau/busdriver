@@ -75,7 +75,7 @@ grep -rliE 'api[_-]?key' \
   --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
 
 # Check for console.log
-grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ 2>/dev/null | head -10
+grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ 2>/dev/null
 ```
 
 ### Phase 6: Diff Review

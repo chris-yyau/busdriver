@@ -100,7 +100,8 @@ for in in v.md ./v.md "$tmp/io/v.md"; do
 done
 # ...or in another case, which on a Mac's disk is the same link
 rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/V.md"
-st="$(ultra_oracle_consult --prompt-file "$tmp/io/V.md" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+st="$(ultra_oracle_consult --prompt-file "$tmp/io/V.md" --out "$tmp/io/v.md" --mode blocking 2>"$tmp/io.err")"
+[ ! -L "$tmp/io/v.md" ] || grep -q 'is also an output' "$tmp/io.err" || { echo "FAIL another case was not refused as an output: $(cat "$tmp/io.err")"; FAIL=1; }
 [ "$st" = error ] && [ -L "$tmp/io/V.md" ] || { echo "FAIL a dangling symlink in another case got '$st'"; FAIL=1; }
 # ...whatever IFS the caller has
 rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
@@ -125,9 +126,9 @@ st="$(ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --
   || { echo "FAIL an unrelated dangling input left old output: '$st' $(ls "$tmp/io")"; FAIL=1; }
 rm -f "$tmp/io/v.md"
 # ...while a file next to the output still goes in, and an old output is still replaced
-printf 'design' > "$tmp/io/design.md"; uora_scenario
+printf 'design' > "$tmp/io/design.md"; printf 'STALE' > "$tmp/io/v.md"; uora_scenario
 st="$(ultra_oracle_consult --prompt hi --context "$tmp/io/design.md" --out "$tmp/io/v.md" --mode blocking)"
-[ "$st" = ok ] && grep -q "QUALIFY-ONE" "$tmp/io/v.md" || { echo "FAIL input beside the output got '$st'"; FAIL=1; }
+[ "$st" = ok ] && grep -q "QUALIFY-ONE" "$tmp/io/v.md" && ! grep -q STALE "$tmp/io/v.md" || { echo "FAIL input beside the output got '$st'"; FAIL=1; }
 
 # --- scripts/ultra-oracle-run.sh wrapper (shell-agnostic entry) ---
 mkdir -p "$tmp/repo" && git -C "$tmp/repo" init -q && { cd "$tmp/repo" || exit 1; }   # the trusted resolver needs a git cwd without the shim

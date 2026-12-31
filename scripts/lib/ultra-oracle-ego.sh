@@ -487,12 +487,14 @@ _uora_fetch() {
 
 # Everything between the lock and the teardown. It leaves its outcome in _UORA_ST and _UORA_WHY.
 _uora_flow() {
-  local rc=0
+  local rc=0 lf
   _ultra_oracle_browser_lock ego-lite "$_UORA_CAP" "$_UORA_CAP" "$_UORA_CUTOFF" "$_UORA_PID" "$_UORA_TAG" || rc=$?
   case "$rc" in
     0) ;;
     2) _uora_end error internal; _UORA_DET="the lock dir cannot support atomic locking"; return ;;
-    *) _uora_cut; _UORA_DET="the line above"; [ "$_UORA_MODE" = blocking ] || _UORA_DET="$_UORA_OUT.dispatch.err"; return ;;
+    *) _uora_cut; _UORA_DET="its time ran out first"; lf="$(_ultra_oracle_lock_file ego-lite)"
+      [ ! -e "$lf" ] || { _UORA_DET="$(_ultra_oracle_lock_recovery_line "$lf" 2>&1)"; _UORA_DET="${_UORA_DET#ultra-oracle: }"; }
+      return ;;
   esac
   _uora_sweep files
   _uora_browser || return

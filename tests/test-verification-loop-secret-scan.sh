@@ -28,10 +28,11 @@ printf 'const API_KEY = "%s";\n' "$value" > "$repo/upper.jsx"
 printf 'console.log("%s");\n' "$value" > "$repo/src/log.ts"
 printf 'const c = "task-list-item-with-a-long-class-name";\n' > "$repo/clean.ts"
 
-out="$(cd "$repo" && bash -c "$scan" 2>&1)"
+out="$(cd "$repo" && bash -eo pipefail -c "$scan" 2>&1)"; rc=$?
 reports() { grep -qxF -- "$1" <<< "$out"; }
 omits() { ! grep -qF -- "$1" <<< "$out"; }
 
+check "every command in the scan succeeds" [ "$rc" -eq 0 ]
 check "a key is reported by file name" reports "./key.ts"
 check "an api_key argument is reported" reports "./argument.js"
 check "an upper-case API_KEY is reported" reports "./upper.jsx"

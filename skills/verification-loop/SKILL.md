@@ -69,10 +69,10 @@ Print file names only, never the matching text: a match may be a real secret, an
 it into the session transcript and logs.
 ```bash
 # Check for secrets
-grep -rlE '(^|[^[:alnum:]])sk-[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY' \
-  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . | head -20
+grep -rlE '(^|[^[:alnum:]])sk-|BEGIN [A-Z ]*PRIVATE KEY' \
+  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
 grep -rliE 'api[_-]?key' \
-  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . | head -20
+  --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
 
 # Check for console.log
 grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ 2>/dev/null | head -10

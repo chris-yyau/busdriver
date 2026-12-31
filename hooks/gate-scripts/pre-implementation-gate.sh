@@ -683,8 +683,10 @@ _mk_scan() {   # <private dir>: writes <dir>/r -- done cross hitcode probed part
             # A 17th repository is left unchecked: partial stays 1.
             [ "${#seen[@]}" -lt 16 ] || break
             seen+=("$k")
-            # Its marker directory was just resolved, so "not a work tree" from a later
-            # lookup is a failure (2), never "nothing pending" (#1171).
+            # When its marker directory was just resolved, "not a work tree" from a later
+            # lookup is a failure (2), never "nothing pending" (#1171). When it was not,
+            # git may refuse the directory for good (a `.git` file left by a removed
+            # worktree), so that answer only leaves the scan uncertain, as above.
             _mk_classify "$a" "${adir:+2}"
             [ "$_MK_WROTE" = "0" ] || probed=1  # the records file now holds this repo's
             [ "$_MK_CODE" != "0" ] || continue

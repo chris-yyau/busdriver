@@ -832,6 +832,11 @@ for row in "2 $YP 1" "3 $YP 1" "2 $CLEANR 0"; do
     eq "(1171) work-tree lookup $nth fails in $([ "$want" = 1 ] && echo pending || echo clean) other repo → block=$want" "$(is_block)" "$want"
     [ -e "$REPOS/nth-hit" ] && ok "(1171) lookup $nth actually failed" || no "(1171) lookup $nth actually failed" "stub not reached"
 done
+# A `.git` file left behind by a removed worktree: git refuses the directory every time,
+# so there are no markers to read and the write is not blocked.
+STALE="$REPOS/stale-wt"; mkdir -p "$STALE"; printf 'gitdir: %s\n' "$REPOS/gone/.git/worktrees/x" >"$STALE/.git"
+run_gate "$PREIMPL" "$(bash_payload "printf x > $STALE/f" "$X")"
+eq "(1171) other directory with a stale worktree .git file → allow" "$(is_block)" "0"
 # Exactly 16 other repositories is a COMPLETE scan: the lease still applies.
 M16=""; for n in $(seq 1 16); do M16="${M16}printf x > $(mkrepo)/f; "; done
 lease_arm; gate_in_L "printf x > src/f; $M16"

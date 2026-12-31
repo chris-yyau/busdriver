@@ -218,7 +218,7 @@ What follows from this, and only this:
   partly on the assumption that `-s read-only` confines it. On the configuration
   measured above it does not.
 - `busdriver:imagegen` already assumes the worst here: its codex route is gated behind
-  `CODEX_UNCONFINED_OK=1`, and its block defaults to `agy` — whose `--sandbox` at least
+  `--codex-unconfined-ok`, and its script defaults to `agy` — whose `--sandbox` at least
   confines WRITES as documented, which is not the same as isolation (no provider there
   confines reads). Note what that
   flag does and does not say — it is the operator ACCEPTING an unconfined agent, not

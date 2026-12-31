@@ -152,21 +152,20 @@ def test_a_forged_producer_label_is_not_trusted_as_a_log_echo():
     assert ex.extract_from_text(raw) is None
 
 
-def test_a_prefixed_verdict_after_a_log_echo_still_wins():
-    """Last-verdict-wins must survive a skipped echo.
+def test_a_prefixed_verdict_after_a_log_echo_retires_the_earlier_pass():
+    """FAIL-OPEN GUARD: a stale PASS must not outrank a later prefixed FAIL.
 
     `own_line_only` guards the window right after an echo is skipped, but it was
-    never cleared, so it disqualified every prefixed verdict for the rest of the
-    transcript. An earlier own-line PASS then outranked a later
-    `Final answer: {…"status":"FAIL"…}` — a PASS promoted over a FAIL, which is
-    the fabricated-PASS direction #503 hardened against.
+    never cleared, so an earlier own-line PASS outranked a later
+    `Final answer: {…"status":"FAIL"…}`. The prefixed object cannot be told from a
+    quoted one (#572), so the review is refused rather than either being returned.
     """
     raw = (
         f"{PREVIEW}"
         '{"status": "PASS", "reviewer_id": "codex", "issues": []}\n'
         f"Final answer: {json.dumps(VERDICT)}\n"
     )
-    assert ex.extract_from_text(raw) == VERDICT
+    assert ex.extract_from_text(raw) is None
 
 
 def test_an_own_line_non_verdict_value_does_not_re_enable_mid_line_objects():

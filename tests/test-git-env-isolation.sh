@@ -47,7 +47,7 @@ unguarded() {
   local f code l1 l2 src
   for f in "$1"/test-*.sh "$1"/lib/litmus-mode-transition.sh; do
     [ -f "$f" ] && invokes_git "$f" || continue
-    src=$SRC_LINE; case $f in */lib/*) src=${src/lib\//} ;; esac
+    src=$SRC_LINE; case $f in */lib/litmus-mode-transition.sh) src=${src/lib\//} ;; esac
     code=$(grep -nvE '^[[:space:]]*#|^[[:space:]]*$' "$f" | head -2)
     l1=$(printf '%s\n' "$code" | sed -n 1p); l2=$(printf '%s\n' "$code" | sed -n 2p)
     [[ ${l1#*:} =~ ^set\ -[a-z]+(\ pipefail)?$ ]] || { echo "$f"; continue; }

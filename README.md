@@ -95,7 +95,7 @@ Set `BUSDRIVER_REVIEW_CLI` to choose your review backend:
 | `builtin` | Built-in code-reviewer agent (always available, less independent) |
 | `none` | Disable the review gate (logs a warning on every commit) |
 
-**Without any external CLI:** auto-detection falls back to the built-in code-reviewer agent. Commits are still reviewed, but by the same model that wrote the code — less independent. Run `node scripts/doctor.js` to see your effective reviewer.
+**Without any external CLI:** auto-detection falls back to the built-in code-reviewer agent. Commits are still reviewed, but by the same model that wrote the code — less independent.
 
 ### Optional CLIs
 
@@ -152,7 +152,6 @@ A missing route CLI does not by itself drop the voice: resolution moves on to th
 
 | Script | Purpose |
 |--------|---------|
-| `node scripts/doctor.js` | Diagnose CLI availability and the effective reviewer for each role |
 | `scripts/design-clear.sh` | Release a pending design-review token with a durable audit event |
 | `scripts/litmus-metrics-report.sh` | Dashboard for litmus outcomes (pass rate, severity, trends) |
 | `scripts/release.sh VERSION` | Bump version across manifests, commit, tag, push (changelog is a separate step) |
@@ -169,10 +168,10 @@ A missing route CLI does not by itself drop the voice: resolution moves on to th
 
 ## Credits
 
-Busdriver is built on two upstream projects, and still carries their code directly — 319 files at last count, tracked file-by-file in `.upstream-sources.json` and kept current by the `sync-upstream` tooling:
+Busdriver is built on two upstream projects, and still carries their code directly — 160 files at last count, tracked file-by-file in `.upstream-sources.json` and kept current by the `sync-upstream` tooling:
 
 - **[Superpowers](https://github.com/obra/superpowers)** (MIT) by Jesse Vincent — the pipeline backbone: brainstorming, planning, systematic debugging, worktrees, verification, skill authoring
-- **[Everything Claude Code](https://github.com/affaan-m/everything-claude-code)** (MIT) by Affaan Mustafa — agents, commands, hooks, session and install tooling
+- **[Everything Claude Code](https://github.com/affaan-m/everything-claude-code)** (MIT) by Affaan Mustafa — agents, commands, hooks, session tooling
 
 Smaller borrowings are credited where they land: `skills/grill-me/` comes from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and is tracked in the same manifest; `careful-guard.sh` names its gstack ([garrytan/gstack](https://github.com/garrytan/gstack), MIT) origin in its header, and each supplement in `skills/supplements/` records its source in frontmatter.
 

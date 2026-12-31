@@ -24,7 +24,6 @@ const VALIDATORS = [
   'validate-hooks.js',
   'validate-skills.js',
   'validate-rules.js',
-  'validate-install-manifests.js',
   'validate-no-personal-paths.js',
   'validate-workflow-security.js',
   'validate-text-refs.js',

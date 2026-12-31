@@ -546,7 +546,9 @@ gate_marker_arm() {
 
 # ADR-C · Existence-keyed classifier + bounded legacy union. Mandatory anchor.
 # Streams NUL records on stdout. Exit 0 = none pending; 1 = pending; 2 = failure.
-gate_marker_pending() {   # <anchor> [<doc_norm>]  (see marker_ops classify)
+# <norepo_rc>: what "not inside a work tree" returns (default 0, allow). A caller that
+# already found a repository there passes 2: git saying otherwise is a failed lookup.
+gate_marker_pending() {   # <anchor> [<doc_norm>] [<norepo_rc>]  (see marker_ops classify)
     local anchor="$1" docsel="${2:-}" dir st=0 lib sd
     [ -n "$anchor" ] || return 2
     # `|| st=$?` (not `; st=$?`): a failing command-substitution assignment trips
@@ -555,7 +557,7 @@ gate_marker_pending() {   # <anchor> [<doc_norm>]  (see marker_ops classify)
     dir="$(gate_marker_dir "$anchor")" || st=$?
     case "$st" in
         0) : ;;
-        3) return 0 ;;   # ENOREPO → allow (no marker to consult)
+        3) return "${3:-0}" ;;   # ENOREPO → allow (no marker to consult)
         *) return 2 ;;   # in-repo unresolvable → block (fail-CLOSED)
     esac
     lib="$(_gate_marker_lib_dir)" || return 2
@@ -570,10 +572,10 @@ gate_marker_pending() {   # <anchor> [<doc_norm>]  (see marker_ops classify)
 # common-dir unresolvable (caller blocks fail-CLOSED). It does NOT parse legacy
 # PASS markers — a bare-existing legacy marker returns 1, so the authoritative
 # gate_marker_pending must run next to decide reviewed-vs-pending. Anchor → CWD.
-gate_marker_pending_pureshell() {
+gate_marker_pending_pureshell() {   # [<anchor>] [<norepo_rc>]  (see gate_marker_pending)
     local anchor="${1:-.}" inwt common tokdir sd root line wt _e
     inwt="$(git -C "$anchor" rev-parse --is-inside-work-tree 2>/dev/null || true)"
-    [ "$inwt" = "true" ] || return 0   # ENOREPO → allow (matches today)
+    [ "$inwt" = "true" ] || return "${2:-0}"   # ENOREPO → allow (matches today)
     # Empty answer = failure (see gate_marker_dir: /bin/bash 3.2 takes `cd ""` as success).
     common="$(cd "$anchor" 2>/dev/null && g="$(git rev-parse --git-common-dir 2>/dev/null)" \
         && [ -n "$g" ] && cd "$g" 2>/dev/null && pwd -P)" || common=""

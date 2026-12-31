@@ -23,7 +23,7 @@ b4206e15daa0db5c1c1ea1e74a1db9113631dc62e4094406ae25a5a13a906a53  hooks/gate-scr
 d8b0298e4344b2ab831c8cec117675fff06cad30c8c524d81763c264297b6287  hooks/gate-scripts/lib/notes_staleness.py
 ae7b1a7ae8d198fcdeec6613fcc0996ff30cd7252b2466627738c37e3ae45b0c  hooks/gate-scripts/lib/nudge_parse.py
 70d445fd23c6ffe0135bebfa875f605bd6fdf06a432d07b3bde946aa73158214  hooks/gate-scripts/lib/precreate_parse.py
-5976509815b20391f071e98e3b785b986046d3f4dd7e1e2b4d1553efa04758e5  hooks/gate-scripts/lib/resolve-repo-dir.sh
+9535a89d30d080f06b591521cf7322eba6ade00968659c5636b7869eff40330b  hooks/gate-scripts/lib/resolve-repo-dir.sh
 83771f94f6637dafff5361231083039e6953e8db00d884cadc93942e394dad8e  hooks/gate-scripts/lib/restart_notice.py
 10d81fc62aa9bb1040551507a091d98fca0b2a8441c89bafdaf59103fa1ee094  hooks/gate-scripts/lib/sanitized-gate.sh
 5a5865772ad5bbcd3f8110d400cdcb83074658510816f1f8067b12a8d29ccf54  hooks/gate-scripts/lib/sanitized-node.sh
@@ -35,7 +35,7 @@ a5c303ce20ae7dc08ecec1ac44943045e80ba60283cc83ae63d19234acca231f  hooks/gate-scr
 720cc2c8a0cd9a81a9da26db5185261b9240b60a0a6f422359698ade3504f1ca  hooks/gate-scripts/post-merge-confirm-bypass.sh
 dc4ee889f6dee24c7d7ae068f4bbcb0fc86ce0ca1e6ff23ee869c4663c1c6351  hooks/gate-scripts/post-pr-consume-marker.sh
 91d305bd7a926ae2046aaf5294dd5e12eed10d5286dfd2fbca1901460a49729a  hooks/gate-scripts/pre-commit-gate.sh
-d7d586efefa84524be54c564c5903c1d1a5950b5d89bdb3fc250518c399610ed  hooks/gate-scripts/pre-implementation-gate.sh
+b89a7f3a89b1c56553e457998d2f873b75595ebb28c19125e64e678441c9efe2  hooks/gate-scripts/pre-implementation-gate.sh
 7f37b620b982299f07a6dfb7d0558704f067083751dce884fd900e8634d54205  hooks/gate-scripts/pre-merge-gate.sh
 8b8e859294a485422bacd4ab7f5422499f8a765545dd1a5bbb926c95c8facd6f  hooks/gate-scripts/pre-pr-gate.sh
 e2ccbf53b308887b64c3b5fb07dc237eff4638d63e046f671f6cb69f472136c2  hooks/gate-scripts/ref-ff-gate.sh

@@ -216,8 +216,9 @@ es=$(jq '[.. | strings | select(contains("evaluate-session"))] | length' hooks/h
 ok "evaluate-session stays withdrawn (ADR 0066)"
 
 # ADR 0081 withdrew the pre-compaction summary: a model call per compaction that few sessions kept.
-[ "$(jq '[.. | strings | select(contains("pre-compact"))] | length' hooks/hooks.json)" = 0 ] && [ ! -e scripts/hooks/pre-compact.js ] \
-  || fail "pre-compact is registered or present again (withdrawn by ADR 0081)"
+[ "$(jq '.hooks | has("PreCompact")' hooks/hooks.json)" = false ] \
+  && [ ! -e scripts/hooks/pre-compact.js ] && [ ! -e scripts/lib/llm-summary.js ] \
+  || fail "a PreCompact hook or the summary code is present again (withdrawn by ADR 0081)"
 ok "pre-compact stays withdrawn (ADR 0081)"
 
 # Every run-with-flags registration, on any event, names a script that exports run(). The

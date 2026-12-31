@@ -26,7 +26,7 @@ Both files get a `rejected[]` record in `.upstream-sources.json`.
 ## Alternatives
 
 - **Stop session-end from overwriting it.** Rejected: the file then keeps an old summary of a session that went on, and
-  four in ten calls still give nothing.
+  four in ten compactions still leave only the fallback line.
 - **Use a cheaper model or a longer timeout.** Rejected: both keep a call whose result is mostly replaced.
 - **Make it opt-in.** Rejected: nobody has asked for it.
 

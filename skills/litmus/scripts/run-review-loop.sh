@@ -4521,7 +4521,7 @@ list_findings() {
   echo "$JSON_OUTPUT" | jq -r '
     def rank: {"high": 0, "medium": 1}[.severity | tostring] // 2;
     (.issues | map(select(.severity != "low" or
-       ((.source | tostring | test("^(sast|lint):")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not))) | sort_by(rank)) as $shown
+       ((.source | tostring | test("^(sast:|lint:markdownlint)")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not))) | sort_by(rank)) as $shown
     | (($shown | map(select(rank < 2)) | length) + 20) as $max
     | ((.issues | length) - ($shown | length)) as $scan
     | ($shown[:$max][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),

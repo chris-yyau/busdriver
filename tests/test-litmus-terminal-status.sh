@@ -720,9 +720,9 @@ run_2m() { # <round> <reviewer output> [completion promise]; sets out_2m, rc_2m 
 issue_2m() { printf '{"file":"a.sh","line":%s,"severity":"%s","category":"bug","confidence":95,"description":"%s"%s}' "$@"; }
 
 setup_fixture2_sandbox
-run_2m 3 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 medium 'wrong\ndefault' ""),$(issue_2m 40 low "unclear name" ""),$(issue_2m 70 low "style note" ',"source":"sast:shellcheck"'),$(issue_2m 90 low "[shellcheck:SC2292] style note, repeated" "")]}"
+run_2m 3 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 medium 'wrong\ndefault' ""),$(issue_2m 40 low "unclear name" ""),$(issue_2m 70 low "style note" ',"source":"sast:shellcheck"'),$(issue_2m 90 low "[shellcheck:SC2292] style note, repeated" ""),$(issue_2m 120 low "[url-check] Broken link" ',"source":"lint:url-check"')]}"
 [ "$rc_2m" = 0 ] || fail_2m "round 3 with no high finding: expected exit 0, got $rc_2m"
-for want in "Non-blocking findings" "  [medium] a.sh:10 - wrong default" "  [low] a.sh:40 - unclear name" "  2 low scanner finding(s) not listed"; do
+for want in "Non-blocking findings" "  [medium] a.sh:10 - wrong default" "  [low] a.sh:40 - unclear name" "  [low] a.sh:120 - [url-check] Broken link" "  2 low scanner finding(s) not listed"; do
     [[ "$out_2m" == *"$want"* ]] || fail_2m "a PASS does not show: $want"
 done
 [[ "$out_2m" != *"style note"* ]] || fail_2m "a PASS lists a scanner's low finding"

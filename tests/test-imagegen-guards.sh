@@ -157,8 +157,11 @@ mkdir -p "$TMP/stub2"
 printf '#!/bin/sh\ntouch "%s/DISPATCHED"\nexit 0\n' "$TMP" > "$TMP/stub2/codex"
 chmod +x "$TMP/stub2/codex"
 need_stub "$TMP/stub2" codex
-# The agy stub used in 8b. It exists before any case runs the full script, so a regression
-# in the option checks cannot reach the real, default provider.
+# The agy and grok stubs are for 8b and 9. All three exist before any case runs the full
+# script, so a regression in choosing the provider cannot reach a real one.
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/GROK_ARGS"\nexit 7\n' "$TMP" > "$TMP/stub2/grok"
+chmod +x "$TMP/stub2/grok"
+need_stub "$TMP/stub2" grok
 printf '#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\0\\002\\0\\0\\0\\002\\010\\002\\0\\0\\0" > asset.png\nprintf "no newline here"\n' > "$TMP/stub2/agy"
 chmod +x "$TMP/stub2/agy"
 need_stub "$TMP/stub2" agy
@@ -200,7 +203,8 @@ case "$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --ou
   *"needs --provider codex"*) ok "the codex flag without --provider codex is refused" ;;
   *) bad "the codex flag was accepted for the default provider" ;;
 esac
-said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 )
+said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 ); rc=$?
+check "a run that keeps its extension publishes and exits 0" "$rc$(file -b "$TMP/mine/same.png" | cut -c1-4)" "0PNG "
 check "the last line stands alone after a reply without a newline" "$(tail -1 <<<"$said")" "published: $TMP/mine/same.png"
 if [[ -f "$TMP/mine/published.png" && ! -e "$TMP/mine/published.jpg" ]]; then ok "published under its real format"; else bad "not published as png: $said"; fi
 
@@ -209,10 +213,6 @@ if [[ -f "$TMP/mine/published.png" && ! -e "$TMP/mine/published.jpg" ]]; then ok
 #    a refusal actually happened before dispatch. The last case is the one that matters
 #    — a valid image whose NAME reads as an instruction must still be dispatched, but
 #    only under the staged name we chose, never its own.
-mkdir -p "$TMP/stub3"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" > "%s/GROK_ARGS"\nexit 7\n' "$TMP" > "$TMP/stub3/grok"
-chmod +x "$TMP/stub3/grok"
-need_stub "$TMP/stub3" grok
 printf 'not an image at all\n' > "$TMP/mine/notes.txt"
 # a real 1x1 PNG, so the magic-number check has something valid to accept
 printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\0\001\0\0\0\001\010\002\0\0\0\220wS\336\0\0\0\012IDATx\234c\370\017\0\001\001\001\0\030\335\212\333\0\0\0\0IEND\256B`\202' \
@@ -220,7 +220,7 @@ printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\0\001\0\0\0\001\010\002\0\0\0\220wS\
 edit_run() {  # edit_run <SRC> -> prints stderr; leaves $TMP/GROK_ARGS iff grok ran
   rm -f "$TMP/GROK_ARGS"
   # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
-  env PATH="$TMP/stub3:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/edit-$RANDOM.png" --provider grok-edit --src "$1" 2>&1 >/dev/null
+  env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/edit-$RANDOM.png" --provider grok-edit --src "$1" 2>&1 >/dev/null
 }
 why=$(edit_run 'relative/src.png')
 if [ -e "$TMP/GROK_ARGS" ]; then bad "relative SRC dispatched grok"

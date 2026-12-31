@@ -20,16 +20,14 @@ set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PART="${1:-all}"
-part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
-PARTS=" $(sed -n 's/^[[:space:]]*if part \([0-9]*\).*/\1/p' "${BASH_SOURCE[0]}" | tr '\n' ' ')"
-case " all$PARTS" in *" $PART "*) ;; *) echo "no part '$PART' in $0" >&2; exit 2 ;; esac
 # shellcheck disable=SC2016  # the suite files' own text, not expanded here
 RUNS_ITS_PART='part="${0##*-}"
 exec "$BASH" -p "$(dirname "$0")/lib/litmus-mode-transition.sh" "${part%.sh}"'
-for _p in $PARTS; do   # a part no suite runs would never run in CI
-    [ "$(grep -v '^#' "$REPO_ROOT/tests/test-litmus-mode-transition-$_p.sh" 2>/dev/null)" = "$RUNS_ITS_PART" ] \
-        || { echo "part $_p is not run by tests/test-litmus-mode-transition-$_p.sh" >&2; exit 1; }
-done
+part() {   # $1 = part number. Every run reaches every part's line, so a part no suite runs fails them all.
+    [ "$(grep -v '^#' "$REPO_ROOT/tests/test-litmus-mode-transition-$1.sh" 2>/dev/null)" = "$RUNS_ITS_PART" ] \
+        || { echo "FAIL: part $1 is not run by tests/test-litmus-mode-transition-$1.sh" >&2; exit 1; }
+    [ "$PART" = all ] || [ "$PART" = "$1" ]
+}
 SRC="${LITMUS_TRANSITION_SRC:-$REPO_ROOT}"
 PASS=0; FAIL=0
 ok()  { printf "  PASS  %s\n" "$1"; PASS=$((PASS + 1)); }
@@ -2856,6 +2854,8 @@ refuses "too large on a checkout with no branch key" "Active review loop already
 
 fi
 
+[ "$((PASS + FAIL))" -gt 0 ] || { echo "no part '$PART' in $0" >&2; exit 2; }
+
 echo ""
 echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && [ "$PASS" -gt 0 ]
+[ "$FAIL" -eq 0 ]

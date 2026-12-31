@@ -1,3 +1,10 @@
+## [8.1.10](https://github.com/chris-yyau/busdriver/compare/v8.1.9...v8.1.10) (2026-12-31)
+
+
+### Bug Fixes
+
+* **gates:** say that a PR opens without --head ([#1719](https://github.com/chris-yyau/busdriver/issues/1719)) ([#1720](https://github.com/chris-yyau/busdriver/issues/1720)) ([dbaa9bb](https://github.com/chris-yyau/busdriver/commit/dbaa9bbd02987baf5fad25a7144d544f3d63f3dc)), closes [#1552](https://github.com/chris-yyau/busdriver/issues/1552)
+
 ## [8.1.9](https://github.com/chris-yyau/busdriver/compare/v8.1.8...v8.1.9) (2026-12-31)
 
 

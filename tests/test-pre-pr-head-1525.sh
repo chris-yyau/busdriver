@@ -375,6 +375,11 @@ expect block:head "$R" "gh pr create --fill --head topic"
 expect allow "$R" "gh pr create --fill"
 mv "$TMP/away" "$TMP/branches"
 
+echo "=== the refusal names the easy way out, and it works (#1719) ==="
+expect block:head "$R" "gh pr create --base main --head topic --title t --body-file b.md"
+SELECTOR="leave --head out" expect block:head "$R" "gh pr create --base main --head topic --title t --body-file b.md"
+expect allow "$R" "gh pr create --base main --title t --body-file b.md"
+
 echo "=== E. a checkout that moved on since the push no longer matches ==="
 git -C "$R" -c user.email=t@t -c user.name=t commit -q --allow-empty -m more || { echo "  FAIL  commit"; exit 1; }
 expect block:head "$R" "gh pr create --fill --head topic"

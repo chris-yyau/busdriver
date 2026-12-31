@@ -255,22 +255,10 @@
       "status": "local"
     },
     {
-      "path": "scripts/auto-update.js",
-      "source": "ecc",
-      "status": "custom",
-      "upstream_path": "scripts/auto-update.js"
-    },
-    {
       "path": "scripts/bump-version.sh",
       "source": "superpowers",
       "status": "custom",
       "upstream_path": "scripts/bump-version.sh"
-    },
-    {
-      "path": "scripts/catalog.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/catalog.js"
     },
     {
       "path": "scripts/ci/catalog.js",
@@ -304,12 +292,6 @@
       "custom_reason": "local fix for CodeQL double-unescape (#219); unfixed upstream as of 2026-06-27"
     },
     {
-      "path": "scripts/ci/validate-install-manifests.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/ci/validate-install-manifests.js"
-    },
-    {
       "path": "scripts/ci/validate-no-personal-paths.js",
       "source": "ecc",
       "status": "sync",
@@ -332,30 +314,6 @@
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/ci/validate-workflow-security.js"
-    },
-    {
-      "path": "scripts/claw.js",
-      "source": "ecc",
-      "status": "custom",
-      "upstream_path": "scripts/claw.js"
-    },
-    {
-      "path": "scripts/doctor.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/doctor.js"
-    },
-    {
-      "path": "scripts/ecc.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/ecc.js"
-    },
-    {
-      "path": "scripts/gemini-adapt-agents.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/gemini-adapt-agents.js"
     },
     {
       "path": "scripts/hooks/block-no-verify.js",
@@ -477,178 +435,16 @@
       "upstream_path": "scripts/hooks/suggest-compact.js"
     },
     {
-      "path": "scripts/install-apply.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/install-apply.js"
-    },
-    {
-      "path": "scripts/install-plan.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/install-plan.js"
-    },
-    {
-      "path": "scripts/lib/agent-compress.js",
-      "source": "ecc",
-      "status": "custom",
-      "upstream_path": "scripts/lib/agent-compress.js"
-    },
-    {
-      "path": "scripts/lib/cursor-agent-names.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/cursor-agent-names.js"
-    },
-    {
       "path": "scripts/lib/hook-flags.js",
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/lib/hook-flags.js"
     },
     {
-      "path": "scripts/lib/inspection.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/inspection.js"
-    },
-    {
-      "path": "scripts/lib/install-executor.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-executor.js"
-    },
-    {
-      "path": "scripts/lib/install-lifecycle.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-lifecycle.js"
-    },
-    {
-      "path": "scripts/lib/install-manifests.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-manifests.js"
-    },
-    {
-      "path": "scripts/lib/install-state.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-state.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/antigravity-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/antigravity-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/claude-home.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/claude-home.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/claude-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/claude-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/codebuddy-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/codebuddy-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/codex-home.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/codex-home.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/cursor-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/cursor-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/gemini-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/gemini-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/helpers.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/helpers.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/joycode-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/joycode-project.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/qwen-home.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/qwen-home.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/registry.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/registry.js"
-    },
-    {
-      "path": "scripts/lib/install-targets/zed-project.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install-targets/zed-project.js"
-    },
-    {
-      "path": "scripts/lib/install/apply.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install/apply.js"
-    },
-    {
-      "path": "scripts/lib/install/config.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install/config.js"
-    },
-    {
-      "path": "scripts/lib/install/request.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install/request.js"
-    },
-    {
-      "path": "scripts/lib/install/runtime.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/install/runtime.js"
-    },
-    {
-      "path": "scripts/lib/mcp-config.js",
-      "status": "sync",
-      "upstream_path": "scripts/lib/mcp-config.js",
-      "source": "ecc"
-    },
-    {
       "path": "scripts/lib/observer-sessions.js",
       "status": "sync",
       "upstream_path": "scripts/lib/observer-sessions.js",
       "source": "ecc"
-    },
-    {
-      "path": "scripts/lib/orchestration-session.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/orchestration-session.js"
     },
     {
       "path": "scripts/lib/package-manager.d.ts",
@@ -669,41 +465,11 @@
       "upstream_path": "scripts/lib/project-detect.js"
     },
     {
-      "path": "scripts/lib/resolve-ecc-root.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/resolve-ecc-root.js"
-    },
-    {
       "path": "scripts/lib/resolve-formatter.js",
       "source": "ecc",
       "status": "custom",
       "custom_reason": "runs only an installed formatter, only inside the session's project (ADR 0076); upstream formats anywhere and falls back to npx",
       "upstream_path": "scripts/lib/resolve-formatter.js"
-    },
-    {
-      "path": "scripts/lib/session-adapters/canonical-session.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/session-adapters/canonical-session.js"
-    },
-    {
-      "path": "scripts/lib/session-adapters/claude-history.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/session-adapters/claude-history.js"
-    },
-    {
-      "path": "scripts/lib/session-adapters/dmux-tmux.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/session-adapters/dmux-tmux.js"
-    },
-    {
-      "path": "scripts/lib/session-adapters/registry.js",
-      "source": "ecc",
-      "status": "custom",
-      "upstream_path": "scripts/lib/session-adapters/registry.js"
     },
     {
       "path": "scripts/lib/session-aliases.d.ts",
@@ -748,60 +514,6 @@
       "upstream_path": "scripts/lib/shell-substitution.js"
     },
     {
-      "path": "scripts/lib/skill-improvement/amendify.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/skill-improvement/amendify.js"
-    },
-    {
-      "path": "scripts/lib/skill-improvement/evaluate.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/skill-improvement/evaluate.js"
-    },
-    {
-      "path": "scripts/lib/skill-improvement/health.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/skill-improvement/health.js"
-    },
-    {
-      "path": "scripts/lib/skill-improvement/observations.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/skill-improvement/observations.js"
-    },
-    {
-      "path": "scripts/lib/state-store/index.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/state-store/index.js"
-    },
-    {
-      "path": "scripts/lib/state-store/migrations.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/state-store/migrations.js"
-    },
-    {
-      "path": "scripts/lib/state-store/queries.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/state-store/queries.js"
-    },
-    {
-      "path": "scripts/lib/state-store/schema.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/state-store/schema.js"
-    },
-    {
-      "path": "scripts/lib/tmux-worktree-orchestrator.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/lib/tmux-worktree-orchestrator.js"
-    },
-    {
       "path": "scripts/lib/utils.d.ts",
       "source": "ecc",
       "status": "sync",
@@ -826,28 +538,10 @@
       "upstream_path": "scripts/lib/transcript-context.js"
     },
     {
-      "path": "scripts/list-installed.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/list-installed.js"
-    },
-    {
       "path": "scripts/orchestrate-codex-worker.sh",
       "source": "ecc",
       "status": "sync",
       "upstream_path": "scripts/orchestrate-codex-worker.sh"
-    },
-    {
-      "path": "scripts/orchestrate-worktrees.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/orchestrate-worktrees.js"
-    },
-    {
-      "path": "scripts/orchestration-status.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/orchestration-status.js"
     },
     {
       "path": "scripts/prune-notes.py",
@@ -861,41 +555,11 @@
       "upstream_path": "scripts/release.sh"
     },
     {
-      "path": "scripts/repair.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/repair.js"
-    },
-    {
-      "path": "scripts/session-inspect.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/session-inspect.js"
-    },
-    {
-      "path": "scripts/sessions-cli.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/sessions-cli.js"
-    },
-    {
       "path": "scripts/setup-package-manager.js",
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/setup-package-manager.js",
       "custom_reason": "drops names of agents/commands deleted by ADR 0062 (#1088)"
-    },
-    {
-      "path": "scripts/status.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/status.js"
-    },
-    {
-      "path": "scripts/uninstall.js",
-      "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/uninstall.js"
     },
     {
       "path": "skills/agent-self-evaluation/SKILL.md",
@@ -2638,6 +2302,348 @@
       "upstream_path": "scripts/hooks/evaluate-session.js",
       "reason": "its stderr never reaches Claude from an async Stop hook and its v1 config is gone; withdrawn by ADR 0066 (#1336)",
       "date": "2026-12-09"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/auto-update.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/catalog.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/ci/validate-install-manifests.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/claw.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/doctor.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/ecc.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/gemini-adapt-agents.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/install-apply.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/install-plan.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/agent-compress.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/cursor-agent-names.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/inspection.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-executor.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-lifecycle.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-manifests.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-state.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/antigravity-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/claude-home.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/claude-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/codebuddy-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/codex-home.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/cursor-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/gemini-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/helpers.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/joycode-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/qwen-home.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/registry.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install-targets/zed-project.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install/apply.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install/config.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install/request.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/install/runtime.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/mcp-config.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/orchestration-session.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/resolve-ecc-root.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/canonical-session.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/claude-history.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/codex-worktree.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/dmux-tmux.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/session-adapters/registry.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/skill-improvement/amendify.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/skill-improvement/evaluate.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/skill-improvement/health.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/skill-improvement/observations.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/state-store/index.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/state-store/migrations.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/state-store/queries.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/state-store/schema.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/lib/tmux-worktree-orchestrator.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/list-installed.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/orchestrate-worktrees.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/orchestration-status.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/repair.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/session-inspect.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/sessions-cli.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/status.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
+    },
+    {
+      "source": "ecc",
+      "upstream_path": "scripts/uninstall.js",
+      "reason": "unused ECC installer and session tooling withdrawn by ADR 0078",
+      "date": "2026-12-31"
     }
   ]
 }

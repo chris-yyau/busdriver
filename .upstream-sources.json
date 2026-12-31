@@ -1341,7 +1341,7 @@
     {
       "path": "skills/verification-loop/SKILL.md",
       "source": "ecc",
-      "status": "sync",
+      "status": "custom",
       "upstream_path": "skills/verification-loop/SKILL.md"
     },
     {

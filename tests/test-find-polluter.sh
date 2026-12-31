@@ -43,6 +43,14 @@ for pattern in 'src/**/deep/**/*.spec.ts' 'src/**/c.spec.ts' 'src/*.spec.ts' 'sr
   [ "$rc" -eq 2 ] || fail "$pattern: exit $rc, not 2: $out"
 done
 
+# A failed sort leaves the list in doubt, whatever it printed.
+# shellcheck disable=SC2317,SC2329  # the script calls this sort
+for body in cat false; do
+  rc=0; out="$(sort() { $body; return 1; }; export -f sort; export body; bash "$script" none 'src/a.test.ts' 2>&1)" || rc=$?
+  [ "$rc" -eq 2 ] || fail "failed sort ($body): exit $rc, not 2: $out"
+  case "$out" in *"could not be listed"*) ;; *) fail "failed sort ($body): $out" ;; esac
+done
+
 # A directory find cannot read: the tests it did list still run, but the result is not "clean".
 if [ "$(id -u)" -ne 0 ]; then
   mkdir locked; chmod 000 locked; rm -f polluted

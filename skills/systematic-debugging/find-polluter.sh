@@ -37,6 +37,7 @@ done < <(set -o pipefail; find . \( -type f -o -type l \) -name "$NAME_GLOB" -pr
 TOTAL=${#TEST_FILES[@]}
 if [ "$TOTAL" -eq 0 ]; then
   echo "No test files match: $TEST_PATTERN" >&2
+  if [ -z "$COMPLETE" ]; then echo "Some files could not be listed" >&2; fi
   exit 2
 fi
 

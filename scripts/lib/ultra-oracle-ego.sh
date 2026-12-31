@@ -616,6 +616,12 @@ _uora_core() (
   _uora_teardown
 )
 
+# _uora_link_id <path>: the device and inode of the path itself, a symlink not followed (GNU stat, then BSD).
+_uora_link_id() {
+  [[ "$1" == /* ]] || set -- "./$1"   # GNU stat reads an operand '-' as stdin, even after --
+  stat -c %d:%i "$1" 2>/dev/null || stat -f %d:%i "$1" 2>/dev/null
+}
+
 # _uora_input_is_output <out> <input…>: rc 0 and the reason when an input is one of the consult's outputs. The old
 # output is deleted before any input is read, so that input would be lost.
 _uora_input_is_output() {
@@ -623,13 +629,12 @@ _uora_input_is_output() {
   shift
   for g in "$@"; do
     for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
-      # -ef is false for a symlink to a missing file, so two links are compared by their own inode. A chance match
-      # on another disk refuses a symlink, which is refused as an input anyway.
+      # -ef is false for a symlink to a missing file, so two links are compared by their own identity.
       a=1 b=2
-      if [[ -L "$g" && -L "$out$o" ]]; then   # a failed ls counts as a match
-        if ! { a="$(ls -di -- "$g")" && b="$(ls -di -- "$out$o")"; }; then b="$a"; fi
+      if [[ -L "$g" && -L "$out$o" ]]; then   # a failed lookup counts as a match
+        if ! { a="$(_uora_link_id "$g")" && b="$(_uora_link_id "$out$o")"; }; then b="$a"; fi
       fi
-      if [[ "$g" -ef "$out$o" || "${a%% *}" == "${b%% *}" ]]; then
+      if [[ "$g" -ef "$out$o" || "$a" == "$b" ]]; then
         printf "input '%s' is also an output of this consult ('%s'); nothing was changed" "$g" "$out$o"
         return 0
       fi

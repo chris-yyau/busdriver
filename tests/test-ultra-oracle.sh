@@ -107,11 +107,17 @@ rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
 st="$(cd "$tmp/io" && IFS=$'\n\t' && ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
 [ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink under another IFS got '$st'"; FAIL=1; }
 # ...or when one of the two lookups fails
-st="$(cd "$tmp/io" && ls() { [ "$3" != v.md ] || return 1; command ls "$@"; }; ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
+st="$(cd "$tmp/io" && stat() { [ "$3" != ./v.md ] || return 1; command stat "$@"; }; ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
 [ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink with a failed ls got '$st'"; FAIL=1; }
-rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/-p"
-st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file -p --out ./-p --mode blocking 2>/dev/null)"
-[ "$st" = error ] && [ -L "$tmp/io/-p" ] || { echo "FAIL a dangling symlink named like an option got '$st'"; FAIL=1; }
+for in in -p -; do
+  rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/$in"
+  st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file "$in" --out "./$in" --mode blocking 2>/dev/null)"
+  [ "$st" = error ] && [ -L "$tmp/io/$in" ] || { echo "FAIL a dangling symlink named '$in' got '$st'"; FAIL=1; }
+done
+# ...but not a link on another disk that has the same inode number: the old output goes
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; ln -s "$tmp/io/gone2" "$tmp/io/v.md"
+st="$(stat() { [[ "$3" == */other ]] && echo 1:7 || echo 2:7; }; ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ ! -L "$tmp/io/v.md" ] && [ -L "$tmp/io/other" ] || { echo "FAIL a link with the same inode on another disk got '$st'"; FAIL=1; }
 # ...while one that is no output is an ordinary bad input: the old output goes, and .err says why
 rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; printf old > "$tmp/io/v.md"; printf 0 > "$tmp/io/v.md.rc"
 st="$(ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"

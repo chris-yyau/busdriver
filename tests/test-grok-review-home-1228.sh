@@ -58,13 +58,13 @@ open
 if [[ -d "$D/sessions" ]] && [[ "$(ls -ld "$D" "$B" | cut -c1-10 | sort -u)" == drwx------ ]]; then
   pass "a private home, mode 700, under ~/.grok/busdriver-homes"
 else fail "open — $(ls -ld "$D" "$B" 2>&1)"; fi
-[[ "$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')" == "auth.json config.toml experiments_remote_opt_out expires requirements.toml sandbox.toml sessions " ]] \
+[[ "$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')" == "auth.json config.toml experiments_remote_opt_out expires login.inode requirements.toml sandbox.toml sessions " ]] \
   && pass "it holds the profile, settings, policy and login, and no hooks, skills or MCP credentials" || fail "home holds: $(ls -A "$D")"
 cmp -s "$G/sandbox.toml" "$D/sandbox.toml" && [[ "$G/auth.json" -ef "$D/auth.json" ]] \
   && pass "the profile is copied and the login is the operator's own file" || fail "profile copy or login link is wrong"
 
 # Close: the transcript moves, the rest goes, the login stays.
-mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/not-a-session" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
+mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/another-name" "$D/sessions/%2Fp/commands" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
 echo new > "$D/sessions/%2Fp/$SID/chat.jsonl"; echo second > "$D/sessions/%2Fp/$SID2/chat.jsonl"; echo old > "$G/sessions/%2Fp/$SID2/chat.jsonl"
 ln -s "$FX/outside" "$D/sessions/%2Flink"
 err="$(child close "$H" "$D" 2>&1)"; rc=$?
@@ -75,15 +75,19 @@ err="$(child close "$H" "$D" 2>&1)"; rc=$?
 rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
 [[ "$rc" == 0 && "$(homes)" == 0 && "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(cat "$G/auth.json")" == FIXTURE-LOGIN ]] \
   && pass "close deletes the home and keeps the login" || fail "close rc=$rc homes=$(homes)"
-[[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/not-a-session" && -d "$FX/outside/$SID" ]] \
-  && pass "close moves no link and nothing that is not a session" || fail "close moved a link or a stray directory"
+[[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/commands" && -d "$G/sessions/%2Fp/another-name" && -d "$FX/outside/$SID" ]] \
+  && pass "close moves a session of any name, but no link and not grok's commands directory" || fail "close moved a link or commands/, or lost a session"
 [[ "$err" != *"renewed its login"* ]] && pass "no login warning when the login did not change" || fail "false login warning: $err"
 
 # A login renewed inside the home (measured on Linux: a new file, not the link).
 open
-touch -t 202001010000 "$D/sandbox.toml"; rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
+rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
 err="$(child close "$H" "$D" 2>&1)"
 [[ "$err" == *"renewed its login"* && "$(cat "$G/auth.json")" == FIXTURE-LOGIN && "$err" != *RENEWED* ]] && pass "a login renewed inside the home is reported, never copied back" || fail "renewed login: $err"
+
+# The operator's own grok renewed it meanwhile: nothing was lost, so no warning.
+open; rm "$G/auth.json"; echo OUTSIDE > "$G/auth.json"
+err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && "$(cat "$G/auth.json")" == OUTSIDE ]] && pass "a login renewed outside gives no warning" || fail "outside renewal: $err"
 
 # Close touches only a home this script made.
 mkdir -p "$B/run.abcdef/x" "$B/keep"; ln -s "$G/sessions" "$B/run.zzzzzz"

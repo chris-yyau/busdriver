@@ -95,10 +95,10 @@ cp "${CLAUDE_PLUGIN_ROOT}"/skills/dispatch-cli/grok-hooks/busdriver-memory.{py,j
 
 Global hooks run outside grok's permission rules, so installing one is the same
 class of decision as adding a git hook. Without it, dispatched grok gets no memory.
-It keeps its once-per-session markers in grok's `TMPDIR` (`sessions/` in the private
-home under `busdriver-grok-review`, `/tmp` otherwise). **Recopy it wherever it is installed
-before adding the `busdriver-grok-review` block** (setup below): an older copy writes
-its markers to `/tmp`, which the new profile denies, and then sends no memory at all.
+It keeps its once-per-session markers in grok's `TMPDIR` (`~/.grok/sessions` when a plugin
+older than #1228 dispatches under `busdriver-grok-review`, `/tmp` otherwise). **Where such a
+plugin still runs, recopy the hook before adding the `busdriver-grok-review` block** (setup
+below): an older copy writes its markers to `/tmp`, which the new profile denies, and then sends no memory at all.
 
 **Claude Mem keeps its reads and drops its writes.** The same readonly
 dispatches, both review launchers and the litmus Opus backstop set
@@ -139,7 +139,7 @@ runs an older plugin.
   edit the absolute home paths in both `deny` lists (on Linux, also apply its LINUX notes).
 - **An existing file:** never copy the example over it. grok refuses EVERY profile in a
   file it cannot parse (an unknown key, or a table defined twice), so:
-  1. Where the memory hook is installed, recopy it first (above).
+  1. Where the memory hook is installed and an older plugin still runs, recopy it first (above).
   2. Back up the file before any change, repairs included:
      `cp -p ~/.grok/sandbox.toml ~/.grok/sandbox.toml.bak-$(date +%Y%m%d-%H%M%S)`.
   3. Append (step 4) only when a `--cli grok` dispatch through this plugin refuses with

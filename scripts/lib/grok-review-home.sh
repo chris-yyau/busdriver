@@ -39,15 +39,16 @@ is_home() {
 }
 
 # A finished home: keep its transcripts where grok's own sessions live, then
-# delete it. grok could write under sessions/, so only real directories named
-# like a session id are moved, and nothing already there is replaced. When one
-# cannot be moved, sessions/ stays and only the rest, the login first, goes.
+# delete it. A session is a directory below its project's one; grok's own
+# commands/ sits there too. grok could write under sessions/, so no link is
+# moved or followed, and nothing already there is replaced. When one cannot be
+# moved, sessions/ stays and only the rest, the login included, goes.
 finish() {
   local d="$1" cwd s dest kept=""
   # grok renews an expired login at start-up, before its sandbox applies, and on
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
-  if [[ "$d/auth.json" -nt "$d/sandbox.toml" && ! "$d/auth.json" -ef "$grok/auth.json" ]]; then
+  if [[ -f "$d/login.inode" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
     echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
   fi
   for cwd in "$d"/sessions/*/; do
@@ -56,7 +57,7 @@ finish() {
     dest="$grok/sessions/${cwd##*/}"
     for s in "$cwd"/*/; do
       s="${s%/}"
-      [[ "${s##*/}" =~ ^[0-9a-f-]{36}$ && -d "$s" && ! -L "$s" ]] || continue
+      [[ "${s##*/}" != commands && -d "$s" && ! -L "$s" ]] || continue
       [[ -d "$dest" ]] || /bin/mkdir -- "$dest" 2>/dev/null
       if [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || ! /bin/mv -- "$s" "$dest/" 2>/dev/null; then
         kept=1
@@ -89,6 +90,8 @@ now="$(/bin/date +%s)"
 [[ "$now" =~ ^[0-9]+$ && "${3:-}" =~ ^0*([0-9]{1,9})$ ]] || why
 # A day of slack: the review's own clock starts later, after this set-up.
 until=$((now + 10#${BASH_REMATCH[1]} + 86400))
+stale="$(/usr/bin/find "$base" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 2>/dev/null)" \
+  || echo "busdriver: could not look for old private grok homes in $base; some may be left there" >&2
 while IFS= read -r old; do
   is_home "$old" || continue
   # No such file: the dispatch died before it was written, or finish kept only
@@ -100,7 +103,7 @@ while IFS= read -r old; do
     (( 10#$exp <= now )) || continue
   fi
   finish "$old"
-done < <(/usr/bin/find "$base" -mindepth 1 -maxdepth 1 -type d -name 'run.*' -mmin +1440 2>/dev/null)
+done <<< "$stale"
 
 dir="$(/usr/bin/mktemp -d "$base/run.XXXXXX" 2>/dev/null)" || { dir=""; why; }
 is_home "$dir" || { dir=""; why; }
@@ -132,6 +135,8 @@ done
 if [[ -e "$grok/auth.json" || -L "$grok/auth.json" ]]; then
   [[ -f "$grok/auth.json" && ! -L "$grok/auth.json" ]] || why
   /bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why
+  # finish compares this, to tell a login grok replaced here from the link.
+  /bin/ls -i -- "$dir/auth.json" 2>/dev/null > "$dir/login.inode" || why
 fi
 
 printf 'DIR=%s\n' "$dir"

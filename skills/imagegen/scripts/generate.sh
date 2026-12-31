@@ -28,7 +28,7 @@ PROVIDER='agy'
 WORK='' TAKE='' ASSET='' STAMP='' VERIFIED='' FINAL='' FMT=''
 
 # $VERIFIED is set only once the magic-number check has passed, so a partial file left
-# by a failed provider — or an output the check REJECTED — is swept, not preserved.
+# by a failed provider — or an output that is no known image format — is swept, not preserved.
 die() {
   echo "$1" >&2
   if [ -n "$VERIFIED" ] && [ -f "$ASSET" ]; then
@@ -258,6 +258,9 @@ grok|grok-edit)
     # (This is not a general prompt-injection defence — $PROMPT is instructions by
     # definition, and it is yours to vouch for.)
     SRCSTAGE="$WORK/source.$SRCEXT"
+    # ASSUMPTION: the source is yours. These two checks catch a file you replaced while this
+    # ran (cp would wait forever on a pipe), not someone racing you to swap it.
+    [ -f "$SRC" ] && [ ! -L "$SRC" ] || die "the source image changed during this run: $SRC"
     cp "$SRC" "$SRCSTAGE" || die "could not stage the source image"
     [ "$(cksum < "$SRCSTAGE" && file -b "$SRCSTAGE")" = "$SRCID" ] || die "the source image changed during this run: $SRC"
     RAW=$(grok -p "Use image_edit on the image at $SRCSTAGE: $PROMPT, keep everything else identical. Do not copy or move any files. Reply with only the absolute path of the file image_edit produced." \

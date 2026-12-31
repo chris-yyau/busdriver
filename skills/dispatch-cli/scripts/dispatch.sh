@@ -157,6 +157,12 @@ fi
 if ! declare -F grok_auth_ready >/dev/null; then
   grok_auth_ready() { :; }
 fi
+# An older resolve-cli.sh has no private grok home (#1228): refuse. Running with
+# an empty GROK_HOME would let the review read every earlier grok conversation.
+if ! declare -F grok_review_home_open >/dev/null || ! declare -F grok_review_home_close >/dev/null; then
+  grok_review_home_open() { _GROK_PREFLIGHT_WHY=plugin-mismatch; return 1; }
+  grok_review_home_close() { :; }
+fi
 # An older resolve-cli.sh has no prefetch: grok then runs without memory context.
 if ! declare -F grok_hindsight_prefetch >/dev/null; then
   grok_hindsight_prefetch() { _GROK_HINDSIGHT_CTX=''; }
@@ -2000,7 +2006,7 @@ dispatch_one() {
             # and not into the council report. Suppress with
             # export BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1.
             if [[ "${BUSDRIVER_GROK_QUIET_SANDBOX_WARN:-0}" != "1" ]]; then
-                echo "Warning: grok containment = --sandbox busdriver-grok-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, ~/.grok and system paths, with the temp roots, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
+                echo "Warning: grok containment = --sandbox busdriver-grok-review (custom kernel profile, refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (policy) — reads confined to CWD, a private grok home made for this run and system paths, with ~/.grok, the temp roots, in-tree hook sources and secrets kernel-denied, shell/writes/MCP denied. RESIDUAL: network egress is NOT blocked on macOS and grok's own web tools stay open, so anything readable under CWD can still leave. Gate this lane on WHO WROTE the content. Set BUSDRIVER_GROK_QUIET_SANDBOX_WARN=1 to suppress." >&2
             fi
             # `/usr/bin/env` by absolute path, and it re-sets PATH for the
             # child it execs. PATH is inherited, and this repo already treats a
@@ -2030,7 +2036,7 @@ dispatch_one() {
             # loader variables (BASH_ENV, NODE_OPTIONS, DYLD_*, LD_PRELOAD)
             # execute code in whatever grok spawns before its sandbox exists.
             # Verified 2026-08-19 that grok runs normally with only the four
-            # below: auth lives in ~/.grok, which HOME and GROK_HOME point at.
+            # below. The login is a hard link in the private GROK_HOME (#1228).
             #
             # `$_GROK_PINNED_PATH` is built by the preflight
             # from the same trusted home it validated, and the preflight also
@@ -2051,9 +2057,10 @@ dispatch_one() {
             # repo-committed `.claude/settings.json` env block (#325 / ADR
             # 0016) cannot flip the vendor-hook scanners back on — or, via
             # GROK_HOME, point grok at a config directory holding a weaker
-            # `sandbox.toml` than the one the preflight just verified. HOME and
-            # GROK_HOME are pinned to the password-database home the preflight
-            # derived, so the file checked and the file loaded are the same.
+            # `sandbox.toml` than the one the preflight just verified. HOME is
+            # the password-database home the preflight derived, and GROK_HOME is
+            # the private home made under it for this run (#1228), whose own copy
+            # of the profile was validated: the file checked is the file loaded.
             # Refuse if the operator's own ~/.grok/sandbox.toml does not define
             # the profile. Naming a missing custom profile already fails closed
             # inside grok, but with no USER definition a repo-local
@@ -2072,12 +2079,13 @@ dispatch_one() {
             # _GROK_PREFLIGHT_PROFILE, so this dispatch then refuses.
             _GROK_PREFLIGHT_PROFILE=''
             _GROK_TRUSTED_HOME=''
+            _GROK_REVIEW_HOME=''
             if [[ "${_grok_refused:-0}" == "1" || "${_grok_model_rejected:-0}" == "1" ]]; then
                 # Already refused above (--model). The reason is in "$outfile"
                 # already; running the preflight now would only overwrite it
                 # with a profile hint that is not why this voice was skipped.
                 :
-            elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget"; then   # "" = no fixture override
+            elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then   # "" = no fixture override
             # 64 KB, not 2 KB: a blueprint prompt's rubric alone can fill 2 KB and
             # hide the "Document to review:" line; the prefetch caps the query itself.
             grok_hindsight_prefetch "$(/usr/bin/head -c 65536 "$PROMPT_FILE")"
@@ -2096,12 +2104,12 @@ dispatch_one() {
             _portable_timeout "$_budget" /usr/bin/env -i \
                 PATH="$_GROK_PINNED_PATH" \
                 HOME="$_GROK_TRUSTED_HOME" \
-                GROK_HOME="$_GROK_TRUSTED_HOME/.grok" \
+                GROK_HOME="$_GROK_REVIEW_HOME" \
                 GROK_CLAUDE_HOOKS_ENABLED=0 \
                 GROK_CURSOR_HOOKS_ENABLED=0 \
                 HINDSIGHT_DISABLED=1 \
                 BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
-                TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions" \
+                TMPDIR="$_GROK_REVIEW_HOME/sessions" \
                 grok \
                 --prompt-file /dev/stdin \
                 --max-turns 150 \
@@ -2110,6 +2118,7 @@ dispatch_one() {
                 --deny 'Edit' \
                 --deny 'MCPTool(*)' \
                 > "$outfile" 2>&1 || exit_code=$?
+            grok_review_home_close
             else
                 # The hint goes to BOTH stderr (for the operator) and $outfile,
                 # because the retry loop classifies on the output file: an empty

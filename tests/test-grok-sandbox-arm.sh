@@ -123,7 +123,7 @@ _pf_linux()  { _pf_child "$1" "${2:-}" linux; }
 # would satisfy a `--sandbox strict` assertion on an arm whose actual command
 # had lost the flag. So: start at the command word, stop at the end of the
 # invocation, and assert only on that.
-dispatch_arm="$(awk '/elif grok_sandbox_preflight "" busdriver-grok-review && .*grok_auth_ready "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
+dispatch_arm="$(awk '/elif grok_sandbox_preflight "" busdriver-grok-review && .*grok_auth_ready "\$_budget" && grok_review_home_open "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
 resolve_arm="$(awk '/^    grok\)    # The explicit "" is the no-override/,/^             fi ;;$/' "$RESOLVE")"
 # The invocation alone — starting AFTER the operator-facing warning, which
 # quotes every flag name back and would satisfy any argv assertion on its own.
@@ -157,9 +157,9 @@ fi
 for site in dispatch resolve; do
   case "$site" in
     dispatch) arm="$dispatch_cmd"; whole="$dispatch_arm"; where="dispatch.sh"
-              _gate='elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget"; then' ;;
+              _gate='elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then' ;;
     resolve)  arm="$resolve_cmd";  whole="$resolve_arm";  where="resolve-cli.sh"
-              _gate='if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION"; then' ;;
+              _gate='if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then' ;;
   esac
 
   # #1227: the profile is named by a LITERAL, never a variable — a variable a
@@ -176,10 +176,10 @@ for site in dispatch resolve; do
   fi
   # The temp roots are denied under the new profile, so grok needs a temp
   # directory it can write; without one it runs blind (probe 1, #1227).
-  if [[ "$arm" == *'TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions"'* ]]; then
-    pass "$where: grok's TMPDIR is ~/.grok/sessions under the verified home"
+  if [[ "$arm" == *'TMPDIR="$_GROK_REVIEW_HOME/sessions"'* ]]; then
+    pass "$where: grok's TMPDIR is in the review's private home"
   else
-    fail "$where: grok arm does not set TMPDIR=\"\$_GROK_TRUSTED_HOME/.grok/sessions\" — with the temp roots denied, grok would read nothing"
+    fail "$where: grok arm does not set TMPDIR=\"\$_GROK_REVIEW_HOME/sessions\" — with the temp roots denied, grok would read nothing"
   fi
 
   # Assert the BUILT-IN profiles are gone, not merely that the custom one is
@@ -273,10 +273,24 @@ for site in dispatch resolve; do
   # grok reads its config dir from $GROK_HOME. Verifying the password-database
   # ~/.grok/sandbox.toml while the child inherits a repo-set GROK_HOME would
   # check one file and load another, so both are pinned on the env line.
-  if [[ "$arm" == *'HOME="$_GROK_TRUSTED_HOME"'* && "$arm" == *'GROK_HOME="$_GROK_TRUSTED_HOME/.grok"'* ]]; then
-    pass "$where: HOME and GROK_HOME are pinned to the verified home"
+  # GROK_HOME is the private home of this review (#1228): with ~/.grok there,
+  # the review could read every earlier grok conversation.
+  if [[ "$arm" == *'HOME="$_GROK_TRUSTED_HOME"'* && "$arm" == *'GROK_HOME="$_GROK_REVIEW_HOME"'* && "$arm" != *'_GROK_TRUSTED_HOME/.grok'* ]]; then
+    pass "$where: HOME is the verified home and GROK_HOME the review's private one"
   else
     fail "$where: grok arm does not pin HOME + GROK_HOME — a repo-set GROK_HOME could load a weaker sandbox.toml than the preflight checked"
+  fi
+
+  # The home is deleted on every way out of the run, and the run's own status
+  # survives that (a timeout must still read as 124).
+  case "$site" in
+    dispatch) _close=$'|| exit_code=$?\n            grok_review_home_close\n' ;;
+    resolve)  _close=$'grok_review_home_close\n             _bd_exit_as "$_GRH_RC"\n' ;;
+  esac
+  if [[ "$whole" == *"$_close"* ]]; then
+    pass "$where: the private home is closed after the run, and the run's status is kept"
+  else
+    fail "$where: the private home is not closed right after the run, or its status replaces the review's"
   fi
 
   # Passed via `env`, not an export, so an inherited value cannot re-enable the
@@ -2174,9 +2188,9 @@ if ! _rp="$(/usr/bin/mktemp -d)" || [[ -z "$_rp" || ! -d "$_rp" ]]; then
 fi
 if [[ -n "$_rp" ]]; then
 /bin/mkdir -p "$_rp/bin" "$_rp/home/.grok/sessions"
-printf '#!/bin/bash\nprintf "%%s\\n" "$@" > %q/grok-argv\necho STUB-REVIEW\n' "$_rp" > "$_rp/bin/grok"  # builtin %q
+printf '#!/bin/bash\nprintf "%%s\\n" "$@" > %q/grok-argv\nprintf "%%s|%%s" "$GROK_HOME" "$TMPDIR" > %q/grok-home\necho STUB-REVIEW\n' "$_rp" "$_rp" > "$_rp/bin/grok"  # builtin %q
 /bin/chmod +x "$_rp/bin/grok"
-_rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile
+_rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile, $3 = 1 for one that makes a private home
   /bin/mkdir -p "$_rp/$1/scripts/lib" "$_rp/cwd-$1" "$_rp/tmp-$1"
   local confirm=""
   [[ "$2" == 1 ]] && confirm=" _GROK_PREFLIGHT_PROFILE=busdriver-grok-review;"
@@ -2185,6 +2199,7 @@ _rp_root() {  # $1 = name, $2 = 1 for a preflight that confirms the profile
     printf 'grok_sandbox_preflight() { /usr/bin/printf x >> %q; _GROK_TRUSTED_HOME=%q; _GROK_PINNED_PATH=%q;%s [[ -n x ]]; }\n' \
       "$_rp/$1/calls" "$_rp/home" "$_rp/bin:/usr/bin:/bin" "$confirm"
     /usr/bin/printf '%s\n' '_portable_timeout() { shift; "$@"; }'
+    [[ "${3:-}" == 1 ]] && printf 'grok_review_home_open() { _GROK_REVIEW_HOME=%q/private; }\ngrok_review_home_close() { /usr/bin/printf %%s "$_GROK_REVIEW_HOME" > %q/closed; }\n' "$_rp" "$_rp"
   } > "$_rp/$1/scripts/lib/resolve-cli.sh"
 }
 _rp_run() {
@@ -2203,9 +2218,22 @@ if [[ ! -e "$_rp/grok-argv" && "$(/bin/cat "$_rp/older/calls" 2>/dev/null)" == "
 else
   fail "release pairing: an older resolve-cli.sh was not refused cleanly (grok ran: $([[ -e "$_rp/grok-argv" ]] && echo yes || echo no), calls: $(/bin/cat "$_rp/older/calls" 2>/dev/null), saved: [${_rp_saved:0:160}], out: [${_rp_out: -200}])"
 fi
-_rp_root confirming 1
+# #1228: confirms the profile, but has no private home to run in.
+_rp_root homeless 1
+_rp_out="$(_rp_run homeless)"
+if [[ ! -e "$_rp/grok-argv" && "$_rp_out" == *"grok → skipped"* ]]; then
+  pass "release pairing: a resolve-cli.sh without the private grok home is refused, as skipped"
+else
+  fail "release pairing: grok was dispatched without a private home (out: [${_rp_out: -300}])"
+fi
+_rp_root confirming 1 1
 _rp_out="$(_rp_run confirming)"
-if [[ -e "$_rp/grok-argv" ]] && /usr/bin/grep -A1 -x -- '--sandbox' "$_rp/grok-argv" | /usr/bin/grep -qx 'busdriver-grok-review'; then
+if [[ "$(/bin/cat "$_rp/grok-home" 2>/dev/null)" == "$_rp/private|$_rp/private/sessions" && "$(/bin/cat "$_rp/closed" 2>/dev/null)" == "$_rp/private" ]]; then
+  pass "dispatch.sh runs grok in the private home, and closes it"
+else
+  fail "dispatch.sh: grok ran in [$(/bin/cat "$_rp/grok-home" 2>/dev/null)], closed [$(/bin/cat "$_rp/closed" 2>/dev/null)]"
+fi
+if [[ "$(/usr/bin/grep -A1 -x -- '--sandbox' "$_rp/grok-argv" 2>/dev/null)" == $'--sandbox\nbusdriver-grok-review' ]]; then
   pass "release pairing: a preflight that confirms the profile dispatches grok with --sandbox busdriver-grok-review"
 else
   fail "release pairing positive control: grok did not run with --sandbox busdriver-grok-review (out: [${_rp_out: -300}])"

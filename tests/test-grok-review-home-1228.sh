@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# test-grok-review-home-1228.sh — a grok review runs in a grok home of its own.
+#
+# grok's sandbox always lets it read $GROK_HOME, so a review that ran with
+# GROK_HOME=~/.grok could read every earlier grok conversation (#1228). This
+# drives the real grok-review-home.sh, and execute_review's grok arm with a
+# stand-in grok, against a fixture home. That the kernel then denies ~/.grok
+# is measured by hand (ADR 0081): CI has no grok.
+set -uo pipefail
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
+CHILD="$ROOT/scripts/lib/grok-review-home.sh"
+FAILED=0
+pass() { printf 'ok   — %s\n' "$1"; }
+fail() { printf 'FAIL — %s\n' "$1"; FAILED=1; }
+
+FX="$(mktemp -d)" && FX="$(cd "$FX" && pwd -P)" && [[ -d "$FX" ]] || exit 1
+trap 'chmod -R u+rwX "$FX"; rm -rf "$FX"' EXIT
+H="$FX/home"; G="$H/.grok"; B="$G/busdriver-homes"
+SID=01a2cd5a-d8c2-7ea2-8d42-f54cd0860b03
+SID2=01a2cd5a-d8c2-7ea2-8d42-f54cd0860b04
+
+# The shipped example, edited the way its own notes say for this platform.
+if [[ -x /usr/bin/dscl ]]; then
+  acct="$(/usr/bin/dscl . -read "/Users/$(id -un)" NFSHomeDirectory | sed -n 's/^NFSHomeDirectory: //p')"
+else
+  acct="$(getent passwd "$(id -un)" | cut -d: -f6)"
+fi
+profile() {
+  sed "s#/Users/YOU#$acct#g" "$ROOT/docs/examples/grok-sandbox.toml" | if [[ "$(uname -s)" == Linux ]]; then
+    awk -v vt="$([[ -d /var/tmp ]] && echo 1)" '
+      /^  "\/private\/tmp",/ { print "  \"/tmp\","; if (vt) print "  \"/var/tmp\","; next }
+      /^  "\/private\// || /^  ".*\/\*\*",/ { next } { print }'
+  else cat; fi
+}
+reset() {
+  rm -rf "$H"; mkdir -p "$G/sessions" "$G/hooks" "$G/skills"; chmod 700 "$G/sessions"
+  profile > "$G/sandbox.toml"
+  echo 'default = "m"' > "$G/config.toml"
+  echo pin > "$G/requirements.toml"; : > "$G/requirements.lock"
+  : > "$G/experiments_remote_opt_out"
+  echo FIXTURE-LOGIN > "$G/auth.json"; chmod 600 "$G/auth.json"
+  echo creds > "$G/mcp_credentials.json"; echo hook > "$G/hooks/h.json"
+}
+child() { /usr/bin/env -i /bin/bash -p "$CHILD" "$@"; }
+# Opens a home into D, or stops: the cases below write into it.
+open() { D="$(child open "$H" 0000001200)"; D="${D#DIR=}"; [[ "$D" == "$B"/run.?????? && -d "$D" ]] || { fail "could not open a home, got '$D'"; exit 1; }; }
+homes() { ls -A "$B" 2>/dev/null | wc -l | tr -d ' '; }
+refuses() { # <what>
+  local out rc; out="$(child open "$H" 1200 2>/dev/null)"; rc=$?
+  if [[ "$out" == WHY=review-home && "$rc" == 1 && "$(homes)" == 0 ]]; then pass "refuses, and leaves nothing: $1"
+  else fail "$1 — got '$out' rc=$rc, homes left: $(homes)"; fi
+}
+
+reset
+open
+if [[ -d "$D/sessions" ]] && [[ "$(ls -ld "$D" "$B" | cut -c1-10 | sort -u)" == drwx------ ]]; then
+  pass "a private home, mode 700, under ~/.grok/busdriver-homes"
+else fail "open — $(ls -ld "$D" "$B" 2>&1)"; fi
+[[ "$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')" == "auth.json config.toml experiments_remote_opt_out expires requirements.toml sandbox.toml sessions " ]] \
+  && pass "it holds the profile, settings, policy and login, and no hooks, skills or MCP credentials" || fail "home holds: $(ls -A "$D")"
+cmp -s "$G/sandbox.toml" "$D/sandbox.toml" && [[ "$G/auth.json" -ef "$D/auth.json" ]] \
+  && pass "the profile is copied and the login is the operator's own file" || fail "profile copy or login link is wrong"
+
+# Close: the transcript moves, the rest goes, the login stays.
+mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/not-a-session" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
+echo new > "$D/sessions/%2Fp/$SID/chat.jsonl"; echo second > "$D/sessions/%2Fp/$SID2/chat.jsonl"; echo old > "$G/sessions/%2Fp/$SID2/chat.jsonl"
+ln -s "$FX/outside" "$D/sessions/%2Flink"
+err="$(child close "$H" "$D" 2>&1)"; rc=$?
+[[ "$(cat "$G/sessions/%2Fp/$SID/chat.jsonl" 2>/dev/null)" == new ]] && pass "close keeps the transcript in ~/.grok/sessions" || fail "the transcript is gone ($err)"
+[[ "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == old && ! -e "$G/sessions/%2Fp/$SID2/$SID2" && "$err" == *"still in $D/sessions/%2Fp/$SID2"* ]] \
+  && [[ "$(cat "$D/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(ls -A "$D")" == sessions ]] \
+  && pass "a transcript that cannot be moved is kept and reported, without the login" || fail "existing transcript: $err ($(ls -A "$D"))"
+rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
+[[ "$rc" == 0 && "$(homes)" == 0 && "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(cat "$G/auth.json")" == FIXTURE-LOGIN ]] \
+  && pass "close deletes the home and keeps the login" || fail "close rc=$rc homes=$(homes)"
+[[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/not-a-session" && -d "$FX/outside/$SID" ]] \
+  && pass "close moves no link and nothing that is not a session" || fail "close moved a link or a stray directory"
+[[ "$err" != *"renewed its login"* ]] && pass "no login warning when the login did not change" || fail "false login warning: $err"
+
+# A login renewed inside the home (measured on Linux: a new file, not the link).
+open
+touch -t 202001010000 "$D/sandbox.toml"; rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
+err="$(child close "$H" "$D" 2>&1)"
+[[ "$err" == *"renewed its login"* && "$(cat "$G/auth.json")" == FIXTURE-LOGIN && "$err" != *RENEWED* ]] && pass "a login renewed inside the home is reported, never copied back" || fail "renewed login: $err"
+
+# Close touches only a home this script made.
+mkdir -p "$B/run.abcdef/x" "$B/keep"; ln -s "$G/sessions" "$B/run.zzzzzz"
+for bad in "$G" "$B/keep" "$B/run.zzzzzz" "$B/run.abcdef/x" "$B/run.abcdef/../../sessions" ""; do
+  child close "$H" "$bad" 2>/dev/null || fail "close exits non-zero for '$bad'"
+done
+[[ -d "$G/sessions" && -d "$B/keep" && -L "$B/run.zzzzzz" && -d "$B/run.abcdef/x" ]] && pass "close leaves every other path alone" || fail "close removed something else: $(ls -A "$G" "$B")"
+rm "$B/run.zzzzzz"
+
+rm -rf "$B/run.abcdef/x"; mkdir -p "$FX/tree/%2Fz/$SID"; ln -s "$FX/tree" "$B/run.abcdef/sessions"; child close "$H" "$B/run.abcdef"
+[[ -d "$FX/tree/%2Fz/$SID" && ! -e "$G/sessions/%2Fz" && ! -e "$B/run.abcdef" ]] && pass "a linked sessions directory is not followed" || fail "close followed a linked sessions directory"
+
+# A home a killed dispatch left: a day later it goes, its transcript kept.
+# One still inside its time budget stays, however old its directory is.
+mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.fresh1" "$B/run.longer" "$B/run.broken"
+echo x > "$B/run.broken/expires"; echo 1600000000 > "$B/run.abcdef/expires"; echo $(($(date +%s) + 9999)) > "$B/run.longer/expires"
+touch -t 202001010000 "$B/run.abcdef" "$B/run.longer" "$B/run.broken"
+open
+[[ ! -e "$B/run.abcdef" && -d "$B/run.fresh1" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a stale home is cleared; a fresh one, a long review's and one with an unreadable deadline are left" || fail "prune: $(ls -A "$B")"
+
+reset; rm "$G/auth.json"
+open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"
+
+reset; rm "$G/sandbox.toml"; refuses "no sandbox.toml"
+reset; mv "$G/sandbox.toml" "$FX/s.toml"; ln -s "$FX/s.toml" "$G/sandbox.toml"; refuses "a linked sandbox.toml"
+reset; mv "$G/auth.json" "$FX/a.json"; ln -s "$FX/a.json" "$G/auth.json"; refuses "a linked auth.json"
+reset; sed 's/^extends = "strict"/extends = "workspace"/' "$G/sandbox.toml" > "$FX/w.toml"; cp "$FX/w.toml" "$G/sandbox.toml"; refuses "a profile that fails the preflight: the copy is what is checked"
+reset; mkdir "$FX/elsewhere"; ln -s "$FX/elsewhere" "$B"; refuses "busdriver-homes is a link"; rm "$B"
+reset; : > "$B"; [[ "$(child open "$H" 1200 2>/dev/null)" == WHY=review-home ]] && pass "refuses: busdriver-homes is a file" || fail "busdriver-homes is a file"
+if [[ "$(id -u)" != 0 ]]; then
+  reset; chmod 000 "$G/requirements.toml"; refuses "a policy file that cannot be copied"
+fi
+reset
+[[ "$(child open "" 1200 2>/dev/null)" == WHY=review-home && "$(child open "$H" 2>/dev/null)" == WHY=review-home && "$(child open "$H" 1h 2>/dev/null)" == WHY=review-home ]] \
+  && pass "refuses: no home, or no usable time budget" || fail "a missing argument was accepted"
+# A failed link cannot be staged on one filesystem, so its refusal is pinned.
+grep -qF '/bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why' "$CHILD" && pass "a login that cannot be linked refuses" || fail "the ln no longer refuses on failure"
+
+# execute_review's grok arm, end to end, with a stand-in grok.
+mkdir -p "$FX/bin"
+cat > "$FX/bin/grok" <<EOF
+#!/bin/bash
+cat >/dev/null
+printf '%s|%s|%s' "\$GROK_HOME" "\$TMPDIR" "\$(ls "\$GROK_HOME")" > "$FX/ran"
+mkdir -p "\$GROK_HOME/sessions/%2Fr/$SID"; echo t > "\$GROK_HOME/sessions/%2Fr/$SID/chat.jsonl"
+echo STUB-REVIEW
+exit "\$(cat "$FX/exit")"
+EOF
+chmod +x "$FX/bin/grok"
+review() { # sets OUT, RC
+  rm -f "$FX/ran"
+  OUT="$(BUSDRIVER_CLI_RETRIES=0 /bin/bash -c '
+    source "$1/scripts/lib/resolve-cli.sh" || exit 90
+    grok_sandbox_preflight() { _GROK_TRUSTED_HOME=$FXH; _GROK_PINNED_PATH=$FXB:/usr/bin:/bin; }
+    grok_auth_ready() { :; }; grok_hindsight_prefetch() { _GROK_HINDSIGHT_CTX=""; }
+    FXH=$2 FXB=$3; execute_review grok prompt 60' _ "$ROOT" "$H" "$FX/bin" 2>&1)"; RC=$?
+}
+for code in 0 7 124; do
+  reset; echo "$code" > "$FX/exit"; review
+  IFS='|' read -r -d '' gh td _ < <(cat "$FX/ran" 2>/dev/null; printf '\0')
+  if [[ "$RC" == "$code" && "$OUT" == *STUB-REVIEW* && "$gh" == "$B"/run.?????? && "$td" == "$gh/sessions" && "$(homes)" == 0 && -f "$G/sessions/%2Fr/$SID/chat.jsonl" ]]; then
+    pass "execute_review: grok exiting $code ran in a private home, which is gone, its transcript kept, its status passed on"
+  else fail "execute_review with grok exit $code — rc=$RC home=$gh tmp=$td homes=$(homes) out=${OUT: -300}"; fi
+done
+reset; rm "$G/sandbox.toml"; echo 0 > "$FX/exit"; review
+[[ "$RC" != 0 && ! -e "$FX/ran" && "$OUT" == *"could not prepare the private grok home"* ]] && pass "execute_review: no private home, no grok, and the reason is given" || fail "a review ran without a private home — rc=$RC out=${OUT: -300}"
+
+[[ "$FAILED" -eq 0 ]] && echo "PASS: test-grok-review-home-1228"
+exit "$FAILED"

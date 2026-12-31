@@ -623,16 +623,18 @@ sock="${2:-}"
 [[ -z "$sock" ]] && [[ "$realrun" == 1 ]] && sock=/var/run/docker.sock
 [[ -n "$sock" ]] && [[ -L "$sock" ]] && why runtime-socket
 
-# #1227: the call sites point grok's TMPDIR at ~/.grok/sessions, because the
-# temp roots are denied and grok with no reachable temp directory runs BLIND —
-# exit 0, every file read failing. So that directory must be a real directory
+# #1227, #1228: grok's TMPDIR is the sessions directory of its private home
+# (~/.grok/busdriver-homes/run.*), because the temp roots are denied and grok
+# with no reachable temp directory runs BLIND — exit 0, every file read failing.
+# ~/.grok/sessions sits on the same tree and receives the transcripts when the
+# review ends. So that directory must be a real directory
 # this user owns, usable and mode 700. Last, beside the socket check, so a host
 # without grok still reports configdir/binary and an old profile
 # profile-migrate. $4 is the test seam, mirroring $2: under a fixture with no
 # $4 it is skipped.
 #
 # What this does NOT check, deliberately (a residual accepted in the reviewed
-# #1227 design): an extra operator deny entry that covers ~/.grok/sessions
+# #1227 design): an extra operator deny entry that covers that private home
 # ("~/.grok", "~", "~/.grok/s*/**", ...) blinds grok just as surely. Matching
 # grok's glob semantics here was tried during the #1227 design review and
 # opened a new hole with each rule, so it is a stated residual instead: the

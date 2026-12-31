@@ -21,10 +21,14 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PART="${1:-all}"
 part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
-PARTS=" $(sed -n 's/^if part \([0-9]*\); then$/\1/p' "${BASH_SOURCE[0]}" | tr '\n' ' ')"
+PARTS=" $(sed -n 's/^[[:space:]]*if part \([0-9]*\).*/\1/p' "${BASH_SOURCE[0]}" | tr '\n' ' ')"
 case " all$PARTS" in *" $PART "*) ;; *) echo "no part '$PART' in $0" >&2; exit 2 ;; esac
-for _p in $PARTS; do   # a part without its suite would never run in CI
-    [ -f "$REPO_ROOT/tests/test-litmus-mode-transition-$_p.sh" ] || { echo "part $_p has no tests/test-litmus-mode-transition-$_p.sh" >&2; exit 1; }
+# shellcheck disable=SC2016  # the suite files' own text, not expanded here
+RUNS_ITS_PART='part="${0##*-}"
+exec "$BASH" -p "$(dirname "$0")/lib/litmus-mode-transition.sh" "${part%.sh}"'
+for _p in $PARTS; do   # a part no suite runs would never run in CI
+    [ "$(grep -v '^#' "$REPO_ROOT/tests/test-litmus-mode-transition-$_p.sh" 2>/dev/null)" = "$RUNS_ITS_PART" ] \
+        || { echo "part $_p is not run by tests/test-litmus-mode-transition-$_p.sh" >&2; exit 1; }
 done
 SRC="${LITMUS_TRANSITION_SRC:-$REPO_ROOT}"
 PASS=0; FAIL=0

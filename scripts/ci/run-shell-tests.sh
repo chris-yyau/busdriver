@@ -291,7 +291,7 @@ test_timeout() {   # <basename> -> prints the effective per-test timeout
     test-ultra-oracle-ego-flow) override=420 ;;
     # #1423: 129-178s on CI, then 181s on a slow runner, so it hit the 180s ceiling.
     test-blueprint-continuation) override=420 ;;
-    test-litmus-mode-transition-[0-9]*) override=900 ;;
+    test-litmus-mode-transition-[0-9]) override=900 ;;
   esac
   if [ "$override" -gt "$PER_TEST_TIMEOUT" ]; then
     printf '%s\n' "$override"

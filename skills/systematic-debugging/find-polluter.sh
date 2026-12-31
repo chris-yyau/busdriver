@@ -13,20 +13,34 @@ fi
 
 POLLUTION_CHECK="$1"
 TEST_PATTERN="$2"
+case "$TEST_PATTERN" in *$'\n'*) echo "The test pattern must be one line" >&2; exit 2 ;; esac
 
 echo "🔍 Searching for test that creates: $POLLUTION_CHECK"
 echo "Test pattern: $TEST_PATTERN"
 echo ""
 
-# Get list of test files
-TEST_FILES=$(find . -path "$TEST_PATTERN" | sort)
-TOTAL=$(echo "$TEST_FILES" | wc -l | tr -d ' ')
+# Get list of test files. The glob becomes a regex, because find -path has no **/:
+# * and ? stay inside one directory, everything else is literal, and a whole **/ component,
+# by then [^/]*[^/]*/, turns into zero or more directories (the loop catches **/**/).
+TEST_PATTERN="${TEST_PATTERN#./}"
+TEST_REGEX=$(printf '%s' "$TEST_PATTERN" | sed -E -e 's/[].[()+{}^$|\]/\\&/g' -e 's#[?]#[^/]#g' -e 's#[*]#[^/]*#g' \
+  -e ':a' -e 's#(^|/|[?])\[\^/\][*]\[\^/\][*]/#\1(.*/)?#' -e 'ta')
+TEST_REGEX="^\./$TEST_REGEX\$"
+TEST_FILES=()
+while IFS= read -r -d '' FILE; do
+  if [[ "$FILE" =~ $TEST_REGEX ]]; then TEST_FILES+=("$FILE"); fi
+done < <(find . \( -type f -o -type l \) -print0 | sort -z)
+TOTAL=${#TEST_FILES[@]}
+if [ "$TOTAL" -eq 0 ]; then
+  echo "No test files match: $TEST_PATTERN" >&2
+  exit 2
+fi
 
 echo "Found $TOTAL test files"
 echo ""
 
 COUNT=0
-for TEST_FILE in $TEST_FILES; do
+for TEST_FILE in "${TEST_FILES[@]}"; do
   COUNT=$((COUNT + 1))
 
   # Skip if pollution already exists

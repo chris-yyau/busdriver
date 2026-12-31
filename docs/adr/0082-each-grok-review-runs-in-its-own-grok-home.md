@@ -1,4 +1,4 @@
-# ADR 0081 — Each grok review runs in its own grok home
+# ADR 0082 — Each grok review runs in its own grok home
 
 **Status:** Accepted (2027-01-01, #1228, approved by the maintainer).
 **Relates:** ADR 0056 (grok's login is renewed outside the sandbox), #1227 (temp roots denied).
@@ -24,7 +24,7 @@ denied.
 
 ## Decision
 
-Every review gets its own home, `~/.grok/busdriver-homes/run.XXXXXX` (mode 700), made by
+Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` (mode 700), made by
 `scripts/lib/grok-review-home.sh` outside the sandbox and deleted when the review ends. Both launch arms
 (`dispatch.sh` and `execute_review`) use it.
 
@@ -40,16 +40,17 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.XXXXXX` (mode 700),
 - **Hooks, skills, plugins, MCP credentials and folder trust are not copied.** Other global hooks of the operator, such
   as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
   memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back.
-- **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards, so `grok --resume` still finds it. One
-  that cannot be moved stays where it is, without the login, until someone looks: the message names the place.
+- **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards,
+  so `grok --resume` still finds it. One that cannot be moved is kept beside the
+  homes as `kept.*`, without the login, and the message says where.
 
 ## Consequences
 
 - grok renews an expired login while it starts, before its sandbox applies. On Linux that replaces the link in the
   private home and leaves the operator's file with the old login. The auth check (ADR 0056) renews first, so this can
   happen only where that check does not apply. The clean-up detects it and says so; it never copies the login back.
-- A dispatch killed with its parent leaves its home, link included. The first review after its
-  time budget and a day have passed removes it, and keeps the transcript.
+- A dispatch killed with its parent leaves its home, link included. The name holds its deadline: the time budget and a
+  day. The first review to end after that closes it like any other: transcript moved, the rest deleted.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
 
 ## Revisit when

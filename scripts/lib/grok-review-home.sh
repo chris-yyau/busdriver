@@ -11,7 +11,7 @@
 # could read ~/.grok/sessions: every earlier grok conversation, for every
 # project. So each review gets a home of its own under ~/.grok/busdriver-homes,
 # and the kernel then denies the rest of ~/.grok (measured on macOS and Linux,
-# ADR 0081).
+# ADR 0082).
 #
 # open  prints `DIR=<path>` and exits 0, or prints `WHY=review-home` and exits 1.
 #       It never leaves a half-made home behind, and never falls back.
@@ -37,7 +37,7 @@ why() {
 
 # Only a home this script made: the name mktemp gave it, directly under $base.
 is_home() {
-  [[ "$home" == /?* && "$1" == "$base"/run.* && "${1#"$base"/run.}" =~ ^[A-Za-z0-9]{6}$ && -d "$1" && ! -L "$1" && ! -L "$base" && ! -L "$grok" ]]
+  [[ "$home" == /?* && "$1" == "$base"/run.* && "${1#"$base"/run.}" =~ ^[1-9][0-9]{9}\.[A-Za-z0-9]{6}$ && -d "$1" && ! -L "$1" && ! -L "$base" && ! -L "$grok" ]]
 }
 
 # A finished home: keep its transcripts where grok's own sessions live, then
@@ -46,16 +46,21 @@ is_home() {
 # sessions/, so no link in place of a directory is followed, and nothing already
 # there is replaced. A session moves as it is, by a rename. Whatever the reason,
 # a session still here after that, or a tree that cannot be searched for one,
-# keeps sessions/; only the rest, the login included, goes.
+# keeps sessions/, in a home renamed to kept.*; the rest goes. A home that still
+# has its run.* name was not finished, and sweep finishes it: doing this again
+# loses nothing.
 finish() {
-  local d="$1" cwd s dest left
+  local d="$1" cwd s dest left f kept
   shopt -s dotglob
   # grok renews an expired login at start-up, before its sandbox applies, and on
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
-  if [[ -f "$d/login.inode" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
+  if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
     echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
   fi
+  # First, so that an interrupted clean-up never leaves the login behind.
+  /bin/chmod 700 "$d" 2>/dev/null
+  /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
   for cwd in "$d"/sessions/*/; do
     cwd="${cwd%/}"
     [[ -d "$cwd" && ! -L "$cwd" && ! -L "$d/sessions" && ! -L "$grok/sessions" ]] || continue
@@ -69,17 +74,43 @@ finish() {
   done
   left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands -print -quit 2>/dev/null)" || left="unreadable"
   if [[ -n "$left" && -e "$d/sessions" ]]; then
-    echo "busdriver: could not move every grok review transcript to ~/.grok/sessions; the rest is in $d/sessions" >&2
-    /usr/bin/find "$d" -mindepth 1 -maxdepth 1 ! -name sessions -exec /bin/rm -rf -- {} + 2>/dev/null
-    [[ "$(/bin/ls -A -- "$d" 2>/dev/null)" == sessions ]]
+    for f in "$d"/*; do
+      # -ef: the name may have changed case, on a file system that ignores it.
+      [[ "$f" -ef "$d/sessions" ]] || /bin/rm -rf -- "$f" 2>/dev/null || { left="more"; echo "busdriver: could not delete $f; delete it by hand" >&2; }
+    done
+    kept="$base/kept.${d#"$base"/run.}"
+    [[ "$left" != more && ! -e "$kept" && ! -L "$kept" ]] && /bin/mv -- "$d" "$kept" 2>/dev/null || kept="$d"
+    echo "busdriver: could not move every grok review transcript to ~/.grok/sessions; the rest is in $kept/sessions. Delete it when you no longer need it." >&2
   else
-    /bin/rm -rf -- "$d" 2>/dev/null
-  fi || echo "busdriver: could not delete the private grok home $d (it holds a link to your grok login); delete it by hand" >&2
+    /bin/rm -rf -- "$d" 2>/dev/null || echo "busdriver: could not delete the private grok home $d; delete it by hand" >&2
+  fi
+}
+
+# Homes left by dispatches that were killed. The name of a home carries a
+# deadline: the time budget and a day of slack, since the review's own clock
+# starts after open. One past it is finished like any other, so no transcript is
+# lost. There are usually none; a review does 5 at most, from a random place, so
+# that some that cannot be finished do not keep the others waiting. (Listing
+# 10,000 takes 0.1 s.) No release made homes with any other name.
+sweep() {
+  local h now i at past=()
+  now="$(/bin/date +%s)"
+  [[ "$now" =~ ^[0-9]{10}$ ]] || return 0
+  for h in "$base"/run.*; do
+    is_home "$h" || continue
+    at="${h#"$base"/run.}"
+    (( ${at%.*} <= now )) || break
+    past[${#past[@]}]="$h"
+  done
+  at=$RANDOM
+  for (( i = 0; i < ${#past[@]} && i < 5; i++ )); do
+    finish "${past[(at + i) % ${#past[@]}]}"
+  done
 }
 
 # Before any other check: close's stdout is the review's, so it prints nothing there.
 if [[ "$mode" == close ]]; then
-  if is_home "${3:-}"; then finish "$3"; else echo "busdriver: not a private grok home, left alone: ${3:-}" >&2; fi
+  if is_home "${3:-}"; then finish "$3"; sweep; else echo "busdriver: not a private grok home, left alone: ${3:-}" >&2; fi
   exit 0
 fi
 [[ "$mode" == open && "$home" == /?* && -d "$grok" && -r "$grok" && ! -L "$grok" ]] || why
@@ -88,26 +119,11 @@ fi
 [[ -d "$base" && ! -L "$base" && -O "$base" ]] || why
 /bin/chmod 700 "$base" 2>/dev/null || why
 
-# Homes a killed dispatch left behind. Each carries the deadline written below,
-# its time budget and a day of slack (the review's own clock starts later). A
-# directory without one is not such a home, or holds only transcripts that
-# could not be moved: it is left alone, as is one that cannot be read as past.
-# Stops at the first one it clears, so a backlog never holds a review up.
 now="$(/bin/date +%s)"
-[[ "$now" =~ ^[0-9]+$ && "${3:-}" =~ ^0*([0-9]{1,9})$ ]] || why
+[[ "$now" =~ ^[0-9]{10}$ && "${3:-}" =~ ^0*([0-9]{1,9})$ ]] || why
 until=$((now + 10#${BASH_REMATCH[1]} + 86400))
-for old in "$base"/run.*; do
-  is_home "$old" && [[ -f "$old/expires" && ! -L "$old/expires" ]] || continue
-  exp="$(/usr/bin/head -c 20 "$old/expires" 2>/dev/null)" || continue
-  [[ "$exp" =~ ^[0-9]{1,12}$ ]] || continue
-  (( 10#$exp <= now )) || continue
-  finish "$old"
-  [[ -e "$old/expires" ]] || break
-done
-
-dir="$(/usr/bin/mktemp -d "$base/run.XXXXXX" 2>/dev/null)" || { dir=""; why; }
+dir="$(/usr/bin/mktemp -d "$base/run.$until.XXXXXX" 2>/dev/null)" || { dir=""; why; }
 is_home "$dir" || { dir=""; why; }
-printf '%s\n' "$until" 2>/dev/null > "$dir/expires" || why
 /bin/mkdir -- "$dir/sessions" 2>/dev/null || why
 
 # grok takes the profile from $GROK_HOME/sandbox.toml, and from the reviewed

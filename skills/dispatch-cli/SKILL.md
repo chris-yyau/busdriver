@@ -165,13 +165,12 @@ runs an older plugin.
      backup.
 - `~/.grok/sessions` must be a real directory you own, mode 700
   (`install -d -m 700 ~/.grok/sessions`): review transcripts are kept there.
-- **Each review runs in its own grok home** (#1228, ADR 0081), made under
+- **Each review runs in its own grok home** (#1228, ADR 0082), made under
   `~/.grok/busdriver-homes` and deleted afterwards, so it cannot read earlier grok
   conversations. It holds copies of your `sandbox.toml`, settings and policy files and a
   hard link to `auth.json`; your hooks, skills, plugins and folder trust are left out.
   If it cannot be made, the lane refuses (`review-home`). A killed dispatch leaves its
-  home behind; a later review
-  removes it, a day after its time budget ran out.
+  home behind; a later review cleans it up, a day after its time budget ran out.
 - **Not verified by any of the above: that the temp roots are actually denied at
   runtime, and that grok is not blind.** The preflight checks the profile's text;
   grok enforces it. A deny entry covering `~/.grok/busdriver-homes` (`"~/.grok"`, `"~"`, a

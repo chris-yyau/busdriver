@@ -5,7 +5,7 @@
 # GROK_HOME=~/.grok could read every earlier grok conversation (#1228). This
 # drives the real grok-review-home.sh, and execute_review's grok arm with a
 # stand-in grok, against a fixture home. That the kernel then denies ~/.grok
-# is measured by hand (ADR 0081): CI has no grok.
+# is measured by hand (ADR 0082): CI has no grok.
 set -uo pipefail
 . "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
@@ -45,7 +45,9 @@ reset() {
 }
 child() { /usr/bin/env -i /bin/bash -p "$CHILD" "$@"; }
 # Opens a home into D, or stops: the cases below write into it.
-open() { D="$(child open "$H" 0000001200)"; D="${D#DIR=}"; [[ "$D" == "$B"/run.?????? && -d "$D" ]] || { fail "could not open a home, got '$D'"; exit 1; }; }
+open() { D="$(child open "$H" 0000001200)"; D="${D#DIR=}"; [[ "$D" == "$B"/run.*.?????? && -d "$D" ]] || { fail "could not open a home, got '$D'"; exit 1; }; }
+# Closes $D; sets err to what it said, and K to the name a home kept for its transcript has.
+shut() { err="$(child close "$H" "$D" 2>&1)"; K="$B/kept.${D#"$B"/run.}"; }
 homes() { ls -A "$B" 2>/dev/null | wc -l | tr -d ' '; }
 refuses() { # <what>
   local out rc; out="$(child open "$H" 1200 2>/dev/null)"; rc=$?
@@ -58,7 +60,7 @@ open
 if [[ -d "$D/sessions" ]] && [[ "$(ls -ld "$D" "$B" | cut -c1-10 | sort -u)" == drwx------ ]]; then
   pass "a private home, mode 700, under ~/.grok/busdriver-homes"
 else fail "open — $(ls -ld "$D" "$B" 2>&1)"; fi
-[[ "$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')" == "auth.json config.toml experiments_remote_opt_out expires login.inode requirements.toml sandbox.toml sessions " ]] \
+[[ "$(cd "$D" && ls -A | LC_ALL=C sort | tr '\n' ' ')" == "auth.json config.toml experiments_remote_opt_out login.inode requirements.toml sandbox.toml sessions " ]] \
   && pass "it holds the profile, settings, policy and login, and no hooks, skills or MCP credentials" || fail "home holds: $(ls -A "$D")"
 cmp -s "$G/sandbox.toml" "$D/sandbox.toml" && [[ "$G/auth.json" -ef "$D/auth.json" ]] \
   && pass "the profile is copied and the login is the operator's own file" || fail "profile copy or login link is wrong"
@@ -67,12 +69,12 @@ cmp -s "$G/sandbox.toml" "$D/sandbox.toml" && [[ "$G/auth.json" -ef "$D/auth.jso
 mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/another-name" "$D/sessions/%2Fp/commands" "$D/sessions/.p/.s" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
 echo new > "$D/sessions/%2Fp/$SID/chat.jsonl"; echo second > "$D/sessions/%2Fp/$SID2/chat.jsonl"; echo old > "$G/sessions/%2Fp/$SID2/chat.jsonl"
 ln -s "$FX/outside" "$D/sessions/%2Flink"
-err="$(child close "$H" "$D" 2>&1)"; rc=$?
+shut
 [[ "$(cat "$G/sessions/%2Fp/$SID/chat.jsonl" 2>/dev/null)" == new ]] && pass "close keeps the transcript in ~/.grok/sessions" || fail "the transcript is gone ($err)"
-[[ "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == old && ! -e "$G/sessions/%2Fp/$SID2/$SID2" && "$err" == *"the rest is in $D/sessions"* ]] \
-  && [[ "$(cat "$D/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(ls -A "$D")" == sessions ]] \
-  && pass "a transcript that cannot be moved is kept and reported, without the login" || fail "existing transcript: $err ($(ls -A "$D"))"
-rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
+[[ "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == old && ! -e "$G/sessions/%2Fp/$SID2/$SID2" && "$err" == *"is in $K/sessions."* ]] \
+  && [[ "$(cat "$K/sessions/%2Fp/$SID2/chat.jsonl")" == second && ! -e "$D" && "$(ls -A "$K")" == sessions ]] \
+  && pass "a transcript that cannot be moved is kept and reported, without the login" || fail "existing transcript: $err ($(ls -A "$B"))"
+mv "$K" "$D"; rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
 [[ "$rc" == 0 && "$(homes)" == 0 && "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(cat "$G/auth.json")" == FIXTURE-LOGIN ]] \
   && pass "close deletes the home and keeps the login" || fail "close rc=$rc homes=$(homes)"
 [[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/commands" && -d "$G/sessions/%2Fp/another-name" && -d "$G/sessions/.p/.s" && -d "$FX/outside/$SID" ]] \
@@ -81,10 +83,17 @@ rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
 
 # ~/.grok/sessions replaced by a link while the review ran.
 open; mkdir -p "$D/sessions/%2Fv/$SID" "$FX/tree2"; mv "$G/sessions" "$FX/real-sessions"; ln -s "$FX/tree2" "$G/sessions"
-err="$(child close "$H" "$D" 2>&1)"; rm "$G/sessions"; mv "$FX/real-sessions" "$G/sessions"
-[[ "$(ls -A "$FX/tree2")" == "" && -d "$D/sessions/%2Fv/$SID" && "$(ls -A "$D")" == sessions && "$err" == *"the rest is in $D/sessions"* ]] \
+shut; rm "$G/sessions"; mv "$FX/real-sessions" "$G/sessions"
+[[ "$(ls -A "$FX/tree2")" == "" && -d "$K/sessions/%2Fv/$SID" && "$(ls -A "$K")" == sessions && "$err" == *"is in $K/sessions."* ]] \
   && pass "a transcript is never moved through a linked ~/.grok/sessions" || fail "linked ~/.grok/sessions: $err"
-rm -rf "$D"
+rm -rf "$K"
+
+# On a file system that ignores case, sessions under another spelling is still sessions.
+open; mkdir -p "$D/sessions/%2Fp/$SID"; mv "$D/sessions" "$D/Sessions"
+if [[ -d "$D/sessions" ]]; then
+  shut; [[ -d "$K/sessions/%2Fp/$SID" ]] && pass "a transcript under Sessions is kept too" || fail "Sessions was deleted: $err"
+  rm -rf "$K"
+else rm -rf "$D"; fi
 
 # A login renewed inside the home (measured on Linux: a new file, not the link).
 open
@@ -92,35 +101,40 @@ rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
 err="$(child close "$H" "$D" 2>&1)"
 [[ "$err" == *"renewed its login"* && "$(cat "$G/auth.json")" == FIXTURE-LOGIN && "$err" != *RENEWED* ]] && pass "a login renewed inside the home is reported, never copied back" || fail "renewed login: $err"
 
+# A clean-up cut short after the login went is taken up again without that warning.
+open; rm "$D/auth.json"; err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && ! -e "$D" ]] && pass "an interrupted clean-up is finished without a false warning" || fail "resumed clean-up: $err"
 # The operator's own grok renewed it meanwhile: nothing was lost, so no warning.
 open; rm "$G/auth.json"; echo OUTSIDE > "$G/auth.json"
 err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && "$(cat "$G/auth.json")" == OUTSIDE ]] && pass "a login renewed outside gives no warning" || fail "outside renewal: $err"
 
 # Close touches only a home this script made.
-mkdir -p "$B/run.abcdef/x" "$B/keep"; ln -s "$G/sessions" "$B/run.zzzzzz"
-for bad in "$G" "$B/keep" "$B/run.zzzzzz" "$B/run.abcdef/x" "$B/run.abcdef/../../sessions" ""; do
+mkdir -p "$B/run.1600000000.abcdef/x" "$B/keep"; ln -s "$G/sessions" "$B/run.1600000000.zzzzzz"
+for bad in "$G" "$B/keep" "$B/run.1600000000.zzzzzz" "$B/run.1600000000.abcdef/x" "$B/run.1600000000.abcdef/../../sessions" ""; do
   child close "$H" "$bad" 2>/dev/null || fail "close exits non-zero for '$bad'"
 done
-[[ -d "$G/sessions" && -d "$B/keep" && -L "$B/run.zzzzzz" && -d "$B/run.abcdef/x" ]] && pass "close leaves every other path alone" || fail "close removed something else: $(ls -A "$G" "$B")"
-rm "$B/run.zzzzzz"
+[[ -d "$G/sessions" && -d "$B/keep" && -L "$B/run.1600000000.zzzzzz" && -d "$B/run.1600000000.abcdef/x" ]] && pass "close leaves every other path alone" || fail "close removed something else: $(ls -A "$G" "$B")"
+rm "$B/run.1600000000.zzzzzz"
 
-rm -rf "$B/run.abcdef/x"; mkdir -p "$FX/tree/%2Fz/$SID"; ln -s "$FX/tree" "$B/run.abcdef/sessions"; child close "$H" "$B/run.abcdef"
-[[ -d "$FX/tree/%2Fz/$SID" && ! -e "$G/sessions/%2Fz" && ! -e "$B/run.abcdef" ]] && pass "a linked sessions directory is not followed" || fail "close followed a linked sessions directory"
+rm -rf "$B/run.1600000000.abcdef/x"; mkdir -p "$FX/tree/%2Fz/$SID"; ln -s "$FX/tree" "$B/run.1600000000.abcdef/sessions"; child close "$H" "$B/run.1600000000.abcdef"
+[[ -d "$FX/tree/%2Fz/$SID" && ! -e "$G/sessions/%2Fz" && ! -e "$B/run.1600000000.abcdef" ]] && pass "a linked sessions directory is not followed" || fail "close followed a linked sessions directory"
 
-[[ -z "$(child close "$FX/nowhere" "$B/run.abcdef" 2>/dev/null)" ]] && child close "$FX/nowhere" "" 2>/dev/null && pass "close prints nothing on stdout, even with ~/.grok gone" || fail "close wrote into the review's output"
+[[ -z "$(child close "$FX/nowhere" "$B/run.1600000000.abcdef" 2>/dev/null)" ]] && child close "$FX/nowhere" "" 2>/dev/null && pass "close prints nothing on stdout, even with ~/.grok gone" || fail "close wrote into the review's output"
 
-mkdir -p "$FX/linked" "$B/run.abcdef"; ln -s "$G" "$FX/linked/.grok"; child close "$FX/linked" "$FX/linked/.grok/busdriver-homes/run.abcdef" 2>/dev/null
-(cd "$H" && child close . ./.grok/busdriver-homes/run.abcdef 2>/dev/null)
-[[ -d "$B/run.abcdef" ]] && pass "close deletes nothing through a linked ~/.grok or a relative home" || fail "close followed a linked ~/.grok or a relative home"
-rm -rf "$B/run.abcdef"
+mkdir -p "$FX/linked" "$B/run.1600000000.abcdef"; ln -s "$G" "$FX/linked/.grok"; child close "$FX/linked" "$FX/linked/.grok/busdriver-homes/run.1600000000.abcdef" 2>/dev/null
+(cd "$H" && child close . ./.grok/busdriver-homes/run.1600000000.abcdef 2>/dev/null)
+[[ -d "$B/run.1600000000.abcdef" ]] && pass "close deletes nothing through a linked ~/.grok or a relative home" || fail "close followed a linked ~/.grok or a relative home"
+rm -rf "$B/run.1600000000.abcdef"
 
-# A home a killed dispatch left: past its deadline it goes, its transcript kept.
-# One still inside it stays, as does one whose deadline is missing or no number.
-mkdir -p "$B/run.zzzzz9"; echo 1600000000 > "$B/run.zzzzz9/expires"
-mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.nodate" "$B/run.longer" "$B/run.broken"
-echo x > "$B/run.broken/expires"; echo 1600000000 > "$B/run.abcdef/expires"; echo $(($(date +%s) + 9999)) > "$B/run.longer/expires"
-open
-[[ ! -e "$B/run.abcdef" && -d "$B/run.zzzzz9" && -d "$B/run.nodate" && -d "$B/run.longer" && -d "$B/run.broken" && -d "$G/sessions/%2Fq/$SID" ]] && pass "a home past its deadline is cleared, one per review; one inside it, or without a readable one, is left" || fail "prune: $(ls -A "$B")"
+# Homes killed dispatches left: past the deadline in the name they are finished,
+# with a login or without. One still in time stays, as do kept transcripts and a
+# directory that is not a home.
+mkdir -p "$B/run.1600000000.abcdef/sessions/%2Fq/$SID" "$B/run.1600000001.abcdef/sessions/%2Fq/$SID2" "$B/run.9000000000.abcdef" "$B/kept.1500000000.abcdef" "$B/run.abcdef"
+ln "$G/auth.json" "$B/run.1600000000.abcdef/auth.json"
+open; child close "$H" "$D"
+[[ "$(cd "$B" && printf '%s ' *)" == "keep kept.1500000000.abcdef run.9000000000.abcdef run.abcdef " && -d "$G/sessions/%2Fq/$SID" && -d "$G/sessions/%2Fq/$SID2" && -s "$G/auth.json" ]] \
+  && pass "closing a review finishes homes past their deadline, transcripts kept, and nothing else" || fail "left-over homes: $(ls -A "$B")"
+reset; open; mkdir "$B"/run.160000000{1..7}.abcdef; child close "$H" "$D"
+[[ "$(homes)" == 2 ]] && pass "a review finishes 5 left-over homes at most" || fail "left-over homes after one review: $(ls -A "$B")"
 
 reset; rm "$G/auth.json"
 open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"
@@ -133,9 +147,14 @@ reset; sed 's/^extends = "strict"/extends = "workspace"/' "$G/sandbox.toml" > "$
 reset; mkdir "$FX/elsewhere"; ln -s "$FX/elsewhere" "$B"; refuses "busdriver-homes is a link"; rm "$B"
 reset; : > "$B"; [[ "$(child open "$H" 1200 2>/dev/null)" == WHY=review-home ]] && pass "refuses: busdriver-homes is a file" || fail "busdriver-homes is a file"
 if [[ "$(id -u)" != 0 ]]; then
-  reset; open; mkdir -p "$D/sessions/%2Fu/$SID"; chmod 300 "$D/sessions/%2Fu"; err="$(child close "$H" "$D" 2>&1)"
-  [[ "$err" == *"the rest is in $D/sessions"* && ! -e "$D/auth.json" && -d "$D/sessions/%2Fu/$SID" ]] && pass "a session tree that cannot be read is kept, without the login" || fail "unreadable session tree: $err"
-  chmod 700 "$D/sessions/%2Fu"
+  reset; open; mkdir -p "$D/sessions/%2Fu/$SID"; chmod 300 "$D/sessions/%2Fu"; shut
+  [[ "$err" == *"is in $K/sessions."* && ! -e "$K/auth.json" && -d "$K/sessions/%2Fu/$SID" ]] && pass "a session tree that cannot be read is kept, without the login" || fail "unreadable session tree: $err"
+  chmod 700 "$K/sessions/%2Fu"
+  reset; open; chmod 500 "$D"; child close "$H" "$D"; [[ "$(homes)" == 0 ]] && pass "a home made read-only is deleted too" || fail "read-only home: $(ls -A "$B")"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    open; chflags uchg "$D"; err="$(child close "$H" "$D" 2>&1)"; chflags nouchg "$D"
+    [[ "$err" == *"could not delete $D/auth.json, a link to your grok login"* && -e "$D/auth.json" ]] && pass "a login that cannot be deleted is named, with its home" || fail "undeletable login: $err"
+  fi
   reset; mkdir -m 700 "$B"; chmod 300 "$G"; out="$(child open "$H" 1200 2>/dev/null)"; chmod 700 "$G"
   [[ "$out" == WHY=review-home && "$(homes)" == 0 ]] && pass "refuses, and leaves nothing: a ~/.grok whose policy files cannot be listed" || fail "unlistable ~/.grok — got '$out'"
   reset; chmod 000 "$G/requirements.toml"; refuses "a policy file that cannot be copied"
@@ -174,7 +193,7 @@ review() { # sets OUT, RC
 for code in 0 7 124; do
   reset; echo "$code" > "$FX/exit"; review
   IFS='|' read -r -d '' gh td _ < <(cat "$FX/ran" 2>/dev/null; printf '\0')
-  if [[ "$RC" == "$code" && "$OUT" == *STUB-REVIEW* && "$gh" == "$B"/run.?????? && "$td" == "$gh/sessions" && "$(homes)" == 0 && -f "$G/sessions/%2Fr/$SID/chat.jsonl" ]]; then
+  if [[ "$RC" == "$code" && "$OUT" == *STUB-REVIEW* && "$gh" == "$B"/run.*.?????? && "$td" == "$gh/sessions" && "$(homes)" == 0 && -f "$G/sessions/%2Fr/$SID/chat.jsonl" ]]; then
     pass "execute_review: grok exiting $code ran in a private home, which is gone, its transcript kept, its status passed on"
   else fail "execute_review with grok exit $code — rc=$RC home=$gh tmp=$td homes=$(homes) out=${OUT: -300}"; fi
 done

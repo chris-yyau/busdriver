@@ -8706,6 +8706,8 @@ def _alias_scope_exec_override(chunks):
                 continue
             toks = toks_once(seg)
             raws = _raw_tokens(seg)
+            if raws is not None and len(raws) != len(toks):
+                raws = None
             gidx = max(0, len(toks) - len(argv))
             # Any prefix word, not just leading assignments: `env -u X
             # PATH=/tmp git` and `timeout 5 env PATH=/tmp git` set PATH after
@@ -8722,14 +8724,18 @@ def _alias_scope_exec_override(chunks):
                     _ASSIGN_TOK_RE.match(t.lstrip('({')) or not t.lstrip('({')
                     for t in toks[:gidx])):
                 return True
-            if raws is None or len(raws) != len(toks):
-                if gidx:
-                    return True   # prefix present, spelling unknown: fail closed
-                continue
             k = 0
             while k < gidx and _ASSIGN_TOK_RE.match(toks[k]):
                 k += 1            # shell prefix assignments are not word-split
-            if any(_c_operand_may_ifs_split(r) for r in raws[k:gidx]):
+            # A quote inside a later word (`do git log --format='%h %s'`) loses the raw
+            # spelling. Then the decoded word decides (#1709), and one that still holds a
+            # quote or a backslash stays refused: it could hide a glob or a brace.
+            if raws is None:
+                may_split = any(_decoded_operand_may_expand(t) or re.search(r'[\'"\\]', t)
+                                for t in toks[k:gidx])
+            else:
+                may_split = any(_c_operand_may_ifs_split(r) for r in raws[k:gidx])
+            if may_split:
                 return True
     return False
 

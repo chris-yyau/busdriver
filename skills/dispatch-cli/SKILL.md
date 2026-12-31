@@ -89,10 +89,14 @@ mkdir -p ~/.grok/hooks
 cp "${CLAUDE_PLUGIN_ROOT}"/skills/dispatch-cli/grok-hooks/busdriver-memory.{py,json} ~/.grok/hooks/
 ```
 
+**It does not reach dispatched reviews at present.** It has delivered nothing since grok
+1.0.116 (#1732), and a review now runs in a private grok home that does not carry
+`~/.grok/hooks` (#1228); #1732 tracks bringing it back.
+
 Global hooks run outside grok's permission rules, so installing one is the same
 class of decision as adding a git hook. Without it, dispatched grok gets no memory.
-It keeps its once-per-session markers in grok's `TMPDIR` (`~/.grok/sessions` under
-`busdriver-grok-review`, `/tmp` otherwise). **Recopy it wherever it is installed
+It keeps its once-per-session markers in grok's `TMPDIR` (`sessions/` in the private
+home under `busdriver-grok-review`, `/tmp` otherwise). **Recopy it wherever it is installed
 before adding the `busdriver-grok-review` block** (setup below): an older copy writes
 its markers to `/tmp`, which the new profile denies, and then sends no memory at all.
 
@@ -124,7 +128,7 @@ transmitted to Google. Gate on **who wrote the content**, not on where it sits.
 |-----|-------------------|-----------------|
 | codex | `-s read-only` | ⚠️  **unverified** — measured writing files anyway on codex-cli 0.147.0. See below |
 | agy | `--sandbox` (omit `--dangerously-skip-permissions`) | ✅ yes (terminal-restricted sandbox) |
-| grok | `--sandbox busdriver-grok-review` (custom kernel profile) + `--deny Bash(*)/Edit/MCPTool(*)` + vendor hook switches | ✅ yes — reads confined to CWD, ~/.grok and system paths, with the temp roots kernel-denied; **requires one-time operator setup, see below** |
+| grok | `--sandbox busdriver-grok-review` (custom kernel profile) + `--deny Bash(*)/Edit/MCPTool(*)` + vendor hook switches | ✅ yes — reads confined to CWD, a private grok home and system paths, with `~/.grok` and the temp roots kernel-denied; **requires one-time operator setup, see below** |
 
 **grok requires `~/.grok/sandbox.toml` — the lane refuses to dispatch without it.**
 It runs under `[profiles.busdriver-grok-review]` (#1227); plugins released before
@@ -160,10 +164,17 @@ runs an older plugin.
      --cli grok --prompt …`), so it loads its own library. If either fails, restore the
      backup.
 - `~/.grok/sessions` must be a real directory you own, mode 700
-  (`install -d -m 700 ~/.grok/sessions`): busdriver points grok's `TMPDIR` there.
+  (`install -d -m 700 ~/.grok/sessions`): review transcripts are kept there.
+- **Each review runs in its own grok home** (#1228, ADR 0081), made under
+  `~/.grok/busdriver-homes` and deleted afterwards, so it cannot read earlier grok
+  conversations. It holds copies of your `sandbox.toml`, settings and policy files and a
+  hard link to `auth.json`; your hooks, skills, plugins and folder trust are left out.
+  If it cannot be made, the lane refuses (`review-home`). A killed dispatch leaves its
+  home behind; a later review
+  removes it, a day after its time budget ran out.
 - **Not verified by any of the above: that the temp roots are actually denied at
   runtime, and that grok is not blind.** The preflight checks the profile's text;
-  grok enforces it. A deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a
+  grok enforces it. A deny entry covering `~/.grok/busdriver-homes` (`"~/.grok"`, `"~"`, a
   glob) makes grok run blind — exit 0 with every file read failing — and the
   preflight does not detect it, nor a grok upgrade that changes enforcement. After a
   grok upgrade or an edit of the profile, check both by hand: ask one dispatch to read a test file under `/tmp`
@@ -183,7 +194,7 @@ That extra step buys the only fail-CLOSED posture grok offers. Measured 2026-08-
 | `~/.ssh` readable | yes under `readonly` (returned a full key listing) | no — `Permission denied` |
 | In-tree hook sources readable | yes | no — kernel-denied, so a branch-planted hook cannot load |
 | Temp roots (saved dispatch answers, Claude Code's scratch tree) readable | yes under `strict` | no — kernel-denied (#1227, measured 2026-12-03 on macOS and Linux) |
-| `~/.grok` readable | yes | yes — `strict` reads it, and `~/.grok/sessions` holds earlier review prompts (#1228) |
+| `~/.grok` readable, with every earlier grok conversation | yes | no — the review has its own grok home (#1228, measured 2027-01-01 on macOS and Linux) |
 | Shell / writes / MCP | policy-dependent | denied by the three `--deny` rules |
 
 Residual, unchanged: network egress is not blocked on macOS and grok's own web tools

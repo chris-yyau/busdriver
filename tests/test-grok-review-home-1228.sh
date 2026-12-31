@@ -96,6 +96,13 @@ rm "$B/run.zzzzzz"
 rm -rf "$B/run.abcdef/x"; mkdir -p "$FX/tree/%2Fz/$SID"; ln -s "$FX/tree" "$B/run.abcdef/sessions"; child close "$H" "$B/run.abcdef"
 [[ -d "$FX/tree/%2Fz/$SID" && ! -e "$G/sessions/%2Fz" && ! -e "$B/run.abcdef" ]] && pass "a linked sessions directory is not followed" || fail "close followed a linked sessions directory"
 
+[[ -z "$(child close "$FX/nowhere" "$B/run.abcdef" 2>/dev/null)" ]] && child close "$FX/nowhere" "" 2>/dev/null && pass "close prints nothing on stdout, even with ~/.grok gone" || fail "close wrote into the review's output"
+
+mkdir -p "$FX/linked" "$B/run.abcdef"; ln -s "$G" "$FX/linked/.grok"; child close "$FX/linked" "$FX/linked/.grok/busdriver-homes/run.abcdef" 2>/dev/null
+(cd "$H" && child close . ./.grok/busdriver-homes/run.abcdef 2>/dev/null)
+[[ -d "$B/run.abcdef" ]] && pass "close deletes nothing through a linked ~/.grok or a relative home" || fail "close followed a linked ~/.grok or a relative home"
+rm -rf "$B/run.abcdef"
+
 # A home a killed dispatch left: a day later it goes, its transcript kept.
 # One still inside its time budget stays, however old its directory is.
 mkdir -p "$B/run.abcdef/sessions/%2Fq/$SID" "$B/run.fresh1" "$B/run.longer" "$B/run.broken"

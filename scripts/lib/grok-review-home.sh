@@ -35,7 +35,7 @@ why() {
 
 # Only a home this script made: the name mktemp gave it, directly under $base.
 is_home() {
-  [[ "$1" == "$base"/run.* && "${1#"$base"/run.}" =~ ^[A-Za-z0-9]{6}$ && -d "$1" && ! -L "$1" ]]
+  [[ "$home" == /?* && "$1" == "$base"/run.* && "${1#"$base"/run.}" =~ ^[A-Za-z0-9]{6}$ && -d "$1" && ! -L "$1" && ! -L "$base" && ! -L "$grok" ]]
 }
 
 # A finished home: keep its transcripts where grok's own sessions live, then
@@ -72,13 +72,12 @@ finish() {
   fi || echo "busdriver: could not delete the private grok home $d (it holds a copy of your grok login); delete it by hand" >&2
 }
 
-[[ "$home" == /?* && -d "$grok" && ! -L "$grok" ]] || why
-
+# Before any other check: close's stdout is the review's, so it prints nothing there.
 if [[ "$mode" == close ]]; then
   if is_home "${3:-}"; then finish "$3"; else echo "busdriver: not a private grok home, left alone: ${3:-}" >&2; fi
   exit 0
 fi
-[[ "$mode" == open ]] || why
+[[ "$mode" == open && "$home" == /?* && -d "$grok" && ! -L "$grok" ]] || why
 
 /bin/mkdir -m 700 -- "$base" 2>/dev/null || :
 [[ -d "$base" && ! -L "$base" && -O "$base" ]] || why

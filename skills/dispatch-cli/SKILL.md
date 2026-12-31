@@ -169,7 +169,7 @@ runs an older plugin.
 - **Each review runs in its own grok home** (#1228, ADR 0082), made under
   `~/.grok/busdriver-homes` and deleted afterwards, so it cannot read earlier grok
   conversations. It holds copies of your `sandbox.toml`, settings and policy files and a
-  hard link to `auth.json`; your hooks, skills, plugins and folder trust are left out.
+  hard link to `auth.json`; your hooks, skills, plugins, `rules/` and folder trust are left out.
   If it cannot be made, the lane refuses (`review-home`). A killed dispatch leaves its
   home behind; later reviews clean it up, from a day after its time budget ran out.
 - **Not verified by any of the above: that the temp roots are actually denied at

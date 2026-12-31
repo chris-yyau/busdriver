@@ -256,6 +256,13 @@ for site in dispatch resolve; do
 
   # Reads come back through the prefetch instead: fetched outside the sandbox in
   # the preflight's positive branch, handed to grok on the env line.
+  # A renewal inside the private home (#1228) would be deleted with it.
+  if [[ "$arm" == *"GROK_AUTH_EARLY_INVALIDATION_SECS=0"* ]]; then
+    pass "$where: grok does not renew a login that is still valid"
+  else
+    fail "$where: grok arm lost GROK_AUTH_EARLY_INVALIDATION_SECS=0 — a login renewed in the private home is lost, and the operator signed out"
+  fi
+
   # Off until #1732: no hook in the private home (#1228) would show the pages.
   if [[ "$whole" == *"_GROK_HINDSIGHT_CTX=''"* && "$whole" != *'grok_hindsight_prefetch "$'* && "$arm" == *'BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX"'* ]]; then
     pass "$where: no review waits for Hindsight pages that nothing shows"

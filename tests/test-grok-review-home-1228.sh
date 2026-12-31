@@ -139,7 +139,8 @@ SECONDS=0; child close "$H" "$D" 2>/dev/null; took=$SECONDS; left="$(homes)"; sl
 [[ "$took" -le 20 && "$left" -gt 0 && "$left" -lt 6000 && "$(homes)" == "$left" ]] && ! pgrep -f "sweep $H/" >/dev/null \
   && pass "finishing left-over homes stops at its time limit, whole" || fail "time limit: took ${took}s, left $left, then $(homes)"
 # grok's TMPDIR is scratch: a directory in it is no transcript.
-reset; open; mkdir -p "$D/sessions/tmp/scratch/x" "$D/sessions/%2Fp/$SID"; child close "$H" "$D"
+reset; open; mkdir -p "$D/sessions/tmp/scratch/x" "$D/sessions/%2Fp/$SID"; echo /long/path > "$D/sessions/%2Fp/.cwd"; child close "$H" "$D"
+[[ "$(cat "$G/sessions/%2Fp/.cwd")" == /long/path && -d "$G/sessions/%2Fp/$SID" ]] && pass "the project's path is kept with the transcript" || fail ".cwd is gone"
 [[ "$(ls "$G/sessions")" == %2Fp && "$(homes)" == 0 ]] && pass "temporary files are deleted, not kept as a transcript" || fail "temporary files: $(ls "$G/sessions" "$B")"
 
 reset; rm "$G/auth.json"
@@ -172,6 +173,11 @@ reset
 reset; open; mkdir -p "$D/sessions/%2Fp"/{file,link,empty} "$G/sessions/%2Fp/empty" "$FX/target"; echo keep > "$G/sessions/%2Fp/file"; ln -s "$FX/target" "$G/sessions/%2Fp/link"; : > "$D/sessions/%2Fp/empty/chat"; shut
 [[ "$(cat "$G/sessions/%2Fp/file")" == keep && -L "$G/sessions/%2Fp/link" && -f "$G/sessions/%2Fp/empty/chat" && "$(ls "$K/sessions/%2Fp" | tr '\n' ' ')" == "file link " && "$(ls -A "$FX/target")" == "" ]] \
   && pass "a transcript replaces no file and no link" || fail "transcript over a file or a link: $err ($(ls -l "$G/sessions/%2Fp"))"
+# A transcript that stays keeps the path too, and none moves without it.
+reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp/$SID/x"; echo /long/path > "$D/sessions/%2Fp/.cwd"; shut
+[[ -f "$K/sessions/%2Fp/.cwd" && -d "$K/sessions/%2Fp/$SID" && -f "$G/sessions/%2Fp/.cwd" ]] && pass "a transcript that stays keeps its project's path" || fail "kept without .cwd: $err"
+reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp/.cwd/x"; echo /long/path > "$D/sessions/%2Fp/.cwd"; shut
+[[ -f "$K/sessions/%2Fp/.cwd" && -d "$K/sessions/%2Fp/$SID" ]] && pass "a transcript is not parted from its project's path" || fail "parted from .cwd: $err"
 # A second file system cannot be staged without a mount, so its check is pinned.
 grep -qF "/usr/bin/perl -e 'rename \$ARGV[0], \$ARGV[1] or exit 1' -- \"\$s\" " "$CHILD" && ! grep -q '/bin/mv.*\$s' "$CHILD" && pass "a transcript moves by rename only, never by a copy" || fail "the move may copy"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.

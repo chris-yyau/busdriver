@@ -4738,6 +4738,9 @@ execute_review() {
              # be taken as the command name. They must be in the environment
              # before /usr/bin/env is exec'd, because the dynamic loader acts on
              # them while loading env itself — too early for env's own `-i`.
+             # GROK_AUTH_EARLY_INVALIDATION_SECS=0: grok would renew a login with under 5
+             # minutes left, inside the private home, where the new one is lost.
+             # grok_auth_ready has made sure that it outlives this run.
              # No prefetch until #1732: the private grok home leaves out the hook that
              # would show its pages, so the review would wait for nothing.
              _GROK_HINDSIGHT_CTX=''
@@ -4750,6 +4753,7 @@ execute_review() {
                /usr/bin/env -i PATH="$_GROK_PINNED_PATH" \
                HOME="$_GROK_TRUSTED_HOME" GROK_HOME="$_GROK_REVIEW_HOME" \
                GROK_CLAUDE_HOOKS_ENABLED=0 GROK_CURSOR_HOOKS_ENABLED=0 HINDSIGHT_DISABLED=1 \
+               GROK_AUTH_EARLY_INVALIDATION_SECS=0 \
                BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
                TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp" \
                grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-grok-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)' || _GRH_RC=$?

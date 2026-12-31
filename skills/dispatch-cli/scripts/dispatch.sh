@@ -2086,6 +2086,9 @@ dispatch_one() {
                 # with a profile hint that is not why this voice was skipped.
                 :
             elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then   # "" = no fixture override
+            # GROK_AUTH_EARLY_INVALIDATION_SECS=0: grok would renew a login with under 5
+            # minutes left, inside the private home, where the new one is lost.
+            # grok_auth_ready has made sure that it outlives this run.
             # No prefetch until #1732: the private grok home leaves out the hook that
             # would show its pages, so the review would wait for nothing.
             _GROK_HINDSIGHT_CTX=''
@@ -2110,6 +2113,7 @@ dispatch_one() {
                 GROK_CLAUDE_HOOKS_ENABLED=0 \
                 GROK_CURSOR_HOOKS_ENABLED=0 \
                 HINDSIGHT_DISABLED=1 \
+                GROK_AUTH_EARLY_INVALIDATION_SECS=0 \
                 BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
                 TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp" \
                 grok \

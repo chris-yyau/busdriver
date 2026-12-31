@@ -74,7 +74,14 @@ finish() {
       s="${s%/}"
       [[ "${s##*/}" != commands && -d "$s" && ! -L "$s" ]] || continue
       [[ -d "$dest" ]] || /bin/mkdir -- "$dest" 2>/dev/null
-      [[ -L "$dest" || ! -d "$dest" ]] || /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
+      [[ -d "$dest" && ! -L "$dest" ]] || continue
+      # For a long path grok names $cwd by a hash and keeps the path in .cwd. A link
+      # first, so that a transcript has it wherever it ends up.
+      if [[ -f "$cwd/.cwd" && ! -L "$cwd/.cwd" ]]; then
+        [[ -e "$dest/.cwd" || -L "$dest/.cwd" ]] || /bin/ln -- "$cwd/.cwd" "$dest/.cwd" 2>/dev/null
+        [[ -f "$dest/.cwd" ]] || continue
+      fi
+      /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done
   done
   left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands ! -path "$d/sessions/tmp/*" -print -quit 2>/dev/null)" || left="unreadable"
@@ -84,8 +91,10 @@ finish() {
       [[ "$f" -ef "$d/sessions" ]] || /bin/rm -rf -- "$f" 2>/dev/null || { left="more"; echo "busdriver: could not delete $f; delete it by hand" >&2; }
     done
     kept="$base/kept.${d#"$base"/run.}"
-    [[ "$left" != more && ! -e "$kept" && ! -L "$kept" ]] && /bin/mv -- "$d" "$kept" 2>/dev/null || kept="$d"
+    [[ "$left" != more && ! -e "$kept" && ! -L "$kept" ]] || kept="$d"
+    # Before the rename: no later review looks at a kept.* home, so none would say it.
     echo "busdriver: could not move every grok review transcript to ~/.grok/sessions; the rest is in $kept/sessions. Delete it when you no longer need it." >&2
+    [[ "$kept" == "$d" ]] || /bin/mv -- "$d" "$kept" 2>/dev/null || echo "busdriver: could not rename it; it is still in $d/sessions" >&2
   else
     /bin/rm -rf -- "$d" 2>/dev/null || echo "busdriver: could not delete the private grok home $d; delete it by hand" >&2
   fi
@@ -94,9 +103,10 @@ finish() {
 # Homes left by dispatches that were killed. The name of a home carries a
 # deadline: the time budget and a day of slack, since the review's own clock
 # starts after open. One past it is finished like any other, so no transcript is
-# lost. There are usually none. The caller gives this 5 seconds; being stopped
-# half-way loses nothing, and the random start keeps some that cannot be finished
-# from holding the others up. No release made homes with any other name.
+# lost. There are usually none. The caller stops this after 5 seconds, and may
+# need a few more to see everything it started gone. Being stopped half-way loses
+# nothing, and the random start keeps some that cannot be finished from holding
+# the others up. No release made homes with any other name.
 sweep() {
   local all h now until i at=$(( (RANDOM << 15) | RANDOM ))
   now="$(/bin/date +%s)"
@@ -149,7 +159,7 @@ is_home "$dir" || { dir=""; why; }
 
 # The operator's settings and policy, so the review keeps its model, its
 # compatibility switches and any managed pin. Not copied: hooks, skills,
-# plugins, MCP credentials and folder trust, which a review does not need. That
+# plugins, rules/, MCP credentials and folder trust, which a review does not need. That
 # includes the optional memory hook, which has delivered nothing since grok
 # 1.0.116 (it cannot write its marker under this sandbox): #1732 replaces it, and
 # the prefetched pages it would show, with something that works.

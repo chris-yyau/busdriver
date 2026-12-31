@@ -4513,20 +4513,20 @@ if [ -n "$CYCLE_ID" ]; then
   fi
 fi
 
-# One line per finding, high before medium before low; at most 20 low ones. A scanner's low ones are
-# only counted, since dozens of style notes would bury the rest; the reviewer often repeats them,
-# which only the "[tool:rule]" at the start of the description shows (#1710, #1715).
+# One line per finding, high before medium before low; at most 20 low ones. Low ShellCheck and
+# markdownlint notes are only counted, since dozens of them would bury the rest; the reviewer often
+# repeats them, which only the "[tool:rule]" at the start of the description shows (#1710, #1715).
 # dispatcher-commit-block.sh puts the first ten lines of this list into pr-grind's bail reason.
 list_findings() {
   echo "$JSON_OUTPUT" | jq -r '
     def rank: {"high": 0, "medium": 1}[.severity | tostring] // 2;
     (.issues | map(select(.severity != "low" or
-       ((.source | tostring | test("^(sast:|lint:markdownlint)")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not))) | sort_by(rank)) as $shown
+       ((.source | tostring | test("^(sast:shellcheck|lint:markdownlint)$")) or (.description | tostring | test("^\\[(shellcheck|markdownlint):")) | not))) | sort_by(rank)) as $shown
     | (($shown | map(select(rank < 2)) | length) + 20) as $max
     | ((.issues | length) - ($shown | length)) as $scan
     | ($shown[:$max][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
       (if ($shown | length) > $max then "  ... and \(($shown | length) - $max) more" else empty end),
-      (if $scan > 0 then "  \($scan) low scanner finding(s) not listed" else empty end)' \
+      (if $scan > 0 then "  \($scan) low style note(s) not listed" else empty end)' \
     || echo "⚠️  Could not list the findings" >&2
 }
 

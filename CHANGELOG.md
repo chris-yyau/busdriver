@@ -1,3 +1,10 @@
+## [8.1.14](https://github.com/chris-yyau/busdriver/compare/v8.1.13...v8.1.14) (2026-12-31)
+
+
+### Bug Fixes
+
+* **skills:** stop printing secrets in the scan, retire the upstream sync ([#1723](https://github.com/chris-yyau/busdriver/issues/1723)) ([0069314](https://github.com/chris-yyau/busdriver/commit/0069314da2cc0fa5d52357479a09a41a61437725))
+
 ## [8.1.13](https://github.com/chris-yyau/busdriver/compare/v8.1.12...v8.1.13) (2026-12-31)
 
 

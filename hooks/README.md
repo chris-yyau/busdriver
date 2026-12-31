@@ -116,6 +116,6 @@ What an operator can notice:
 - **check-console-log**: the Stop-time warning for console.log in tracked .js/.jsx/.ts/.tsx files that differ from HEAD. It skipped tests, config, scripts/, __tests__/ and __mocks__/. post-edit-console-warn still warns after Edit; after Write or MultiEdit nothing warns.
 - **post-bash-build-complete**: the stderr notice after build commands.
 
-The ECC upstream paths are recorded in `.upstream-sources.json` `rejected[]` (ADR 0062). The upstream sync still reports each one as a new candidate; that record is the answer to it.
+The ECC upstream paths are recorded in `.upstream-sources.json` `rejected[]` (ADR 0062). That record is the answer when one of them is considered again.
 
 **evaluate-session** (Stop) was withdrawn later by [ADR 0066](../docs/adr/0066-withdraw-evaluate-session.md). It counted the transcript's user lines on every turn and wrote two stderr lines that Claude never received. What an operator can notice: its `[ContinuousLearning]` lines (the message count and learned-skills path, or "Session too short" below the threshold) no longer appear in the transcript's hook records.

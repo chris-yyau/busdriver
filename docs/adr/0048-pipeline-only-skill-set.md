@@ -47,7 +47,7 @@ The conclusion the operator reached: busdriver's value is the **pipeline** — h
    - **`~/.local/share/agent-skills`**: skills the operator writes for more than one agent, mounted into each consumer as a `SKILL.md` symlink (the existing `agent-disk-hygiene` / `busdriver-consumer-update` / `um-executor` shape). `deep-research` (busdriver's own rewrite from PR #228) moves here.
 4. **Routing to non-busdriver skills is best-effort.** Catalog rows marked *(personal)* name a skill that may be installed under `~/.claude/skills`; if it is absent the model falls back to built-in tools. Busdriver never routes to an absolute personal path (`scripts/ci/validate-no-personal-paths.js`).
 5. **`humanizer` leaves busdriver too.** The vendored copy was an unmodified June snapshot (`status: sync`) already behind upstream; it is refreshed into `~/.agents/skills` from `blader/humanizer` and reaches Claude by symlink.
-6. **`sync-upstream` stays** as maintainer tooling; its manifest shrinks from 1343 tracked files to 417 as a side effect. Whether the remaining ECC dependency (mostly `agents/` and `commands/`) is worth keeping is deferred to the agents/commands round. *(Settled by ADR 0062.)*
+6. **`sync-upstream` stays** as maintainer tooling; its manifest shrinks from 1343 tracked files to 417 as a side effect. Whether the remaining ECC dependency (mostly `agents/` and `commands/`) is worth keeping is deferred to the agents/commands round. *(Settled by ADR 0062. The sync was retired by ADR 0079.)*
 
 ## Alternatives Considered
 

@@ -3,9 +3,9 @@
 #
 # Fails if a `status: local` skill declares third-party provenance in its
 # SKILL.md frontmatter - i.e. it was vendored from a known upstream but tracked
-# as local, where sync-upstream.sh (which processes `status != local`) gives it
-# ZERO drift detection. That is the exact blind spot #254 targets: PR #307 fixed
-# the 136 existing instances; this guard stops recurrence.
+# as local, so neither its origin nor its license notice is on record (ADR 0079).
+# That is the exact blind spot #254 targets: PR #307 fixed the 136 existing
+# instances; this guard stops recurrence.
 #
 # Origin signal (proven by the #254 audit): vendored skills carry the vendor in
 # their SKILL.md frontmatter - `author: vercel`, `source: github.com/firecrawl/
@@ -182,5 +182,5 @@ fi
 echo "---"
 echo "A local skill declares third-party provenance in its SKILL.md frontmatter."
 echo "Vendored skills must be registered under an upstream and tracked custom/sync"
-echo "so sync-upstream.sh (which skips status=local) can detect drift. See #254."
+echo "so their origin and license notice are on record. See #254 and ADR 0079."
 exit 1

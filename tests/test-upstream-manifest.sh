@@ -16,11 +16,13 @@
 #      pattern-derived upstream (e.g. gstack) is tracked for provenance only.
 #   8. Unknown extra keys on an `upstreams` entry (note / license / adoption)
 #      are permitted - they are provenance annotations, not schema violations.
+#   9. Every upstream that supplies a file has its copyright line, after its repo
+#      URL, in THIRD_PARTY_NOTICES.md (ADR 0079).
 #
 # Boundary: repo-side only. Whether an `upstream_path` still exists in the
-# upstream, and whether a `sync` file is byte-identical to it, are SYNC-TIME
-# concerns (they need the upstream clone at a pinned commit) and are NOT checked
-# here - except opt-in: set UPSTREAM_CACHE_DIR to a dir holding per-source clones
+# upstream, and whether a `sync` file is byte-identical to it, need the
+# upstream clone at a pinned commit and are NOT checked here (nothing is synced
+# any more, ADR 0079) - except opt-in: set UPSTREAM_CACHE_DIR to a dir holding per-source clones
 # (<dir>/<source>/...) and the existence of each `upstream_path` is also checked
 # when its clone is present. Byte-identity is deliberately still out of scope
 # (it needs the pinned SHA, which the manifest does not record).
@@ -111,6 +113,17 @@ while IFS=$'\t' read -r path status source upstream_path; do
 done < <(jq -r '.files[] | [.path, (.status // ""), (.source // ""), (.upstream_path // "")] | @tsv' "$MANIFEST")
 [[ "$PROCESSED" -eq "$EXPECTED" ]] \
   || fail "validated $PROCESSED entries but manifest declares $EXPECTED (incomplete - closing)"
+
+# -- 9. Copyright notices -------------------------------------------------
+NOTICE_REPOS="$(jq -r '([.files[].source] | unique) as $used | .upstreams | to_entries[] | select(.key | IN($used[])) | "\(.key)=\(.value.repo // "")"' "$MANIFEST")" \
+  || fail "cannot read the upstreams that supply files"
+NOTICE_RE='^Copyright \(c\) [0-9]{4} [[:alnum:]]'
+while IFS='=' read -r key repo; do
+  [[ -n "$key" ]] || continue   # no upstream supplies a file
+  notice="$(grep -F -- "(<https://github.com/$repo>): " THIRD_PARTY_NOTICES.md)" || notice=""
+  [[ "${notice#*>): }" =~ $NOTICE_RE ]] \
+    || fail "$key: supplies files but has no copyright line for '$repo' in THIRD_PARTY_NOTICES.md"
+done <<< "$NOTICE_REPOS"
 
 # Invariants 7 & 8 need no active check - the schema deliberately does NOT
 # require every upstream to be referenced by a file, nor restrict the key set of

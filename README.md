@@ -168,12 +168,14 @@ A missing route CLI does not by itself drop the voice: resolution moves on to th
 
 ## Credits
 
-Busdriver is built on two upstream projects, and still carries their code directly — 160 files at last count, tracked file-by-file in `.upstream-sources.json` and kept current by the `sync-upstream` tooling:
+Busdriver is built on two upstream projects, and still carries their code directly, tracked file-by-file in `.upstream-sources.json`:
 
 - **[Superpowers](https://github.com/obra/superpowers)** (MIT) by Jesse Vincent — the pipeline backbone: brainstorming, planning, systematic debugging, worktrees, verification, skill authoring
 - **[Everything Claude Code](https://github.com/affaan-m/everything-claude-code)** (MIT) by Affaan Mustafa — agents, commands, hooks, session tooling
 
 Smaller borrowings are credited where they land: `skills/grill-me/` comes from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT) and is tracked in the same manifest; `careful-guard.sh` names its gstack ([garrytan/gstack](https://github.com/garrytan/gstack), MIT) origin in its header, and each supplement in `skills/supplements/` records its source in frontmatter.
+
+Nothing is synced from these projects any more; a useful upstream change is taken by hand ([ADR 0079](docs/adr/0079-retire-upstream-sync.md)). Their copyright notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Contributing
 

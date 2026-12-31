@@ -90,9 +90,8 @@ Use the first available CLI:
 
 **Codex CLI** (if installed)
 ```bash
-# No hardcoded model pin — the codex CLI config default wins (as litmus and
-# orchestrate-codex-worker.sh do); override with CODEX_MODEL. A pinned version
-# silently runs stale (#331).
+# No hardcoded model pin — the codex CLI config default wins (as litmus does);
+# override with CODEX_MODEL. A pinned version silently runs stale (#331).
 # Array, not ${VAR:+...} — zsh does not word-split unquoted expansions, so the
 # terser form would pass `-m <id>` as ONE argument and codex would reject it.
 CODEX_ARGS=()

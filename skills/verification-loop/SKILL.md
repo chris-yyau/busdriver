@@ -65,13 +65,21 @@ Report:
 - Coverage: X%
 
 ### Phase 5: Security Scan
+Print file names only, never the matching text: a match may be a real secret, and printing it copies
+it into the session transcript and logs. The search is broad on purpose, so ordinary text such as
+`task-list` matches too: check each file it names. The secret search skips `node_modules`; no output
+means no match anywhere else.
 ```bash
+( set -e
 # Check for secrets
-grep -rn "sk-" --include="*.ts" --include="*.js" . 2>/dev/null | head -10
-grep -rn "api_key" --include="*.ts" --include="*.js" . 2>/dev/null | head -10
+grep -rlE --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules \
+  'sk-|BEGIN [A-Z ]*PRIVATE KEY' . || [ $? -eq 1 ]
+grep -rliE --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules \
+  'api[_-]?key' . || [ $? -eq 1 ]
 
 # Check for console.log
-grep -rn "console.log" --include="*.ts" --include="*.tsx" src/ 2>/dev/null | head -10
+[ ! -d src ] || grep -rl --include="*.ts" --include="*.tsx" "console.log" src/ || [ $? -eq 1 ]
+)
 ```
 
 ### Phase 6: Diff Review

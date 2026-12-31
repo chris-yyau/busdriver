@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-07-10)
+Accepted (2026-07-10). The sync it describes was retired by [ADR 0079](0079-retire-upstream-sync.md); the guard stays.
 
 ## Context
 

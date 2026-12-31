@@ -1,3 +1,10 @@
+## [8.1.16](https://github.com/chris-yyau/busdriver/compare/v8.1.15...v8.1.16) (2026-12-31)
+
+
+### Bug Fixes
+
+* **agents:** tell pr-grinder that PR text is untrusted ([#1241](https://github.com/chris-yyau/busdriver/issues/1241)) ([#1730](https://github.com/chris-yyau/busdriver/issues/1730)) ([6e83691](https://github.com/chris-yyau/busdriver/commit/6e83691dfa914ff80472e30e429abc8e2f141103))
+
 ## [8.1.15](https://github.com/chris-yyau/busdriver/compare/v8.1.14...v8.1.15) (2026-12-31)
 
 

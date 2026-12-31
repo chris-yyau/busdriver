@@ -170,7 +170,7 @@ runs an older plugin.
   conversations. It holds copies of your `sandbox.toml`, settings and policy files and a
   hard link to `auth.json`; your hooks, skills, plugins and folder trust are left out.
   If it cannot be made, the lane refuses (`review-home`). A killed dispatch leaves its
-  home behind; a later review cleans it up, a day after its time budget ran out.
+  home behind; later reviews clean it up, from a day after its time budget ran out.
 - **Not verified by any of the above: that the temp roots are actually denied at
   runtime, and that grok is not blind.** The preflight checks the profile's text;
   grok enforces it. A deny entry covering `~/.grok/busdriver-homes` (`"~/.grok"`, `"~"`, a

@@ -119,7 +119,12 @@ if [[ "$mode" == close ]]; then
   fi
   exit 0
 fi
-[[ "$mode" != sweep ]] || { sweep; exit 0; }
+if [[ "$mode" == sweep ]]; then
+  # Without that slash, so that login.inode, which holds the path too, still matches.
+  grok="${home%/}/.grok" base="${home%/}/.grok/busdriver-homes"
+  sweep
+  exit 0
+fi
 [[ "$mode" == open && "$home" == /?* && -d "$grok" && -r "$grok" && ! -L "$grok" ]] || why
 
 /bin/mkdir -m 700 -- "$base" 2>/dev/null || :

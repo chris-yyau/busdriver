@@ -129,10 +129,10 @@ rm -rf "$B/run.1600000000.abcdef"
 # with a login or without. One still in time stays, as do kept transcripts and a
 # directory that is not a home.
 mkdir -p "$B/run.1600000000.abcdef/sessions/%2Fq/$SID" "$B/run.1600000001.abcdef/sessions/%2Fq/$SID2" "$B/run.9000000000.abcdef" "$B/kept.1500000000.abcdef" "$B/run.abcdef"
-ln "$G/auth.json" "$B/run.1600000000.abcdef/auth.json"
-open; child close "$H" "$D"
-[[ "$(cd "$B" && printf '%s ' *)" == "keep kept.1500000000.abcdef run.9000000000.abcdef run.abcdef " && -d "$G/sessions/%2Fq/$SID" && -d "$G/sessions/%2Fq/$SID2" && -s "$G/auth.json" ]] \
-  && pass "closing a review finishes homes past their deadline, transcripts kept, and nothing else" || fail "left-over homes: $(ls -A "$B")"
+ln "$G/auth.json" "$B/run.1600000000.abcdef/auth.json"; ls -i -- "$B/run.1600000000.abcdef/auth.json" > "$B/run.1600000000.abcdef/login.inode"
+open; shut
+[[ "$(cd "$B" && printf '%s ' *)" == "keep kept.1500000000.abcdef run.9000000000.abcdef run.abcdef " && -d "$G/sessions/%2Fq/$SID" && -d "$G/sessions/%2Fq/$SID2" && -s "$G/auth.json" && -z "$err" ]] \
+  && pass "closing a review finishes homes past their deadline, transcripts kept, and nothing else" || fail "left-over homes: $err $(ls -A "$B")"
 # That is given 5 seconds, however many there are, and nothing of it runs on after.
 reset; open; (cd "$B" && awk 'BEGIN { for (i = 0; i < 6000; i++) printf "run.%d.abcdef\n", 1600000000 + i }' | xargs mkdir)
 SECONDS=0; child close "$H" "$D" 2>/dev/null; took=$SECONDS; left="$(homes)"; sleep 1

@@ -39,7 +39,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   switches would change.
 - **Hooks, skills, plugins, MCP credentials and folder trust are not copied.** Other global hooks of the operator, such
   as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
-  memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back.
+  memory hook had delivered nothing since grok 1.0.116; #1732 decides how it comes back, and will use
+  the pages that both arms still fetch before the review.
 - **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards,
   so `grok --resume` still finds it. One that cannot be moved is kept beside the
   homes as `kept.*`, without the login, and the message says where.
@@ -50,7 +51,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   private home and leaves the operator's file with the old login. The auth check (ADR 0056) renews first, so this can
   happen only where that check does not apply. The clean-up detects it and says so; it never copies the login back.
 - A dispatch killed with its parent leaves its home, link included. The name holds its deadline: the time budget and a
-  day. The first review to end after that closes it like any other: transcript moved, the rest deleted.
+  day. After that, any review that ends closes it like any other: transcript moved, the rest deleted. Each review
+  gives this five seconds at most, so with many left over it takes several reviews.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
 
 ## Revisit when

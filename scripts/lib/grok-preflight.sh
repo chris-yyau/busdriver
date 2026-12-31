@@ -636,8 +636,8 @@ sock="${2:-}"
 # ("~/.grok", "~", "~/.grok/s*/**", ...) blinds grok just as surely. Matching
 # grok's glob semantics here was tried during the #1227 design review and
 # opened a new hole with each rule, so it is a stated residual instead: the
-# example profile ships no such entry and the file is operator-owned. #1229
-# tracks a runtime check, #1232 a live probe.
+# example profile ships no such entry and the file is operator-owned. An
+# automatic check was not worth building (#1229, #1232).
 #
 # The mode: GNU stat first (on Linux `stat -f` means "file system" and would
 # read the format as a FILE name), then BSD stat with the special bits kept —

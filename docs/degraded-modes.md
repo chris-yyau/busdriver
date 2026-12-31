@@ -7,7 +7,7 @@ External service dependencies in the busdriver pipeline, what fails if each goes
 | Service | Layer | If down | Impact | Fallback |
 |---------|-------|---------|--------|----------|
 | **Anthropic API** (Claude) | Local | Can't run Claude Code | Everything stops | Retry + Codex review backend |
-| **OpenAI Codex CLI** | Local | Litmus commit review fails; Council Critic voice down | Commits blocked; council loses Critic (4-voice: Architect + Skeptic + Pragmatist + Researcher) | Falls back to the built-in review (exit 3); PR mode fails closed. Or set `BUSDRIVER_REVIEW_CLI=agy` / `=builtin`; council continues degraded, note in report |
+| **OpenAI Codex CLI** | Local | Litmus commit review fails; Council Critic voice down | Commits blocked; council loses Critic (4-voice: Architect + Skeptic + Pragmatist + Researcher) | An ordinary failure falls back to the built-in review (exit 3); PR mode fails closed. A `busdriver: … refusing` line does not fall back — see the playbook. Or set `BUSDRIVER_REVIEW_CLI=agy` / `=builtin`; council continues degraded, note in report |
 | **Antigravity (agy) CLI** | Local | Council Pragmatist voice down; blueprint reviewer_1 falls through to auto-detect and typically collapses into DUPLICATE_MODE (coverage DEGRADED, PASS withheld) | Council loses Pragmatist (4-voice: Architect + Skeptic + Critic + Researcher) | Continue degraded, note in report |
 | **ChatGPT Pro (UltraOracle)** | Local, opt-in ([ADR 0069](adr/0069-ultraoracle-ego-lite-transport.md)) | Consult returns no verdict (`skipped:unavailable`, `timeout`, `error`) | Advisory only — no commit, PR, or merge gate. Brainstorming stops for Retry / skip-once / abort. Council omits the Expert Witness on `NOT_ATTEMPTED`, or prints `FAILED` | Playbook below. Opt out with `.claude/skip-ultra-oracle.local` |
 | **GitHub Actions** | CI | Required checks don't run | PR merge blocked | `gh pr merge N --admin`, then audit via helmet's `bypass-audit.yml` workflow (if deployed) or manually record the bypass reason |
@@ -110,6 +110,12 @@ Short version:
 2. `kill` the process if hung
 3. Set `BUSDRIVER_REVIEW_CLI=agy` for this session, or `=builtin` for agent-based fallback
 4. If quota exhausted → `LITMUS_PR_FAST=1` to skip multi-agent review (logged to bypass-log)
+
+### "The review stopped with `busdriver: … refusing`"
+
+A safety check failed before the reviewer started: for example, the CLI resolves inside the checkout being reviewed, or busdriver's review library changed since it was loaded. The run exits 1 with no marker and does not fall back to the built-in review (#815, #1141).
+
+Fix what the line names, then re-run. Do not set `BUSDRIVER_REVIEW_CLI=builtin` to get past it: that is the fallback the refusal prevents.
 
 ### "UltraOracle returned no verdict"
 

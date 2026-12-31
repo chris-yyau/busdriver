@@ -141,9 +141,9 @@ marker or `env -i` logic runs. That is a plugin-wide residual for ADR 0016's own
 model, neither introduced nor closed here. Nor is it protected against a process with
 shell access as you, which can simply delete the marker.
 
-#### Enrolling a repository (manual — temporary, see #712)
+#### Enrolling a repository (manual)
 
-The enrollment helper is issue #712. Until it lands, enrol by hand. `<PLUGIN_ROOT>` is the
+There is no enrollment helper (#712, not planned), so enrol by hand. `<PLUGIN_ROOT>` is the
 installed plugin directory — two levels above this file:
 `cd "$(dirname "<path to this SKILL.md>")/../.." && pwd`.
 
@@ -184,7 +184,7 @@ module and refuses outright if either component is a symlink — but note the **
 the directory line first and validates immediately after, so the printed line is *not itself*
 the proof. The proof is that LIST then ran to completion and listed enrolments instead of
 exiting with a refusal. An earlier draft of this note read the printed path as evidence of
-validation, which inverts the sequence.) #712's `--off` does all of this in one step.
+validation, which inverts the sequence.)
 
 **What that costs, stated without overclaiming.** This file is loaded into the model's context
 when the skill is invoked, so any revocation instruction here — a paste-ready command *or* this
@@ -219,7 +219,7 @@ does not pretend otherwise.
 - Revocation is **repo-global and durable**: it takes effect on the next tool call, in
   every concurrent session and worktree. There is no session-local pause. Relocating an
   enrolled repository silently revokes consent and strands the marker; LIST flags it as an
-  ORPHAN, and automated pruning arrives with #712.
+  ORPHAN, and nothing prunes it.
 
 #### Fail direction
 

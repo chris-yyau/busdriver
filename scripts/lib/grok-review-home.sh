@@ -44,13 +44,14 @@ is_home() {
 
 drop_login() {
   local d="$1"
+  # Before the checks: they see nothing in a directory that cannot be searched.
+  /bin/chmod 700 "$d" 2>/dev/null
   # grok renews an expired login at start-up, before its sandbox applies, and on
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
   if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -di -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
     echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
   fi
-  /bin/chmod 700 "$d" 2>/dev/null
   /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
 }
 
@@ -90,7 +91,8 @@ finish() {
       /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done
   done
-  left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands ! -path "$d/sessions/tmp/*" -print -quit 2>/dev/null)" || left="unreadable"
+  # From inside, because -path would read a [ in the home's own path as a pattern.
+  left="$(cd -P -- "$d" 2>/dev/null && /usr/bin/find sessions -mindepth 2 -maxdepth 2 -type d ! -name commands ! -path 'sessions/tmp/*' -print -quit 2>/dev/null)" || left="unreadable"
   if [[ -n "$left" && -e "$d/sessions" ]]; then
     for f in "$d"/*; do
       # -ef: the name may have changed case, on a file system that ignores it.

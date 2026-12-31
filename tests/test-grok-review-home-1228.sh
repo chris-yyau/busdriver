@@ -101,6 +101,11 @@ rm "$D/auth.json"; echo RENEWED > "$D/auth.json"
 err="$(child close "$H" "$D" 2>&1)"
 [[ "$err" == *"renewed its login"* && "$(cat "$G/auth.json")" == FIXTURE-LOGIN && "$err" != *RENEWED* ]] && pass "a login renewed inside the home is reported, never copied back" || fail "renewed login: $err"
 
+if [[ "$(id -u)" != 0 ]]; then
+  open; rm "$D/auth.json"; echo RENEWED > "$D/auth.json"; chmod 000 "$D"; shut
+  [[ "$err" == *"renewed its login"* && ! -e "$D" ]] && pass "a renewed login is reported in a home that lost its mode too" || fail "renewed login, mode 000: $err"
+fi
+
 # A clean-up cut short after the login went is taken up again without that warning.
 open; rm "$D/auth.json"; err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && ! -e "$D" ]] && pass "an interrupted clean-up is finished without a false warning" || fail "resumed clean-up: $err"
 # The operator's own grok renewed it meanwhile: nothing was lost, so no warning.

@@ -54,8 +54,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   Where that check does not apply, the clean-up detects a renewal and says so; it never copies the login back.
 - A dispatch killed with its parent leaves its home, link included. The name holds its deadline: the time budget and a
   day. After that, any review that ends closes it like any other: transcript moved, the rest deleted. Each review
-  stops its clean-up, its own home included, after ten seconds, plus the time to end what it started; the rest waits for
-  a later review. In a blueprint review the messages are in `grok-raw.txt`, with the rest of its output.
+  removes its own link to the login first, then stops the rest of its clean-up after ten seconds, plus the time to end
+  what it started; what is left waits for a later review. In a blueprint review the messages are in `grok-raw.txt`, with the rest of its output.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
 
 ## Revisit when

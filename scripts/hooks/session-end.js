@@ -44,6 +44,30 @@ function addFirstSeen(list, value, cap) {
   if (list.length < cap && !list.includes(value)) list.push(value);
 }
 
+// Lists a user-type entry unless it is a harness notice. Claude Code marks each prompt with its source,
+// and its own notices with 'system'. In a transcript that has sources, the only unmarked entries the user
+// typed are slash commands and ! commands; the rest are output, interruption notes and the like. An older
+// transcript has no sources, and its unmarked entries are all kept, as before. The first source can come
+// late, so both lists are kept: typed, and everything that is not marked as a notice.
+const TYPED_COMMAND = /^<(?:command-name|command-message|bash-input)>/;
+
+function addUserText(s, entry, text) {
+  if (entry.promptSource) s.hasSources = true;
+  if (entry.promptSource === 'system') return;
+  if (!entry.promptSource && (entry.isCompactSummary || (entry.isMeta && !entry.origin))) return;
+  addLast(s.unmarkedToo, text);
+  s.unmarkedTooTotal++;
+  if (entry.promptSource || entry.origin || TYPED_COMMAND.test(text)) {
+    addLast(s.typed, text);
+    s.typedTotal++;
+  }
+}
+
+function addLast(list, text) {
+  list.push(text.slice(0, 200));
+  if (list.length > MAX_USER_MESSAGES) list.shift();
+}
+
 // Folds one transcript line into the running summary state.
 function addSummaryLine(s, line) {
   if (!line) return;
@@ -61,11 +85,7 @@ function addSummaryLine(s, line) {
           ? rawContent.map(c => (c && c.text) || '').join(' ')
           : '';
       const cleaned = stripAnsi(text).trim();
-      if (cleaned) {
-        s.userMessages.push(cleaned.slice(0, 200));
-        if (s.userMessages.length > MAX_USER_MESSAGES) s.userMessages.shift();
-        s.totalMessages++;
-      }
+      if (cleaned) addUserText(s, entry, cleaned);
     }
 
     // Collect tool names and modified files (direct tool_use entries)
@@ -109,7 +129,10 @@ function extractSessionSummary(transcriptPath) {
     name: 'session-end',
     callerFile: __filename,
     deps: [require.resolve('../lib/utils')],   // stripAnsi
-    init: () => ({ lines: 0, parseErrors: 0, totalMessages: 0, userMessages: [], toolsUsed: [], filesModified: [] }),
+    init: () => ({
+      hasSources: false, lines: 0, parseErrors: 0, typedTotal: 0, unmarkedTooTotal: 0,
+      typed: [], unmarkedToo: [], toolsUsed: [], filesModified: []
+    }),
     reduce: addSummaryLine
   });
   if (!s) return null;
@@ -118,13 +141,15 @@ function extractSessionSummary(transcriptPath) {
     log(`[SessionEnd] Skipped ${s.parseErrors}/${s.lines} unparseable transcript lines`);
   }
 
-  if (s.totalMessages === 0) return null;
+  const totalMessages = s.hasSources ? s.typedTotal : s.unmarkedTooTotal;
+  // With a source seen, an empty list still replaces one written before the source came.
+  if (!s.hasSources && totalMessages === 0 && s.toolsUsed.length === 0) return null;
 
   return {
-    userMessages: s.userMessages, // Last 10 user messages
+    userMessages: s.hasSources ? s.typed : s.unmarkedToo, // Last 10 user messages
     toolsUsed: s.toolsUsed,
     filesModified: s.filesModified,
-    totalMessages: s.totalMessages
+    totalMessages
   };
 }
 

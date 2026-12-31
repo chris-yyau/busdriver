@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const HOOK = join(__dirname, '..', 'scripts', 'hooks', 'cost-tracker.js');
-type Turn = { model: string; usage: Record<string, number> };
+type Turn = { id?: string; model: string; usage?: Record<string, number | Record<string, number>> };
 
 function costOf(turns: Turn[]): number {
   const home = mkdtempSync(join(tmpdir(), 'cost-tracker-'));
@@ -48,6 +48,36 @@ describe('cost-tracker rate table', () => {
   it('prices Haiku 5.5 per request: a prompt at 100K stays on the low tier', () => {
     const usage = { input_tokens: 100000, output_tokens: 2000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
     expect(costOf([{ model: 'claude-haiku-5-5', usage }])).toBeCloseTo(0.1 * 0.1 + 0.002 * 0.5, 6);
+  });
+
+  it('counts a reply once, however many lines repeat its usage', () => {
+    const model = 'claude-opus-5-5';
+    const usage = { input_tokens: 1000, output_tokens: 3000 };
+    const one = costOf([{ model, usage }]);
+    const line = (id: string, u: Turn['usage'] = usage) => ({ id, model, usage: u });
+    expect(costOf([line('a'), line('a'), line('b'), line('a'), line('b')])).toBeCloseTo(2 * one, 6);   // interleaved
+    expect(costOf([{ id: 'a', model }, line('a', {}), line('a'), line('a')])).toBeCloseTo(one, 6);   // first lines without usage
+    expect(costOf([line('a', { input_tokens: 1000, output_tokens: 0 }), line('b'), line('a')])).toBeCloseTo(2 * one, 6);   // usage that grew
+    expect(costOf([line('a', { input_tokens: 1000, output_tokens: 1 }), line('a', { output_tokens: 3000 })])).toBeCloseTo(one, 6);   // a field left out
+    expect(costOf([line('a'), line('a', { input_tokens: 1000, output_tokens: 0 })])).toBeCloseTo(one, 6);   // an earlier line replayed
+    const others = Array.from({ length: 70 }, (_, i) => line('m' + i));
+    // A reply keeps its own model's rates, whatever came in between.
+    const haiku = { id: 'b', model: 'claude-haiku-4-5', usage };
+    expect(costOf([line('a'), haiku, { ...line('a'), model: '' }])).toBeCloseTo(one + costOf([haiku]), 6);
+    for (const first of [line('a', {}), { id: 'a', model }]) {
+      expect(costOf([first, haiku, ...others, { ...line('a'), model: '' }])).toBeCloseTo(71 * one + costOf([haiku]), 6);
+    }
+    // However many others come in between.
+    expect(costOf(others.flatMap(o => [line('a'), o]))).toBeCloseTo(71 * one, 6);
+    expect(costOf([line('a'), ...others, line('a')])).toBeCloseTo(71 * one, 6);
+    expect(costOf([{ model, usage }, { model, usage }])).toBeCloseTo(2 * one, 6);   // no id: whole replies
+  });
+
+  it('prices 1-hour cache writes at twice the input rate and the rest at 1.25 times', () => {
+    const usage = { cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: 6e5, ephemeral_5m_input_tokens: 4e5 } };
+    expect(costOf([{ model: 'claude-opus-5-5', usage }])).toBeCloseTo(0.6 * 8 + 0.4 * 5, 6);
+    const negative = { cache_creation_input_tokens: 1e6, cache_creation: { ephemeral_1h_input_tokens: -5e6 } };
+    expect(costOf([{ model: 'claude-opus-5-5', usage: negative }])).toBeCloseTo(5, 6);
   });
 
   it('prices each turn at its own model in a mixed session', () => {

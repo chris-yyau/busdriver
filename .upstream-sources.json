@@ -300,8 +300,9 @@
     {
       "path": "scripts/ci/validate-skills.js",
       "source": "ecc",
-      "status": "sync",
-      "upstream_path": "scripts/ci/validate-skills.js"
+      "status": "custom",
+      "upstream_path": "scripts/ci/validate-skills.js",
+      "custom_reason": "also refuses a bare $N in a SKILL.md, which Claude Code replaces with the skill argument"
     },
     {
       "path": "scripts/ci/validate-workflow-security.js",
@@ -332,7 +333,7 @@
       "source": "ecc",
       "status": "custom",
       "upstream_path": "scripts/hooks/cost-tracker.js",
-      "custom_reason": "per-model-id price table (Fable/Opus/Sonnet/Haiku by generation); upstream only knows three families at old prices"
+      "custom_reason": "per-model-id price table (Fable/Opus/Sonnet/Haiku by generation); upstream only knows three families at old prices; counts a reply once inside the incremental scan, where upstream rereads the transcript"
     },
     {
       "path": "scripts/hooks/desktop-notify.js",
@@ -413,7 +414,7 @@
       "path": "scripts/hooks/session-end.js",
       "source": "ecc",
       "status": "custom",
-      "custom_reason": "exports run() so run-with-flags runs it in-process instead of spawning a second node (#1319); upstream has no run()",
+      "custom_reason": "exports run() so run-with-flags runs it in-process instead of spawning a second node (#1319); upstream has no run(); also leaves harness notices out of the task list",
       "upstream_path": "scripts/hooks/session-end.js"
     },
     {
@@ -953,8 +954,9 @@
     {
       "path": "skills/requesting-code-review/SKILL.md",
       "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/requesting-code-review/SKILL.md"
+      "status": "custom",
+      "upstream_path": "skills/requesting-code-review/SKILL.md",
+      "custom_reason": "awk field written $(1): Claude Code replaces a bare $1 in a SKILL.md with the skill argument"
     },
     {
       "path": "skills/requesting-code-review/code-reviewer.md",
@@ -965,8 +967,9 @@
     {
       "path": "skills/security-review/SKILL.md",
       "source": "ecc",
-      "status": "sync",
-      "upstream_path": "skills/security-review/SKILL.md"
+      "status": "custom",
+      "upstream_path": "skills/security-review/SKILL.md",
+      "custom_reason": "SQL placeholder written ?: Claude Code replaces a bare $1 in a SKILL.md with the skill argument"
     },
     {
       "path": "skills/skill-comply/.gitignore",
@@ -1236,8 +1239,9 @@
     {
       "path": "skills/systematic-debugging/find-polluter.sh",
       "source": "superpowers",
-      "status": "sync",
-      "upstream_path": "skills/systematic-debugging/find-polluter.sh"
+      "status": "custom",
+      "upstream_path": "skills/systematic-debugging/find-polluter.sh",
+      "custom_reason": "the documented pattern matches (find prints ./ paths) and an empty match exits 2 instead of reporting clean"
     },
     {
       "path": "skills/systematic-debugging/root-cause-tracing.md",

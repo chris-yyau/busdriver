@@ -29,7 +29,7 @@
  *   the cache is fresh (≤ 300s). The transcript-sum is kept as a safe
  *   fallback because:
  *     - the hard-coded rate table cannot represent Opus 4.7's >200K-token
- *       2x tier or the 1h-cache 2x tier (under-counts on long sessions);
+ *       2x tier (under-counts on long sessions);
  *     - summing the full transcript double-counts work done across
  *       `--resume` boundaries while `cost.total_cost_usd` is per-process.
  *   Absent a writer, behavior is unchanged.
@@ -72,7 +72,8 @@ function readHarnessCost(sessionId, maxAgeSeconds) {
 }
 
 // Per-1M-token list prices (USD), by model id. Cache write = 5-minute TTL
-// (1.25x input). Cache-read multipliers differ by model, so each is listed.
+// (1.25x input); addUsage prices 1-hour writes at 2x input. Cache-read multipliers
+// differ by model, so each is listed.
 // Only a fallback: the harness's own cost (readHarnessCost) wins when present.
 const r = (inp, out, cacheRead) => ({ in: inp, out, cacheWrite: inp * 1.25, cacheRead });
 // Ids match whole version segments (see idMatches), so 'opus-5' never claims 'opus-5-5'.
@@ -141,18 +142,30 @@ function readRegularFile(filePath) {
   }
 }
 
-// The message of an assistant JSONL entry that carries usage, else null.
-function assistantUsageMessage(line) {
+// The message of an assistant JSONL entry, else null.
+function assistantMessage(line) {
   if (!line.trim()) return null;
   let entry;
   try { entry = JSON.parse(line); } catch { return null; }
   const msg = entry && entry.type === 'assistant' ? entry.message : null;
-  return msg && msg.usage ? msg : null;
+  return msg && typeof msg === 'object' ? msg : null;
 }
 
-// Folds one transcript line into the running usage totals.
+// What one reply adds to the totals: input, output, cache write, cache read, USD. Priced per reply:
+// a session can switch models, and a tier can depend on one request's prompt size.
+function amounts([model, inp, out, cw, cr, cacheWrite1h]) {
+  const rates = getRates(model, inp + cw + cr);
+  const cw1h = Math.min(cw, cacheWrite1h);
+  return [inp, out, cw, cr,
+    (inp * rates.in + out * rates.out + (cw - cw1h) * rates.cacheWrite + cw1h * rates.in * 2 + cr * rates.cacheRead) / 1e6];
+}
+
+// Folds one transcript line into the running usage totals. A reply is written as one line per content
+// block, each repeating the reply's usage, so a line adds only what its reply had not added before. Every
+// reply is remembered, so no line is ever counted twice: about 2 ms a run at 2,000 replies. Past roughly
+// 9,000 (3 of 439 real sessions) the state outgrows the scan cache and a run rereads the file, about 30 ms.
 function addUsage(t, line) {
-  const msg = assistantUsageMessage(line);
+  const msg = assistantMessage(line);
   if (!msg) return;
 
   // Kept as a string, since the total is cached as JSON; any other truthy id is converted, as getRates did before #1336.
@@ -162,15 +175,17 @@ function addUsage(t, line) {
   if (msg.model) try { id = String(msg.model); } catch { /* absent */ }
   if (id && id !== 'unknown') t.model = id;
 
-  // Priced per turn: a session can switch models, and a tier can depend on one request's prompt size.
-  const u = msg.usage;
-  const inp = toNumber(u.input_tokens);
-  const out = toNumber(u.output_tokens);
-  const cw = toNumber(u.cache_creation_input_tokens);
-  const cr = toNumber(u.cache_read_input_tokens);
-  t.inputTokens += inp; t.outputTokens += out; t.cacheWriteTokens += cw; t.cacheReadTokens += cr;
-  const rates = getRates(t.model, inp + cw + cr);
-  t.costUsd += (inp * rates.in + out * rates.out + cw * rates.cacheWrite + cr * rates.cacheRead) / 1e6;
+  const key = typeof msg.id === 'string' && msg.id ? 'id:' + msg.id : '';   // the prefix keeps '__proto__' an ordinary key
+  const before = (key && t.replies[key]) || [t.model, 0, 0, 0, 0, 0];
+  const u = msg.usage || {};
+  const seen = [u.input_tokens, u.output_tokens, u.cache_creation_input_tokens, u.cache_read_input_tokens,
+    u.cache_creation?.ephemeral_1h_input_tokens];
+  // Counts only grow while a reply streams: a field a line leaves out, or an earlier line replayed, changes nothing.
+  const after = [id && id !== 'unknown' ? id : before[0], ...seen.map((v, i) => Math.max(before[i + 1], toNumber(v)))];
+  if (key) t.replies[key] = after;
+  const old = amounts(before);
+  const add = amounts(after).map((n, i) => n - old[i]);
+  t.inputTokens += add[0]; t.outputTokens += add[1]; t.cacheWriteTokens += add[2]; t.cacheReadTokens += add[3]; t.costUsd += add[4];
 }
 
 /**
@@ -183,7 +198,7 @@ function sumUsageFromTranscript(transcriptPath) {
     cacheDir: path.join(getClaudeDir(), 'cache', 'transcript-scan'),
     name: 'cost-tracker',
     callerFile: __filename,
-    init: () => ({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, model: 'unknown', costUsd: 0 }),
+    init: () => ({ inputTokens: 0, outputTokens: 0, cacheWriteTokens: 0, cacheReadTokens: 0, model: 'unknown', costUsd: 0, replies: {} }),
     reduce: addUsage
   });
 }

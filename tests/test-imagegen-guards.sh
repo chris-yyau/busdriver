@@ -3,6 +3,7 @@
 # documents for it. No provider is called: every case here fails before dispatch, runs
 # against a stub, or exercises a pure helper.
 set -u
+. "$(dirname "$0")/lib/git-env-isolation.sh" || exit 1
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SKILL="$ROOT/skills/imagegen/SKILL.md"

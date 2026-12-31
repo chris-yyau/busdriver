@@ -660,6 +660,10 @@ _uora_consult() {
   # The old output is deleted before any input is read, so an input that is also an output would be lost. The
   # refusal goes to stderr alone: .err and .hint are outputs too.
   for g in "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"}; do
+    if [[ -L "$g" && ! -e "$g" ]]; then   # -ef cannot compare it, and staging would refuse it anyway
+      echo "ultra-oracle: input '$g' is a symlink to a missing file; nothing was changed" >&2
+      printf 'error'; return 1
+    fi
     for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
       if [[ "$g" -ef "$out$o" ]]; then
         echo "ultra-oracle: input '$g' is also an output of this consult ('$out$o'); nothing was changed" >&2

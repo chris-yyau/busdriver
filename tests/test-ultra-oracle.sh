@@ -92,6 +92,13 @@ done
 rm -f "$tmp/io"/*; printf 'keep me' > "$tmp/io/v.md"
 st="$(cd "$tmp/io" && ultra_oracle_consult --prompt hi --context v.md --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
 [ "$st $(cat "$tmp/io/v.md")" = "error keep me" ] || { echo "FAIL relative input is output got '$st'"; FAIL=1; }
+# ...and a symlink whose target is gone, which no file comparison can see
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
+for in in v.md ./v.md "$tmp/io/v.md"; do
+  st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file "$in" --out v.md --mode blocking 2>/dev/null)"
+  [ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink as input ($in) and output got '$st'"; FAIL=1; }
+done
+rm -f "$tmp/io/v.md"
 # ...while a file next to the output still goes in, and an old output is still replaced
 printf 'design' > "$tmp/io/design.md"; uora_scenario
 st="$(ultra_oracle_consult --prompt hi --context "$tmp/io/design.md" --out "$tmp/io/v.md" --mode blocking)"

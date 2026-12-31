@@ -1,3 +1,10 @@
+## [8.1.13](https://github.com/chris-yyau/busdriver/compare/v8.1.12...v8.1.13) (2026-12-31)
+
+
+### Bug Fixes
+
+* **blueprint-review:** never let a quoted verdict replace the real one ([#572](https://github.com/chris-yyau/busdriver/issues/572)) ([#1722](https://github.com/chris-yyau/busdriver/issues/1722)) ([c3ec09c](https://github.com/chris-yyau/busdriver/commit/c3ec09c83c20f8849afd8a6f3ddf5f0f8f567580))
+
 ## [8.1.12](https://github.com/chris-yyau/busdriver/compare/v8.1.11...v8.1.12) (2026-12-31)
 
 

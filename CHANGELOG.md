@@ -1,3 +1,17 @@
+## [8.1.17](https://github.com/chris-yyau/busdriver/compare/v8.1.16...v8.1.17) (2026-12-31)
+
+
+### Bug Fixes
+
+* **gates:** treat a failed git lookup in another repo as unreadable ([#1171](https://github.com/chris-yyau/busdriver/issues/1171)) ([#1731](https://github.com/chris-yyau/busdriver/issues/1731)) ([f2b4658](https://github.com/chris-yyau/busdriver/commit/f2b4658e71c30e18f482844271ba23b7ab476778))
+
+## [8.1.16](https://github.com/chris-yyau/busdriver/compare/v8.1.15...v8.1.16) (2026-12-31)
+
+
+### Bug Fixes
+
+* **agents:** tell pr-grinder that PR text is untrusted ([#1241](https://github.com/chris-yyau/busdriver/issues/1241)) ([#1730](https://github.com/chris-yyau/busdriver/issues/1730)) ([6e83691](https://github.com/chris-yyau/busdriver/commit/6e83691dfa914ff80472e30e429abc8e2f141103))
+
 ## [8.1.15](https://github.com/chris-yyau/busdriver/compare/v8.1.14...v8.1.15) (2026-12-31)
 
 

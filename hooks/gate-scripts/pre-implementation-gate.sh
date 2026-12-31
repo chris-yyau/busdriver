@@ -581,12 +581,12 @@ _mk_recs_init() {
         [ -z "$_MK_RECS" ] || trap 'rm -f "$_MK_RECS" 2>/dev/null || true' EXIT
     fi
 }
-_mk_classify() {
+_mk_classify() {   # <anchor> [<norepo_rc>]  (see gate_marker_pending)
     _MK_CODE=0
     _MK_WROTE=0
     # Hot-path fast reject: a pure-shell probe (no python3 fork) approves the common
     # "nothing pending" case immediately, keeping benign edits cheap on the 5s budget.
-    if gate_marker_pending_pureshell "$1"; then
+    if gate_marker_pending_pureshell "$1" "${2:-0}"; then
         return 0
     fi
     # Maybe pending → the authoritative classifier builds the NUL records + exact code.
@@ -595,12 +595,12 @@ _mk_classify() {
     _mk_recs_init
     if [ -n "$_MK_RECS" ]; then
         _MK_WROTE=1
-        gate_marker_pending "$1" >"$_MK_RECS" 2>/dev/null || _MK_CODE=$?
+        gate_marker_pending "$1" "" "${2:-0}" >"$_MK_RECS" 2>/dev/null || _MK_CODE=$?
     else
         # mktemp failed — NEVER fall back to a predictable path (a pre-placed symlink
         # there would be truncated/clobbered). Take the decision without records; the
         # block message degrades to a generic line.
-        gate_marker_pending "$1" >/dev/null 2>&1 || _MK_CODE=$?
+        gate_marker_pending "$1" "" "${2:-0}" >/dev/null 2>&1 || _MK_CODE=$?
     fi
 }
 _mk_classify "$_MK_ANCHOR"
@@ -683,7 +683,11 @@ _mk_scan() {   # <private dir>: writes <dir>/r -- done cross hitcode probed part
             # A 17th repository is left unchecked: partial stays 1.
             [ "${#seen[@]}" -lt 16 ] || break
             seen+=("$k")
-            _mk_classify "$a"
+            # When its marker directory was just resolved, "not a work tree" from a later
+            # lookup is a failure (2), never "nothing pending" (#1171). When it was not,
+            # git may refuse the directory for good (a `.git` file left by a removed
+            # worktree), so that answer only leaves the scan uncertain, as above.
+            _mk_classify "$a" "${adir:+2}"
             [ "$_MK_WROTE" = "0" ] || probed=1  # the records file now holds this repo's
             [ "$_MK_CODE" != "0" ] || continue
             if [ -z "$ldir" ] || [ "$adir" != "$ldir" ]; then

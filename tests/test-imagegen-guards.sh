@@ -1,24 +1,17 @@
 #!/usr/bin/env bash
-# Regression tests for the dispatch block documented in skills/imagegen/SKILL.md.
-#
-# The block is the deliverable, so the tests run the block ITSELF — extracted from the
-# skill at test time, so the doc and the tested code cannot drift. No provider is
-# called: every case here fails before dispatch, or exercises a pure helper.
+# Regression tests for skills/imagegen/scripts/generate.sh, and for the command the skill
+# documents for it. No provider is called: every case here fails before dispatch, runs
+# against a stub, or exercises a pure helper.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SKILL="$ROOT/skills/imagegen/SKILL.md"
+BLOCK="$ROOT/skills/imagegen/scripts/generate.sh"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 pass=0; fail=0
 ok()   { printf 'ok   %s\n' "$1"; pass=$((pass+1)); }
 bad()  { printf 'FAIL %s\n' "$1"; fail=$((fail+1)); }
 check(){ if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want $3, got $2)"; fi; }
-
-# Extract the Step 2 block verbatim.
-BLOCK="$TMP/block.sh"
-awk '/^\*\*Step 2 — one Bash call/,0' "$SKILL" \
-  | awk '/^```bash/{f=1;next} /^```$/{if(f)exit} f' > "$BLOCK"
-[ -s "$BLOCK" ] || { echo "FAIL could not extract the block from $SKILL"; exit 1; }
 
 # A copy with the provider dispatch removed, so guard cases never spend real balance.
 # This deletes to the first COLUMN-0 `esac`, which is the provider case's own — the
@@ -42,27 +35,45 @@ fi
 why_run() {  # why_run <script> <OUT> -> prints stderr
   local script=$1 out=$2
   # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
-  env BRIEF="$TMP/brief.txt" bash -c "
-      $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$out|; s|^PROVIDER=.*|PROVIDER=agy|" "$script")
-    " 2>&1 >/dev/null
+  bash "$script" --brief "$TMP/brief.txt" --out "$out" --provider agy 2>&1 >/dev/null
 }
 
 echo "a minimal flat vector logo of a circle" > "$TMP/brief.txt"
 
-# 1. The documented block is valid shell. Cheapest guard against a broken paste.
-if bash -n "$BLOCK" 2>/dev/null; then ok "block parses"; else bad "block has a syntax error"; fi
+# 1. The script is valid shell.
+if bash -n "$BLOCK" 2>/dev/null; then ok "script parses"; else bad "script has a syntax error"; fi
 
-# 1b. The operator-filled assignments must be SINGLE-quoted. They are the one place a
-#     path the operator did not author enters the block, and command substitution in an
-#     unquoted — or double-quoted — value runs at assignment time, before any guard.
-# shellcheck disable=SC2312  # a no-match grep exits 1; empty output is the pass signal here
-unquoted=$(grep -nE "^(BRIEF|OUT|PROVIDER|SRC|CODEX_UNCONFINED_OK)=" "$BLOCK" | grep -vE "^[0-9]+:[A-Z_]+='")
-if [[ -n "$unquoted" ]]; then bad "assignment not single-quoted: $unquoted"; else ok "operator assignments are single-quoted"; fi
+# 1b. The documented command, lifted from the skill. The paths must be SINGLE-quoted: they
+#     are the one place a path the operator did not author enters the command, and command
+#     substitution in an unquoted or double-quoted value runs before any check.
+CMD=$(awk '/^\*\*Step 2 — one Bash call/,0' "$SKILL" \
+  | awk '/^```bash/{f=1;next} /^```$/{if(f)exit} f')
+if [[ "$CMD" != *'/skills/imagegen/scripts/generate.sh"'* ]]; then
+  bad "the skill's Step 2 does not call generate.sh"
+elif [[ "$CMD" != *"--brief '/"* || "$CMD" != *"--out '/"* ]]; then
+  bad "the documented command lacks a single-quoted --brief or --out"
+else
+  ok "documented paths are single-quoted"
+fi
+
+# 1c. #819: the pre-implementation gate refused the inline block this script replaces, on
+#     every run. The command the skill documents now must get through its classifier.
+verdict=$(CMD="$CMD" python3 -c 'import json, os
+print(json.dumps({"tool_name": "Bash", "tool_input": {"command": os.environ["CMD"]}}))' \
+  | python3 -I "$ROOT/hooks/gate-scripts/lib/marker_check.py")
+check "the gate classifier lets the documented command through" "$verdict" "OK|"
 
 # 2. A relative $OUT is refused (the providers all need an absolute path).
 case "$(why_run "$GUARDS" 'relative/hero.png')" in
   *"must be absolute"*) ok "relative OUT refused" ;;
   *) bad "relative OUT: wrong or missing guard: $(why_run "$GUARDS" 'relative/hero.png')" ;;
+esac
+
+# 2b. So is one with a newline: the last line printed could not name the published file.
+case "$(why_run "$GUARDS" "$TMP/two
+lines.png")" in
+  *"control character"*) ok "newline in OUT refused" ;;
+  *) bad "newline in OUT was accepted" ;;
 esac
 
 # 3. A group/world-writable asset directory is refused — publication cannot be made
@@ -77,9 +88,7 @@ esac
 #    With the dispatch stripped there is no asset, so this run still exits 1; what
 #    matters is that it got past the permission check to a LATER failure.
 mkdir -p "$TMP/mine"; chmod 700 "$TMP/mine"
-why=$( env BRIEF="$TMP/brief.txt" bash -c "
-    $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/hero.png|; s|^PROVIDER=.*|PROVIDER=agy|" "$GUARDS")
-  " 2>&1 >/dev/null )
+why=$( bash "$GUARDS" --brief "$TMP/brief.txt" --out "$TMP/mine/hero.png" --provider agy 2>&1 >/dev/null )
 case "$why" in
   *world-writable*) bad "private dir wrongly refused" ;;
   *"no regular asset produced"*) ok "private dir accepted (reached dispatch stage)" ;;
@@ -90,17 +99,21 @@ esac
 #    read has to precede the mkdir, not merely the dispatch, or a typo'd path litters
 #    the tree with empty directories. Asserting on a pre-created directory would miss
 #    exactly that, so the directory here must not exist beforehand.
-( env BRIEF=/nonexistent/brief.txt bash -c "
-    $(sed "s|^BRIEF=.*|BRIEF=/nonexistent/brief.txt|; s|^OUT=.*|OUT=$TMP/nodir/hero.png|; s|^PROVIDER=.*|PROVIDER=agy|" "$GUARDS")
-  " >/dev/null 2>&1 )
+( bash "$GUARDS" --brief "/nonexistent/brief.txt" --out "$TMP/nodir/hero.png" --provider agy >/dev/null 2>&1 )
 if [ -e "$TMP/nodir" ]; then bad "bad brief created $TMP/nodir"; else ok "bad brief creates nothing"; fi
+
+# 5b. A brief whose name starts with a dash is a file, never an option of cat.
+cp "$TMP/brief.txt" "$TMP/-n"
+why=$( cd "$TMP" && bash "$GUARDS" --brief -n --out "$TMP/mine/dash.png" --provider agy 2>&1 >/dev/null </dev/null )
+case "$why" in
+  *"no regular asset produced"*) ok "a dash-led brief name is read as a file" ;;
+  *) bad "dash-led brief name: $why" ;;
+esac
 
 # 6. An inherited WORK/TAKE/VERIFIED must never be swept: these are ordinary variable
 #    names, and die() rm -rf's them.
 mkdir -p "$TMP/precious"; touch "$TMP/precious/keep.txt"
-( env BRIEF=/nonexistent WORK="$TMP/precious" TAKE="$TMP/precious" VERIFIED=1 bash -c "
-    $(sed "s|^BRIEF=.*|BRIEF=/nonexistent|; s|^OUT=.*|OUT=$TMP/mine/x.png|; s|^PROVIDER=.*|PROVIDER=agy|" "$GUARDS")
-  " >/dev/null 2>&1 )
+( env WORK="$TMP/precious" TAKE="$TMP/precious" VERIFIED=1 bash "$GUARDS" --brief "/nonexistent" --out "$TMP/mine/x.png" --provider agy >/dev/null 2>&1 )
 if [ -f "$TMP/precious/keep.txt" ]; then ok "inherited WORK not swept"; else bad "inherited WORK was deleted"; fi
 
 # 7. A find(1) that cannot answer must REFUSE, not pass. A discarded find failure
@@ -110,55 +123,58 @@ if [ -f "$TMP/precious/keep.txt" ]; then ok "inherited WORK not swept"; else bad
 mkdir -p "$TMP/stub"
 printf '#!/bin/sh\necho "find: broken" >&2\nexit 1\n' > "$TMP/stub/find"
 chmod +x "$TMP/stub/find"
-why=$( env BRIEF="$TMP/brief.txt" PATH="$TMP/stub:$PATH" bash -c "
-    $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/probe.png|; s|^PROVIDER=.*|PROVIDER=agy|" "$GUARDS")
-  " 2>&1 >/dev/null )
+why=$( env PATH="$TMP/stub:$PATH" bash "$GUARDS" --brief "$TMP/brief.txt" --out "$TMP/mine/probe.png" --provider agy 2>&1 >/dev/null )
 case "$why" in
   *"cannot inspect"*) ok "unanswerable find refuses (fail closed)" ;;
   *) bad "broken find did not refuse: $why" ;;
 esac
 
-# 8. The codex acknowledgement gates the route, and must mean exactly 1 — `-n` would
-#    have opened it on CODEX_UNCONFINED_OK=0 and =false, values that plainly read as a
-#    refusal. Both directions are asserted: an unacknowledged run must NOT reach codex,
-#    and an acknowledged one MUST — a gate that refuses everything is not a control,
-#    it is a deletion, which is exactly the failure the flag was renamed to fix.
-#    This is the one case that runs the FULL block (the acknowledgement lives in the
+# 8. The codex acknowledgement gates the route. Both directions are asserted: an
+#    unacknowledged run must NOT reach codex, and an acknowledged one MUST — a gate that
+#    refuses everything is not a control, it is a deletion. Only the flag itself accepts:
+#    not a variable exported by the caller, and not `--codex-unconfined-ok=0`.
+#    This is the one case that runs the FULL script (the acknowledgement lives in the
 #    stripped codex branch), so codex is stubbed: nothing real is dispatched even if the
 #    guard regresses, and the stub's marker is the proof of which way it went.
 mkdir -p "$TMP/stub2"
 printf '#!/bin/sh\ntouch "%s/DISPATCHED"\nexit 0\n' "$TMP" > "$TMP/stub2/codex"
 chmod +x "$TMP/stub2/codex"
-for val in 0 false ""; do
+refuses() {  # refuses <case> <expected reason> [generate.sh args...]
+  local name=$1 want=$2 why; shift 2
   rm -f "$TMP/DISPATCHED"
-  # shellcheck disable=SC2312  # sed's status is immaterial — an empty extract fails the
-  # assertion below anyway
-  why=$( env BRIEF="$TMP/brief.txt" PATH="$TMP/stub2:$PATH" bash -c "
-      $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/codex-$RANDOM.png|; s|^PROVIDER=.*|PROVIDER=codex|; s|^CODEX_UNCONFINED_OK=.*|CODEX_UNCONFINED_OK=$val|" "$BLOCK")
-    " 2>&1 >/dev/null )
-  if [[ -e "$TMP/DISPATCHED" ]]; then
-    bad "CODEX_UNCONFINED_OK='$val' dispatched codex"
-  else
-    case "$why" in
-      *UNCONFINED*) ok "CODEX_UNCONFINED_OK='$val' refuses" ;;
-      *) bad "CODEX_UNCONFINED_OK='$val': unexpected failure: $why" ;;
-    esac
-  fi
-done
+  # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
+  why=$( env CODEX_UNCONFINED_OK=1 PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/codex-$RANDOM.png" --provider codex "$@" 2>&1 >/dev/null )
+  if [[ -e "$TMP/DISPATCHED" ]]; then bad "$name dispatched codex"
+  elif [[ "$why" == *"$want"* ]]; then ok "$name refuses"
+  else bad "$name: unexpected failure: $why"; fi
+}
+refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED
+refuses "--codex-unconfined-ok=0" "unknown argument" --codex-unconfined-ok=0
+refuses "an option without its value" "needs a value" --src
+refuses "an option with an empty value" "needs a value" --src ''
+refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt" --codex-unconfined-ok
 
-#    ...and the acknowledged value opens it. Without this the gate could refuse
+#    ...and the flag opens it. Without this the gate could refuse
 #    unconditionally — killing the route outright — and every assertion above would
-#    still pass. That regression is the exact reason the flag was renamed.
+#    still pass.
 rm -f "$TMP/DISPATCHED"
-# shellcheck disable=SC2312  # same rationale as the loop above
-why=$( env BRIEF="$TMP/brief.txt" PATH="$TMP/stub2:$PATH" bash -c "
-    $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/codex-$RANDOM.png|; s|^PROVIDER=.*|PROVIDER=codex|; s|^CODEX_UNCONFINED_OK=.*|CODEX_UNCONFINED_OK=1|" "$BLOCK")
-  " 2>&1 >/dev/null )
+why=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/codex-$RANDOM.png" --provider codex --codex-unconfined-ok 2>&1 >/dev/null )
 if [[ -e "$TMP/DISPATCHED" ]]; then
-  ok "CODEX_UNCONFINED_OK=1 reaches dispatch"
+  ok "--codex-unconfined-ok reaches dispatch"
 else
-  bad "CODEX_UNCONFINED_OK=1 did not dispatch — the gate refuses even when accepted: $why"
+  bad "--codex-unconfined-ok did not dispatch — the gate refuses even when accepted: $why"
 fi
+
+# 8b. A run that works publishes the file and names it on the last line. The provider's own
+#     reply names a temp path that is gone by then, so that must not be the path a caller
+#     is left with. The stub writes a PNG although .jpg was asked for.
+printf '#!/bin/sh\nprintf "\\211PNG\\r\\n\\032\\n\\0\\0\\0\\015IHDR\\0\\0\\0\\002\\0\\0\\0\\002\\010\\002\\0\\0\\0" > asset.png\nprintf "no newline here"\n' > "$TMP/stub2/agy"
+chmod +x "$TMP/stub2/agy"
+said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/published.jpg" 2>&1 )
+check "the last line names the published file" "$(tail -1 <<<"$said")" "published: $TMP/mine/published.png"
+said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 )
+check "the last line stands alone after a reply without a newline" "$(tail -1 <<<"$said")" "published: $TMP/mine/same.png"
+if [[ -f "$TMP/mine/published.png" && ! -e "$TMP/mine/published.jpg" ]]; then ok "published under its real format"; else bad "not published as png: $said"; fi
 
 # 9. The grok-edit source guard, exercised directly. This branch is stripped from
 #    GUARDS, so the FULL block runs with grok stubbed: the stub's marker proves whether
@@ -175,9 +191,7 @@ printf '\211PNG\r\n\032\n\0\0\0\015IHDR\0\0\0\001\0\0\0\001\010\002\0\0\0\220wS\
 edit_run() {  # edit_run <SRC> -> prints stderr; leaves $TMP/GROK_ARGS iff grok ran
   rm -f "$TMP/GROK_ARGS"
   # shellcheck disable=SC2069  # deliberate swap: capture stderr, discard stdout
-  env BRIEF="$TMP/brief.txt" PATH="$TMP/stub3:$PATH" bash -c "
-      $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/edit-$RANDOM.png|; s|^PROVIDER=.*|PROVIDER=grok-edit|; s|^SRC=.*|SRC=$1|" "$BLOCK")
-    " 2>&1 >/dev/null
+  env PATH="$TMP/stub3:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/edit-$RANDOM.png" --provider grok-edit --src "$1" 2>&1 >/dev/null
 }
 why=$(edit_run 'relative/src.png')
 if [ -e "$TMP/GROK_ARGS" ]; then bad "relative SRC dispatched grok"
@@ -206,10 +220,7 @@ fi
 #    outside-a-repository git probe most of all — and under set -e a bare assignment
 #    would abort the shell before die() or the trap ran, leaking $WORK and failing
 #    every dispatch. Reaching the dispatch stage is the proof.
-why=$( env BRIEF="$TMP/brief.txt" bash -c "
-    set -e
-    $(sed "s|^BRIEF=.*|BRIEF=$TMP/brief.txt|; s|^OUT=.*|OUT=$TMP/mine/errexit.png|; s|^PROVIDER=.*|PROVIDER=agy|" "$GUARDS")
-  " 2>&1 >/dev/null )
+why=$( bash -e "$GUARDS" --brief "$TMP/brief.txt" --out "$TMP/mine/errexit.png" --provider agy 2>&1 >/dev/null )
 case "$why" in
   *"no regular asset produced"*) ok "runs under set -e" ;;
   *) bad "set -e aborted early: ${why:-no message at all}" ;;

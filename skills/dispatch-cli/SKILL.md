@@ -198,9 +198,8 @@ That extra step buys the only fail-CLOSED posture grok offers. Measured 2026-08-
 | Shell / writes / MCP | policy-dependent | denied by the three `--deny` rules |
 
 Residual, unchanged: network egress is not blocked on macOS and grok's own web tools
-stay open, so CWD-readable content can still leave. With the memory hook installed
-(below), so can the injected Claude Mem timeline and Hindsight pages; codex and agy
-readonly dispatches already carry the same memory context. Gate the lane on **who wrote
+stay open, so CWD-readable content can still leave. No memory context goes
+with it at present (#1732); codex and agy readonly dispatches do carry it. Gate the lane on **who wrote
 the content**, exactly as for agy.
 
 **Codex caveat — `-s read-only` was observed NOT confining.** Measured 2026-08-09 on

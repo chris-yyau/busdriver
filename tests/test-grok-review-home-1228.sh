@@ -107,6 +107,9 @@ open; rm "$D/auth.json"; err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && ! 
 open; rm "$G/auth.json"; echo OUTSIDE > "$G/auth.json"
 err="$(child close "$H" "$D" 2>&1)"; [[ -z "$err" && "$(cat "$G/auth.json")" == OUTSIDE ]] && pass "a login renewed outside gives no warning" || fail "outside renewal: $err"
 
+# Nor does the mode that close calls.
+open; mkdir "$B/other"; echo mine > "$B/other/auth.json"; child sweep "$H/" "$B/other"; [[ "$(cat "$B/other/auth.json")" == mine ]] && pass "sweep leaves a directory that is not a home alone" || fail "sweep cleaned another directory"
+rm -r "$B/other"; child close "$H" "$D"
 # Close touches only a home this script made.
 mkdir -p "$B/run.1600000000.abcdef/x" "$B/keep"; ln -s "$G/sessions" "$B/run.1600000000.zzzzzz"
 for bad in "$G" "$B/keep" "$B/run.1600000000.zzzzzz" "$B/run.1600000000.abcdef/x" "$B/run.1600000000.abcdef/../../sessions" ""; do
@@ -133,11 +136,14 @@ ln "$G/auth.json" "$B/run.1600000000.abcdef/auth.json"; ls -i -- "$B/run.1600000
 open; shut
 [[ "$(cd "$B" && printf '%s ' *)" == "keep kept.1500000000.abcdef run.9000000000.abcdef run.abcdef " && -d "$G/sessions/%2Fq/$SID" && -d "$G/sessions/%2Fq/$SID2" && -s "$G/auth.json" && -z "$err" ]] \
   && pass "closing a review finishes homes past their deadline, transcripts kept, and nothing else" || fail "left-over homes: $err $(ls -A "$B")"
-# That is given 5 seconds, however many there are, and nothing of it runs on after.
-reset; open; (cd "$B" && awk 'BEGIN { for (i = 0; i < 6000; i++) printf "run.%d.abcdef\n", 1600000000 + i }' | xargs mkdir)
+# That is given 10 seconds, however many there are, and nothing of it runs on after.
+reset; open; (cd "$B" && awk 'BEGIN { for (i = 0; i < 12000; i++) printf "run.%d.abcdef\n", 1600000000 + i }' | xargs mkdir)
 SECONDS=0; child close "$H" "$D" 2>/dev/null; took=$SECONDS; left="$(homes)"; sleep 1
-[[ "$took" -le 20 && "$left" -gt 0 && "$left" -lt 6000 && "$(homes)" == "$left" ]] && ! pgrep -f "sweep $H/" >/dev/null \
+[[ "$took" -le 25 && "$left" -gt 0 && "$left" -lt 12000 && "$(homes)" == "$left" ]] && ! pgrep -f "sweep $H/" >/dev/null \
   && pass "finishing left-over homes stops at its time limit, whole" || fail "time limit: took ${took}s, left $left, then $(homes)"
+# Without the runner the login goes all the same, and the home is named.
+reset; open; mkdir -p "$FX/plug/lib"; cp "$CHILD" "$FX/plug/lib/"; rm "$D/auth.json"; echo RENEWED > "$D/auth.json"; err="$(/usr/bin/env -i /bin/bash -p "$FX/plug/lib/${CHILD##*/}" close "$H" "$D" 2>&1)"; rc=$?
+[[ "$rc" == 0 && -d "$D" && ! -e "$D/auth.json" && -s "$G/auth.json" && "$err" == *"renewed its login"*"$D is not cleaned up yet"* ]] && pass "a clean-up that did not run is reported, and leaves no login" || fail "clean-up not run: rc=$rc $err"
 # grok's TMPDIR is scratch: a directory in it is no transcript.
 reset; open; mkdir -p "$D/sessions/tmp/scratch/x" "$D/sessions/%2Fp/$SID"; echo /long/path > "$D/sessions/%2Fp/.cwd"; child close "$H" "$D"
 [[ "$(cat "$G/sessions/%2Fp/.cwd")" == /long/path && -d "$G/sessions/%2Fp/$SID" ]] && pass "the project's path is kept with the transcript" || fail ".cwd is gone"
@@ -178,6 +184,10 @@ reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp/$SID/x"; echo /l
 [[ -f "$K/sessions/%2Fp/.cwd" && -d "$K/sessions/%2Fp/$SID" && -f "$G/sessions/%2Fp/.cwd" ]] && pass "a transcript that stays keeps its project's path" || fail "kept without .cwd: $err"
 reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp/.cwd/x"; echo /long/path > "$D/sessions/%2Fp/.cwd"; shut
 [[ -f "$K/sessions/%2Fp/.cwd" && -d "$K/sessions/%2Fp/$SID" ]] && pass "a transcript is not parted from its project's path" || fail "parted from .cwd: $err"
+reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp"; echo /long/path > "$D/sessions/%2Fp/.cwd"; echo /other > "$G/sessions/%2Fp/.cwd"; shut
+[[ -d "$K/sessions/%2Fp/$SID" && "$(cat "$G/sessions/%2Fp/.cwd")" == /other ]] || fail "wrong .cwd: $err"
+reset; open; mkdir -p "$D/sessions/%2Fp/$SID" "$G/sessions/%2Fp"; echo /long/path > "$D/sessions/%2Fp/.cwd"; mkfifo "$G/sessions/%2Fp/.cwd"; shut
+[[ -d "$K/sessions/%2Fp/$SID" && "$err" != *"not cleaned up yet"* ]] && pass "a transcript is not filed under another project's path" || fail "wrong .cwd: $err"
 # A second file system cannot be staged without a mount, so its check is pinned.
 grep -qF "/usr/bin/perl -e 'rename \$ARGV[0], \$ARGV[1] or exit 1' -- \"\$s\" " "$CHILD" && ! grep -q '/bin/mv.*\$s' "$CHILD" && pass "a transcript moves by rename only, never by a copy" || fail "the move may copy"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.

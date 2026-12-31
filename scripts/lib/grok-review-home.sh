@@ -16,9 +16,9 @@
 # open  prints `DIR=<path>` and exits 0, or prints `WHY=review-home` and exits 1.
 #       It never leaves a half-made home behind, and never falls back.
 # close moves the transcripts to ~/.grok/sessions and deletes the home. It
-#       always exits 0: the review is over, so a failure is only reported. Then
-#       it calls this file with `sweep <home>`, under bounded-run.sh, to finish
-#       homes that killed dispatches left.
+#       always exits 0: the review is over, so a failure is only reported. It
+#       calls this file with `sweep <home> <dir>`, under bounded-run.sh, to finish
+#       that home and then those that killed dispatches left.
 
 set -u
 umask 077
@@ -42,6 +42,18 @@ is_home() {
   [[ "$home" == /?* && "$1" == "$base"/run.* && "${1#"$base"/run.}" =~ ^[1-9][0-9]{9}\.[A-Za-z0-9]{6}$ && -d "$1" && ! -L "$1" && ! -L "$base" && ! -L "$grok" ]]
 }
 
+drop_login() {
+  local d="$1"
+  # grok renews an expired login at start-up, before its sandbox applies, and on
+  # Linux that replaces the link here instead of the operator's file. The auth
+  # check before the dispatch makes this rare; it must not pass unseen.
+  if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
+    echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
+  fi
+  /bin/chmod 700 "$d" 2>/dev/null
+  /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
+}
+
 # A finished home: keep its transcripts where grok's own sessions live, then
 # delete it. A session is a directory below its project's one; grok's own
 # commands/ and prompt history sit there too, and go. grok could write under
@@ -55,15 +67,8 @@ is_home() {
 finish() {
   local d="$1" cwd s dest left f kept
   shopt -s dotglob
-  # grok renews an expired login at start-up, before its sandbox applies, and on
-  # Linux that replaces the link here instead of the operator's file. The auth
-  # check before the dispatch makes this rare; it must not pass unseen.
-  if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -i -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
-    echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
-  fi
   # First, so that an interrupted clean-up never leaves the login behind.
-  /bin/chmod 700 "$d" 2>/dev/null
-  /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
+  drop_login "$d"
   # grok's TMPDIR: scratch, not transcripts.
   [[ -L "$d/sessions" ]] || /bin/rm -rf -- "$d/sessions/tmp" 2>/dev/null
   for cwd in "$d"/sessions/*/; do
@@ -79,7 +84,7 @@ finish() {
       # first, so that a transcript has it wherever it ends up.
       if [[ -f "$cwd/.cwd" && ! -L "$cwd/.cwd" ]]; then
         [[ -e "$dest/.cwd" || -L "$dest/.cwd" ]] || /bin/ln -- "$cwd/.cwd" "$dest/.cwd" 2>/dev/null
-        [[ -f "$dest/.cwd" ]] || continue
+        [[ -f "$dest/.cwd" && ! -L "$dest/.cwd" ]] && /usr/bin/cmp -s -- "$cwd/.cwd" "$dest/.cwd" || continue
       fi
       /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done
@@ -103,7 +108,7 @@ finish() {
 # Homes left by dispatches that were killed. The name of a home carries a
 # deadline: the time budget and a day of slack, since the review's own clock
 # starts after open. One past it is finished like any other, so no transcript is
-# lost. There are usually none. The caller stops this after 5 seconds, and may
+# lost. There are usually none. The caller stops this after 10 seconds, and may
 # need a few more to see everything it started gone. Being stopped half-way loses
 # nothing, and the random start keeps some that cannot be finished from holding
 # the others up. No release made homes with any other name.
@@ -123,9 +128,11 @@ sweep() {
 # Before any other check: close's stdout is the review's, so it prints nothing there.
 if [[ "$mode" == close ]]; then
   if is_home "${3:-}"; then
-    finish "$3"
+    # Here, and not only in finish, so that it goes even when the runner does not start.
+    drop_login "$3"
     # The slash: bounded-run refuses an argument whose last part is git or gh.
-    /bin/bash -p "${BASH_SOURCE[0]%/*}/../bounded-run.sh" 5 -- /bin/bash -p "${BASH_SOURCE[0]}" sweep "$home/"
+    /bin/bash -p "${BASH_SOURCE[0]%/*}/../bounded-run.sh" 10 -- /bin/bash -p "${BASH_SOURCE[0]}" sweep "$home/" "$3" || :
+    ! is_home "$3" || echo "busdriver: the private grok home $3 is not cleaned up yet; a review from a day after this one's time budget does it" >&2
   else
     echo "busdriver: not a private grok home, left alone: ${3:-}" >&2
   fi
@@ -134,6 +141,7 @@ fi
 if [[ "$mode" == sweep ]]; then
   # Without that slash, so that login.inode, which holds the path too, still matches.
   grok="${home%/}/.grok" base="${home%/}/.grok/busdriver-homes"
+  ! is_home "${3:-}" || finish "$3"
   sweep
   exit 0
 fi

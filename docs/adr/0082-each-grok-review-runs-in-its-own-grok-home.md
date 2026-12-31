@@ -37,8 +37,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
 - **Settings and policy are copied:** `config.toml`, `AGENTS.md`, the managed, requirements and team files, the
   agent id and the experiments opt-out. Without `config.toml` the default model and the Claude compatibility
   switches would change.
-- **Hooks, skills, plugins, `~/.grok/rules`, MCP credentials and folder trust are not copied.** Other global hooks of the operator, such
-  as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
+- **Hooks, skills, plugins, `~/.grok/rules`, MCP credentials and folder trust are not copied.** Other
+  global hooks of the operator, such as a notifier, no longer run for a review, and a checkout the operator trusts is treated like any other. The optional
   memory hook had delivered nothing since grok 1.0.116; until #1732 decides how it comes back, neither
   arm fetches its pages.
 - **The transcript, grok's session directory `sessions/<project>/<id>`, is moved to `~/.grok/sessions`** afterwards,
@@ -53,7 +53,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   Where that check does not apply, the clean-up detects a renewal and says so; it never copies the login back.
 - A dispatch killed with its parent leaves its home, link included. The name holds its deadline: the time budget and a
   day. After that, any review that ends closes it like any other: transcript moved, the rest deleted. Each review
-  stops this after five seconds, plus the time to end what it started, so many left over take several reviews.
+  stops its clean-up, its own home included, after ten seconds, plus the time to end what it started; the rest waits for
+  a later review. In a blueprint review the messages are in `grok-raw.txt`, with the rest of its output.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
 
 ## Revisit when

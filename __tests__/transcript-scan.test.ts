@@ -69,7 +69,7 @@ function lines(n: number, seed: number): string[] {
     const usage = { input_tokens: Math.floor(rnd() * 200000), output_tokens: Math.floor(rnd() * 4000), cache_creation_input_tokens: Math.floor(rnd() * 5000), cache_read_input_tokens: Math.floor(rnd() * 90000) };
     const model = models[Math.floor(rnd() * models.length)];
     if (r < 0.25) out.push(JSON.stringify({ type: 'user', message: { role: 'user', content: 'task ' + seed + '-' + i + ' ünïcödé ☃' } }));
-    else if (r < 0.6) out.push(JSON.stringify({ type: 'assistant', message: { model, usage, content: [{ type: 'tool_use', name: ['Edit', 'Write', 'Bash', 'T' + (i % 27)][i % 4], input: { file_path: '/f/' + (i % 41) + '.js' } }] } }));
+    else if (r < 0.6) out.push(JSON.stringify({ type: 'assistant', message: { id: 'msg_' + (i >> 2), model, usage, content: [{ type: 'tool_use', name: ['Edit', 'Write', 'Bash', 'T' + (i % 27)][i % 4], input: { file_path: '/f/' + (i % 41) + '.js' } }] } }));
     else if (r < 0.7) out.push(JSON.stringify({ tool_name: 'direct' + (i % 25), tool_input: { file_path: '/d/' + i + '.ts' } }));
     else if (r < 0.75) out.push('{not json');
     else if (r < 0.8) out.push('null');
@@ -118,6 +118,19 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       expect(cacheFiles(inc)).toHaveLength(1);
     });
 
+    it(name + ': reads only what was appended, so its cached state is accepted', () => {
+      const home = newHome();
+      const transcript = join(home, SID + '.jsonl');
+      const all = lines(400, 7);
+      const fullAt = () => JSON.parse(readFileSync(cachePath(home, name, transcript), 'utf8')).fullAt;
+      writeFileSync(transcript, text(all.slice(0, 390)));
+      runHook(hook, home, transcript);
+      const first = fullAt();
+      appendFileSync(transcript, text(all.slice(390)));
+      runHook(hook, home, transcript);
+      expect(fullAt()).toBe(first);   // renewed by a full scan
+    });
+
     it(name + ': rescans fully when the transcript is replaced or rewritten', () => {
       const home = newHome();
       const transcript = join(home, SID + '.jsonl');
@@ -143,6 +156,63 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       expect(read(home)).toEqual(fullScan(hook, read, transcript));
     });
   }
+
+  it('session-end: lists what the user asked, not harness notices', () => {
+    const home = newHome();
+    const transcript = join(home, SID + '.jsonl');
+    const user = (content: unknown, extra = {}) => JSON.stringify({ type: 'user', message: { role: 'user', content }, ...extra });
+    const tool = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: {} }] } });
+    const noise = [
+      user('compacted text', { isCompactSummary: true }),
+      user('skill body', { isMeta: true }),
+      user('Another Claude session sent a message', { isMeta: true, promptSource: 'system', origin: { kind: 'peer' } }),
+      user('<task-notification>x</task-notification>', { promptSource: 'system', origin: { kind: 'task-notification' } }),
+      user('message from the coordinator', { isMeta: true, origin: { kind: 'coordinator' } }),
+      ...['<local-command-stdout>x</local-command-stdout>', '<bash-stdout>x</bash-stdout><bash-stderr></bash-stderr>', '[Request interrupted by user]', '[Request interrupted by user for tool use]'].map(t => user(t)),
+    ];
+    writeFileSync(transcript, text([...noise, tool]));
+    runHook(SESSION_END, home, transcript);
+    expect(summaryBlock(home)).toMatch(/### Tasks\n\n[\s\S]*Bash/);   // nothing asked, but the tools are still recorded
+    writeFileSync(transcript, text([user('<bash-input>date</bash-input>'), user('<bash-stdout>noon</bash-stdout>')]));
+    runHook(SESSION_END, home, transcript);   // no source seen yet: the output is dropped once there is one
+    appendFileSync(transcript, text([
+      user('fix the login', { promptSource: 'typed', origin: { kind: 'human' } }), ...noise,
+      user('<bash-stdout> is shown twice', { promptSource: 'typed' }),   // typed, whatever it starts with
+      user([{ type: 'text', text: 'then the logout' }], { promptSource: 'queued' }),
+      user('from a channel', { isMeta: true, origin: { kind: 'channel' } }),
+      user('no source but human', { origin: { kind: 'human' } }),
+      user('<command-name>/pr-grind</command-name>'),
+      user('<bash-input>ls</bash-input>'),
+    ]));
+    runHook(SESSION_END, home, transcript);
+    expect(summaryBlock(home)).toContain('### Tasks\n- <bash-input>date</bash-input>\n- fix the login\n- <bash-stdout> is shown twice\n- then the logout\n- from a channel\n- no source but human\n- <command-name>/pr-grind</command-name>\n- <bash-input>ls</bash-input>\n\n### Stats\n- Total user messages: 8\n');
+
+    // Nothing is left once the first source arrives: the earlier list is replaced, not kept.
+    const quiet = join(home, 'quiet', SID + '.jsonl');
+    mkdirSync(join(home, 'quiet'));
+    writeFileSync(quiet, text([user('[Request interrupted by user]')]));
+    runHook(SESSION_END, home, quiet);
+    expect(summaryBlock(home)).toContain('- [Request interrupted by user]');
+    appendFileSync(quiet, text([user([{ type: 'image', source: {} }], { promptSource: 'typed' })]));   // no text of its own
+    runHook(SESSION_END, home, quiet);
+    expect(summaryBlock(home)).toContain('Total user messages: 0');
+
+    // An older session resumed by a version that names sources keeps what was asked before.
+    const resumed = join(home, 'resumed', SID + '.jsonl');
+    mkdirSync(join(home, 'resumed'));
+    writeFileSync(resumed, text([user('fix the login'), user('<bash-stdout>done</bash-stdout>')]));
+    runHook(SESSION_END, home, resumed);
+    appendFileSync(resumed, text([...noise, user('then the logout', { promptSource: 'typed' }), user('unmarked after a source')]));
+    runHook(SESSION_END, home, resumed);
+    expect(summaryBlock(home)).toContain('### Tasks\n- fix the login\n- then the logout\n\n### Stats\n- Total user messages: 2\n');
+
+    // An older transcript names no sources: what it does not mark is kept as it is.
+    const old = join(home, 'old', SID + '.jsonl');
+    mkdirSync(join(home, 'old'));
+    writeFileSync(old, text([user('skill body', { isMeta: true }), user('fix the login'), user('<bash-stdout>done</bash-stdout>then the logout')]));
+    runHook(SESSION_END, home, old);
+    expect(summaryBlock(home)).toContain('### Tasks\n- fix the login\n- <bash-stdout>done</bash-stdout>then the logout\n\n');
+  });
 
   // Each case changes the already-read region so that exactly one cache guard can see it.
   describe('every cache guard is needed', () => {

@@ -119,7 +119,7 @@ PLUGIN_ROOT="${BUSDRIVER_PLUGIN_ROOT:-${CLAUDE_PLUGIN_ROOT:-}}"
 if [ -z "$PLUGIN_ROOT" ]; then
   # newest installed STABLE cache version — see (b) below.
   _cache="$HOME/.claude/plugins/cache/busdriver/busdriver"
-  _v="$(ls "$_cache" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $1>a || ($1==a && ($2>b || ($2==b && $3>c)))) { a=$1; b=$2; c=$3; n=1; v=$0 } } END { if (n) print v }')"
+  _v="$(ls "$_cache" 2>/dev/null | awk -F. '/^[0-9]+[.][0-9]+[.][0-9]+$/ { if (!n || $(1)>a || ($(1)==a && ($(2)>b || ($(2)==b && $(3)>c)))) { a=$(1); b=$(2); c=$(3); n=1; v=$(0) } } END { if (n) print v }')"
   [ -n "$_v" ] && PLUGIN_ROOT="$_cache/$_v"
 fi
 PLUGIN_ROOT="${PLUGIN_ROOT%/}"
@@ -300,8 +300,8 @@ if [ "${BUSDRIVER_ULTIMATE:-}" != 0 ]; then
     MYTHOS_ATTEMPT=1        # trigger authorizes the in-harness subagent — needs no
                             # adapter, so it must NOT be gated on sourcing one
   # ultimate-config.sh is bash-only (its BASH_SOURCE guard rejects the zsh executor macOS uses),
-  # so run the surface check under an explicit `bash -c`, passing PLUGIN_ROOT as $1.
-  elif bash -c 'source "$1/scripts/lib/ultimate-config.sh" 2>/dev/null && ultimate_surface_enabled council' _ "$PLUGIN_ROOT"; then
+  # so run the surface check under an explicit `bash -c`, passing PLUGIN_ROOT as its first argument.
+  elif bash -c 'source "${1}/scripts/lib/ultimate-config.sh" 2>/dev/null && ultimate_surface_enabled council' _ "$PLUGIN_ROOT"; then
     MYTHOS_ATTEMPT=1        # USER-config opt-in (the adapter reads the surface flag)
   fi
 fi

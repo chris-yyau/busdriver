@@ -1,3 +1,10 @@
+## [8.1.7](https://github.com/chris-yyau/busdriver/compare/v8.1.6...v8.1.7) (2026-12-31)
+
+
+### Bug Fixes
+
+* **gates:** let a read-only git command in a loop past the ref-ff gate ([#1709](https://github.com/chris-yyau/busdriver/issues/1709)) ([#1711](https://github.com/chris-yyau/busdriver/issues/1711)) ([d2b3edc](https://github.com/chris-yyau/busdriver/commit/d2b3edc8b5634f626e162a4801aa1ef4d2436de2))
+
 ## [8.1.6](https://github.com/chris-yyau/busdriver/compare/v8.1.5...v8.1.6) (2026-12-31)
 
 

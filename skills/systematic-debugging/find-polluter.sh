@@ -13,20 +13,39 @@ fi
 
 POLLUTION_CHECK="$1"
 TEST_PATTERN="$2"
+case "$TEST_PATTERN" in *$'\n'*) echo "The test pattern must be one line" >&2; exit 2 ;; esac
 
 echo "🔍 Searching for test that creates: $POLLUTION_CHECK"
 echo "Test pattern: $TEST_PATTERN"
 echo ""
 
-# Get list of test files
-TEST_FILES=$(find . -path "$TEST_PATTERN" | sort)
-TOTAL=$(echo "$TEST_FILES" | wc -l | tr -d ' ')
+# Get list of test files. The glob becomes a regex, because find -path has no **/:
+# * and ? stay inside one directory, everything else is literal, and a whole **/ component,
+# by then [^/]*[^/]*/, turns into zero or more directories (the loop catches **/**/).
+TEST_PATTERN="${TEST_PATTERN#./}"
+TEST_REGEX=$(printf '%s' "$TEST_PATTERN" | sed -E -e 's/[].[()+{}^$|\]/\\&/g' -e 's#[?]#[^/]#g' -e 's#[*]#[^/]*#g' \
+  -e ':a' -e 's#(^|/|[?])\[\^/\][*]\[\^/\][*]/#\1(.*/)?#' -e 'ta')
+TEST_REGEX="^\./$TEST_REGEX\$"
+# find narrows by file name. The last entry, "complete", is missing when find or sort failed.
+NAME_GLOB=$(printf '%s' "${TEST_PATTERN##*/}" | sed 's/[][\]/\\&/g')
+COMPLETE=""
+TEST_FILES=()
+while IFS= read -r -d '' FILE; do
+  if [ "$FILE" = complete ]; then COMPLETE=1; fi
+  if [[ "$FILE" =~ $TEST_REGEX ]]; then TEST_FILES+=("$FILE"); fi
+done < <(set -o pipefail; find . \( -type f -o -type l \) -name "$NAME_GLOB" -print0 | sort -z && printf 'complete\0')
+TOTAL=${#TEST_FILES[@]}
+if [ "$TOTAL" -eq 0 ]; then
+  echo "No test files match: $TEST_PATTERN" >&2
+  if [ -z "$COMPLETE" ]; then echo "Some files could not be listed" >&2; fi
+  exit 2
+fi
 
 echo "Found $TOTAL test files"
 echo ""
 
 COUNT=0
-for TEST_FILE in $TEST_FILES; do
+for TEST_FILE in "${TEST_FILES[@]}"; do
   COUNT=$((COUNT + 1))
 
   # Skip if pollution already exists
@@ -59,5 +78,9 @@ for TEST_FILE in $TEST_FILES; do
 done
 
 echo ""
+if [ -z "$COMPLETE" ]; then
+  echo "No polluter found, but some files could not be listed" >&2
+  exit 2
+fi
 echo "✅ No polluter found - all tests clean!"
 exit 0

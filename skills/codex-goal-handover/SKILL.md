@@ -284,7 +284,7 @@ if [[ -n "${HOOKS_BEFORE+x}" ]]; then  # bash 3.2 compatible (no `-v`)
       echo "[codex-goal-dispatch] BAIL: checksum generation failed — cannot verify hook integrity" >&2
       exit 1
     }
-    MODIFIED_HOOKS=$(comm -13 <(echo "$HOOKS_CHECKSUMS_BEFORE") <(echo "$HOOKS_CHECKSUMS_AFTER") 2>/dev/null | awk '{print $2}') || true
+    MODIFIED_HOOKS=$(comm -13 <(echo "$HOOKS_CHECKSUMS_BEFORE") <(echo "$HOOKS_CHECKSUMS_AFTER") 2>/dev/null | awk '{print $(2)}') || true
     if [[ -n "$MODIFIED_HOOKS" ]]; then
       echo "[codex-goal-dispatch] BAIL: existing hook files modified in .git/hooks/ — possible hook content injection:" >&2
       echo "$MODIFIED_HOOKS" >&2

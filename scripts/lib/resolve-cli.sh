@@ -4466,7 +4466,8 @@ grok_review_home_open() {
 # Keep the transcript, delete the home. Always succeeds: dispatch.sh runs under
 # `set -e`, and the review's own status is the one that counts.
 grok_review_home_close() {
-  /usr/bin/env -i /bin/bash -p "$_GRH_CHILD" close "$_GROK_TRUSTED_HOME" "$_GROK_REVIEW_HOME" || _GROK_REVIEW_HOME=''
+  /usr/bin/env -i /bin/bash -p "$_GRH_CHILD" close "$_GROK_TRUSTED_HOME" "$_GROK_REVIEW_HOME" \
+    || /usr/bin/printf '%s\n' "busdriver: could not close the private grok home $_GROK_REVIEW_HOME (it holds a copy of your grok login); delete it by hand" >&2 || _GROK_REVIEW_HOME=''
   _GROK_REVIEW_HOME=''
 }
 

@@ -41,10 +41,12 @@ is_home() {
 # A finished home: keep its transcripts where grok's own sessions live, then
 # delete it. A session is a directory below its project's one; grok's own
 # commands/ sits there too. grok could write under sessions/, so no link is
-# moved or followed, and nothing already there is replaced. When one cannot be
-# moved, sessions/ stays and only the rest, the login included, goes.
+# moved or followed, and nothing already there is replaced. Whatever the reason,
+# a session still here after that, or a tree that cannot be searched for one,
+# keeps sessions/; only the rest, the login included, goes.
 finish() {
-  local d="$1" cwd s dest kept=""
+  local d="$1" cwd s dest left
+  shopt -s dotglob
   # grok renews an expired login at start-up, before its sandbox applies, and on
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
@@ -59,13 +61,12 @@ finish() {
       s="${s%/}"
       [[ "${s##*/}" != commands && -d "$s" && ! -L "$s" ]] || continue
       [[ -d "$dest" ]] || /bin/mkdir -- "$dest" 2>/dev/null
-      if [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || ! /bin/mv -- "$s" "$dest/" 2>/dev/null; then
-        kept=1
-        echo "busdriver: could not move a grok review transcript to ~/.grok/sessions; it is still in $s" >&2
-      fi
+      [[ -L "$dest" || ! -d "$dest" || -e "$dest/${s##*/}" ]] || /bin/mv -- "$s" "$dest/" 2>/dev/null
     done
   done
-  if [[ -n "$kept" ]]; then
+  left="$(/usr/bin/find "$d/sessions" -mindepth 2 -maxdepth 2 -type d ! -name commands -print -quit 2>/dev/null)" || left="unreadable"
+  if [[ -n "$left" && -e "$d/sessions" ]]; then
+    echo "busdriver: could not move every grok review transcript to ~/.grok/sessions; the rest is in $d/sessions" >&2
     /usr/bin/find "$d" -mindepth 1 -maxdepth 1 ! -name sessions -exec /bin/rm -rf -- {} + 2>/dev/null
     [[ "$(/bin/ls -A -- "$d" 2>/dev/null)" == sessions ]]
   else
@@ -125,7 +126,8 @@ printf '%s\n' "$until" 2>/dev/null > "$dir/expires" || why
 # the prefetched pages it would show, with something that works.
 for f in "$grok"/config.toml "$grok"/AGENTS.md "$grok"/agent_id "$grok"/disabled-hooks \
          "$grok"/experiments_remote_opt_out "$grok"/managed_config.* "$grok"/requirements.* "$grok"/team_hooks.*; do
-  [[ -f "$f" && "$f" != *.lock ]] || continue
+  [[ ( -e "$f" || -L "$f" ) && "$f" != *.lock ]] || continue
+  [[ -f "$f" ]] || why
   /bin/cp -- "$f" "$dir/" 2>/dev/null || why
 done
 

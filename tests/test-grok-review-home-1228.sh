@@ -64,18 +64,18 @@ cmp -s "$G/sandbox.toml" "$D/sandbox.toml" && [[ "$G/auth.json" -ef "$D/auth.jso
   && pass "the profile is copied and the login is the operator's own file" || fail "profile copy or login link is wrong"
 
 # Close: the transcript moves, the rest goes, the login stays.
-mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/another-name" "$D/sessions/%2Fp/commands" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
+mkdir -p "$D/sessions/%2Fp/$SID" "$D/sessions/%2Fp/$SID2" "$D/sessions/%2Fp/another-name" "$D/sessions/%2Fp/commands" "$D/sessions/.p/.s" "$G/sessions/%2Fp/$SID2" "$FX/outside/$SID"
 echo new > "$D/sessions/%2Fp/$SID/chat.jsonl"; echo second > "$D/sessions/%2Fp/$SID2/chat.jsonl"; echo old > "$G/sessions/%2Fp/$SID2/chat.jsonl"
 ln -s "$FX/outside" "$D/sessions/%2Flink"
 err="$(child close "$H" "$D" 2>&1)"; rc=$?
 [[ "$(cat "$G/sessions/%2Fp/$SID/chat.jsonl" 2>/dev/null)" == new ]] && pass "close keeps the transcript in ~/.grok/sessions" || fail "the transcript is gone ($err)"
-[[ "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == old && ! -e "$G/sessions/%2Fp/$SID2/$SID2" && "$err" == *"still in $D/sessions/%2Fp/$SID2"* ]] \
+[[ "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == old && ! -e "$G/sessions/%2Fp/$SID2/$SID2" && "$err" == *"the rest is in $D/sessions"* ]] \
   && [[ "$(cat "$D/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(ls -A "$D")" == sessions ]] \
   && pass "a transcript that cannot be moved is kept and reported, without the login" || fail "existing transcript: $err ($(ls -A "$D"))"
 rm -rf "$G/sessions/%2Fp/$SID2"; child close "$H" "$D"; rc=$?
 [[ "$rc" == 0 && "$(homes)" == 0 && "$(cat "$G/sessions/%2Fp/$SID2/chat.jsonl")" == second && "$(cat "$G/auth.json")" == FIXTURE-LOGIN ]] \
   && pass "close deletes the home and keeps the login" || fail "close rc=$rc homes=$(homes)"
-[[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/commands" && -d "$G/sessions/%2Fp/another-name" && -d "$FX/outside/$SID" ]] \
+[[ ! -e "$G/sessions/%2Flink" && ! -e "$G/sessions/%2Fp/commands" && -d "$G/sessions/%2Fp/another-name" && -d "$G/sessions/.p/.s" && -d "$FX/outside/$SID" ]] \
   && pass "close moves a session of any name, but no link and not grok's commands directory" || fail "close moved a link or commands/, or lost a session"
 [[ "$err" != *"renewed its login"* ]] && pass "no login warning when the login did not change" || fail "false login warning: $err"
 
@@ -120,11 +120,15 @@ open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with 
 
 reset; rm "$G/sandbox.toml"; refuses "no sandbox.toml"
 reset; mv "$G/sandbox.toml" "$FX/s.toml"; ln -s "$FX/s.toml" "$G/sandbox.toml"; refuses "a linked sandbox.toml"
+reset; ln -s "$FX/gone" "$G/managed_config.toml"; refuses "a policy file that is a dead link"
 reset; mv "$G/auth.json" "$FX/a.json"; ln -s "$FX/a.json" "$G/auth.json"; refuses "a linked auth.json"
 reset; sed 's/^extends = "strict"/extends = "workspace"/' "$G/sandbox.toml" > "$FX/w.toml"; cp "$FX/w.toml" "$G/sandbox.toml"; refuses "a profile that fails the preflight: the copy is what is checked"
 reset; mkdir "$FX/elsewhere"; ln -s "$FX/elsewhere" "$B"; refuses "busdriver-homes is a link"; rm "$B"
 reset; : > "$B"; [[ "$(child open "$H" 1200 2>/dev/null)" == WHY=review-home ]] && pass "refuses: busdriver-homes is a file" || fail "busdriver-homes is a file"
 if [[ "$(id -u)" != 0 ]]; then
+  reset; open; mkdir -p "$D/sessions/%2Fu/$SID"; chmod 300 "$D/sessions/%2Fu"; err="$(child close "$H" "$D" 2>&1)"
+  [[ "$err" == *"the rest is in $D/sessions"* && ! -e "$D/auth.json" && -d "$D/sessions/%2Fu/$SID" ]] && pass "a session tree that cannot be read is kept, without the login" || fail "unreadable session tree: $err"
+  chmod 700 "$D/sessions/%2Fu"
   reset; chmod 000 "$G/requirements.toml"; refuses "a policy file that cannot be copied"
 fi
 reset
@@ -132,6 +136,12 @@ reset
   && pass "refuses: no home, or no usable time budget" || fail "a missing argument was accepted"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.
 grep -qF '/bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why' "$CHILD" && pass "a login that cannot be linked refuses" || fail "the ln no longer refuses on failure"
+
+# The clean-up script gone between open and close (a plugin update): say where the home is.
+reset; open
+err="$(/bin/bash -c 'source "$1/scripts/lib/resolve-cli.sh"; _GRH_CHILD=/nonexistent _GROK_TRUSTED_HOME=$2 _GROK_REVIEW_HOME=$3; grok_review_home_close; echo "rc=$?"' _ "$ROOT" "$H" "$D" 2>&1)"
+[[ "$err" == *"could not close the private grok home $D"*"rc=0" ]] && /bin/bash -c 'source "$1/scripts/lib/resolve-cli.sh"; set -e; _GRH_CHILD=/nonexistent _GROK_TRUSTED_HOME=/ _GROK_REVIEW_HOME=/; grok_review_home_close 2>&-; exit 0' _ "$ROOT" 2>/dev/null \
+  && pass "a home that could not be closed is named, and the review still succeeds" || fail "lost clean-up script: $err"
 
 # execute_review's grok arm, end to end, with a stand-in grok.
 mkdir -p "$FX/bin"

@@ -616,12 +616,34 @@ _uora_core() (
   _uora_teardown
 )
 
+# _uora_input_is_output <out> <input…>: rc 0 and the reason when an input is one of the consult's outputs. The old
+# output is deleted before any input is read, so that input would be lost.
+_uora_input_is_output() {
+  local out="$1" g o a b
+  shift
+  for g in "$@"; do
+    for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
+      # -ef is false for a symlink to a missing file, so two links are compared by their own inode. A chance match
+      # on another disk refuses a symlink, which is refused as an input anyway.
+      a=1 b=2
+      if [[ -L "$g" && -L "$out$o" ]]; then   # a failed ls counts as a match
+        if ! { a="$(ls -di -- "$g")" && b="$(ls -di -- "$out$o")"; }; then b="$a"; fi
+      fi
+      if [[ "$g" -ef "$out$o" || "${a%% *}" == "${b%% *}" ]]; then
+        printf "input '%s' is also an output of this consult ('%s'); nothing was changed" "$g" "$out$o"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
 # _uora_consult: ultra_oracle_consult's contract. Prints exactly one of ok | skipped:unavailable |
 # skipped:user | timeout | error | dispatched. Everything before "dispatched" runs synchronously and
 # returns its token directly.
 _uora_consult() {
   local prompt="" prompt_file="" mode="blocking" out="" cap="" t0 deadline ceil run tag rd rb bin cpath st why
-  local state_dir git_root skip g o
+  local state_dir git_root skip
   local -a ctx_arr=()
   t0="$(_uora_now)"   # the deadline's one anchor, before any wait
   _UORA_NOTE_HINT="$(_ultra_oracle_legacy_keys_notice)"   # appended to every .hint
@@ -657,20 +679,11 @@ _uora_consult() {
     cap="$ceil"
   fi
   mkdir -p "$(dirname "$out")" 2>/dev/null || { printf 'error'; return 1; }
-  # The old output is deleted before any input is read, so an input that is also an output would be lost. The
-  # refusal goes to stderr alone: .err and .hint are outputs too.
-  for g in "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"}; do
-    if [[ -L "$g" && ! -e "$g" ]]; then   # -ef cannot compare it, and staging would refuse it anyway
-      echo "ultra-oracle: input '$g' is a symlink to a missing file; nothing was changed" >&2
-      printf 'error'; return 1
-    fi
-    for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
-      if [[ "$g" -ef "$out$o" ]]; then
-        echo "ultra-oracle: input '$g' is also an output of this consult ('$out$o'); nothing was changed" >&2
-        printf 'error'; return 1
-      fi
-    done
-  done
+  # The refusal goes to stderr alone: .err and .hint are outputs too.
+  if why="$(_uora_input_is_output "$out" "$prompt_file" ${ctx_arr[@]+"${ctx_arr[@]}"})"; then
+    echo "ultra-oracle: $why" >&2
+    printf 'error'; return 1
+  fi
   rm -f -- "$out" "$out.tmp" "$out.rc" "$out.rc.partial" "$out.err" "$out.hint" || {
     echo "ultra-oracle: cannot clear stale output '$out' — failing closed" >&2
     printf 'error'; return 1

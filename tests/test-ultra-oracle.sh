@@ -98,6 +98,25 @@ for in in v.md ./v.md "$tmp/io/v.md"; do
   st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file "$in" --out v.md --mode blocking 2>/dev/null)"
   [ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink as input ($in) and output got '$st'"; FAIL=1; }
 done
+# ...or in another case, which on a Mac's disk is the same link
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/V.md"
+st="$(ultra_oracle_consult --prompt-file "$tmp/io/V.md" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/V.md" ] || { echo "FAIL a dangling symlink in another case got '$st'"; FAIL=1; }
+# ...whatever IFS the caller has
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
+st="$(cd "$tmp/io" && IFS=$'\n\t' && ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink under another IFS got '$st'"; FAIL=1; }
+# ...or when one of the two lookups fails
+st="$(cd "$tmp/io" && ls() { [ "$3" != v.md ] || return 1; command ls "$@"; }; ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink with a failed ls got '$st'"; FAIL=1; }
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/-p"
+st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file -p --out ./-p --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/-p" ] || { echo "FAIL a dangling symlink named like an option got '$st'"; FAIL=1; }
+# ...while one that is no output is an ordinary bad input: the old output goes, and .err says why
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; printf old > "$tmp/io/v.md"; printf 0 > "$tmp/io/v.md.rc"
+st="$(ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st $(cat "$tmp/io/v.md.err")" = "error input" ] && [ ! -e "$tmp/io/v.md" ] && [ ! -e "$tmp/io/v.md.rc" ] \
+  || { echo "FAIL an unrelated dangling input left old output: '$st' $(ls "$tmp/io")"; FAIL=1; }
 rm -f "$tmp/io/v.md"
 # ...while a file next to the output still goes in, and an old output is still replaced
 printf 'design' > "$tmp/io/design.md"; uora_scenario
@@ -120,6 +139,14 @@ out="$(bash "$WRAP" council 1 "" "")"
 # surface disabled + not forced -> NOT_ATTEMPTED (caller omits the section)
 out="$(bash "$WRAP" council 0 "$wp" "$tmp/wrap_na.md")"
 [[ "$out" == "NOT_ATTEMPTED" ]] || { echo "FAIL wrapper NOT_ATTEMPTED got '$out'"; FAIL=1; }
+
+# a prompt that is also an output -> FAILED with the reason; the prompt is neither printed nor deleted
+printf 'private question' > "$tmp/wrap_io.md.hint"
+for o in "$tmp/wrap_io.md" "$tmp/newdir/../wrap_io.md"; do   # the second resolves only once the wrapper has made newdir
+  out="$(bash "$WRAP" council 1 "$tmp/wrap_io.md.hint" "$o")"
+  [[ "$out" == "FAILED [error] — input "*"is also an output"* && "$out" != *"private question"* ]] \
+    && [ "$(cat "$tmp/wrap_io.md.hint")" = "private question" ] || { echo "FAIL wrapper prompt-is-output ($o) got '$out'"; FAIL=1; }
+done
 
 # forced + ok stub -> VERDICT on line 1, verdict text after
 uora_scenario

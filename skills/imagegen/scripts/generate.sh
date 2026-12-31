@@ -56,7 +56,9 @@ while [ $# -gt 0 ]; do
         --src) SRC=$2 ;;
       esac
       shift 2 ;;
-    --codex-unconfined-ok) CODEX_UNCONFINED_OK=1; shift ;;
+    --codex-unconfined-ok)
+      [ -z "$CODEX_UNCONFINED_OK" ] || die "$1 given twice"
+      CODEX_UNCONFINED_OK=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown argument: $1 ($(usage))" ;;
   esac

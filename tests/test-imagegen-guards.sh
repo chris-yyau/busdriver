@@ -38,8 +38,8 @@ why_run() {  # why_run <script> <OUT> -> prints stderr
   bash "$script" --brief "$TMP/brief.txt" --out "$out" --provider agy 2>&1 >/dev/null
 }
 
-# A stub that is missing or not executable would let PATH fall through to the real provider.
-need_stub() { [[ -x "$1/$2" ]] || { echo "FAIL could not create the $2 stub"; exit 1; }; }
+# A stub that does not win the lookup would let PATH fall through to the real provider.
+need_stub() { [[ "$(PATH="$1:$PATH"; command -v "$2")" == "$1/$2" ]] || { echo "FAIL could not create the $2 stub"; exit 1; }; }
 
 echo "a minimal flat vector logo of a circle" > "$TMP/brief.txt"
 
@@ -150,8 +150,8 @@ esac
 #    unacknowledged run must NOT reach codex, and an acknowledged one MUST — a gate that
 #    refuses everything is not a control, it is a deletion. Only the flag itself accepts:
 #    not a variable exported by the caller, and not `--codex-unconfined-ok=0`.
-#    This is the one case that runs the FULL script (the acknowledgement lives in the
-#    stripped codex branch), so codex is stubbed: nothing real is dispatched even if the
+#    Cases 8, 8b and 9 run the FULL script (the acknowledgement lives in the stripped
+#    codex branch), so the providers are stubbed: nothing real is dispatched even if the
 #    guard regresses, and the stub's marker is the proof of which way it went.
 mkdir -p "$TMP/stub2"
 printf '#!/bin/sh\ntouch "%s/DISPATCHED"\nexit 0\n' "$TMP" > "$TMP/stub2/codex"
@@ -178,6 +178,7 @@ refuses "codex with only an exported CODEX_UNCONFINED_OK=1" UNCONFINED
 refuses "--codex-unconfined-ok=0" "unknown argument" --codex-unconfined-ok=0
 refuses "an option without its value" "needs a value" --src
 refuses "a second --provider" "given twice" --provider agy
+refuses "a second --codex-unconfined-ok" "given twice" --codex-unconfined-ok --codex-unconfined-ok
 refuses "an option with an empty value" "needs a value" --src ''
 refuses "--src for a provider that ignores it" "needs --provider grok-edit" --src "$TMP/brief.txt" --codex-unconfined-ok
 

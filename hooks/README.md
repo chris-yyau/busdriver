@@ -55,6 +55,19 @@ Resolution runs only after the command matched, so a Bash call that is not `git 
 
 The two Codex nudge hooks call the same resolver and exit 0 unless it returns `proceed`. A missing cwd skips the nudge. It does not block the tool call.
 
+## One gated command per Bash call (#1305)
+
+The commit, PR and merge gates each check one repository per call. When one call holds two commits (or two PR creates, or two merges) that are not written with the same directory, the gate blocks with "the command's cd target cannot be resolved statically", even when no `cd` uses a variable: `git -C /a commit …; git -C /b commit …`, or `cd /a && git commit …; git commit …`. Put each one in its own Bash call.
+
+## Git ignore rules busdriver adds (#1147, #1158)
+
+At session start, and before a commit, busdriver appends rules for its own state files (`/.claude/*.local`, `/.claude/litmus-state.md`, `/.claude/*.log` and others) to `.git/info/exclude`, so that `git add -A` does not stage them. At session start it also appends them to `~/.config/git/ignore`, Git's default ignore file for all of your repositories. The full list is in `gate-scripts/lib/exclude-state.sh`.
+
+- To let git see one of these files, add a `!` rule for it to that repository's `.gitignore`, which outranks both files.
+- The global file is left alone when `core.excludesFile` names another file or git's global config is redirected. SessionStart then says that state files in other repositories "stay stageable".
+- A repository that sets its own `core.excludesFile` does not read the global file.
+- A failure is reported and never blocks.
+
 ## Launch form (#713 / ADR 0049)
 
 Registrations that launch through `hooks/gate-scripts/lib/contained-launch.sh` use exec

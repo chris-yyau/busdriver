@@ -166,7 +166,7 @@ runs an older plugin.
   grok enforces it. A deny entry covering `~/.grok/sessions` (`"~/.grok"`, `"~"`, a
   glob) makes grok run blind — exit 0 with every file read failing — and the
   preflight does not detect it, nor a grok upgrade that changes enforcement. After a
-  grok upgrade, check both by hand: ask one dispatch to read a test file under `/tmp`
+  grok upgrade or an edit of the profile, check both by hand: ask one dispatch to read a test file under `/tmp`
   (must be refused) and a file in the checkout (must be read). An automatic check was
   not worth building (#1229, #1232).
 

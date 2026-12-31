@@ -22,7 +22,8 @@ Two such writes were noticed, on 2026-09-17 and 2026-10-13. Both were authorized
 Measured in the session logs of one Mac, 35 days to 2026-12-31, 273,396 Bash calls:
 
 - 22,024 calls name `python`, `node`, `perl` or `ruby`.
-- 598 of the calls that ran hold a file write in the command's own text, most often to a scratch file.
+- 598 of the calls that ran hold the text of a write call (such as `open(…, 'w')`). Not all of them write: the text
+  can also be data or a check that the function exists.
 - 9 of those came within 30 minutes after the gate had blocked something in the same session. Eight only print
   whether a write function exists, and one uses a scratch path. None changed a project file.
 
@@ -48,9 +49,10 @@ pre-PR review.
 
 ## Consequences
 
-- A session can change project files this way while a design review is pending, and no record says so.
+- A session can change project files this way while a design review is pending, and the bypass log does not record it.
 - A write outside the repository, or one that is never committed, meets no review.
-- Tests already pin the accepted shape in `tests/test-design-marker-cd-prearm.sh`.
+- `tests/test-design-marker-cd-prearm.sh` pins the accepted form for a write into another repository. No test pins
+  it for the repository the session is in.
 
 ## Revisit trigger
 

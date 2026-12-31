@@ -62,8 +62,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# Any other provider would ignore the source and spend a dispatch on an unrelated image.
+# Any other provider would ignore these and spend a dispatch the caller did not mean.
 [ -z "$SRC" ] || [ "$PROVIDER" = grok-edit ] || die "--src needs --provider grok-edit"
+[ -z "$CODEX_UNCONFINED_OK" ] || [ "$PROVIDER" = codex ] || die "--codex-unconfined-ok needs --provider codex"
 
 # Without this, Ctrl-C or a kill leaves the working directory and a partial image
 # behind, since neither die() nor the success path runs. Note bash DEFERS a trap while

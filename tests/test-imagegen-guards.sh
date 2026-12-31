@@ -193,8 +193,13 @@ fi
 #     reply names a temp path that is gone by then, so that must not be the path a caller
 #     is left with. The stub writes a PNG although .jpg was asked for, and replies without a
 #     newline.
-said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/published.jpg" 2>&1 )
+said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/published.jpg" 2>&1 ); rc=$?
+check "a run that publishes exits 0" "$rc" 0
 check "the last line names the published file" "$(tail -1 <<<"$said")" "published: $TMP/mine/published.png"
+case "$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/ack.png" --codex-unconfined-ok 2>&1 )" in
+  *"needs --provider codex"*) ok "the codex flag without --provider codex is refused" ;;
+  *) bad "the codex flag was accepted for the default provider" ;;
+esac
 said=$( env PATH="$TMP/stub2:$PATH" bash "$BLOCK" --brief "$TMP/brief.txt" --out "$TMP/mine/same.png" 2>&1 )
 check "the last line stands alone after a reply without a newline" "$(tail -1 <<<"$said")" "published: $TMP/mine/same.png"
 if [[ -f "$TMP/mine/published.png" && ! -e "$TMP/mine/published.jpg" ]]; then ok "published under its real format"; else bad "not published as png: $said"; fi

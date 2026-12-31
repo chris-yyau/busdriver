@@ -1,3 +1,10 @@
+# [8.2.0](https://github.com/chris-yyau/busdriver/compare/v8.1.18...v8.2.0) (2026-12-31)
+
+
+### Features
+
+* **hooks:** withdraw the pre-compaction summary ([#1736](https://github.com/chris-yyau/busdriver/issues/1736)) ([6b47a32](https://github.com/chris-yyau/busdriver/commit/6b47a323378a8ee725f4cc858cf51ca6fcd25e94))
+
 ## [8.1.18](https://github.com/chris-yyau/busdriver/compare/v8.1.17...v8.1.18) (2026-12-31)
 
 

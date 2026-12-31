@@ -171,9 +171,8 @@ per-catalog fallback, as the query above does for the modality field.
 
 ## Categories
 
-`output_modalities` values seen in the API: `text`, `image`, `speech`,
-`transcription`, `embeddings`. The web catalog at <https://zenmux.ai/models>
-additionally groups **Audio**, **Video**, and **Rerank**.
+`output_modalities` values seen in the API on 2026-12-31: `text`, `image`,
+`video`, `speech`, `transcription`, `embeddings`, `rerank`, `decisions`.
 
 | Need | Filter on | Protocol / endpoint |
 |---|---|---|
@@ -184,8 +183,8 @@ additionally groups **Audio**, **Video**, and **Rerank**.
 | Text → speech (TTS) | `speech` | OpenAI-compatible |
 | Speech → text | `transcription` | OpenAI-compatible; takes `audio` input |
 | Embeddings | `embeddings` | `/v1/embeddings` |
-| Rerank | *(not in the three catalogs — see below)* | check <https://zenmux.ai/models> |
-| Video generation | *(not in the three catalogs — see below)* | Vertex AI protocol: async `generate_videos()` → poll `operations.get()` → `operation.response.generated_videos` |
+| Rerank | `rerank` | `POST https://zenmux.ai/api/v1/rerank` ([docs](https://zenmux.ai/docs/api/openai/rerank.html)) |
+| Video generation | `video` | Async, no SDK: `POST https://zenmux.ai/api/v1/videos` returns an `id`; `GET https://zenmux.ai/api/v1/videos/{id}` about every 15 seconds until `status` is `succeeded` (video at `content.video_url`) or `failed` ([docs](https://zenmux.ai/docs/api/zenmux/generate-videos-native.html)). The Vertex AI protocol also works: `generate_videos()` → poll `operations.get()` → `operation.response.generated_videos`. A model may support only one of the two: check its supported protocols on <https://zenmux.ai/models> |
 
 Auth on every authenticated call: `Authorization: Bearer $ZENMUX_API_KEY`.
 
@@ -209,11 +208,12 @@ Never echo, log, or commit the value; a leaked key here bills real money.
 
 ## The catalogs are incomplete — absence is not proof
 
-Snapshot from 2026-08-14: the union of the three catalogs contained **170
-distinct models**, while the web catalog advertised **191**. Image and
-embeddings matched exactly; speech, transcription, video, and rerank were all
-**under-reported or entirely missing** from the API while the site listed
-them. These counts will drift — re-measure rather than trusting them as current.
+Snapshot from 2026-12-31: the union of the three catalogs contained **261
+distinct models**, while the web catalog advertised **269**. No single catalog
+is enough: video and image models were split between the OpenAI-compatible and
+Vertex catalogs. On 2026-08-14 video and rerank were missing from all three while
+the site listed them. These counts will drift — re-measure rather than trusting
+them as current.
 
 So: a capability missing from an API query is **not** evidence ZenMux lacks it.
 Check <https://zenmux.ai/models> before telling the user something is unavailable.

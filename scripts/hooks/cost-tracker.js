@@ -161,7 +161,8 @@ function amounts([model, inp, out, cw, cr, cacheWrite1h]) {
 }
 
 // Folds one transcript line into the running usage totals. A reply is written as one line per content
-// block, each repeating the reply's usage, so a line adds only what its reply had not added before. Every
+// block, each repeating the reply's usage, so a line adds only what its reply had not added before. All lines
+// of a reply name the same model (249,272 replies measured), so a changed one is a correction. Every
 // reply is remembered, so no line is ever counted twice: about 2 ms a run at 2,000 replies. Past roughly
 // 9,000 (3 of 439 real sessions) the state outgrows the scan cache and a run rereads the file, about 30 ms.
 function addUsage(t, line) {

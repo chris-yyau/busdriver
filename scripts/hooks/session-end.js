@@ -48,7 +48,8 @@ function addFirstSeen(list, value, cap) {
 // and its own notices with 'system'. In a transcript that has sources, the only unmarked entries the user
 // typed are slash commands and ! commands; the rest are output, interruption notes and the like. An older
 // transcript has no sources, and its unmarked entries are all kept, as before. The first source can come
-// late, so both lists are kept: typed, and everything that is not marked as a notice.
+// late, so both lists are kept: typed, and everything that is not marked as a notice. What precedes it is
+// only output and typed commands: no transcript of 48,409 measured had an ordinary unmarked prompt there.
 const TYPED_COMMAND = /^<(?:command-name|command-message|bash-input)>/;
 
 function addUserText(s, entry, text) {

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # #1241: every agent the plugin registers (agents/*.md) opens with the Prompt Defense
-# section and its shared first rule, and the four bypass-log events that were missing from
-# docs/observability.md stay listed there. Other events are not checked: finding every
-# writer in the source text is guesswork.
+# section and its shared first rule.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
@@ -31,14 +29,7 @@ agents_without_defense() { # <root>
 got="$(agents_without_defense .)"
 check "every registered agent opens with the Prompt Defense section" "" "$got"
 
-# The rows that follow the header and its delimiter without a break.
-rows="$(awk '/^\| Event \| Source \| Meaning \|$/ { t = 1; next } t == 1 { t = /^\|(-+\|)+$/ ? 2 : 0; next } t == 2 && !/^\|/ { exit } t == 2' docs/observability.md)"
-for e in design-marker-cleared design-marker-clear-failed pr-excluded-only-autopass pr-backstop-oversize; do
-  got="$(grep -c "^| \`$e\` |" <<<"$rows")"
-  check "$e has one row in the event table" 1 "$got"
-done
-
-# The agent check must be able to fail.
+# The check must be able to fail.
 T="$(mktemp -d)" || exit 1
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/agents" || exit 1

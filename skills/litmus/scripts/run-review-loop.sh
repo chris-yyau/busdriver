@@ -942,6 +942,7 @@ if [[ "${1:-}" == "--write-pr-marker" ]]; then
   # the gate strips the trailing newline via $() on read.
   echo "$DIFF_HASH" > "$PR_REVIEW_MARKER_FILE"
   echo "✅ PR review marker written — both voices PASS (hash: ${DIFF_HASH:0:12}...)"
+  echo "   Next: push, then run gh pr create from this checkout without --head or -R (#1719)."
   # #1259: the state naming the cycle just completed (first publish or republish) is done.
   # Left active, the next init would stop at its active-loop guard and need --force.
   _DONE_CYCLE="${_O_CYCLE:-$_LEAD_CYCLE}"

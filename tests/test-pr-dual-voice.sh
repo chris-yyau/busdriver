@@ -258,8 +258,9 @@ ok "$(art_status "$BS")" "PASS" "captured artifact status=PASS"
 
 echo "== 3. --write-pr-marker writes when BOTH voices PASS =="
 rm -f .claude/pr-review-passed.local
-bash "$RL" --write-pr-marker >/dev/null 2>&1
+OUT=$(bash "$RL" --write-pr-marker 2>&1)
 ok "$?" "0" "marker writer exit 0"
+grep -q 'without --head or -R' <<<"$OUT"; ok "$?" "0" "marker writer says how to open the PR (#1719)"
 ok "$(cat .claude/pr-review-passed.local 2>/dev/null)" "$CUR" "marker == current diff hash"
 
 echo "== 3a. --run-backstop: a \`claude\` inside the reviewed checkout is refused (#896) =="

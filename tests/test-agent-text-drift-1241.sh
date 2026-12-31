@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # #1241: two rules that lived only in prose.
 #   1. Every agent the plugin registers (agents/*.md) has the Prompt Defense section,
-#      with its shared first rule.
+#      as its first "## " section, with the shared first rule and no fenced code block before it.
 #   2. Every event name written out in the code is in docs/observability.md's event table.
 # Not covered: an event whose name reaches the writer through a variable other than
 # *_EVENT or log_event, a name without a hyphen (tool_start, codex and user are entries
-# of other logs; every bypass event has one), and a table row for an event the code no longer writes.
+# of other logs; every bypass event has one), and a table row for an event the code no
+# longer writes. Comments are scanned too: leaving them out could hide a real event, and a
+# false alarm only asks for another wording.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
@@ -23,7 +25,8 @@ agents_without_defense() { # <root>: the section must be the first "## " one and
     [[ -f "$f" ]] || continue
     n=$((n+1))
     awk -v rule="$RULE" '
-      /^## / { n++; if (n == 2 || $0 != "## Prompt Defense Baseline") exit }
+      /^ *(```|~~~)/ { exit } # a code block before the rule could hold a fake section
+      /^##[ \t]/ { n++; if (n == 2 || $0 != "## Prompt Defense Baseline") exit }
       n == 1 && $0 == rule { ok = 1 }
       END { exit !ok }' "$f" || basename "$f"
   done
@@ -35,8 +38,8 @@ undocumented_events() { # <root>
   python3 -I - "$1" <<'PY' || echo 'event scan failed'
 import os, re, sys
 root = sys.argv[1]
-name = r'''["']?([a-z0-9]+(?:-[a-z0-9]+)+)\b'''
-site = re.compile(r'''(?:\bevent["']?\s*:\s*|\bevent=|_EVENT=|\blog_event\s+)''' + name)
+name = r'''\\?["']?([a-z0-9]+(?:-[a-z0-9]+)+)\b'''
+site = re.compile(r'''(?:\bevent\\?["']?\s*:\s*|\bevent=|_EVENT\s*=\s*|\blog_event\s+)''' + name)
 events = set()
 def fail(e):
     raise e
@@ -70,15 +73,17 @@ H='## Prompt Defense Baseline'
 printf '%s\n' '## Your Role' "$H" "$RULE" >"$T/agents/late.md"
 printf '%s\n' "$H" >"$T/agents/empty.md"
 printf '%s\n' "$H" '## Your Role' "$RULE" >"$T/agents/elsewhere.md"
+printf '%s\n' '````' '```' "$H" "$RULE" '````' >"$T/agents/fenced.md"
 got="$(agents_without_defense "$T" | sort | tr '\n' ' ')"
-check "a late, empty or misplaced section is reported" "elsewhere.md empty.md late.md " "$got"
+check "a late, empty, misplaced or fenced section is reported" "elsewhere.md empty.md fenced.md late.md " "$got"
 
-printf '%s\n' "printf '{\"event\":\"made-up-a\"}'" 'X_EVENT="made-up-b"' 'X_EVENT=made-up-c' 'log_event "made-up-d" x' 'log_event made-up-e' >"$T/scripts/x.sh"
+printf '%s\n' "printf '{\"event\":\"made-up-a\"}'" 'X_EVENT="made-up-b"' 'X_EVENT=made-up-c' 'log_event "made-up-d" x' '*) log_event made-up-e ;;' 'echo "{\"event\":\"made-up-g\"}"' >"$T/scripts/x.sh"
+printf '%s\n' 'LOG_EVENT = "made-up-h"' >"$T/scripts/x.py"
 printf '%s\n' "log({ event: 'made-up-f' });" >"$T/scripts/x.js"
 # shellcheck disable=SC2016 # the backticks are Markdown
 printf '%s\n' '' '| Other | Meaning |' '|---|---|' '| `made-up-a` | a row in another table |' >>"$T/docs/observability.md"
 got="$(undocumented_events "$T" | sort | tr '\n' ' ')"
-check "undocumented events are reported" "made-up-a made-up-b made-up-c made-up-d made-up-e made-up-f " "$got"
+check "undocumented events are reported" "made-up-a made-up-b made-up-c made-up-d made-up-e made-up-f made-up-g made-up-h " "$got"
 
 printf '\377\n' >"$T/scripts/bad.py"
 got="$(undocumented_events "$T" 2>/dev/null)"

@@ -720,12 +720,12 @@ run_2m() { # <round> <reviewer output> [completion promise]; sets out_2m, rc_2m 
 issue_2m() { printf '{"file":"a.sh","line":%s,"severity":"%s","category":"bug","confidence":95,"description":"%s"%s}' "$@"; }
 
 setup_fixture2_sandbox
-run_2m 3 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 medium 'wrong\ndefault' ""),$(issue_2m 40 low "unclear name" ""),$(issue_2m 70 low "style note" ',"source":"sast:shellcheck"'),$(issue_2m 90 low "[shellcheck:SC2292] style note, repeated" "")]}"
+run_2m 3 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 medium 'wrong\ndefault' ""),$(issue_2m 40 low "unclear name" ""),$(issue_2m 70 low "style note" ',"source":"sast:shellcheck"'),$(issue_2m 90 low "[shellcheck:SC2292] style note, repeated" ""),$(issue_2m 120 low "[url-check] Broken link" ',"source":"lint:url-check"'),$(issue_2m 150 low "[semgrep:x] weak hash" ',"source":"sast:semgrep"')]}"
 [ "$rc_2m" = 0 ] || fail_2m "round 3 with no high finding: expected exit 0, got $rc_2m"
-for want in "Non-blocking findings" "  [medium] a.sh:10 - wrong default" "  [low] a.sh:40 - unclear name" "  2 low scanner finding(s) not listed"; do
+for want in "Non-blocking findings" "  [medium] a.sh:10 - wrong default" "  [low] a.sh:40 - unclear name" "  [low] a.sh:120 - [url-check] Broken link" "  [low] a.sh:150 - [semgrep:x] weak hash" "  2 low style note(s) not listed"; do
     [[ "$out_2m" == *"$want"* ]] || fail_2m "a PASS does not show: $want"
 done
-[[ "$out_2m" != *"style note"* ]] || fail_2m "a PASS lists a scanner's low finding"
+[[ "$out_2m" != *"a.sh:70 "* && "$out_2m" != *"a.sh:90 "* ]] || fail_2m "a PASS lists a style note"
 [[ "$out_2m" != *litmus-raw-output* && -z "$raw_2m" ]] || fail_2m "a PASS names or keeps a raw output file"
 [ -f .claude/litmus-passed.local ] || fail_2m "a PASS with findings wrote no marker"
 teardown_fixture2_sandbox
@@ -733,7 +733,7 @@ teardown_fixture2_sandbox
 setup_fixture2_sandbox
 many=$(for n in {1..22}; do issue_2m $((n * 10)) low "remark $n" ""; printf ','; done)
 run_2m 3 "{\"status\":\"FAIL\",\"issues\":[${many}{\"file\":\"a.sh\",\"line\":900,\"severity\":\"medium\",\"confidence\":95,\"description\":7}]}"
-[[ "$rc_2m" = 0 && "$out_2m" == *"  [medium] a.sh:900 - 7"* && "$out_2m" == *"  ... and 3 more"* && "$out_2m" != *"- remark 20"* ]] \
+[[ "$rc_2m" = 0 && "$out_2m" == *"  [medium] a.sh:900 - 7"* && "$out_2m" == *"  ... and 2 more"* && "$out_2m" != *"- remark 21"* ]] \
     || fail_2m "a long list is not capped with the medium finding first (rc=$rc_2m)"
 teardown_fixture2_sandbox
 
@@ -748,10 +748,18 @@ run_2m 1 '{"status":"PASS","issues":[]}'
 [[ "$rc_2m" = 0 && "$out_2m" != *"Non-blocking findings"* ]] || fail_2m "a PASS with no finding prints the list (rc=$rc_2m)"
 teardown_fixture2_sandbox
 
+# FAIL, then the same findings again for the stall list: the blocking finding comes first, on one
+# line, however many low ones precede it in the review (#1715).
 setup_fixture2_sandbox
-run_2m 1 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 high "real bug" "")]}"
-[[ "$rc_2m" = 1 && "$out_2m" == *"[high] a.sh:10 - real bug"* && "$out_2m" != *litmus-raw-output* && -z "$raw_2m" ]] \
-    || fail_2m "a FAIL must list its finding and name no raw output file (rc=$rc_2m)"
+notes=$(for n in {1..12}; do issue_2m $((n * 10)) low "[shellcheck:SC2292] style note $n" ""; printf ','; done)
+verdict_2m="{\"status\":\"FAIL\",\"issues\":[${notes}$(issue_2m 400 low "unclear name" ""),$(issue_2m 500 medium "wrong default" ""),$(issue_2m 600 high 'real\nbug' "")]}"
+for round in "Issues:" "Stalled issues:"; do
+    if [ "$round" = "Issues:" ]; then run_2m 1 "$verdict_2m"
+    else rc_2m=0; out_2m=$(TMPDIR="$SANDBOX2/tmp2m" run_fixture2_review_loop 2>&1) || rc_2m=$?; raw_2m=$(find tmp2m -name 'litmus-raw-output.*'); fi
+    [[ "$rc_2m" = 1 && "$out_2m" == *$'\n'"$round"$'\n  [high] a.sh:600 - real bug\n  [medium] a.sh:500 - wrong default\n  [low] a.sh:400 - unclear name\n  12 low style note(s) not listed\n'* ]] \
+        || fail_2m "'$round' must list high, medium, low, and count the scanner notes (rc=$rc_2m)"
+    [[ "$out_2m" != *litmus-raw-output* && -z "$raw_2m" ]] || fail_2m "a FAIL names or keeps a raw output file"
+done
 teardown_fixture2_sandbox
 
 for unread in 'The reviewer stopped early.' '{"status":"FAIL","issues":3}' '{"status":"PASS","issues":["x"]}'; do

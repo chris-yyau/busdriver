@@ -1,3 +1,10 @@
+## [8.1.11](https://github.com/chris-yyau/busdriver/compare/v8.1.10...v8.1.11) (2026-12-31)
+
+
+### Bug Fixes
+
+* **litmus:** list the blocking finding first when a review fails ([#1715](https://github.com/chris-yyau/busdriver/issues/1715)) ([#1717](https://github.com/chris-yyau/busdriver/issues/1717)) ([e445925](https://github.com/chris-yyau/busdriver/commit/e445925e3a49119876c2930e5db4877367ba8fc7))
+
 ## [8.1.10](https://github.com/chris-yyau/busdriver/compare/v8.1.9...v8.1.10) (2026-12-31)
 
 

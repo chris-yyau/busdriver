@@ -184,7 +184,7 @@ per-catalog fallback, as the query above does for the modality field.
 | Speech → text | `transcription` | OpenAI-compatible; takes `audio` input |
 | Embeddings | `embeddings` | `/v1/embeddings` |
 | Rerank | `rerank` | `POST https://zenmux.ai/api/v1/rerank` ([docs](https://zenmux.ai/docs/api/openai/rerank.html)) |
-| Video generation | `video` | Async, no SDK: `POST https://zenmux.ai/api/v1/videos` returns an `id`; `GET https://zenmux.ai/api/v1/videos/{id}` about every 15 seconds until `status` is `succeeded` (video at `content.video_url`) or `failed` ([docs](https://zenmux.ai/docs/api/zenmux/generate-videos-native.html)). The Vertex AI protocol also works: `generate_videos()` → poll `operations.get()` → `operation.response.generated_videos`. A model may support only one of the two: check its supported protocols on <https://zenmux.ai/models> |
+| Video generation | `video` | Async, no SDK: `POST https://zenmux.ai/api/v1/videos` returns an `id`; `GET https://zenmux.ai/api/v1/videos/{id}` about every 15 seconds until `status` is `succeeded` (video at `content.video_url`) or `failed`. A video usually takes 30 seconds to 3 minutes, so set a time limit on the loop ([docs](https://zenmux.ai/docs/api/zenmux/generate-videos-native.html)). The Vertex AI protocol also works: `generate_videos()` → poll `operations.get()` → `operation.response.generated_videos`. A model may support only one of the two: check its supported protocols on <https://zenmux.ai/models> |
 
 Auth on every authenticated call: `Authorization: Bearer $ZENMUX_API_KEY`.
 

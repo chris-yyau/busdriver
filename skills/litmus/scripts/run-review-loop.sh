@@ -4391,11 +4391,16 @@ echo ""
 # Parse result
 echo "📊 Parsing results..."
 echo ""
-echo "   Debug: Saving raw $RESOLVED_CLI output..."
-_RAW_OUTPUT_FILE=$(mktemp "${TMPDIR:-/tmp}/litmus-raw-output.XXXXXX")
-echo "$REVIEW_OUTPUT" > "$_RAW_OUTPUT_FILE"
-echo "   Saved to: $_RAW_OUTPUT_FILE (CLI: $RESOLVED_CLI)"
-echo ""
+# Kept only for a review that cannot be parsed: every other outcome prints its findings (#1710).
+keep_raw_output() {
+  local f
+  if f=$(mktemp "${TMPDIR:-/tmp}/litmus-raw-output.XXXXXX") && printf '%s\n' "$REVIEW_OUTPUT" > "$f"; then
+    echo "   Raw $RESOLVED_CLI output: $f" >&2
+  else
+    [ -z "$f" ] || rm -f "$f"
+    echo "   ⚠️  Could not keep the raw $RESOLVED_CLI output" >&2
+  fi
+}
 
 # Extract JSON from output using shared robust parser
 # Handles reasoning mode, interleaved exec outputs, unmatched braces in code
@@ -4442,6 +4447,7 @@ if [ -z "$JSON_OUTPUT" ]; then
     echo "$REVIEW_OUTPUT" >&2
     echo "" >&2
     echo "   See references/troubleshooting.md for handling narrative output" >&2
+    keep_raw_output
     write_terminal_status infra_failure
     exit 1
   fi
@@ -4450,8 +4456,15 @@ if [ -z "$JSON_OUTPUT" ]; then
 fi
 
 # Validate JSON syntax and schema structure
-validate_json "$JSON_OUTPUT" || { write_terminal_status infra_failure; exit 1; }
-validate_review_schema "$JSON_OUTPUT" || { write_terminal_status infra_failure; exit 1; }
+validate_json "$JSON_OUTPUT" || { keep_raw_output; write_terminal_status infra_failure; exit 1; }
+validate_review_schema "$JSON_OUTPUT" || { keep_raw_output; write_terminal_status infra_failure; exit 1; }
+# The schema check only warns, and everything below reads .issues as a list of objects.
+if ! jq -e '.issues | type == "array" and all(.[]; type == "object")' <<<"$JSON_OUTPUT" >/dev/null 2>&1; then
+  echo "⚠️  Warning: the review's issues are not a list of findings" >&2
+  keep_raw_output
+  write_terminal_status infra_failure
+  exit 1
+fi
 
 # Extract status
 REVIEW_STATUS=$(echo "$JSON_OUTPUT" | jq -r '.status')
@@ -4495,10 +4508,25 @@ if [ -n "$CYCLE_ID" ]; then
           && ! { ledger_append pass "lineage_id=$LINEAGE_ID" "cycle_id=$CYCLE_ID" "review_basis=dispatched" ${_HEAD_SHA:+"head_sha=$_HEAD_SHA"} \
                  && ledger_query usable; }; }; then
     echo "❌ Could not record the verdict of cycle $CYCLE_ID in $LINEAGE_LEDGER_FILE — nothing is published; its state and history are kept" >&2
-    rm -f "${_RAW_OUTPUT_FILE:-}" 2>/dev/null
     write_terminal_status setup_error
     exit 1
   fi
+fi
+
+# Findings can remain on a PASS: low ones, and medium ones from round 3 on. A scanner's low ones
+# are only counted, since dozens of style notes would bury the rest; the reviewer often repeats
+# them, which only the "[tool:rule]" at the start of the description shows (#1710).
+if [ "$REVIEW_STATUS" = "PASS" ]; then
+  echo "$JSON_OUTPUT" | jq -r '
+    (.issues | map(select(.severity != "low" or
+       ((.source | tostring | test("^(sast|lint):")) or (.description | tostring | test("^\\[(semgrep|shellcheck|markdownlint):")) | not)))) as $shown
+    | ((.issues | length) - ($shown | length)) as $scan
+    | if (.issues | length) == 0 then empty else
+        "Non-blocking findings (the review passed; an edit now needs a new review):",
+        (($shown | sort_by(.severity == "low"))[:20][] | "  [\(.severity)] \(.file):\(.line) - \(.description)" | gsub("[[:cntrl:]]"; " ")),
+        (if ($shown | length) > 20 then "  ... and \(($shown | length) - 20) more" else empty end),
+        (if $scan > 0 then "  \($scan) low scanner finding(s) not listed" else empty end),
+        "" end' || echo "⚠️  Could not list the non-blocking findings" >&2
 fi
 
 # Log metrics for persistent trend analysis
@@ -4522,7 +4550,6 @@ if [ "$COMPLETION_PROMISE" != "null" ] && [ -n "$COMPLETION_PROMISE" ]; then
     clear_iteration_history
     echo "🧹 Cleaning up temporary files..."
     rm -f "$STATE_FILE" 2>/dev/null
-    rm -f "${_RAW_OUTPUT_FILE:-}" 2>/dev/null
 
     echo "🎉 Review loop completed successfully!"
     exit 0
@@ -4539,7 +4566,7 @@ set_yaml_value "last_result" "\"$ESCAPED_JSON\"" "$STATE_FILE"
 
 # Display results
 if [ "$REVIEW_STATUS" = "PASS" ]; then
-  echo "✅ PASS - No issues found (or only low severity)"
+  echo "✅ PASS - No blocking issues found"
   echo ""
 
   # Clear iteration history on success
@@ -4606,7 +4633,6 @@ if [ "$REVIEW_STATUS" = "PASS" ]; then
   # Clean up temporary files
   echo "🧹 Cleaning up temporary files..."
   rm -f "$STATE_FILE" 2>/dev/null
-  rm -f "${_RAW_OUTPUT_FILE:-}" 2>/dev/null
   echo "   ✓ Removed state file"
   echo "   ✓ Cleaned up temp files"
   echo "   ✓ Cleared iteration history"
@@ -4635,7 +4661,6 @@ else
     echo "   1. Fix the issues above and re-run"
     echo "   2. Run: touch $(git rev-parse --show-toplevel 2>/dev/null || echo '.')/$STATE_DIR/skip-litmus.local"
     echo ""
-    rm -f "${_RAW_OUTPUT_FILE:-}" 2>/dev/null
     write_terminal_status stall
     exit 1
   fi
@@ -4655,7 +4680,6 @@ else
   echo "   3. Run review again: /bin/bash -p scripts/run-review-loop.sh"
   echo "   4. Loop continues automatically until PASS"
   echo ""
-  rm -f "${_RAW_OUTPUT_FILE:-}" 2>/dev/null
   write_terminal_status review_findings
   exit 1
 fi

@@ -473,7 +473,7 @@ Options:
 # written here before bash executes. Do NOT use `${NO_WORKTREE:-0}`:
 # bash exports do not survive across Claude Bash tool calls, so the
 # fallback always resolves to 0 and the cleanup branch always runs
-# (wrong when Step 0's auto-fallback engaged or --no-worktree was passed).
+# (wrong when the Step 0 auto-fallback engaged or --no-worktree was passed).
 NO_WORKTREE=<0|1 — see "Resolve flag-to-state translations" in START>
 # --match-head-commit closes the check-then-merge race (#427). REVIEWED_HEAD is
 # template-substituted with the literal 40-char HEAD_FULL_SHA from the
@@ -483,7 +483,9 @@ REVIEWED_HEAD=<full 40-char SHA — the HEAD_FULL_SHA from the classification bl
 # One repository throughout (#1167): the merge, the state query and the marker root resolve from this checkout.
 unset GH_REPO GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY
 gh pr merge <PR_NUMBER> --squash --delete-branch --match-head-commit "$REVIEWED_HEAD" || true
-# Verify via authoritative source — `gh pr merge` exit code is unreliable
+# No comment in this block may hold an apostrophe or name the merge command in
+# backticks: the pre-merge gate misreads either and refuses the call (#1707).
+# Verify via authoritative source — the exit code of the merge is unreliable
 # when --delete-branch hits a post-merge worktree-checkout conflict (the
 # remote merge has already SUCCEEDED, but gh tries to update the local
 # main-branch checkout and fails when main is checked out in another
@@ -492,11 +494,11 @@ gh pr merge <PR_NUMBER> --squash --delete-branch --match-head-commit "$REVIEWED_
 # code would make the dispatcher think the merge failed and either retry
 # (no-op — PR is already merged) or bail with stale state. The merge
 # state on GitHub is the authoritative source. Empirical: surfaced
-# during PR #98's grind (2026-05-13).
+# during the PR #98 grind (2026-05-13).
 # Retry up to 3 times with 2s backoff. Two real failure modes the retry
-# absorbs: (1) the worktree-checkout conflict above makes `gh pr merge`
-# exit non-zero even though the remote merge succeeded — the next `gh pr
-# view` may briefly still see state=OPEN; (2) transient post-merge
+# absorbs: (1) the worktree-checkout conflict above makes the merge
+# exit non-zero even though the remote merge succeeded — the next state
+# query may briefly still see state=OPEN; (2) transient post-merge
 # replication lag in the GitHub API (queried via gh). The retry is idempotent (read-only poll).
 MERGE_STATE=""
 for attempt in 1 2 3; do
@@ -508,7 +510,7 @@ if [ "$MERGE_STATE" != "MERGED" ]; then
   echo "❌ PR #<PR_NUMBER> not merged after 3 attempts (state=$MERGE_STATE); preserving worktree for inspection."
   # Invalidate the clean marker (#427 P1 gap, PR #429 review). --match-head-commit
   # correctly rejected because HEAD moved after classification, but a stale
-  # pr-grind-clean.local left on disk would let a subsequent PLAIN `gh pr merge`
+  # pr-grind-clean.local left on disk would let a subsequent PLAIN merge
   # (no head guard) sail through pre-merge-gate.sh, which only re-checks CI on a
   # fresh same-PR marker — silently merging the newly pushed, unclassified head.
   # Remove it so any retry is forced back through a full grind round.
@@ -524,7 +526,7 @@ if [ "$MERGE_STATE" != "MERGED" ]; then
     fi
     MPR=""; OTHER=0
     RD=0; if [ -f "$f" ] && [ ! -L "$f" ]; then MPR=$(set -o pipefail; head -c 4097 "$f" | tr -d '\r' | awk 'NR == 1 {print $1}') || RD=1; fi
-    # Another PR's marker (its own --no-merge run) is not this run's to remove: the gate never
+    # The marker of another PR (its own --no-merge run) is not for this run to remove: the gate never
     # honours it for this PR, so it is left in place and not reported.
     if [ -n "$MPR" ] && [ "$MPR" != "<PR_NUMBER>" ]; then OTHER=1; fi
     if [ "$RD" = 1 ]; then OTHER=1; echo "⚠️  the clean marker cannot be read, so it was left in place (and its provenance is unchecked); restore its permissions, then re-run /pr-grind, which removes it only after checking it is untracked"; fi
@@ -550,7 +552,7 @@ fi
 # Consume the clean marker this merge spent (#842): GitHub reports MERGED, so the one
 # merge it authorized has landed. Through the audited drain (a skip-marker-cleared
 # event), at the ambient root the marker was written to, and only while it names THIS
-# PR — another PR's marker is not this merge's to spend. Best-effort: a marker left
+# PR — the marker of another PR is not for this merge to spend. Best-effort: a marker left
 # behind is bound to a merged PR and its head (#505), so it authorizes nothing else.
 MARKER_REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
 MARKER_PR=""
@@ -566,7 +568,7 @@ if [ "$MARKER_PR" = "<PR_NUMBER>" ] \
   ( cd "$MARKER_REPO_ROOT" && bash "${CLAUDE_PLUGIN_ROOT}/scripts/design-clear.sh" --skip pr-grind-clean.local --yes >/dev/null ) \
     || echo "⚠️  could not drain the spent clean marker; run: design-clear.sh --skip pr-grind-clean.local"
 fi
-# GC the merged PR's codex-retrigger idempotency markers (#327), from $WORKTREE_DIR
+# GC the codex-retrigger idempotency markers of the merged PR (#327), from $WORKTREE_DIR
 # (the CWD codex-retrigger wrote them relative to) BEFORE any worktree removal below,
 # so a skipped/failed removal never leaks them. Best-effort. NOTE: this block uses the
 # <PR_NUMBER> template literal (Claude substitutes it), NOT the $PR shell var.

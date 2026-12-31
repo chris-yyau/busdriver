@@ -1,3 +1,24 @@
+## [8.1.8](https://github.com/chris-yyau/busdriver/compare/v8.1.7...v8.1.8) (2026-12-31)
+
+
+### Bug Fixes
+
+* **litmus:** show the findings a passed review leaves ([#1710](https://github.com/chris-yyau/busdriver/issues/1710)) ([#1712](https://github.com/chris-yyau/busdriver/issues/1712)) ([49ec81d](https://github.com/chris-yyau/busdriver/commit/49ec81d62a3ed09a19cf5f11923a405d18ce8ab0))
+
+## [8.1.7](https://github.com/chris-yyau/busdriver/compare/v8.1.6...v8.1.7) (2026-12-31)
+
+
+### Bug Fixes
+
+* **gates:** let a read-only git command in a loop past the ref-ff gate ([#1709](https://github.com/chris-yyau/busdriver/issues/1709)) ([#1711](https://github.com/chris-yyau/busdriver/issues/1711)) ([d2b3edc](https://github.com/chris-yyau/busdriver/commit/d2b3edc8b5634f626e162a4801aa1ef4d2436de2))
+
+## [8.1.6](https://github.com/chris-yyau/busdriver/compare/v8.1.5...v8.1.6) (2026-12-31)
+
+
+### Bug Fixes
+
+* **pr-grind:** let the default merge block pass the pre-merge gate ([#1707](https://github.com/chris-yyau/busdriver/issues/1707)) ([#1708](https://github.com/chris-yyau/busdriver/issues/1708)) ([7063743](https://github.com/chris-yyau/busdriver/commit/7063743934fad88d3b6419dddcb1133dac528198))
+
 ## [8.1.5](https://github.com/chris-yyau/busdriver/compare/v8.1.4...v8.1.5) (2026-12-30)
 
 

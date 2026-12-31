@@ -702,4 +702,66 @@ if grep -q '^terminal_status:' .claude/litmus-state.md; then
 fi
 teardown_fixture2_sandbox
 
-echo "All litmus terminal-status tests passed (Fixture 1, 2a, 2b, 2c, 2d, 2e, 2f, 2g, 2h, 2i, 2j, 2k, 2l)"
+# ────────────────────────────────────────────────────────────
+# Fixture 2m: a PASS lists the reviewer's non-blocking findings and counts a scanner's, and a raw
+# output path is printed only for a review that cannot be parsed, whose file then exists (#1710).
+# ────────────────────────────────────────────────────────────
+fail_2m() { printf 'FAIL Fixture 2m: %s\n%s\n' "$1" "$out_2m"; teardown_fixture2_sandbox; exit 1; }
+run_2m() { # <round> <reviewer output> [completion promise]; sets out_2m, rc_2m and raw_2m (the kept files)
+    PATH="$BINDIR2:$PATH" bash skills/litmus/scripts/init-review-loop.sh 10 "${3:-null}" >/dev/null
+    sed "s/^iteration:.*/iteration: $1/" .claude/litmus-state.md > state.tmp && mv state.tmp .claude/litmus-state.md
+    printf '#!/usr/bin/env bash\ncat > /dev/null\ncat "%s"\n' "$SANDBOX2/verdict" > "$BINDIR2/agy"
+    printf '%s\n' "$2" > verdict
+    mkdir -p tmp2m
+    rc_2m=0
+    out_2m=$(TMPDIR="$SANDBOX2/tmp2m" run_fixture2_review_loop 2>&1) || rc_2m=$?
+    raw_2m=$(find tmp2m -name 'litmus-raw-output.*')
+}
+issue_2m() { printf '{"file":"a.sh","line":%s,"severity":"%s","category":"bug","confidence":95,"description":"%s"%s}' "$@"; }
+
+setup_fixture2_sandbox
+run_2m 3 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 medium 'wrong\ndefault' ""),$(issue_2m 40 low "unclear name" ""),$(issue_2m 70 low "style note" ',"source":"sast:shellcheck"'),$(issue_2m 90 low "[shellcheck:SC2292] style note, repeated" "")]}"
+[ "$rc_2m" = 0 ] || fail_2m "round 3 with no high finding: expected exit 0, got $rc_2m"
+for want in "Non-blocking findings" "  [medium] a.sh:10 - wrong default" "  [low] a.sh:40 - unclear name" "  2 low scanner finding(s) not listed"; do
+    [[ "$out_2m" == *"$want"* ]] || fail_2m "a PASS does not show: $want"
+done
+[[ "$out_2m" != *"style note"* ]] || fail_2m "a PASS lists a scanner's low finding"
+[[ "$out_2m" != *litmus-raw-output* && -z "$raw_2m" ]] || fail_2m "a PASS names or keeps a raw output file"
+[ -f .claude/litmus-passed.local ] || fail_2m "a PASS with findings wrote no marker"
+teardown_fixture2_sandbox
+
+setup_fixture2_sandbox
+many=$(for n in {1..22}; do issue_2m $((n * 10)) low "remark $n" ""; printf ','; done)
+run_2m 3 "{\"status\":\"FAIL\",\"issues\":[${many}{\"file\":\"a.sh\",\"line\":900,\"severity\":\"medium\",\"confidence\":95,\"description\":7}]}"
+[[ "$rc_2m" = 0 && "$out_2m" == *"  [medium] a.sh:900 - 7"* && "$out_2m" == *"  ... and 3 more"* && "$out_2m" != *"- remark 20"* ]] \
+    || fail_2m "a long list is not capped with the medium finding first (rc=$rc_2m)"
+teardown_fixture2_sandbox
+
+setup_fixture2_sandbox
+run_2m 1 "{\"status\":\"PASS\",\"issues\":[$(issue_2m 40 low "unclear name" "")]} <promise>DONE</promise>" DONE
+[[ "$rc_2m" = 0 && "$out_2m" == *"Completion promise detected"* && "$out_2m" == *"  [low] a.sh:40 - unclear name"* ]] \
+    || fail_2m "a PASS that ends on the completion promise does not list its finding (rc=$rc_2m)"
+teardown_fixture2_sandbox
+
+setup_fixture2_sandbox
+run_2m 1 '{"status":"PASS","issues":[]}'
+[[ "$rc_2m" = 0 && "$out_2m" != *"Non-blocking findings"* ]] || fail_2m "a PASS with no finding prints the list (rc=$rc_2m)"
+teardown_fixture2_sandbox
+
+setup_fixture2_sandbox
+run_2m 1 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 high "real bug" "")]}"
+[[ "$rc_2m" = 1 && "$out_2m" == *"[high] a.sh:10 - real bug"* && "$out_2m" != *litmus-raw-output* && -z "$raw_2m" ]] \
+    || fail_2m "a FAIL must list its finding and name no raw output file (rc=$rc_2m)"
+teardown_fixture2_sandbox
+
+for unread in 'The reviewer stopped early.' '{"status":"FAIL","issues":3}' '{"status":"PASS","issues":["x"]}'; do
+    setup_fixture2_sandbox
+    run_2m 1 "$unread"
+    [[ "$rc_2m" = 1 && -n "$raw_2m" && "$out_2m" == *"$raw_2m"* ]] || fail_2m "a review that cannot be read must keep and name its raw output (rc=$rc_2m)"
+    grep -qF "$unread" "$raw_2m" || fail_2m "the kept file does not hold the reviewer's output"
+    grep -q 'terminal_status:.*"infra_failure"' .claude/litmus-state.md || fail_2m "a review that cannot be read must end as infra_failure"
+    [ ! -e .claude/litmus-passed.local ] || fail_2m "a review that cannot be read wrote the marker"
+    teardown_fixture2_sandbox
+done
+
+echo "All litmus terminal-status tests passed (Fixture 1, 2a, 2b, 2c, 2d, 2e, 2f, 2g, 2h, 2i, 2j, 2k, 2l, 2m)"

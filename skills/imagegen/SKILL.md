@@ -93,6 +93,10 @@ beside a served or committed image.
 bash "${CLAUDE_PLUGIN_ROOT}/skills/imagegen/scripts/generate.sh" --brief '/abs/scratch/brief.txt' --out '/abs/assets/hero.png' --provider agy
 ```
 
+The plugin loader fills in the script's path. If you still see a variable there, a Bash call
+will not have it either: replace the whole double-quoted path with the script's absolute path
+in single quotes.
+
 Keep the **single** quotes around every path. A path you did not choose may hold
 `$( )` or a backtick, which your shell would run inside double quotes. (A path that
 contains a single quote cannot be written this way; rename the file.)

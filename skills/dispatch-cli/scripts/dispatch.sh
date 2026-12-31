@@ -2085,7 +2085,7 @@ dispatch_one() {
                 # already; running the preflight now would only overwrite it
                 # with a profile hint that is not why this voice was skipped.
                 :
-            elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then   # "" = no fixture override
+            elif grok_sandbox_preflight "" busdriver-grok-review private-home && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then   # "" = no fixture override
             # GROK_AUTH_EARLY_INVALIDATION_SECS=0: grok would renew a login with under 5
             # minutes left, inside the private home, where the new one is lost.
             # grok_auth_ready has made sure that it outlives this run.

@@ -149,6 +149,8 @@ reset; open; mkdir -p "$D/sessions/tmp/scratch/x" "$D/sessions/%2Fp/$SID"; echo 
 [[ "$(cat "$G/sessions/%2Fp/.cwd")" == /long/path && -d "$G/sessions/%2Fp/$SID" ]] && pass "the project's path is kept with the transcript" || fail ".cwd is gone"
 [[ "$(ls "$G/sessions")" == %2Fp && "$(homes)" == 0 ]] && pass "temporary files are deleted, not kept as a transcript" || fail "temporary files: $(ls "$G/sessions" "$B")"
 
+reset; mv "$G/requirements.toml" "$G/Requirements.toml"; open
+[[ "$(cat "$D/Requirements.toml")" == pin ]] && pass "a policy file is copied whatever its case" || fail "Requirements.toml was left out"
 reset; rm "$G/auth.json"
 open; [[ ! -e "$D/auth.json" ]] && pass "no auth.json is accepted: a model with its own key needs none (#970)" || fail "an auth.json appeared from nowhere"
 

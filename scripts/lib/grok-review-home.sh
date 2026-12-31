@@ -171,6 +171,8 @@ is_home "$dir" || { dir=""; why; }
 # includes the optional memory hook, which has delivered nothing since grok
 # 1.0.116 (it cannot write its marker under this sandbox): #1732 replaces it, and
 # the prefetched pages it would show, with something that works.
+# Any case: on macOS grok would open Requirements.toml as requirements.toml.
+shopt -s nocaseglob
 for f in "$grok"/config.toml "$grok"/AGENTS.md "$grok"/agent_id "$grok"/disabled-hooks \
          "$grok"/experiments_remote_opt_out "$grok"/managed_config.* "$grok"/requirements.* "$grok"/team_hooks.*; do
   [[ ( -e "$f" || -L "$f" ) && "$f" != *.lock ]] || continue

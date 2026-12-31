@@ -31,7 +31,8 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
 - **The profile is validated on the copy.** `sandbox.toml` is copied and the preflight checks the copy, so the file
   checked is the file grok loads.
 - **Any failed step refuses the dispatch** (`review-home`). There is no way back to `GROK_HOME=~/.grok`. A
-  `dispatch.sh` that meets an older `resolve-cli.sh` refuses as well (`plugin-mismatch`).
+  `dispatch.sh` that meets an older `resolve-cli.sh` refuses as well (`plugin-mismatch`), and so does
+  an older `dispatch.sh` that meets this `resolve-cli.sh`.
 - **The login is a hard link.** That needs one filesystem, which a directory under `~/.grok` guarantees. A missing
   `auth.json` is accepted, because a model with its own API key needs none (#970).
 - **Settings and policy are copied:** `config.toml`, `AGENTS.md`, the managed, requirements and team files, the

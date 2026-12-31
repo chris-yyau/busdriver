@@ -943,7 +943,7 @@ is_trusted_review_cli_available() {
 # (including a shell with no BASH_SOURCE, which resolves the child to /dev/null)
 # refuses, so grok reads as unavailable and the route walks on.
 _grok_available() {
-  grok_sandbox_preflight "" busdriver-grok-review && return 0
+  grok_sandbox_preflight "" busdriver-grok-review private-home && return 0
   # #785: a refusal here is otherwise SILENT. The route simply walks on (or
   # resolves to none) and the record names the fallback but never the cause
   # — and `grok_preflight_hint` prints only at
@@ -4390,11 +4390,13 @@ grok_sandbox_preflight() {
   # before the child runs, so a profile it never checked is never launched. The
   # name is NOT forwarded: the child's $2 is the runtime-socket seam. Written as
   # a keyword test plus assignments, not an early return (parent-side rule).
+  # #1228: $3 says the caller runs grok in a private home. One that does not say
+  # so is older and would give the review every earlier grok conversation.
   _GSP_OUT='WHY=plugin-mismatch'
   # shellcheck disable=SC2269
   # A child that exits non-zero has not confirmed anything, whatever it printed:
   # keep its WHY= reason, and refuse any other (truncated) output as profile.
-  [[ "${2:-}" == busdriver-grok-review ]] && { _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || { [[ "$_GSP_OUT" == WHY=* ]] || _GSP_OUT='WHY=profile'; }; }
+  [[ "${2:-}" == busdriver-grok-review && "${3:-}" == private-home ]] && { _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || { [[ "$_GSP_OUT" == WHY=* ]] || _GSP_OUT='WHY=profile'; }; }
 
   # Publish what the child derived. Both are consumed on the `env` line of the
   # grok invocation, so the file that was checked and the file that is loaded
@@ -4731,7 +4733,7 @@ execute_review() {
              # The profile name is a literal, here and on the grok line, never a
              # variable (#1227). The wrapper lives in this file, so this call
              # site cannot be paired with an older one and needs no echo-back.
-             if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then
+             if grok_sandbox_preflight "" busdriver-grok-review private-home && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then
              /usr/bin/printf '%s\n' "Note: grok blueprint-review dispatch — containment is --sandbox busdriver-grok-review (custom kernel profile; refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (dispatcher-side; the grok user-config is NOT part of the boundary). Residual: network egress is not blocked on macOS. See scripts/lib/resolve-cli.sh and skills/dispatch-cli/scripts/dispatch.sh grok-case comments for the full threat model." >&2
              # The loader blanks are an assignment PREFIX on the helper call,
              # not argv words: the helper execs "$@", where `LD_PRELOAD=` would

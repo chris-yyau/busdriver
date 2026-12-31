@@ -123,7 +123,7 @@ _pf_linux()  { _pf_child "$1" "${2:-}" linux; }
 # would satisfy a `--sandbox strict` assertion on an arm whose actual command
 # had lost the flag. So: start at the command word, stop at the end of the
 # invocation, and assert only on that.
-dispatch_arm="$(awk '/elif grok_sandbox_preflight "" busdriver-grok-review && .*grok_auth_ready "\$_budget" && grok_review_home_open "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
+dispatch_arm="$(awk '/elif grok_sandbox_preflight "" busdriver-grok-review private-home && .*grok_auth_ready "\$_budget" && grok_review_home_open "\$_budget"; then/,/^            fi ;;$/' "$DISPATCH")"
 resolve_arm="$(awk '/^    grok\)    # The explicit "" is the no-override/,/^             fi ;;$/' "$RESOLVE")"
 # The invocation alone — starting AFTER the operator-facing warning, which
 # quotes every flag name back and would satisfy any argv assertion on its own.
@@ -157,9 +157,9 @@ fi
 for site in dispatch resolve; do
   case "$site" in
     dispatch) arm="$dispatch_cmd"; whole="$dispatch_arm"; where="dispatch.sh"
-              _gate='elif grok_sandbox_preflight "" busdriver-grok-review && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then' ;;
+              _gate='elif grok_sandbox_preflight "" busdriver-grok-review private-home && [[ "${_GROK_PREFLIGHT_PROFILE:-}" == busdriver-grok-review ]] && grok_auth_ready "$_budget" && grok_review_home_open "$_budget"; then' ;;
     resolve)  arm="$resolve_cmd";  whole="$resolve_arm";  where="resolve-cli.sh"
-              _gate='if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then' ;;
+              _gate='if grok_sandbox_preflight "" busdriver-grok-review private-home && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then' ;;
   esac
 
   # #1227: the profile is named by a LITERAL, never a variable — a variable a
@@ -1115,13 +1115,13 @@ deny = []' > "$tmp/commented.toml"
   else
     _host_good=good.toml; _host_bad=linux-good.toml; _bad_why=profile-grok-review
   fi
-  if grok_sandbox_preflight "$tmp/$_host_good" busdriver-grok-review; then _rc=0; else _rc=$?; fi
+  if grok_sandbox_preflight "$tmp/$_host_good" busdriver-grok-review private-home; then _rc=0; else _rc=$?; fi
   if [[ "$_rc" != 0 && "$_GROK_PREFLIGHT_WHY" == profile && -z "$_GROK_TRUSTED_HOME$_GROK_PINNED_PATH$_GROK_PREFLIGHT_PROFILE" ]]; then
     pass "a valid fixture through the parent ($_host_good) is refused for its empty PATH, publishing nothing"
   else
     fail "a valid fixture through the parent ($_host_good) gave rc=$_rc WHY=${_GROK_PREFLIGHT_WHY:-} home=${_GROK_TRUSTED_HOME:-} path=${_GROK_PINNED_PATH:-}"
   fi
-  if grok_sandbox_preflight "$tmp/$_host_bad" busdriver-grok-review; then _rc=0; else _rc=$?; fi
+  if grok_sandbox_preflight "$tmp/$_host_bad" busdriver-grok-review private-home; then _rc=0; else _rc=$?; fi
   if [[ "$_rc" != 0 && "$_GROK_PREFLIGHT_WHY" == "$_bad_why" ]]; then
     pass "the parent forwards the fixture: $_host_bad keeps WHY=$_bad_why"
   else
@@ -2114,11 +2114,11 @@ fi
 /bin/rm -rf "$_mh_tmp"
 
 # ── #1227: the profile name binds each call site to the preflight that checked it ──
-_n_r="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review' "$RESOLVE")"
-_n_d="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review' "$DISPATCH")"
+_n_r="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review private-home' "$RESOLVE")"
+_n_d="$(/usr/bin/grep -c 'grok_sandbox_preflight "" busdriver-grok-review private-home' "$DISPATCH")"
 _bare_calls="$(/usr/bin/grep -nE 'grok_sandbox_preflight ""[[:space:]]*(&&|;|$)' "$RESOLVE" "$DISPATCH")"
 if [[ "$_n_r" -eq 2 && "$_n_d" -eq 1 && -z "$_bare_calls" ]]; then
-  pass "all three preflight callers name busdriver-grok-review"
+  pass "all three preflight callers name busdriver-grok-review and the private home"
 else
   fail "a preflight caller does not name the profile (resolve-cli.sh: $_n_r of 2, dispatch.sh: $_n_d of 1; unnamed: $_bare_calls)"
 fi
@@ -2139,7 +2139,8 @@ if [[ -n "$_wx" ]]; then
 _w_child() { printf '#!/bin/bash\n: > %q/child-ran\nprintf "%s"\nexit %s\n' "$_wx" "$1" "${2:-0}" > "$_wx/grok-preflight.sh"; /bin/rm -f "$_wx/child-ran"; }
 _w_call() { ( _bd_self_dir="$_wx"; grok_sandbox_preflight "" "$@"; /usr/bin/printf 'rc=%s why=%s profile=%s home=%s path=%s' "$?" "$_GROK_PREFLIGHT_WHY" "$_GROK_PREFLIGHT_PROFILE" "$_GROK_TRUSTED_HOME" "$_GROK_PINNED_PATH" ); }
 _w_child 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n'
-for _args in "" "busdriver-review"; do
+# The last is a caller older than #1228, which runs grok in the shared ~/.grok.
+for _args in "" "busdriver-review" "busdriver-grok-review"; do
   _w_out="$(_w_call $_args)"
   if [[ "$_w_out" == "rc=1 why=plugin-mismatch profile= home= path=" && ! -e "$_wx/child-ran" ]]; then
     pass "the wrapper refuses a caller naming '${_args:-nothing}' as plugin-mismatch, without running the child"
@@ -2147,7 +2148,7 @@ for _args in "" "busdriver-review"; do
     fail "the wrapper given '${_args:-nothing}' produced [$_w_out] (child ran: $([[ -e "$_wx/child-ran" ]] && echo yes || echo no))"
   fi
 done
-_w_out="$(_w_call busdriver-grok-review)"
+_w_out="$(_w_call busdriver-grok-review private-home)"
 if [[ "$_w_out" == "rc=0 why=profile profile=busdriver-grok-review home=/h path=/p" ]]; then
   pass "the wrapper publishes HOME, PROFILE and a newline-free PATH from a confirming child"
 else
@@ -2157,7 +2158,7 @@ for _partial in 'HOME=/h\\nPATH=/p\\n' 'HOME=/h\\nPROFILE=busdriver-grok-review\
     'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=' 'HOME=\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n' \
     'HOME=/h\\nPATH=/p\\nPROFILE=busdriver-grok-review\\n' 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\nNOTE=x\\n'; do
   _w_child "$_partial"
-  _w_out="$(_w_call busdriver-grok-review)"
+  _w_out="$(_w_call busdriver-grok-review private-home)"
   if [[ "$_w_out" == "rc=1 "*" profile= home= path=" ]]; then
     pass "the wrapper refuses a malformed child output ($_partial), and publishes nothing"
   else
@@ -2165,14 +2166,14 @@ for _partial in 'HOME=/h\\nPATH=/p\\n' 'HOME=/h\\nPROFILE=busdriver-grok-review\
   fi
 done
 _w_child 'HOME=/h\\nPROFILE=busdriver-grok-review\\nPATH=/p\\n' 3
-_w_out="$(_w_call busdriver-grok-review)"
+_w_out="$(_w_call busdriver-grok-review private-home)"
 if [[ "$_w_out" == "rc=1 why=profile profile= home= path=" ]]; then
   pass "the wrapper refuses a confirming output from a child that exited non-zero"
 else
   fail "the wrapper accepted a child that exited 3: [$_w_out]"
 fi
 _w_child 'WHY=sessions\\n' 1
-_w_out="$(_w_call busdriver-grok-review)"
+_w_out="$(_w_call busdriver-grok-review private-home)"
 if [[ "$_w_out" == "rc=1 why=sessions"* ]]; then
   pass "the wrapper keeps a failing child's WHY= reason"
 else

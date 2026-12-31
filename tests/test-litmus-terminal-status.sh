@@ -754,10 +754,14 @@ run_2m 1 "{\"status\":\"FAIL\",\"issues\":[$(issue_2m 10 high "real bug" "")]}"
     || fail_2m "a FAIL must list its finding and name no raw output file (rc=$rc_2m)"
 teardown_fixture2_sandbox
 
-setup_fixture2_sandbox
-run_2m 1 'The reviewer stopped early.'
-[[ "$rc_2m" = 1 && -n "$raw_2m" && "$out_2m" == *"$raw_2m"* ]] || fail_2m "an unparsed review must keep and name its raw output (rc=$rc_2m)"
-grep -q 'The reviewer stopped early' "$raw_2m" || fail_2m "the kept file does not hold the reviewer's output"
-teardown_fixture2_sandbox
+for unread in 'The reviewer stopped early.' '{"status":"FAIL","issues":3}' '{"status":"PASS","issues":["x"]}'; do
+    setup_fixture2_sandbox
+    run_2m 1 "$unread"
+    [[ "$rc_2m" = 1 && -n "$raw_2m" && "$out_2m" == *"$raw_2m"* ]] || fail_2m "a review that cannot be read must keep and name its raw output (rc=$rc_2m)"
+    grep -qF "$unread" "$raw_2m" || fail_2m "the kept file does not hold the reviewer's output"
+    grep -q 'terminal_status:.*"infra_failure"' .claude/litmus-state.md || fail_2m "a review that cannot be read must end as infra_failure"
+    [ ! -e .claude/litmus-passed.local ] || fail_2m "a review that cannot be read wrote the marker"
+    teardown_fixture2_sandbox
+done
 
 echo "All litmus terminal-status tests passed (Fixture 1, 2a, 2b, 2c, 2d, 2e, 2f, 2g, 2h, 2i, 2j, 2k, 2l, 2m)"

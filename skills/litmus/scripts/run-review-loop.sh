@@ -4458,6 +4458,13 @@ fi
 # Validate JSON syntax and schema structure
 validate_json "$JSON_OUTPUT" || { keep_raw_output; write_terminal_status infra_failure; exit 1; }
 validate_review_schema "$JSON_OUTPUT" || { keep_raw_output; write_terminal_status infra_failure; exit 1; }
+# The schema check only warns, and everything below reads .issues as a list of objects.
+if ! jq -e '.issues | type == "array" and all(.[]; type == "object")' <<<"$JSON_OUTPUT" >/dev/null 2>&1; then
+  echo "⚠️  Warning: the review's issues are not a list of findings" >&2
+  keep_raw_output
+  write_terminal_status infra_failure
+  exit 1
+fi
 
 # Extract status
 REVIEW_STATUS=$(echo "$JSON_OUTPUT" | jq -r '.status')

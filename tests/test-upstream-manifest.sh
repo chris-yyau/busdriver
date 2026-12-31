@@ -20,9 +20,9 @@
 #      URL, in THIRD_PARTY_NOTICES.md (ADR 0079).
 #
 # Boundary: repo-side only. Whether an `upstream_path` still exists in the
-# upstream, and whether a `sync` file is byte-identical to it, are SYNC-TIME
-# concerns (they need the upstream clone at a pinned commit) and are NOT checked
-# here - except opt-in: set UPSTREAM_CACHE_DIR to a dir holding per-source clones
+# upstream, and whether a `sync` file is byte-identical to it, need the
+# upstream clone at a pinned commit and are NOT checked here (nothing is synced
+# any more, ADR 0079) - except opt-in: set UPSTREAM_CACHE_DIR to a dir holding per-source clones
 # (<dir>/<source>/...) and the existence of each `upstream_path` is also checked
 # when its clone is present. Byte-identity is deliberately still out of scope
 # (it needs the pinned SHA, which the manifest does not record).

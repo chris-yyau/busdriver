@@ -68,6 +68,7 @@ Report:
 Print file names only, never the matching text: a match may be a real secret, and printing it copies
 it into the session transcript and logs. No output means no match.
 ```bash
+( set -e
 # Check for secrets
 grep -rlE '(^|[^[:alnum:]])sk-|BEGIN [A-Z ]*PRIVATE KEY' \
   --include="*.ts" --include="*.tsx" --include="*.js" --include="*.jsx" --exclude-dir=node_modules . || [ $? -eq 1 ]
@@ -76,6 +77,7 @@ grep -rliE 'api[_-]?key' \
 
 # Check for console.log
 [ ! -d src ] || grep -rl "console.log" --include="*.ts" --include="*.tsx" src/ || [ $? -eq 1 ]
+)
 ```
 
 ### Phase 6: Diff Review

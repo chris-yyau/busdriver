@@ -189,7 +189,7 @@ fi
 # An explicit neutral --model keeps this case independent of the operator's real
 # .writing_prose.model, which agy-prose reads from the password-DB home and
 # refuses before agy when it is invalid.
-out="$(cd "$ags_cwd" && TMPDIR="$prose_tmp" HINDSIGHT_RETAIN_SESSIONS=true CLAUDE_MEM_DISABLE_OBSERVATION=0 CLAUDE_MEM_DISABLE_SUMMARY=0 PATH="$ags_stub:$PATH" "$DISPATCH" --cli agy-prose --model probe-model-a --prompt x 2>&1)"
+out="$(cd "$ags_cwd" && TMPDIR="$prose_tmp" BUSDRIVER_STATE_DIR=".busdriver-test-$$" HINDSIGHT_RETAIN_SESSIONS=true CLAUDE_MEM_DISABLE_OBSERVATION=0 CLAUDE_MEM_DISABLE_SUMMARY=0 PATH="$ags_stub:$PATH" "$DISPATCH" --cli agy-prose --model probe-model-a --prompt x 2>&1)"
 prose_ws="$(printf '%s\n' "$out" | sed -n 's/^AGY_CWD://p' | head -1)"
 if [[ "$out" == *"--add-dir $ags_cwd"* && "$out" != *"--mode plan"* && "$out" == *"AGY_GUARD:yes"* \
       && "$prose_ws" == */agy-review-guard.* && ! -e "$prose_ws" && "$out" == *"AGY_HS:false/pages"* \
@@ -199,7 +199,8 @@ else
   fail "agy-prose shape wrong (ws='$prose_ws' out: $out)"
 fi
 # The same run's log row carries the sha256 of the draft it names (#1420). This lane always
-# logs to the password-DB home (#1299), so find the row by this run's unique temp dir.
+# logs to .claude in the password-DB home, whatever BUSDRIVER_STATE_DIR the caller sets (#1299),
+# so find the row by this run's unique temp dir.
 # Skipped only where the log cannot be written or nothing can hash; a writable log without the row fails.
 ags_log="$(eval echo "~$(/usr/bin/id -un)")/.claude/homunculus/dispatch-log.jsonl"
 if ! { mkdir -p "${ags_log%/*}" && : >> "$ags_log"; } 2>/dev/null; then

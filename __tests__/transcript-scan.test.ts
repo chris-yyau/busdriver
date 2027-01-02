@@ -515,6 +515,35 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     expect(existsSync(junk)).toBe(false);
   });
 
+  it('the prune reads only the start of a large record', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nodeFs = require('fs');
+    const dir = newHome();
+    const cacheDir = join(dir, 'cache', 'transcript-scan');
+    const opts = { cacheDir, name: 'n', callerFile: COST, init: () => ({ s: '' }), reduce: (st: { s: string }, line: string) => { st.s += line; } };
+    const MB = 1024 * 1024;
+    const big = join(dir, posix ? 'big "é" \\ .jsonl' : 'big.jsonl'); writeFileSync(big, text(['y'.repeat(4 * MB)]));   // a path JSON must escape
+    scanTranscript(big, opts);
+    const [rec] = records(cacheDir);
+    const sweep = (name: string) => {
+      const t = join(dir, name); writeFileSync(t, text(['a']));
+      utimesSync(join(cacheDir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));
+      scanTranscript(t, opts);
+    };
+    const readSync = nodeFs.readSync;
+    let bytes = 0;
+    nodeFs.readSync = (...a: unknown[]) => { const n = readSync(...a); bytes += n; return n; };
+    try { sweep('one.jsonl'); } finally { nodeFs.readSync = readSync; }
+    expect(bytes).toBeGreaterThan(0);
+    expect(bytes).toBeLessThan(MB);
+    expect(existsSync(join(cacheDir, rec))).toBe(true);
+    unlinkSync(big);
+    sweep('two.jsonl');
+    expect(existsSync(join(cacheDir, rec))).toBe(false);
+  });
+
   it('an over-long model id is priced as before', () => {
     const home = newHome();
     const transcript = join(home, SID + '.jsonl');
@@ -768,10 +797,12 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     all.splice(2500, 0, '', 'L'.repeat(1.5 * MB), '');   // one line longer than a piece, between empty ones
     const t = join(dir, 't.jsonl'); writeFileSync(t, text(all));
     expect(statSync(t).size).toBeGreaterThan(5 * MB);
+    const tooLong = 'X'.repeat(3 * MB);   // a single line over the limit
+    const u = join(dir, 'u.jsonl'); writeFileSync(u, text(['before', tooLong, 'after']));
 
     const toString = Buffer.prototype.toString;
     Buffer.prototype.toString = function (this: Buffer, ...a: Parameters<Buffer['toString']>) {
-      if (this.length > 2 * MB) throw new Error('Cannot create a string longer than the limit');
+      if (this.length > 2 * MB) throw Object.assign(new Error('Cannot create a string longer than the limit'), { code: 'ERR_STRING_TOO_LONG' });
       return toString.apply(this, a);
     };
     try {
@@ -782,6 +813,15 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
       appendFileSync(t, text(['next']));
       expect(scanTranscript(t, opts).n).toBe(all.length + 1);
       expect(seen).toEqual(['next']);   // the offset reached was right
+
+      // A line over the limit costs only itself, complete or not.
+      seen = [];
+      scanTranscript(u, opts);
+      expect(seen).toEqual(['before', 'after']);
+      seen = [];
+      appendFileSync(u, 'last\n' + tooLong);
+      expect(scanTranscript(u, opts)).not.toBeNull();
+      expect(seen.filter(Boolean)).toEqual(['last']);
     } finally {
       Buffer.prototype.toString = toString;
     }

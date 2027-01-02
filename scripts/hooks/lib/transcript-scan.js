@@ -69,13 +69,13 @@ function closeQuietly(fd) {
 
 // Opened non-blocking and without following a symlink, and read only if it is a small regular
 // file: a FIFO or device planted at the cache path must not hang the hook.
-function readCacheFile(cacheFile) {
+function readCacheFile(cacheFile, limit = CACHE_MAX_BYTES) {
   let fd;
   try {
     fd = fs.openSync(cacheFile, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.size > CACHE_MAX_BYTES) return null;
-    return readAt(fd, 0, st.size).toString('utf8');   // never past the size checked, even if it grows
+    return readAt(fd, 0, Math.min(st.size, limit)).toString('utf8');   // never past the size checked, even if it grows
   } catch {
     return null;
   } finally {
@@ -212,10 +212,15 @@ function writeStamp(stamp, cursor) {
   }
 }
 
-// A record whose transcript is gone, or that cannot be read, is no use to any session.
+// How makeRecord's JSON starts. A sweep reads only this much of each record, since one can be
+// 8 MB; the longest path, escaped, fits.
+const RECORD_START_BYTES = 64 * 1024;
+const RECORD_START_RE = /^\{(?:"code":"[0-9a-f]+",)?"transcript":("(?:[^"\\]|\\.)*")/;
+
+// A record whose transcript is gone, or whose start cannot be read, is no use to any session.
 function orphaned(p) {
   let t = null;
-  try { t = JSON.parse(readCacheFile(p)).transcript; } catch { /* unreadable */ }
+  try { t = JSON.parse(RECORD_START_RE.exec(readCacheFile(p, RECORD_START_BYTES))[1]); } catch { /* unreadable */ }
   return typeof t !== 'string' || !fs.existsSync(t);
 }
 
@@ -299,6 +304,17 @@ function pieceEnd(data, start) {
   return (last >= start ? last : data.indexOf(NEWLINE, start)) + 1;
 }
 
+// The text of bytes, or '' for a single line too long for a Node string: it can never be parsed, so
+// it is skipped, as an unparsable line is, instead of costing the whole scan.
+function textOf(bytes) {
+  try {
+    return bytes.toString('utf8');
+  } catch (err) {
+    if (err.code !== 'ERR_STRING_TOO_LONG') throw err;
+    return '';
+  }
+}
+
 // Reduces the complete lines in data; returns the byte length they cover. In pieces, since Node
 // refuses a string over about 512 MB and some transcripts are larger (#1737).
 // shortcut: the file is still read into one buffer, and a read over 2 GB fails; read it in pieces
@@ -309,7 +325,7 @@ function reduceComplete(data, state, reduce) {
   for (let start = 0, next; start < end; start = next) {
     next = pieceEnd(whole, start);
     // A newline byte never occurs inside a multi-byte UTF-8 sequence, so splitting here is safe.
-    const complete = whole.subarray(start, next).toString('utf8').split('\n');
+    const complete = textOf(whole.subarray(start, next)).split('\n');
     complete.pop();   // the empty string after the final newline
     for (const line of complete) reduce(state, line);
   }
@@ -328,6 +344,7 @@ function persist(opts, r) {
   saveCache(opts.cacheDir, r.id.cacheFile, makeRecord(r));
 }
 
+// code, then transcript, come first: RECORD_START_RE reads them there.
 function makeRecord(r) {
   const len = Math.min(FINGERPRINT_BYTES, r.newOffset);
   // A head shorter than FINGERPRINT_BYTES grows with the offset; buf starts at 0 whenever it can.
@@ -375,7 +392,7 @@ function scanTranscript(transcriptPath, opts) {
     const end = reduceComplete(data, state, reduce);
     persist(opts, { id, transcriptPath, st, read, newOffset: offset + end, now, state });
     // The state is already saved, so the unterminated last line can go straight into it.
-    if (end < data.length) reduce(state, data.subarray(end).toString('utf8'));
+    if (end < data.length) reduce(state, textOf(data.subarray(end)));
     return state;
   } catch (err) {
     if (reducing) throw err;

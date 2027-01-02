@@ -1,3 +1,10 @@
+## [8.2.2](https://github.com/chris-yyau/busdriver/compare/v8.2.1...v8.2.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **hooks:** record cost and summary for very large transcripts ([#1739](https://github.com/chris-yyau/busdriver/issues/1739)) ([95ddd4d](https://github.com/chris-yyau/busdriver/commit/95ddd4d96d06f1cdf50863616288d48dbff03a83)), closes [#1737](https://github.com/chris-yyau/busdriver/issues/1737)
+
 ## [8.2.1](https://github.com/chris-yyau/busdriver/compare/v8.2.0...v8.2.1) (2027-01-02)
 
 

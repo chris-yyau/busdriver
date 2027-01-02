@@ -50,7 +50,7 @@ drop_login() {
   # Linux that replaces the link here instead of the operator's file. The auth
   # check before the dispatch makes this rare; it must not pass unseen.
   if [[ -f "$d/login.inode" && -e "$d/auth.json" && "$(/bin/ls -di -- "$d/auth.json" 2>/dev/null)" != "$(/usr/bin/head -c 4096 "$d/login.inode" 2>/dev/null)" ]]; then
-    echo "busdriver: grok renewed its login inside a review's private home, which is now deleted. If grok asks you to sign in, run 'grok login'." >&2
+    echo "busdriver: grok renewed its login inside a review's private home, and that new login is not kept. If grok asks you to sign in, run 'grok login'." >&2
   fi
   /bin/rm -f -- "$d/auth.json" 2>/dev/null || echo "busdriver: could not delete $d/auth.json, a link to your grok login; delete it by hand" >&2
 }

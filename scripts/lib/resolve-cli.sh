@@ -4460,8 +4460,10 @@ grok_review_home_open() {
   _GRH_CHILD="${_bd_self_dir:+$_bd_self_dir/grok-review-home.sh}"
   [[ -f "$_GRH_CHILD" && ! -L "$_GRH_CHILD" ]] || _GRH_CHILD=/dev/null
   _GRH_OUT="$(/usr/bin/env -i /bin/bash -p "$_GRH_CHILD" open "${_GROK_TRUSTED_HOME:-}" "${1:-}")" || _GRH_OUT=''
-  [[ -n "${_GROK_TRUSTED_HOME:-}" && "$_GRH_OUT" == "DIR=$_GROK_TRUSTED_HOME/.grok/busdriver-homes/run."[0-9]*.?????? \
-    && "$_GRH_OUT" != *$'\n'* ]] && _GROK_REVIEW_HOME="${_GRH_OUT#DIR=}"
+  # The name is matched whole: a glob's * would let a path go on past it.
+  _GRH_NAME="${_GRH_OUT#"DIR=${_GROK_TRUSTED_HOME:-}/.grok/busdriver-homes/run."}"
+  [[ -n "${_GROK_TRUSTED_HOME:-}" && "$_GRH_NAME" != "$_GRH_OUT" && "$_GRH_NAME" =~ ^[1-9][0-9]{9}[.][A-Za-z0-9]{6}$ ]] \
+    && _GROK_REVIEW_HOME="${_GRH_OUT#DIR=}"
   [[ -n "$_GROK_REVIEW_HOME" ]] || { _GROK_PREFLIGHT_WHY=review-home; [[ -n "" ]]; }
 }
 

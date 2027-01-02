@@ -57,6 +57,10 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   removes its own link to the login first, then stops the rest of its clean-up after ten seconds, plus the time to end
   what it started; what is left waits for a later review. In a blueprint review the messages are in `grok-raw.txt`, with the rest of its output.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
+- Routing does not test whether the private home can be made, as it does not test the login (ADR 0056). A host where it
+  cannot refuses the review with the reason (`review-home`), and the review does not move on to the route's next CLI.
+- A login helper that `config.toml` names (`auth_provider`) is out of reach when it sits under `~/.grok`, and that
+  review fails. Put it where the sandbox lets grok read, such as `/usr/local/bin`.
 - Not measured: whether a review on Linux can read `/dev/shm` and `/run/user/<uid>` (#1740).
 
 ## Revisit when

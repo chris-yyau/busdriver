@@ -163,7 +163,7 @@ reset; rm "$G/sandbox.toml"; refuses "no sandbox.toml"
 reset; mv "$G/sandbox.toml" "$FX/s.toml"; ln -s "$FX/s.toml" "$G/sandbox.toml"; refuses "a linked sandbox.toml"
 reset; ln -s "$FX/gone" "$G/managed_config.toml"; refuses "a policy file that is a dead link"
 reset; mv "$G/auth.json" "$FX/a.json"; ln -s "$FX/a.json" "$G/auth.json"; refuses "a linked auth.json"
-reset; sed 's/^extends = "strict"/extends = "workspace"/' "$G/sandbox.toml" > "$FX/w.toml"; cp "$FX/w.toml" "$G/sandbox.toml"; refuses "a profile that fails the preflight: the copy is what is checked"
+reset; sed 's/^extends = "strict"/extends = "workspace"/' "$G/sandbox.toml" > "$FX/w.toml"; cp "$FX/w.toml" "$G/sandbox.toml"; refuses "a profile that fails the preflight"
 reset; mkdir "$FX/elsewhere"; ln -s "$FX/elsewhere" "$B"; refuses "busdriver-homes is a link"; rm "$B"
 reset; : > "$B"; [[ "$(child open "$H" 1200 2>/dev/null)" == WHY=review-home ]] && pass "refuses: busdriver-homes is a file" || fail "busdriver-homes is a file"
 if [[ "$(id -u)" != 0 ]]; then
@@ -199,6 +199,8 @@ reset; open; mkdir -p "$D/sessions/%2Fp/$SID"; ln -s /nowhere "$D/sessions/%2Fp/
 [[ -d "$K/sessions/%2Fp/$SID" && -L "$K/sessions/%2Fp/.cwd" ]] && pass "a transcript whose path file is a link is kept, not moved" || fail "linked .cwd: $err"
 # A second file system cannot be staged without a mount, so its check is pinned.
 grep -qF "/usr/bin/perl -e 'rename \$ARGV[0], \$ARGV[1] or exit 1' -- \"\$s\" " "$CHILD" && ! grep -q '/bin/mv.*\$s' "$CHILD" && pass "a transcript moves by rename only, never by a copy" || fail "the move may copy"
+# The original and the copy are the same file's text, so which one is checked is pinned.
+grep -qF '/grok-preflight.sh" "$dir/sandbox.toml" >' "$CHILD" && pass "the preflight is given the copy of the profile" || fail "the preflight no longer checks the copy"
 # A failed link cannot be staged on one filesystem, so its refusal is pinned.
 grep -qF '/bin/ln -- "$grok/auth.json" "$dir/auth.json" 2>/dev/null || why' "$CHILD" && pass "a login that cannot be linked refuses" || fail "the ln no longer refuses on failure"
 
@@ -207,6 +209,18 @@ reset; open
 err="$(/bin/bash -c 'source "$1/scripts/lib/resolve-cli.sh"; _GRH_CHILD=/nonexistent _GROK_TRUSTED_HOME=$2 _GROK_REVIEW_HOME=$3; grok_review_home_close; echo "rc=$?"' _ "$ROOT" "$H" "$D" 2>&1)"
 [[ "$err" == *"could not close the private grok home $D"*"rc=0" ]] && /bin/bash -c 'source "$1/scripts/lib/resolve-cli.sh"; set -e; _GRH_CHILD=/nonexistent _GROK_TRUSTED_HOME=/ _GROK_REVIEW_HOME=/; grok_review_home_close 2>&-; exit 0' _ "$ROOT" 2>/dev/null \
   && pass "a home that could not be closed is named, and the review still succeeds" || fail "lost clean-up script: $err"
+
+# The caller takes only a path of the shape the child makes, in bash and in zsh.
+mkdir -p "$FX/lib"; echo 'cat "$2/answer"' > "$FX/lib/grok-review-home.sh"
+for sh in /bin/bash /bin/zsh; do
+  [[ -x "$sh" ]] || continue
+  for c in "0 run.1234567890.aB3dE6" "1 run.1/../../x.abcdef" "1 run.1234567890.aB3dE6/../../x.abcdef" "1 run.1234567890.aB3dE67" "1 run.1234567890.aB3/E6" "1 kept.1234567890.aB3dE6"; do
+    want="${c%% *}" name="${c#* }"; printf 'DIR=%s/.grok/busdriver-homes/%s\n' "$FX" "$name" > "$FX/answer"
+    got="$("$sh" -c 'source "$1/scripts/lib/resolve-cli.sh"; _bd_self_dir=$2/lib _GROK_TRUSTED_HOME=$2; if grok_review_home_open 60; then echo "0 $_GROK_REVIEW_HOME"; else echo "1 $_GROK_REVIEW_HOME"; fi' _ "$ROOT" "$FX" 2>/dev/null)"
+    [[ "$want" == 0 ]] && exp="0 $FX/.grok/busdriver-homes/$name" || exp="1 "
+    [[ "$got" == "$exp" ]] && pass "${sh##*/}: the answer $name gives $want" || fail "${sh##*/}: the answer $name gave '$got'"
+  done
+done
 
 # execute_review's grok arm, end to end, with a stand-in grok.
 mkdir -p "$FX/bin"

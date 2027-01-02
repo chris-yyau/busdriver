@@ -189,7 +189,11 @@ fi
 # An explicit neutral --model keeps this case independent of the operator's real
 # .writing_prose.model, which agy-prose reads from the password-DB home and
 # refuses before agy when it is invalid.
-out="$(cd "$ags_cwd" && TMPDIR="$prose_tmp" BUSDRIVER_STATE_DIR=".busdriver-test-$$" HINDSIGHT_RETAIN_SESSIONS=true CLAUDE_MEM_DISABLE_OBSERVATION=0 CLAUDE_MEM_DISABLE_SUMMARY=0 PATH="$ags_stub:$PATH" "$DISPATCH" --cli agy-prose --model probe-model-a --prompt x 2>&1)"
+# The state dir takes prose_tmp's random suffix, so a folder left by an earlier failed run does not
+# match. Nothing here deletes in the real home: a failure names the folder instead.
+ags_state=".busdriver-test-${prose_tmp##*.}"
+ags_astray="$(eval echo "~$(/usr/bin/id -un)")/$ags_state"
+out="$(cd "$ags_cwd" && TMPDIR="$prose_tmp" BUSDRIVER_STATE_DIR="$ags_state" HINDSIGHT_RETAIN_SESSIONS=true CLAUDE_MEM_DISABLE_OBSERVATION=0 CLAUDE_MEM_DISABLE_SUMMARY=0 PATH="$ags_stub:$PATH" "$DISPATCH" --cli agy-prose --model probe-model-a --prompt x 2>&1)"
 prose_ws="$(printf '%s\n' "$out" | sed -n 's/^AGY_CWD://p' | head -1)"
 if [[ "$out" == *"--add-dir $ags_cwd"* && "$out" != *"--mode plan"* && "$out" == *"AGY_GUARD:yes"* \
       && "$prose_ws" == */agy-review-guard.* && ! -e "$prose_ws" && "$out" == *"AGY_HS:false/pages"* \
@@ -200,11 +204,10 @@ else
 fi
 # Every run creates its log dir, so a lost state-dir pin shows here even where the hash check below
 # skips, and for failures/ too, which shares that dir (#1299).
-ags_astray="$(eval echo "~$(/usr/bin/id -un)")/.busdriver-test-$$"
-if [[ ! -e "$ags_astray" && ! -e "$HOME/.busdriver-test-$$" ]]; then
+if [[ ! -e "$ags_astray" && ! -e "$HOME/$ags_state" ]]; then
   pass "agy-prose creates no log dir under the caller's BUSDRIVER_STATE_DIR"
 else
-  fail "agy-prose created its log dir under the caller's BUSDRIVER_STATE_DIR ($ags_astray or $HOME/.busdriver-test-$$)"
+  fail "agy-prose created its log dir under the caller's BUSDRIVER_STATE_DIR ($ags_astray or $HOME/$ags_state)"
 fi
 # The same run's log row carries the sha256 of the draft it names (#1420). This lane always
 # logs to .claude in the password-DB home, whatever BUSDRIVER_STATE_DIR the caller sets (#1299),

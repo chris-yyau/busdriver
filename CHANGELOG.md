@@ -1,3 +1,10 @@
+## [8.2.1](https://github.com/chris-yyau/busdriver/compare/v8.2.0...v8.2.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **ultraoracle:** refuse an input that is also an output ([#1203](https://github.com/chris-yyau/busdriver/issues/1203)) ([#1734](https://github.com/chris-yyau/busdriver/issues/1734)) ([f361f24](https://github.com/chris-yyau/busdriver/commit/f361f24334e8c9caccce254862200dd004ab2bd7))
+
 # [8.2.0](https://github.com/chris-yyau/busdriver/compare/v8.1.18...v8.2.0) (2026-12-31)
 
 

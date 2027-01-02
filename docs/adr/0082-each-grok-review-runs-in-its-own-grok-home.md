@@ -57,6 +57,7 @@ Every review gets its own home, `~/.grok/busdriver-homes/run.<deadline>.XXXXXX` 
   removes its own link to the login first, then stops the rest of its clean-up after ten seconds, plus the time to end
   what it started; what is left waits for a later review. In a blueprint review the messages are in `grok-raw.txt`, with the rest of its output.
 - A review still reads the checkout, and can still send what it reads out through grok's web tools.
+- Not measured: whether a review on Linux can read `/dev/shm` and `/run/user/<uid>` (#1740).
 
 ## Revisit when
 

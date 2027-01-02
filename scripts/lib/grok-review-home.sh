@@ -86,7 +86,8 @@ finish() {
       if [[ -e "$cwd/.cwd" || -L "$cwd/.cwd" ]]; then
         [[ -f "$cwd/.cwd" && ! -L "$cwd/.cwd" ]] || continue
         [[ -e "$dest/.cwd" || -L "$dest/.cwd" ]] || /bin/ln -- "$cwd/.cwd" "$dest/.cwd" 2>/dev/null
-        [[ -f "$dest/.cwd" && ! -L "$dest/.cwd" ]] && /usr/bin/cmp -s -- "$cwd/.cwd" "$dest/.cwd" || continue
+        [[ -f "$dest/.cwd" && ! -L "$dest/.cwd" ]] || continue
+        /usr/bin/cmp -s -- "$cwd/.cwd" "$dest/.cwd" || continue
       fi
       /usr/bin/perl -e 'rename $ARGV[0], $ARGV[1] or exit 1' -- "$s" "$dest/${s##*/}" 2>/dev/null
     done

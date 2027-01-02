@@ -198,6 +198,14 @@ if [[ "$out" == *"--add-dir $ags_cwd"* && "$out" != *"--mode plan"* && "$out" ==
 else
   fail "agy-prose shape wrong (ws='$prose_ws' out: $out)"
 fi
+# Every run creates its log dir, so a lost state-dir pin shows here even where the hash check below
+# skips, and for failures/ too, which shares that dir (#1299).
+ags_astray="$(eval echo "~$(/usr/bin/id -un)")/.busdriver-test-$$"
+if [[ ! -e "$ags_astray" && ! -e "$HOME/.busdriver-test-$$" ]]; then
+  pass "agy-prose creates no log dir under the caller's BUSDRIVER_STATE_DIR"
+else
+  fail "agy-prose created its log dir under the caller's BUSDRIVER_STATE_DIR ($ags_astray or $HOME/.busdriver-test-$$)"
+fi
 # The same run's log row carries the sha256 of the draft it names (#1420). This lane always
 # logs to .claude in the password-DB home, whatever BUSDRIVER_STATE_DIR the caller sets (#1299),
 # so find the row by this run's unique temp dir.

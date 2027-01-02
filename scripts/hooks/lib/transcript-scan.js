@@ -28,10 +28,11 @@ const path = require('path');
 
 const FINGERPRINT_BYTES = 256;
 const FULL_SCAN_MAX_AGE_MS = 10 * 60 * 1000;
-const CACHE_MAX_BYTES = 1024 * 1024;
+const CACHE_MAX_BYTES = 8 * 1024 * 1024;   // the largest record seen is 3.5 MB, for an 800 MB transcript (#1737)
 const NAME_RE = /^[a-z][a-z0-9-]*$/;
 const CACHE_MAX_AGE_MS = 14 * 24 * 3600 * 1000;
 const NEWLINE = 0x0a;
+const PIECE_BYTES = 1024 * 1024;
 const TRANSCRIPT_OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0);
 
 // The caller, the helpers its reducer calls (deps), and this file.
@@ -291,13 +292,27 @@ function readFrom(fd, size, cached) {
   return { cached: null, start: 0, buf: readAt(fd, 0, size) };
 }
 
-// Reduces the complete lines in data; returns the byte length they cover.
+// Where the piece starting at start ends: after the last newline within PIECE_BYTES, or after the
+// first one when a single line is longer than that. data ends in a newline.
+function pieceEnd(data, start) {
+  const last = data.lastIndexOf(NEWLINE, start + PIECE_BYTES - 1);
+  return (last >= start ? last : data.indexOf(NEWLINE, start)) + 1;
+}
+
+// Reduces the complete lines in data; returns the byte length they cover. In pieces, since Node
+// refuses a string over about 512 MB and some transcripts are larger (#1737).
+// shortcut: the file is still read into one buffer, and a read over 2 GB fails; read it in pieces
+// too if transcripts come near that (the largest seen is about 1 GB).
 function reduceComplete(data, state, reduce) {
   const end = data.lastIndexOf(NEWLINE) + 1;
-  // A newline byte never occurs inside a multi-byte UTF-8 sequence, so splitting here is safe.
-  const complete = data.subarray(0, end).toString('utf8').split('\n');
-  complete.pop();   // the empty string after the final newline
-  for (const line of complete) reduce(state, line);
+  const whole = data.subarray(0, end);
+  for (let start = 0, next; start < end; start = next) {
+    next = pieceEnd(whole, start);
+    // A newline byte never occurs inside a multi-byte UTF-8 sequence, so splitting here is safe.
+    const complete = whole.subarray(start, next).toString('utf8').split('\n');
+    complete.pop();   // the empty string after the final newline
+    for (const line of complete) reduce(state, line);
+  }
   return end;
 }
 

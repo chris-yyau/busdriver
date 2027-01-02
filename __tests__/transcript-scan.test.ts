@@ -498,11 +498,15 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     const big = join(dir, 'big.jsonl'); writeFileSync(big, text(['x']));
     expect(scanTranscript(big, opts).s).toBe('x');
     const [rec] = records(cacheDir);
-    appendFileSync(big, text(['y'.repeat(2 * 1024 * 1024)]));
-    expect(scanTranscript(big, opts).s.length).toBe(1 + 2 * 1024 * 1024);
+    const MB = 1024 * 1024;
+    appendFileSync(big, text(['y'.repeat(4 * MB)]));
+    expect(scanTranscript(big, opts).s.length).toBe(1 + 4 * MB);
+    expect(JSON.parse(readFileSync(join(cacheDir, rec), 'utf8')).state.s.length).toBe(1 + 4 * MB);   // a very long session's record is kept (#1737)
+    appendFileSync(big, text(['y'.repeat(5 * MB)]));
+    expect(scanTranscript(big, opts).s.length).toBe(1 + 9 * MB);
     expect(readFileSync(join(cacheDir, rec), 'utf8')).toBe('{"oversized":true}');   // the old record is not left to reuse
     appendFileSync(big, text(['z']));
-    expect(scanTranscript(big, opts).s.length).toBe(2 + 2 * 1024 * 1024);
+    expect(scanTranscript(big, opts).s.length).toBe(2 + 9 * MB);
 
     const junk = join(cacheDir, 'n-' + 'c'.repeat(32) + '.json'); writeFileSync(junk, 'not json');
     utimesSync(join(cacheDir, '.pruned'), new Date(2020, 0, 1), new Date(2020, 0, 1));
@@ -750,5 +754,36 @@ describe('incremental Stop-hook transcript scan (#1336)', { timeout: 60000 }, ()
     appendFileSync(t, text(['d']));
     expect(scanTranscript(t, opts).n).toBe(4);
     expect(seen).toEqual(['d']);
+  });
+
+  // #1737: Node refuses a string over about 512 MB. A lower limit stands in for it here.
+  it('reads a transcript larger than the longest string Node allows', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { scanTranscript } = require(join(ROOT, 'scripts', 'hooks', 'lib', 'transcript-scan.js'));
+    const dir = newHome();
+    let seen: string[] = [];
+    const opts = { cacheDir: join(dir, 'cache', 'transcript-scan'), name: 'n', callerFile: join(ROOT, 'scripts', 'hooks', 'cost-tracker.js'), init: () => ({ n: 0 }), reduce: (s: { n: number }, line: string) => { s.n++; seen.push(line); } };
+    const MB = 1024 * 1024;
+    const all = Array.from({ length: 5000 }, (_, i) => i + ' ☃ ' + 'é'.repeat(i % 900));
+    all.splice(2500, 0, '', 'L'.repeat(1.5 * MB), '');   // one line longer than a piece, between empty ones
+    const t = join(dir, 't.jsonl'); writeFileSync(t, text(all));
+    expect(statSync(t).size).toBeGreaterThan(5 * MB);
+
+    const toString = Buffer.prototype.toString;
+    Buffer.prototype.toString = function (this: Buffer, ...a: Parameters<Buffer['toString']>) {
+      if (this.length > 2 * MB) throw new Error('Cannot create a string longer than the limit');
+      return toString.apply(this, a);
+    };
+    try {
+      expect(scanTranscript(t, opts)).toEqual({ n: all.length });
+      expect(seen.length).toBe(all.length);
+      expect(seen.every((line, i) => line === all[i])).toBe(true);
+      seen = [];
+      appendFileSync(t, text(['next']));
+      expect(scanTranscript(t, opts).n).toBe(all.length + 1);
+      expect(seen).toEqual(['next']);   // the offset reached was right
+    } finally {
+      Buffer.prototype.toString = toString;
+    }
   });
 });

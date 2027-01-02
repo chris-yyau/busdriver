@@ -9,9 +9,9 @@
 # profile in a file it cannot parse (an unknown key, or a table defined twice),
 # so back up the file and append only the new block, and only after a grok
 # dispatch refused with profile-migrate (see dispatch-cli SKILL.md). Never copy this whole file over an
-# existing one. Any deny entry that covers ~/.grok/sessions (for
-# example "~/.grok" or "~") blinds grok: under the new profile that directory
-# is its TMPDIR, and grok with no reachable temp directory exits 0 having read
+# existing one. Any deny entry that covers ~/.grok/busdriver-homes (for
+# example "~/.grok" or "~") blinds grok: each review's private grok home, its
+# TMPDIR included, is made there (#1228), and grok with no reachable temp directory exits 0 having read
 # nothing. The preflight cannot see that; dispatch-cli SKILL.md says how to check
 # it by hand (#1229, #1232).
 #
@@ -116,7 +116,7 @@ deny = [
 
 # ── NEW BLOCK: what this plugin dispatches with (#1227). ─────────────────────
 [profiles.busdriver-grok-review]
-extends = "strict"          # reads CWD, ~/.grok and system paths; the temp roots are denied below
+extends = "strict"          # reads CWD, grok's home and system paths; the temp roots are denied below
 restrict_network = true     # child-process network (Linux-enforced; no-op on macOS)
 
 # The same two groups as the old block, plus:
@@ -129,8 +129,8 @@ restrict_network = true     # child-process network (Linux-enforced; no-op on ma
 #      MACOS: all six entries below, each root with its `/**` companion; the
 #      /tmp, /var/tmp and /var/folders spellings resolve to these. LINUX:
 #      replace the six with "/tmp", plus "/var/tmp" if it exists (see above).
-#      busdriver points grok's TMPDIR at ~/.grok/sessions, because grok with
-#      no reachable temp directory runs blind.
+#      busdriver points grok's TMPDIR into the review's private grok home
+#      (#1228), because grok with no reachable temp directory runs blind.
 deny = [
   "**/.grok",
   "**/.grok/**",

@@ -943,7 +943,7 @@ is_trusted_review_cli_available() {
 # (including a shell with no BASH_SOURCE, which resolves the child to /dev/null)
 # refuses, so grok reads as unavailable and the route walks on.
 _grok_available() {
-  grok_sandbox_preflight "" busdriver-grok-review && return 0
+  grok_sandbox_preflight "" busdriver-grok-review private-home && return 0
   # #785: a refusal here is otherwise SILENT. The route simply walks on (or
   # resolves to none) and the record names the fallback but never the cause
   # — and `grok_preflight_hint` prints only at
@@ -988,7 +988,7 @@ _grok_available() {
   #
   # #1227 adds three reasons of the same class: profile-migrate (only the old
   # busdriver-review block exists), profile-grok-review (the new block is there
-  # but broken) and sessions (grok's TMPDIR, ~/.grok/sessions, is unusable),
+  # but broken) and sessions (~/.grok/sessions, where transcripts go, is unusable),
   # plus cwd-temp (this working directory is under a temp root grok is denied).
   # Each means grok was set up here and now needs one operator step. Plain
   # `profile` stays silent, for hosts that never configured the lane.
@@ -4280,8 +4280,8 @@ _agy_prompt_oversize() {
 # from $GROK_HOME (default ~/.grok), so verifying the password-database copy
 # while the child inherits a repo-set GROK_HOME would check one file and load
 # another. On success this publishes the derived home in _GROK_TRUSTED_HOME, and
-# BOTH call sites pin HOME and GROK_HOME to it on the `env` line — check and
-# child then read the same directory by construction.
+# BOTH call sites pin HOME to it and GROK_HOME to a private home made under it
+# (grok_review_home_open, #1228), whose copy of the profile is validated again.
 #
 # $1 overrides the file path and exists ONLY for tests; production callers pass
 # nothing and get the derived path.
@@ -4390,11 +4390,13 @@ grok_sandbox_preflight() {
   # before the child runs, so a profile it never checked is never launched. The
   # name is NOT forwarded: the child's $2 is the runtime-socket seam. Written as
   # a keyword test plus assignments, not an early return (parent-side rule).
+  # #1228: $3 says the caller runs grok in a private home. One that does not say
+  # so is older and would give the review every earlier grok conversation.
   _GSP_OUT='WHY=plugin-mismatch'
   # shellcheck disable=SC2269
   # A child that exits non-zero has not confirmed anything, whatever it printed:
   # keep its WHY= reason, and refuse any other (truncated) output as profile.
-  [[ "${2:-}" == busdriver-grok-review ]] && { _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || { [[ "$_GSP_OUT" == WHY=* ]] || _GSP_OUT='WHY=profile'; }; }
+  [[ "${2:-}" == busdriver-grok-review && "${3:-}" == private-home ]] && { _GSP_OUT="$(/usr/bin/env -i /bin/bash -p "$_GSP_CHILD" "${1:-}")" || { [[ "$_GSP_OUT" == WHY=* ]] || _GSP_OUT='WHY=profile'; }; }
 
   # Publish what the child derived. Both are consumed on the `env` line of the
   # grok invocation, so the file that was checked and the file that is loaded
@@ -4447,6 +4449,32 @@ grok_auth_ready() {
   fi
 }
 
+# #1228: the private grok home a review of $1 seconds runs in, published as
+# _GROK_REVIEW_HOME for the GROK_HOME and TMPDIR on grok's env line. Call it
+# LAST in the condition that guards the dispatch, after the preflight and the
+# auth check, so nothing after it can refuse and leave a home behind. Same
+# parent-side rules as the preflight, and the last test is the status: only a
+# path of the exact shape the child makes, under the verified home, passes.
+grok_review_home_open() {
+  _GROK_REVIEW_HOME=''
+  _GRH_CHILD="${_bd_self_dir:+$_bd_self_dir/grok-review-home.sh}"
+  [[ -f "$_GRH_CHILD" && ! -L "$_GRH_CHILD" ]] || _GRH_CHILD=/dev/null
+  _GRH_OUT="$(/usr/bin/env -i /bin/bash -p "$_GRH_CHILD" open "${_GROK_TRUSTED_HOME:-}" "${1:-}")" || _GRH_OUT=''
+  # The name is matched whole: a glob's * would let a path go on past it.
+  _GRH_NAME="${_GRH_OUT#"DIR=${_GROK_TRUSTED_HOME:-}/.grok/busdriver-homes/run."}"
+  [[ -n "${_GROK_TRUSTED_HOME:-}" && "$_GRH_NAME" != "$_GRH_OUT" && "$_GRH_NAME" =~ ^[1-9][0-9]{9}[.][A-Za-z0-9]{6}$ ]] \
+    && _GROK_REVIEW_HOME="${_GRH_OUT#DIR=}"
+  [[ -n "$_GROK_REVIEW_HOME" ]] || { _GROK_PREFLIGHT_WHY=review-home; [[ -n "" ]]; }
+}
+
+# Keep the transcript, delete the home. Always succeeds: dispatch.sh runs under
+# `set -e`, and the review's own status is the one that counts.
+grok_review_home_close() {
+  /usr/bin/env -i /bin/bash -p "$_GRH_CHILD" close "$_GROK_TRUSTED_HOME" "$_GROK_REVIEW_HOME" \
+    || /usr/bin/printf '%s\n' "busdriver: could not close the private grok home $_GROK_REVIEW_HOME (it holds the review's transcript and a link to your grok login); keep what you need from its sessions, then delete it" >&2 || _GROK_REVIEW_HOME=''
+  _GROK_REVIEW_HOME=''
+}
+
 # The hint is chosen by the child's reason code, because "install the example
 # profile" is wrong advice for six of the seven ways this refuses.
 grok_preflight_hint() {
@@ -4458,8 +4486,9 @@ grok_preflight_hint() {
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == linux-deny-shape ]] && printf '%s\n' "Error: grok dispatch refused — on Linux the '<dir>/**' companion deny entries make grok's bubblewrap setup fail (Read-only file system) whenever the directory has files, because a bare directory entry is already bind-mounted over the whole tree (#907). In the [profiles.busdriver-grok-review] block of ~/.grok/sandbox.toml, delete the '**/.grok/**', '**/.claude/**', '**/.cursor/**', '<home>/.ssh/**', '<home>/.aws/**', '/tmp/**' and '/var/tmp/**' lines and keep the bare entries. Replace any '/private/...' temp entries (macOS paths, which do not exist here) with \"/tmp\", plus \"/var/tmp\" if that directory exists, and delete a \"/var/tmp\" entry if it does not. If /var/tmp is a symlink, grok cannot deny it: make it a real directory. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-migrate ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sandbox.toml has the old [profiles.busdriver-review] block but no [profiles.busdriver-grok-review] block, which this plugin runs under (it also denies the temp roots, #1227). Back up ~/.grok/sandbox.toml, then append ONLY the [profiles.busdriver-grok-review] block from docs/examples/grok-sandbox.toml (never copy the whole example over your file: grok refuses every profile in a file it cannot parse), with /Users/YOU replaced by your home. Keep the old block for older plugin sessions. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == profile-grok-review ]] && printf '%s\n' "Error: grok dispatch refused — the [profiles.busdriver-grok-review] block in ~/.grok/sandbox.toml does not meet the contract: an entry is missing or malformed, or the name busdriver-grok-review appears anywhere else outside a comment (a path value counts) or in another spelling (only the bare header is accepted). Back up the file, repair the block in place against docs/examples/grok-sandbox.toml, and keep the old block. With no such block yet, the cause is elsewhere in the file (the name inside a value such as a deny path, a multiline string, or a unicode escape in a quoted string), so the preflight cannot prove the block absent and appending is not safe: back the file up and rebuild it from the example, carrying over every entry of your other profiles. Use --cli codex/agy for this dispatch in the meantime." && return 0
-  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == sessions ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sessions, which grok uses as its temp directory under the review profile, must be a real directory you own with mode 700. If it is missing: install -d -m 700 ~/.grok/sessions. If it is a link or a file, inspect it and move it aside first. If the mode is wrong: chmod 700 ~/.grok/sessions. If all of that holds, the cause is an ACL on it (remove it), a home under a temp root the profile denies, or, on Linux, a missing or failing /usr/bin/python3, which reads the ACLs. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == sessions ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok/sessions, where the transcripts of grok reviews are kept, must be a real directory you own with mode 700. If it is missing: install -d -m 700 ~/.grok/sessions. If it is a link or a file, inspect it and move it aside first. If the mode is wrong: chmod 700 ~/.grok/sessions. If all of that holds, the cause is an ACL on it (remove it), a home under a temp root the profile denies, or, on Linux, a missing or failing /usr/bin/python3, which reads the ACLs. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == cwd-temp ]] && printf '%s\n' "Error: grok dispatch refused — the working directory is under a temp root (/tmp, /var/tmp, or /var/folders on macOS), which the busdriver-grok-review profile denies, and grok will not start there (#1227). Run the review from a checkout outside the temp roots. Use --cli codex/agy for this dispatch in the meantime." && return 0
+  [[ "${_GROK_PREFLIGHT_WHY:-profile}" == review-home ]] && printf '%s\n' "Error: grok dispatch refused — could not prepare the private grok home this review would run in (#1228). It is made under ~/.grok/busdriver-homes from ~/.grok/sandbox.toml, your grok settings and a hard link to ~/.grok/auth.json. That directory must be a real one you own, on a disk with free space that supports hard links; if it is a link or a file, inspect it and move it aside. sandbox.toml and auth.json must be regular files, not links. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == plugin-mismatch ]] && printf '%s\n' "Error: grok dispatch refused — dispatch.sh and resolve-cli.sh come from different busdriver releases, so the profile the caller runs was not the one validated. Unset BUSDRIVER_PLUGIN_ROOT, or restart Claude Code so both load from one plugin root. Use --cli codex/agy for this dispatch in the meantime." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == configdir ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok is missing, or is a symlink. A symlinked config directory can be pointed into the reviewed tree, which would hand the branch both the sandbox profile and the grok binary. Replace it with a real directory." && return 0
   [[ "${_GROK_PREFLIGHT_WHY:-profile}" == containment ]] && printf '%s\n' "Error: grok dispatch refused — ~/.grok or ~/.local/bin sits INSIDE the checkout being reviewed, so the branch controls the profile and the binary. Run the review from a checkout that does not contain your home config." && return 0
@@ -4663,7 +4692,7 @@ execute_review() {
     #     UserPromptSubmit hook context to the model (vectorize-io/hindsight#5467),
     #     so a review read nothing and only retained its transcript. The pages
     #     come back through grok_hindsight_prefetch + BUSDRIVER_GROK_HINDSIGHT
-    #     instead (see that function). Revisit when that issue is fixed.
+    #     instead (see that function; off until #1732). Revisit when that issue is fixed.
     #   * GROK_CLAUDE_HOOKS_ENABLED=0 / GROK_CURSOR_HOOKS_ENABLED=0: hooks run
     #     outside the permission system, so no deny rule reaches them, and
     #     under strict anything grok spawns can write the CWD. Measured
@@ -4706,25 +4735,35 @@ execute_review() {
              # The profile name is a literal, here and on the grok line, never a
              # variable (#1227). The wrapper lives in this file, so this call
              # site cannot be paired with an older one and needs no echo-back.
-             if grok_sandbox_preflight "" busdriver-grok-review && grok_auth_ready "$_ER_DURATION"; then
+             if grok_sandbox_preflight "" busdriver-grok-review private-home && grok_auth_ready "$_ER_DURATION" && grok_review_home_open "$_ER_DURATION"; then
              /usr/bin/printf '%s\n' "Note: grok blueprint-review dispatch — containment is --sandbox busdriver-grok-review (custom kernel profile; refuses to start if unenforceable) + --deny Bash/Edit/MCPTool (dispatcher-side; the grok user-config is NOT part of the boundary). Residual: network egress is not blocked on macOS. See scripts/lib/resolve-cli.sh and skills/dispatch-cli/scripts/dispatch.sh grok-case comments for the full threat model." >&2
              # The loader blanks are an assignment PREFIX on the helper call,
              # not argv words: the helper execs "$@", where `LD_PRELOAD=` would
              # be taken as the command name. They must be in the environment
              # before /usr/bin/env is exec'd, because the dynamic loader acts on
              # them while loading env itself — too early for env's own `-i`.
-             grok_hindsight_prefetch "$2"
+             # GROK_AUTH_EARLY_INVALIDATION_SECS=0: grok would renew a login with under 5
+             # minutes left, inside the private home, where the new one is lost.
+             # grok_auth_ready has made sure that it outlives this run.
+             # No prefetch until #1732: the private grok home leaves out the hook that
+             # would show its pages, so the review would wait for nothing.
+             _GROK_HINDSIGHT_CTX=''
+             _GRH_RC=0
              # No CLAUDE_MEM_WORKER_PORT here: a repo can set it, so the memory hook
              # reads the port from the trusted home's ~/.claude-mem/settings.json.
              LD_PRELOAD='' LD_AUDIT='' LD_LIBRARY_PATH='' \
              DYLD_INSERT_LIBRARIES='' DYLD_LIBRARY_PATH='' \
              _run_review_with_retries grok "$2" "$_ER_DURATION" pipe \
                /usr/bin/env -i PATH="$_GROK_PINNED_PATH" \
-               HOME="$_GROK_TRUSTED_HOME" GROK_HOME="$_GROK_TRUSTED_HOME/.grok" \
+               HOME="$_GROK_TRUSTED_HOME" GROK_HOME="$_GROK_REVIEW_HOME" \
                GROK_CLAUDE_HOOKS_ENABLED=0 GROK_CURSOR_HOOKS_ENABLED=0 HINDSIGHT_DISABLED=1 \
+               GROK_AUTH_EARLY_INVALIDATION_SECS=0 \
                BUSDRIVER_GROK_HINDSIGHT="$_GROK_HINDSIGHT_CTX" \
-               TMPDIR="$_GROK_TRUSTED_HOME/.grok/sessions" \
-               grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-grok-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)'
+               TMPDIR="$_GROK_REVIEW_HOME/sessions/tmp" \
+               grok --prompt-file /dev/stdin --max-turns 150 --sandbox busdriver-grok-review --deny 'Bash(*)' --deny 'Edit' --deny 'MCPTool(*)' || _GRH_RC=$?
+             # Deleting the home must not replace the review's status (124 included).
+             grok_review_home_close
+             _bd_exit_as "$_GRH_RC"
              else
                grok_preflight_hint >&2
                # `[[ -n "" ]]` and not `false` or `return 1`: a keyword cannot be

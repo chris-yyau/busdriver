@@ -74,6 +74,62 @@ st="$(ultra_oracle_consult --prompt hi --out)"
 st="$(ultra_oracle_consult --out "$tmp/np.md")"
 [ "$st" = "error" ] || { echo "FAIL missing-prompt got '$st'"; FAIL=1; }
 
+# an input that is also an output (#1203): refused before the old output is deleted, whatever name it goes by
+mkdir -p "$tmp/io"
+for o in "" .tmp .rc .rc.partial .err .err.partial .hint .hint.partial .dispatch.err; do
+  for how in same hard link; do
+    rm -f "$tmp/io"/*; printf 'keep me' > "$tmp/io/v.md$o"; in="$tmp/io/v.md$o"
+    case "$how" in hard) ln "$in" "$tmp/io/other"; in="$tmp/io/other" ;; link) ln -s "$in" "$tmp/io/other"; in="$tmp/io/other" ;; esac
+    for flag in --context --prompt-file; do
+      uora_scenario
+      st="$(ultra_oracle_consult --prompt hi "$flag" "$in" --out "$tmp/io/v.md" --mode blocking 2>"$tmp/io.err")"
+      [ "$st $(cat "$tmp/io/v.md$o")$(uora_calls)" = "error keep me" ] && grep -qF "'$in' is also an output" "$tmp/io.err" \
+        || { echo "FAIL input is output ($flag, $how, '$o') got '$st', kept '$(cat "$tmp/io/v.md$o" 2>/dev/null)', said $(cat "$tmp/io.err")"; FAIL=1; }
+    done
+  done
+done
+# ...and one relative path against one absolute path
+rm -f "$tmp/io"/*; printf 'keep me' > "$tmp/io/v.md"
+st="$(cd "$tmp/io" && ultra_oracle_consult --prompt hi --context v.md --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st $(cat "$tmp/io/v.md")" = "error keep me" ] || { echo "FAIL relative input is output got '$st'"; FAIL=1; }
+# ...and a symlink whose target is gone, which no file comparison can see
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
+for in in v.md ./v.md "$tmp/io/v.md"; do
+  st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file "$in" --out v.md --mode blocking 2>/dev/null)"
+  [ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink as input ($in) and output got '$st'"; FAIL=1; }
+done
+# ...or in another case, which on a Mac's disk is the same link
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/V.md"
+st="$(ultra_oracle_consult --prompt-file "$tmp/io/V.md" --out "$tmp/io/v.md" --mode blocking 2>"$tmp/io.err")"
+[ ! -L "$tmp/io/v.md" ] || grep -q 'is also an output' "$tmp/io.err" || { echo "FAIL another case was not refused as an output: $(cat "$tmp/io.err")"; FAIL=1; }
+[ "$st" = error ] && [ -L "$tmp/io/V.md" ] || { echo "FAIL a dangling symlink in another case got '$st'"; FAIL=1; }
+# ...whatever IFS the caller has
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/v.md"
+st="$(cd "$tmp/io" && IFS=$'\n\t' && ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink under another IFS got '$st'"; FAIL=1; }
+# ...or when one of the two lookups fails
+st="$(cd "$tmp/io" && stat() { [ "$3" != ./v.md ] || return 1; command stat "$@"; }; ultra_oracle_consult --prompt-file v.md --out ./v.md --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ -L "$tmp/io/v.md" ] || { echo "FAIL a dangling symlink with a failed ls got '$st'"; FAIL=1; }
+for in in -p -; do
+  rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/$in"
+  st="$(cd "$tmp/io" && ultra_oracle_consult --prompt-file "$in" --out "./$in" --mode blocking 2>/dev/null)"
+  [ "$st" = error ] && [ -L "$tmp/io/$in" ] || { echo "FAIL a dangling symlink named '$in' got '$st'"; FAIL=1; }
+done
+# ...but not a link on another disk that has the same inode number: the old output goes
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; ln -s "$tmp/io/gone2" "$tmp/io/v.md"
+st="$(stat() { [ "$2" = %d:%i ] || { echo 7; return; }; [[ "$3" == */other ]] && echo 1:7 || echo 2:7; }; ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st" = error ] && [ ! -L "$tmp/io/v.md" ] && [ -L "$tmp/io/other" ] || { echo "FAIL a link with the same inode on another disk got '$st'"; FAIL=1; }
+# ...while one that is no output is an ordinary bad input: the old output goes, and .err says why
+rm -f "$tmp/io"/*; ln -s "$tmp/io/gone" "$tmp/io/other"; printf old > "$tmp/io/v.md"; printf 0 > "$tmp/io/v.md.rc"
+st="$(ultra_oracle_consult --prompt-file "$tmp/io/other" --out "$tmp/io/v.md" --mode blocking 2>/dev/null)"
+[ "$st $(cat "$tmp/io/v.md.err")" = "error input" ] && [ ! -e "$tmp/io/v.md" ] && [ ! -e "$tmp/io/v.md.rc" ] \
+  || { echo "FAIL an unrelated dangling input left old output: '$st' $(ls "$tmp/io")"; FAIL=1; }
+rm -f "$tmp/io/v.md"
+# ...while a file next to the output still goes in, and an old output is still replaced
+printf 'design' > "$tmp/io/design.md"; printf 'STALE' > "$tmp/io/v.md"; uora_scenario
+st="$(ultra_oracle_consult --prompt hi --context "$tmp/io/design.md" --out "$tmp/io/v.md" --mode blocking)"
+[ "$st" = ok ] && grep -q "QUALIFY-ONE" "$tmp/io/v.md" && ! grep -q STALE "$tmp/io/v.md" || { echo "FAIL input beside the output got '$st'"; FAIL=1; }
+
 # --- scripts/ultra-oracle-run.sh wrapper (shell-agnostic entry) ---
 mkdir -p "$tmp/repo" && git -C "$tmp/repo" init -q && { cd "$tmp/repo" || exit 1; }   # the trusted resolver needs a git cwd without the shim
 # The wrapper exists so the council/etc. SKILL blocks can invoke the bash-only
@@ -90,6 +146,14 @@ out="$(bash "$WRAP" council 1 "" "")"
 # surface disabled + not forced -> NOT_ATTEMPTED (caller omits the section)
 out="$(bash "$WRAP" council 0 "$wp" "$tmp/wrap_na.md")"
 [[ "$out" == "NOT_ATTEMPTED" ]] || { echo "FAIL wrapper NOT_ATTEMPTED got '$out'"; FAIL=1; }
+
+# a prompt that is also an output -> FAILED with the reason; the prompt is neither printed nor deleted
+printf 'private question' > "$tmp/wrap_io.md.hint"
+for o in "$tmp/wrap_io.md" "$tmp/newdir/../wrap_io.md"; do   # the second resolves only once the wrapper has made newdir
+  out="$(bash "$WRAP" council 1 "$tmp/wrap_io.md.hint" "$o")"
+  [[ "$out" == "FAILED [error] — input "*"is also an output"* && "$out" != *"private question"* ]] \
+    && [ "$(cat "$tmp/wrap_io.md.hint")" = "private question" ] || { echo "FAIL wrapper prompt-is-output ($o) got '$out'"; FAIL=1; }
+done
 
 # forced + ok stub -> VERDICT on line 1, verdict text after
 uora_scenario

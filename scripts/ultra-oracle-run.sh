@@ -68,6 +68,10 @@ if ! source "$ROOT/scripts/lib/ultra-oracle.sh" 2>/dev/null; then
 fi
 
 mkdir -p "$(dirname "$OUT")"
+# Asked here too: the consult refuses it without touching a file, so $OUT.hint would be an old one, or the prompt.
+if _why="$(_uora_input_is_output "$OUT" "$PROMPT_FILE")"; then
+  echo "FAILED [error] — $_why"; exit 0
+fi
 STATUS="$(ultra_oracle_consult --mode background --slug "ultra oracle expert witness" \
   --out "$OUT" --prompt-file "$PROMPT_FILE" 2>/dev/null || true)"
 if [[ "$STATUS" != dispatched ]]; then

@@ -1,3 +1,10 @@
+## [8.2.3](https://github.com/chris-yyau/busdriver/compare/v8.2.2...v8.2.3) (2027-01-02)
+
+
+### Bug Fixes
+
+* **dispatch:** run each grok review in its own private grok home ([#1228](https://github.com/chris-yyau/busdriver/issues/1228)) ([#1738](https://github.com/chris-yyau/busdriver/issues/1738)) ([70b97e5](https://github.com/chris-yyau/busdriver/commit/70b97e59abbd2be7dfcee7eb8d5b4787f13a5936)), closes [#1736](https://github.com/chris-yyau/busdriver/issues/1736) [#1740](https://github.com/chris-yyau/busdriver/issues/1740)
+
 ## [8.2.2](https://github.com/chris-yyau/busdriver/compare/v8.2.1...v8.2.2) (2027-01-02)
 
 
